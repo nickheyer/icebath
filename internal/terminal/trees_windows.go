@@ -53,7 +53,7 @@ func rooted(cmd *exec.Cmd) bool {
 }
 
 // Starts the command. A root of its own starts held, enters a job of its own and only then runs, so every process of its tree is in the job
-// from the first; where no job can be had it runs in none
+// from the first. Where no job can be had it runs in none
 func launch(cmd *exec.Cmd) error {
 	if !rooted(cmd) || ntResumeProcess.Find() != nil {
 		return cmd.Start()
@@ -71,7 +71,7 @@ func launch(cmd *exec.Cmd) error {
 	}
 	job, err := jobFor(root)
 	if err != nil {
-		log.Debug().Int("pid", pid).Err(err).Msg("A command runs in no job of its own, so only the descendants it has are ended with it")
+		log.Debug().Int("pid", pid).Err(err).Msg("A command has no separate job object, so only its known descendants are ended with it")
 	}
 	if status, _, _ := ntResumeProcess.Call(uintptr(root)); status != 0 {
 		if job != 0 {
@@ -108,7 +108,7 @@ func enter(cmd *exec.Cmd) {
 	}
 	pruneTreesLocked()
 	if _, err := adoptLocked(pid); err != nil && Running(pid) {
-		log.Debug().Int("pid", pid).Err(err).Msg("A command runs in no job of its own, so only the descendants it has are ended with it")
+		log.Debug().Int("pid", pid).Err(err).Msg("A command has no separate job object, so only its known descendants are ended with it")
 	}
 }
 
@@ -154,7 +154,7 @@ func keepTree(pid int, t *tree) {
 	trees.held[pid] = t
 }
 
-// Holds a running process and the descendants it has in a job of their own, kept as its tree; never icebath itself. The caller holds the
+// Holds a running process and the descendants it has in a job of their own, kept as its tree. Never icebath itself. The caller holds the
 // lock of the trees
 func adoptLocked(pid int) (*tree, error) {
 	if pid <= 0 || pid == os.Getpid() {
@@ -191,7 +191,7 @@ func pruneTreesLocked() {
 	}
 }
 
-// How many processes of the tree kept under the pid run, and whether one is kept; one whose count can't be read counts as running
+// How many processes of the tree kept under the pid run, and whether one is kept. One whose count can't be read counts as running
 func treeActive(pid int) (uint32, bool) {
 	trees.Lock()
 	defer trees.Unlock()
@@ -219,7 +219,7 @@ func treeMembers(pid int) ([]int, bool) {
 }
 
 // Ends every process of the tree kept under the pid at once. A creation time names the root the tree must have, for a pid the caller no
-// longer holds; ErrGone when no such tree is kept
+// longer holds. ErrGone when no such tree is kept
 func endTree(pid int, born int64) error {
 	trees.Lock()
 	defer trees.Unlock()

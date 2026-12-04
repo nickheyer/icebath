@@ -64,7 +64,7 @@ type Budget struct {
 	MCP     int
 }
 
-// Budget for a window of that many tokens, the defaults capped to shares of it and floored; the defaults when the window is not known
+// Budget for a window of that many tokens, the defaults capped to shares of it and floored. The defaults when the window is not known
 func BudgetFor(cfg *config.Config, window int) Budget {
 	mcp := cfg.GetInt(toolsconfig.BudgetMCPResult)
 	if window <= 0 {
@@ -201,14 +201,14 @@ func spilledBlock(preview string, more bool, size int, path string) string {
 		"Use the read_file tool with offset and limit to access specific sections of this output.\n" +
 		"Recovery: page through the saved file with read_file (offset/limit) or " +
 		"process it with execute_code. Do NOT re-request the same data from the " +
-		"remote API, as the archive is kept while this session's transcript references " +
+		"remote API: the archive is kept while this session's transcript references " +
 		"it. If it is missing, inspect the current state before retrying, since the call " +
 		"that produced it may already have taken effect.\n\n" +
 		fmt.Sprintf("Preview (first %d chars):\n", utf8.RuneCountInString(preview)) +
 		preview + tail + "\n" + spillCloseTag
 }
 
-// Writes the text to the profile's folder of saved results, checked whole on disk; the path, empty when it could not be written
+// Writes the text to the profile's folder of saved results, checked whole on disk. The path, empty when it could not be written
 func writeSpill(cfg *config.Config, content, name string) string {
 	dir := spillFolder(cfg)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -238,7 +238,7 @@ func Save(cfg *config.Config, content, name string) string {
 // Path of a saved result, of the tools' or of a command's spilled output, or of the folder results were saved to before
 var archive = regexp.MustCompile(`(?:^|[/\\])(?:spillover|icebath-results|terminal-output)[/\\][^/\\]+$`)
 
-// Hint for a path that is missing when it is that of a saved result, which the sweep pruned or its session took with it; empty otherwise
+// Hint for a path that is missing when it is that of a saved result, which the sweep pruned or its session took with it. Empty otherwise
 func Expired(path string) string {
 	if !archive.MatchString(path) {
 		return ""
@@ -248,8 +248,8 @@ func Expired(path string) string {
 		"taken effect."
 }
 
-// Result in the session: the text when it fits the threshold, else a block pointing at the file it was saved in with its start; its start
-// alone with a note when it could not be saved
+// Result in the session: the text when it fits the threshold, otherwise a block pointing at the file it was saved in with its start. Its
+// start alone with a note when it could not be saved
 func Spill(env *Env, content, tool, id string, threshold, preview int) string {
 	if threshold == Unlimited || utf8.RuneCountInString(content) <= threshold {
 		return content
@@ -272,7 +272,7 @@ func Spill(env *Env, content, tool, id string, threshold, preview int) string {
 	return fmt.Sprintf("%s\n\n[Truncated: tool response was %s chars. Full output could not be saved to sandbox.]", head, strs.Thousands(utf8.RuneCountInString(content)))
 }
 
-// Deletes the profile's saved results older than the retention, at least a day, that no transcript points at any more; how many went.
+// Deletes the profile's saved results older than the retention, at least a day, that no transcript points at any more. How many went.
 // Referenced tells whether a transcript names a file, and an error keeps it
 func Sweep(cfg *config.Config, retention time.Duration, referenced func(name string) (bool, error)) int {
 	entries, err := os.ReadDir(spillFolder(cfg))

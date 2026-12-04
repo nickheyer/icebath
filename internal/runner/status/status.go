@@ -26,7 +26,7 @@ func Register(host *status.Status, rn *runner.Runner) {
 }
 
 // The runs nobody types into of the profile and the services of this icebath: how many runs go on and how many failed of late, and
-// whether every service is well, in the brief report; who runs the profile's schedules, its limit, each run going on and the last that
+// whether every service is well, in the brief report. Who runs the profile's schedules, its limit, each run going on and the last that
 // ended, each service of this icebath and of every other icebath of this computer in the full one
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	profile := ask.Config.Profile()
@@ -37,9 +37,9 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			failed++
 		}
 	}
-	runs := status.Row{Label: "Runs", Value: strs.Agreeing(len(live), "run", "goes on", "continue") + " now", Mark: status.Plain}
+	runs := status.Row{Label: "Runs", Value: strs.Agreeing(len(live), "run", "is active", "are active") + " now", Mark: status.Plain}
 	if len(live) == 0 {
-		runs.Value = "None going on"
+		runs.Value = "None active"
 	}
 	if failed > 0 {
 		runs.Value += ", " + strs.Agreeing(failed, "run", "failed", "failed") + " in the last day"
@@ -49,7 +49,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	switch {
 	case r.runner.Claimed(profile):
 	case r.runner.Served(profile):
-		schedules.Value = "Run by another icebath of this computer"
+		schedules.Value = "Run by another icebath on this computer"
 	default:
 		schedules.Value, schedules.Mark = "Not running", status.Warn
 		schedules.Notes = []string{"No icebath runs the scheduled jobs, loops and webhooks of " + profile + " now. Open icebath on it, or start " +
@@ -89,12 +89,12 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	// The services of the other icebaths of this computer, each icebath a row of its own
 	var elsewhere []status.Row
 	for _, standing := range others {
-		label := "Services of a window, process " + strconv.Itoa(standing.PID)
+		label := "Window services, process " + strconv.Itoa(standing.PID)
 		if standing.Server {
-			label = "Services of icebath server, process " + strconv.Itoa(standing.PID)
+			label = "icebath server services, process " + strconv.Itoa(standing.PID)
 		}
 		if len(elsewhere) == 0 || elsewhere[len(elsewhere)-1].Label != label {
-			elsewhere = append(elsewhere, status.Row{Label: label, Value: "Kept by another icebath of this computer"})
+			elsewhere = append(elsewhere, status.Row{Label: label, Value: "Run by another icebath on this computer"})
 		}
 		elsewhere[len(elsewhere)-1].Rows = append(elsewhere[len(elsewhere)-1].Rows, serviceRow(standing))
 	}
@@ -225,7 +225,7 @@ func serviceRow(standing runner.Standing) status.Row {
 	return row
 }
 
-// What a person calls the run: its title, else what started it
+// What a user calls the run: its title, otherwise what started it
 func title(record runner.Record, titles map[string]string) string {
 	return cmp.Or(record.Title, titles[record.Source], record.Source)
 }

@@ -14,8 +14,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The task board as profiles come and go: an attempt of a profile going on here holds its folder from a rename or a delete; a renamed
-// profile keeps its tasks, runs and follows on every board and its place in the settings of the board under its new name; a deleted one
+// The task board as profiles come and go: an attempt of a profile going on here holds its folder from a rename or a delete. A renamed
+// profile keeps its tasks, runs and follows on every board and its place in the settings of the board under its new name. A deleted one
 // takes the follows of its chats and sessions and its place in those settings with it. The boards are shared by every profile, so none of
 // this lies in the profile's folder. The attempts of a profile end through the runner host, whose registrant the dispatcher is
 type registrant struct {
@@ -32,7 +32,7 @@ func (r registrant) Holds(name string) string {
 }
 
 // Drops the follows of the profile's chats and sessions on every board, archived ones too, which nothing can tell once the profile is
-// gone, and the profile from the settings of the board. Its tasks keep its name, so a person gives them to another profile rather than the
+// gone, and the profile from the settings of the board. Its tasks keep its name, so a user gives them to another profile rather than the
 // board running them as one they were not meant for
 func (r registrant) Delete(name string) error {
 	var errs []error
@@ -40,7 +40,7 @@ func (r registrant) Delete(name string) error {
 		errs = append(errs, &profile.StoreError{Store: "the task board", Err: err})
 	}
 	if err := r.settle(name, ""); err != nil {
-		errs = append(errs, &profile.StoreError{Store: "the settings of the task board", Err: err})
+		errs = append(errs, &profile.StoreError{Store: "the task board settings", Err: err})
 	}
 	return errors.Join(errs...)
 }
@@ -65,7 +65,7 @@ func (r registrant) Move(old, renamed string) ([]string, error) {
 		lines = append(lines, "Moved "+strs.And(moved)+" of the task board to the new name.")
 	}
 	if err := r.settle(old, renamed); err != nil {
-		errs = append(errs, &profile.StoreError{Store: "the settings of the task board", Err: err})
+		errs = append(errs, &profile.StoreError{Store: "the task board settings", Err: err})
 	}
 	return lines, errors.Join(errs...)
 }

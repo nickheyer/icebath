@@ -35,7 +35,7 @@ func fixture(t *testing.T, name string) []byte {
 }
 
 // A fixture PDF whole: the Write tool keeps no space at the end of a line, so each entry of a cross-reference table gets back the space
-// before its line feed that makes it the 20 bytes the format asks for; the fixtures' offsets are counted for the file with them
+// before its line feed that makes it the 20 bytes the format asks for. The fixtures' offsets are counted for the file with them
 func whole(t *testing.T, name string) []byte {
 	t.Helper()
 	entry := regexp.MustCompile(`(?m)^(\d{10} \d{5} [nf])$`)
@@ -86,7 +86,7 @@ func TestSplitterTakesOutOnePage(t *testing.T) {
 }
 
 // Pages of a range hold their words and no word of another page, read by the converter alone page by page and, where this computer has
-// it, by pdftotext; a range past the last page is refused in words
+// it, by pdftotext. A range past the last page is refused in words
 func TestPagesOfARange(t *testing.T) {
 	reads := map[string]Using{"the converter": converterAlone}
 	if pdftotextFound(searchPath(nil)) {
@@ -146,8 +146,8 @@ func pdftotextFound(path string) bool {
 	return true
 }
 
-// The splitter refuses a file locked with a password and one with no structure, in words; a PDF it refuses is given whole, said so with
-// why; a file that is no PDF has no pages
+// The splitter refuses a file locked with a password and one with no structure, in words. A PDF it refuses is given whole, said so with
+// why. A file that is no PDF has no pages
 func TestWhatTheSplitterRefuses(t *testing.T) {
 	locked := strings.Replace(string(whole(t, "three.pdf")), "<< /Size 10 /Root 1 0 R >>", "<< /Size 10 /Root 1 0 R /Encrypt << /Filter /Standard >> >>", 1)
 	if _, err := splitPDF([]byte(locked)); err == nil || !strings.Contains(err.Error(), "password") {
@@ -157,12 +157,12 @@ func TestWhatTheSplitterRefuses(t *testing.T) {
 		t.Fatal("a file with no objects was split")
 	}
 	if text := untold("it is locked with a password", "the words"); !strings.HasPrefix(text,
-		"[The pages of this PDF can't be told apart, as it is locked with a password, so its whole text follows.]") ||
+		"[This PDF's pages can't be separated because it is locked with a password, so its full text follows.]") ||
 		!strings.HasSuffix(text, "the words") {
 		t.Fatalf("%q", text)
 	}
 	_, err := New().Pages(context.Background(), fixture(t, "table.csv"), "table.csv", 1, 1, converterAlone)
-	if failure, ok := errors.AsType[*Error](err); !ok || !strings.Contains(failure.Message, "table.csv is no PDF") {
+	if failure, ok := errors.AsType[*Error](err); !ok || !strings.Contains(failure.Message, "table.csv is not a PDF") {
 		t.Fatalf("a file that is no PDF: %v", err)
 	}
 }
@@ -190,7 +190,7 @@ func TestASCII85IsReadWhole(t *testing.T) {
 }
 
 // The other formats the reader takes that a fixture can be written as text: each gives back the words it holds. A notebook and an RTF
-// file are documents by their name or their bytes; a CSV file is text, which read_file and @file take as it is, and the converter reads
+// file are documents by their name or their bytes. A CSV file is text, which read_file and @file take as it is, and the converter reads
 // it all the same
 func TestOtherFormats(t *testing.T) {
 	r := New()

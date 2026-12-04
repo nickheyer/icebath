@@ -66,7 +66,7 @@ type foldedIDs struct {
 	ids    map[string][]string
 }
 
-// Holds the registry read, dropping what was made of the one before; called with mu held
+// Holds the registry read, dropping what was made of the one before. Called with mu held
 func (r *registry) hold(data map[string]any) {
 	r.data, r.version, r.families, r.familiesMade, r.folded = data, r.version+1, nil, false, nil
 }
@@ -99,7 +99,7 @@ func (s *state) holdDisk() {
 	}
 }
 
-// Registry of the profile served from memory, then its disk copy of any age, then one fetch; a stale copy is used while a fetch in the
+// Registry of the profile served from memory, then its disk copy of any age, then one fetch. A stale copy is used while a fetch in the
 // background replaces it. Without the network, or with Fetch details off, only what is held or on disk is served
 func (m *Models) registry(cfg *config.Config, network bool) map[string]any {
 	s := m.of(cfg)
@@ -149,7 +149,7 @@ func (m *Models) registry(cfg *config.Config, network bool) map[string]any {
 	return m.refreshDev(cfg, "foreground")
 }
 
-// Fetches the registry, asking only for a change when one is held, keeping the answer on disk and in memory; what is held after it
+// Fetches the registry, asking only for a change when one is held, keeping the answer on disk and in memory. What is held after it
 func (m *Models) refreshDev(cfg *config.Config, where string) map[string]any {
 	s := m.of(cfg)
 	r := &s.dev
@@ -185,15 +185,15 @@ func (m *Models) refreshDev(cfg *config.Config, where string) map[string]any {
 		log.Debug().Msgf("Refreshed models.dev registry (%s): %d providers, %d total models", where, len(data), count)
 	case errors.Is(err, errNotModified) && len(r.data) > 0:
 		r.fetched, r.retry = time.Now(), time.Time{}
-		log.Debug().Msgf("models.dev registry unchanged (304 Not Modified, %s); cache re-confirmed fresh", where)
+		log.Debug().Msgf("models.dev registry unchanged (304 Not Modified, %s), cache re-confirmed fresh", where)
 	case errors.Is(err, errNotModified):
 		os.Remove(s.file(devTag))
 		r.retry = time.Now().Add(devRetry)
-		log.Warn().Msgf("models.dev returned 304 but no cached registry is held (%s); cleared ETag sidecar, will refetch unconditionally",
+		log.Warn().Msgf("models.dev returned 304 but there is no cached registry (%s). Cleared ETag sidecar, will refetch unconditionally",
 			where)
 	default:
 		r.retry = time.Now().Add(devRetry)
-		log.Debug().Msgf("models.dev refresh failed (%s); retry suppressed for %ds: %v", where, int(devRetry.Seconds()), err)
+		log.Debug().Msgf("models.dev refresh failed (%s), retry suppressed for %ds: %v", where, int(devRetry.Seconds()), err)
 	}
 	return r.data
 }
@@ -253,7 +253,7 @@ func (s *state) loadDev() map[string]any {
 	if err == nil && len(data) > 0 {
 		return data
 	}
-	log.Warn().Err(err).Msg("models.dev disk cache is corrupt or empty; quarantining (will refetch from network)")
+	log.Warn().Err(err).Msg("models.dev disk cache is corrupt or empty, quarantining (will refetch from network)")
 	if err := os.Rename(path, path+".corrupt"); err != nil {
 		log.Debug().Err(err).Msg("Could not quarantine corrupt models.dev cache")
 	}
@@ -322,7 +322,7 @@ type devIndex struct {
 	folded map[string][]string
 }
 
-// Models of the route's provider in the registry with their ids by their case folded spelling, made once for each registry held; none when
+// Models of the route's provider in the registry with their ids by their case folded spelling, made once for each registry held. None when
 // it has none
 func (m *Models) devSet(cfg *config.Config, route provider.Route, network bool) devIndex {
 	id, models := m.devOf(cfg, route, network)
@@ -445,7 +445,7 @@ type Info struct {
 	Context          int
 	MaxOutput        int
 	MaxInput         int
-	// USD for a million tokens; nil cache prices are not known
+	// USD for a million tokens. nil cache prices are not known
 	CostInput      float64
 	CostOutput     float64
 	CostCacheRead  *float64
@@ -483,7 +483,7 @@ func (i Info) Abilities() string {
 	return strings.Join(out, ", ")
 }
 
-// Details of the route's model from the registry as already held, the profile's overrides applied; false when nothing knows the model
+// Details of the route's model from the registry as already held, the profile's overrides applied. false when nothing knows the model
 func (m *Models) Info(cfg *config.Config, route provider.Route) (Info, bool) {
 	id := m.devID(cfg, route)
 	set := m.devSet(cfg, route, false)
@@ -517,7 +517,7 @@ func (m *Models) Info(cfg *config.Config, route provider.Route) (Info, bool) {
 	return info, true
 }
 
-// Abilities of a model as the catalog and overrides know them; nil abilities are not known
+// Abilities of a model as the catalog and overrides know them. nil abilities are not known
 type Capabilities struct {
 	Tools     bool
 	Vision    *bool
@@ -527,7 +527,7 @@ type Capabilities struct {
 	Family    string
 }
 
-// Abilities of the route's model with overrides applied, the registry fetched when the network is allowed; false when nothing knows it
+// Abilities of the route's model with overrides applied, the registry fetched when the network is allowed. false when nothing knows it
 func (m *Models) Capabilities(cfg *config.Config, route provider.Route, network bool) (Capabilities, bool) {
 	var entry map[string]any
 	for _, match := range devEntries(m.devSet(cfg, route, network), route.Model, true, routed(route, m.Spec(route))) {
@@ -554,7 +554,7 @@ func (m *Models) Capabilities(cfg *config.Config, route provider.Route, network 
 	return caps, true
 }
 
-// Whether an entry takes images: its input modalities when it lists them, else its attachment flag
+// Whether an entry takes images: its input modalities when it lists them, otherwise its attachment flag
 func sees(entry map[string]any) bool {
 	modalities, _ := entry["modalities"].(map[string]any)
 	if input, ok := modalities["input"].([]any); ok {
@@ -614,8 +614,8 @@ func (m *Models) Agentic(cfg *config.Config, route provider.Route, network bool)
 	return out
 }
 
-// Families the models.dev registry held now sorts models into, in order of the alphabet; none when nothing of it is held. Made once for each
-// registry held, a copy of the caller's own each time
+// Families the models.dev registry held now sorts models into, in order of the alphabet. None when nothing of it is held. Made once for
+// each registry held, a copy of the caller's own each time
 func (m *Models) Families(cfg *config.Config) []string {
 	m.registry(cfg, false)
 	r := &m.of(cfg).dev

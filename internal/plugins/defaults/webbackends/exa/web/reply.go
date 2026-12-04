@@ -39,7 +39,7 @@ func (c *cause) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*fields)(c))
 }
 
-// Origin status of a page Exa could not read: the HTTP status it gives when that is one, else the one its crawl tag names
+// Origin status of a page Exa could not read: the HTTP status it gives when that is one, otherwise the one its crawl tag names
 func (c cause) origin() any {
 	if code, ok := web.Status(c.Code); ok {
 		return code
@@ -92,7 +92,7 @@ func read(body []byte, statuses bool) ([]result, []status, error) {
 	return rows, failed, nil
 }
 
-// Entity exa-py parses from a result: a company or a person needs an id, a version and properties it can read, any other kind is skipped
+// Entity exa-py parses from a result: a company or a user needs an id, a version and properties it can read, any other kind is skipped
 type entity struct{}
 
 func (*entity) UnmarshalJSON(data []byte) error {

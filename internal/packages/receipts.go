@@ -51,7 +51,7 @@ type Receipt struct {
 
 // One thing a run did to one program or Python set
 type Step struct {
-	// What a person calls what it was about
+	// What a user calls what it was about
 	Name string `json:"name"`
 	OK   bool   `json:"ok"`
 	// What happened, such as the version it moved to, or why it failed
@@ -154,7 +154,7 @@ func receiptFiles(dir string) []string {
 	return runs
 }
 
-// Past runs a profile started, newest first; a receipt that does not read is left out
+// Past runs a profile started, newest first. A receipt that does not read is left out
 func (h *Packages) History(cfg *config.Config) []*Receipt {
 	dir := h.receiptsDir(cfg)
 	var out []*Receipt

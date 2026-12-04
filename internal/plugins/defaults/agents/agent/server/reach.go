@@ -21,7 +21,7 @@ type Switched struct {
 }
 
 // Reach of a pick that names none in the session's profile: the profile's where Save model switches is on or where the profile has no
-// model and no provider yet, else the session's
+// model and no provider yet, otherwise the session's
 func (a *Agent) reachOf(r *run) string {
 	profile := a.config.In(r.profileName())
 	unset := profile.GetString(agentconfig.Provider) == "" && profile.GetString(agentconfig.Model) == ""
@@ -36,7 +36,7 @@ func reaching(ctx context.Context, to string) context.Context {
 }
 
 // Switches the session's model as far as the reach says, the reach of the profile's settings for none: the session's, the profile's (new
-// sessions and this session, a confirmed pick counting as accepted for good), or the person's next reply alone, after which the session goes
+// sessions and this session, a confirmed pick counting as accepted for good), or the user's next reply alone, after which the session goes
 // back to the model, provider and effort it held. The effort the pick comes with reaches as far, none leaving the effort as it is. Every reach is
 // weighed by the guards of the models host first, a pick for one reply as much as any. The note the control gives: what changed and how
 // far, what the guards had to say, and the summary the next message runs first where the new model's window can't hold what the session holds
@@ -51,7 +51,7 @@ func (a *Agent) SwitchModel(ctx context.Context, id, name, model, effort, to str
 	switch to {
 	case reach.Session, reach.Global, reach.Once:
 	default:
-		return "", fmt.Errorf("A model is picked for the session, for the profile or for the next reply alone, not %s.", to)
+		return "", fmt.Errorf("A model's scope is the session, the profile or only the next reply, not %s.", to)
 	}
 	if effort != "" {
 		if effort, err = effortValue(effort); err != nil {
@@ -93,7 +93,7 @@ func (a *Agent) SwitchModel(ctx context.Context, id, name, model, effort, to str
 	if err := a.keepOwn(ctx, r, change.Own); err != nil {
 		return "", err
 	}
-	// A run's pick is no person's; a pick for one reply tells the model as that reply takes it up
+	// A run's pick is no user's. A pick for one reply tells the model as that reply takes it up
 	if how, _ := ctx.Value(pickingKey{}).(picking); !how.run {
 		a.switched(r, to)
 	}
@@ -103,7 +103,7 @@ func (a *Agent) SwitchModel(ctx context.Context, id, name, model, effort, to str
 	var said string
 	switch to {
 	case reach.Global:
-		said = "Model is now " + a.modelWords(r) + " in new sessions of the profile, and in this session."
+		said = "Model is now " + a.modelWords(r) + " in this session and in new sessions for the profile."
 	case reach.Once:
 		said = "Your next message is answered by " + a.pickedWords(r) + " alone. This session goes back to " + before + " after that reply."
 	default:
@@ -125,7 +125,7 @@ func (a *Agent) SwitchModel(ctx context.Context, id, name, model, effort, to str
 }
 
 // Asks in a chat app how far the pick of the model reaches, the session, the profile or the next reply alone, the profile's default reach
-// first, and switches as far as the person picked; switches for the default reach where the question can't be asked
+// first, and switches as far as the user picked. Switches for the default reach where the question can't be asked
 func (a *Agent) pickReach(ctx context.Context, r *run, name, model string) (string, error) {
 	first := a.reachOf(r)
 	offers := []offer{{label: "This session", value: reach.Session}, {label: "New sessions and this one", value: reach.Global},
@@ -153,7 +153,7 @@ const (
 	modelProfile = "profile"
 )
 
-// Where the model of the session comes from, and the model a pick for the person's next reply alone waits with, empty for none
+// Where the model of the session comes from, and the model a pick for the user's next reply alone waits with, empty for none
 func (a *Agent) modelReach(r *run) (string, string) {
 	kept, ok := a.onceOf(r)
 	if ok && kept.Taken {
@@ -173,7 +173,7 @@ func (a *Agent) modelReach(r *run) (string, string) {
 	return from, route.Model
 }
 
-// A model picked for one reply in a session the agent holds open: the reply running answers with it, or the person's next will
+// A model picked for one reply in a session the agent holds open: the reply running answers with it, or the user's next will
 type Picked struct {
 	Session, Model string
 	Running        bool
@@ -228,8 +228,8 @@ func (a *Agent) pickedWords(r *run) string {
 }
 
 // What the session's next message runs first when the model it moves to can't hold what the session holds now, alpha's warning: the window
-// shrinking, what the session holds and where the new model summarizes; empty where it can, where compression is held off, or where nothing is
-// known of the windows
+// shrinking, what the session holds and where the new model summarizes. Empty where it can, where compression is held off, or where nothing
+// is known of the windows
 func (a *Agent) shrinks(ctx context.Context, r *run, settings *config.Config, route provider.Route) string {
 	if a.contexts == nil {
 		return ""
@@ -271,7 +271,7 @@ func (a *Agent) noteSwitch(r *run, from provider.Route, once bool) {
 		from.Model, to.Model, instance.Label(), scope))
 }
 
-// Tells what hears of it that a person picked a model as far as the reach
+// Tells what hears of it that a user picked a model as far as the reach
 func (a *Agent) switched(r *run, to string) {
 	a.hearing.mu.Lock()
 	tell := a.hearing.switched

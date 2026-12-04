@@ -37,7 +37,7 @@ var kanbanTree = regexp.MustCompile(`^t_[0-9a-f]+$`)
 const cherryAhead = 50
 
 // Errors of a git run refused because the repository's filter drivers could not be found with certainty
-const FilterDiscoveryFailed = "The git filters of the repository could not be found for certain."
+const FilterDiscoveryFailed = "The repository's git filters could not be determined."
 
 // Verdicts whose trees a reclaim removes
 var reapVerdicts = map[string]bool{"reap": true, "reap-archive": true, "reap-keep-branch": true}
@@ -84,7 +84,7 @@ func gcGit(ctx context.Context, dir string, timeout time.Duration, args ...strin
 	return result, err
 }
 
-// Whether tracked files changed, and the untracked paths; a status that failed counts as real work. The status takes no lock of the
+// Whether tracked files changed, and the untracked paths. A status that failed counts as real work. The status takes no lock of the
 // tree's index, so one stopped partway leaves nothing behind
 func dirtySplit(ctx context.Context, path string) (bool, []string) {
 	env := repoEnv(ctx, path)
@@ -150,7 +150,7 @@ const (
 )
 
 // Note a verdict that keeps work not found upstream takes, empty for a clone that is not shallow. Acting for a prune, a shallow clone is
-// deepened first and noted only when that failed; the fetch runs to its end however the context fares, its environment read under it
+// deepened first and noted only when that failed. The fetch runs to its end however the context fares, its environment read under it
 func (w *Worktrees) history(ctx context.Context, cfg *config.Config, repo string, acting bool) string {
 	switch {
 	case !Shallow(ctx, repo, 5*time.Second):
@@ -163,7 +163,7 @@ func (w *Worktrees) history(ctx context.Context, cfg *config.Config, repo string
 	return shallowFailed
 }
 
-// Origin's branches of the repository read in the profile's environment: asked of origin afresh when acting for a prune, else as a read
+// Origin's branches of the repository read in the profile's environment: asked of origin again when acting for a prune, otherwise as a read
 // begun within headsFresh found them
 func (w *Worktrees) originHeads(ctx context.Context, cfg *config.Config, repo string, acting bool) map[string]string {
 	read := func() map[string]string { return remoteHeads(ctx, repo, w.remote(ctx, cfg), 20*time.Second) }
@@ -290,7 +290,7 @@ func PruneMissing(repo string, dryRun bool) ([]string, error) {
 }
 
 // Classifies every tree under .worktrees without changing anything, several trees side by side; olderThanDays, when given, only keeps
-// reapable trees younger than it. Acting for a prune, a shallow clone is deepened first and origin asked for its branches anew; a read
+// reapable trees younger than it. Acting for a prune, a shallow clone is deepened first and origin asked for its branches again. A read
 // leaves the clone as it is, a shallow one noted on the verdicts that keep work not found upstream, and takes origin's branches as a read
 // begun within headsFresh found them. Verdicts reached on a shallow clone's history are not kept. Its runs of git stop once the context
 // ends, which it then answers
@@ -408,7 +408,7 @@ func (w *Worktrees) Reclaim(cfg *config.Config, repo string, dryRun bool, record
 }
 
 // Classifies every local branch by what of it upstream holds: deleted when merged or every commit is the same change as one upstream, and
-// not checked out anywhere; kept when git can't tell. Acting for a prune, a shallow clone is deepened first in the profile's environment;
+// not checked out anywhere. Kept when git can't tell. Acting for a prune, a shallow clone is deepened first in the profile's environment;
 // a read leaves the clone as it is, a shallow one noted on the verdicts that keep commits not found upstream. Its runs of git stop once
 // the context ends
 func (w *Worktrees) Branches(ctx context.Context, cfg *config.Config, repo string, acting bool) ([]BranchRecord, error) {
@@ -529,7 +529,7 @@ func ReclaimBranches(repo string, dryRun bool, records []BranchRecord) ([]string
 	return actions, nil
 }
 
-// Megabytes a folder takes, through du where there is one, else by walking it; nil when it could not be measured in time or before the
+// Megabytes a folder takes, through du where there is one, otherwise by walking it. nil when it could not be measured in time or before the
 // context ended
 func SizeMB(ctx context.Context, path string, timeout time.Duration) *int {
 	ctx, cancel := context.WithTimeout(ctx, timeout)

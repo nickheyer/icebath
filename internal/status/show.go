@@ -99,7 +99,7 @@ func markdown(out *strings.Builder, row Row, depth int) {
 	}
 }
 
-// What the report left out, in sentences; empty when it left out nothing
+// What the report left out, in sentences. Empty when it left out nothing
 func (r Report) Left() string {
 	var said []string
 	switch {
@@ -110,9 +110,9 @@ func (r Report) Left() string {
 	}
 	switch {
 	case r.Broken == 1:
-		said = append(said, "1 part of the report broke and is left out. The log of icebath names it.")
+		said = append(said, "1 part of the report failed and is left out. See the icebath log.")
 	case r.Broken > 1:
-		said = append(said, fmt.Sprintf("%d parts of the report broke and are left out. The log of icebath names them.", r.Broken))
+		said = append(said, fmt.Sprintf("%d parts of the report failed and are left out. See the icebath log.", r.Broken))
 	}
 	return strings.Join(said, " ")
 }

@@ -90,7 +90,7 @@ func TestThePeopleAreServed(t *testing.T) {
 		origins[0] != accessv1.Origin_ORIGIN_APPROVED || origins[1] != accessv1.Origin_ORIGIN_LISTED || origins[2] != accessv1.Origin_ORIGIN_SHARED {
 		t.Fatalf("approved %v %v", users, origins)
 	}
-	// A request is approved by its id, another denied with a block, and what a person can put right comes back as theirs to
+	// A request is approved by its id, another denied with a block, and what a user can put right comes back as theirs to
 	first, second := listed.GetPending()[0], listed.GetPending()[1]
 	approved, err := s.Approve(ctx, &accessv1.ApproveRequest{Platform: first.GetPlatform(), Id: first.GetId()})
 	if err != nil || approved.GetPerson().GetUser() != "1" {

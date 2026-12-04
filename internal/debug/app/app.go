@@ -31,11 +31,11 @@ const (
 )
 
 var debugKeys = []keys.Action{
-	{ID: "debug.share", Context: reportContext, Label: "share", Doc: "Upload the report as it shows, after you say yes", Default: []string{"s"}},
-	{ID: "debug.copy", Context: reportContext, Label: "copy", Doc: "Copy the report as it shows, to paste it yourself", Default: []string{"c"}},
+	{ID: "debug.share", Context: reportContext, Label: "share", Doc: "Upload the report after you confirm", Default: []string{"s"}},
+	{ID: "debug.copy", Context: reportContext, Label: "copy", Doc: "Copy the report to the clipboard", Default: []string{"c"}},
 	{ID: "debug.pastes", Context: reportContext, Label: "pastes", Doc: "Show the reports shared and kept online", Default: []string{"p"}},
 	{ID: "debug.delete", Context: pastesContext, Label: "delete", Doc: "Delete the selected paste now", Default: []string{"d"}},
-	{ID: "debug.address", Context: pastesContext, Label: "copy", Doc: "Copy the address of the selected paste", Default: []string{"c"}},
+	{ID: "debug.address", Context: pastesContext, Label: "copy", Doc: "Copy the selected paste's URL", Default: []string{"c"}},
 }
 
 type screens struct{}
@@ -73,7 +73,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The debug report of one profile as it will leave: what the person is told first, every part as it is uploaded, and the links once
+// The debug report of one profile as it will leave: what the user is told first, every part as it is uploaded, and the links once
 // it was shared
 type report struct {
 	kit     *tui.Kit
@@ -161,7 +161,7 @@ func (r *report) share() tea.Cmd {
 	})
 }
 
-// Lines of the page: the links once shared, else what the person is told before it leaves; then each part as it is uploaded
+// Lines of the page: the links once shared, otherwise what the user is told before it leaves. Then each part as it is uploaded
 func (r *report) text(w int) []string {
 	t := r.kit.Env.Theme
 	wrap := func(text string) []string { return strings.Split(render.Wrap(text, max(w, 1)), "\n") }
@@ -183,7 +183,7 @@ func (r *report) text(w int) []string {
 			" lists the reports kept online and deletes one sooner.", t))
 	default:
 		lines = append(lines, wrap(render.Warm(r.collected.GetNotice(), t))...)
-		lines = append(lines, "", render.Dim(r.kit.Env.Keys.Display("debug.share")+" shares what follows, exactly as it shows. "+
+		lines = append(lines, "", render.Dim(r.kit.Env.Keys.Display("debug.share")+" uploads the report below. "+
 			r.kit.Env.Keys.Display("debug.copy")+" copies the report to paste it yourself.", t))
 	}
 	for _, part := range r.collected.GetParts() {

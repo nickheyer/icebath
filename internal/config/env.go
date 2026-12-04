@@ -29,7 +29,7 @@ type Environment interface {
 	Lookup(c *Config, name string) (string, bool)
 	// Every variable of the profile
 	Environ(c *Config) map[string]string
-	// Store that supplied the variable, as a person reads its name, empty for one of the .env or of this process
+	// Store that supplied the variable, as a user reads its name, empty for one of the .env or of this process
 	Origin(c *Config, name string) string
 }
 
@@ -113,8 +113,8 @@ func (c *Config) Plain() *Config {
 	return &Config{core: c.core, profile: c.profile, plain: true, making: c.making, batch: c.batch}
 }
 
-// Value of the variable for the profile: what the administrator's .env sets, else what the stores of its settings supply, else its .env,
-// else this process's environment, else the files that fill in what neither sets. A reading looks each variable up once
+// Value of the variable for the profile: what the administrator's .env sets, otherwise what the stores of its settings supply, otherwise
+// its .env, otherwise this process's environment, otherwise the files that fill in what neither sets. A reading looks each variable up once
 func (c *Config) LookupEnv(name string) (string, bool) {
 	if kept := c.standing(); kept != nil {
 		found := keep(kept, topic{kind: "variable", name: name}, func() lookedUp {
@@ -177,7 +177,7 @@ func (c *Config) EnvOf(profile, name string) string {
 	return c.Computer(name)
 }
 
-// Value of the variable on this computer whatever profile: what the administrator's .env sets, else this process's environment
+// Value of the variable on this computer whatever profile: what the administrator's .env sets, otherwise this process's environment
 func (c *Config) Computer(name string) string {
 	if value, ok := c.loadedAdminEnv()[name]; ok {
 		return value
@@ -185,8 +185,9 @@ func (c *Config) Computer(name string) string {
 	return os.Getenv(name)
 }
 
-// Value of the setting the variable sets, which reads the variable before its file, else of the variable alone when no setting names it:
-// how features that share a credential, such as a key a web backend and a browser service both use, find it by the variable that holds it
+// Value of the setting the variable sets, which reads the variable before its file, otherwise of the variable alone when no setting names
+// it: how features that share a credential, such as a key a web backend and a browser service both use, find it by the variable that holds
+// it
 func (c *Config) Variable(name string) string {
 	for _, section := range c.Sections() {
 		for _, setting := range section.Settings {
@@ -238,7 +239,7 @@ const opToken = "OP_SERVICE_ACCOUNT_TOKEN"
 // File of the profile folder whose variables fill in those neither the shell nor the .env set, such as a 1Password service account token
 const opFile = ".op.env"
 
-// .env beside the icebath program, the variables of an install that every profile reads; empty when the program can't be found
+// .env beside the icebath program, the variables of an install that every profile reads. Empty when the program can't be found
 func ProjectEnvPath() string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -270,14 +271,14 @@ func (c *Config) loadLayers() envLayers {
 	}
 	read, err := ReadDotenv(project)
 	if err != nil && c.once("dotenv", project, version(project)) {
-		log.Warn().Str("path", project).Err(err).Msg("The .env beside icebath could not be read; its variables are left out")
+		log.Warn().Str("path", project).Err(err).Msg("The .env beside icebath could not be read, so its variables are skipped")
 	}
 	over, fill := map[string]string{}, map[string]string{}
 	dotenv, _ := ReadDotenv(path)
 	if os.Getenv(opToken) == "" && dotenv[opToken] == "" {
 		vars, err := ReadDotenv(op)
 		if err != nil && c.once("dotenv", op, version(op)) {
-			log.Warn().Err(err).Msg("The profile's .op.env could not be read; its variables are left out")
+			log.Warn().Err(err).Msg("The profile's .op.env could not be read, so its variables are skipped")
 		}
 		maps.Copy(fill, vars)
 	}
@@ -330,7 +331,7 @@ type envFile struct {
 	values  map[string]string
 }
 
-// Variables the profile's .env assigns, read again whenever the version of the file changes; read once for a reading
+// Variables the profile's .env assigns, read again whenever the version of the file changes. Read once for a reading
 func (c *Config) Dotenv() map[string]string {
 	path := c.EnvPath()
 	return keep(c.standing(), topic{kind: "dotenv", name: path}, func() map[string]string { return c.loadDotenv(path) })
@@ -346,7 +347,7 @@ func (c *Config) loadDotenv(path string) map[string]string {
 	}
 	read, err := ReadDotenv(path)
 	if err != nil && c.once("dotenv", path, stamp) {
-		log.Warn().Str("path", path).Err(err).Msg("The profile's .env could not be read; its variables are left out")
+		log.Warn().Str("path", path).Err(err).Msg("The profile's .env could not be read, so its variables are skipped")
 	}
 	// Other variables than the last read found are told before the lock is let go and anything reads them
 	if was, ok := c.dotenvs[path]; !ok || !maps.Equal(was.values, read) {
@@ -374,7 +375,7 @@ func (c *Config) readableEnv() error {
 	}
 	// Told as the read of this version of the file would tell it, so it is said once
 	if c.once("dotenv", path, version(path)) {
-		log.Warn().Msgf("Cannot read %s; managed scope pins terminal.backend, so it loads as absent", path)
+		log.Warn().Msgf("Cannot read %s. Managed scope pins terminal.backend, so it loads as absent", path)
 	}
 	return nil
 }
@@ -393,8 +394,9 @@ func (c *core) forgetDotenv(name string) {
 	delete(c.layers, name)
 }
 
-// Variables a .env file assigns, none when there is no file. Lines are NAME=value, optionally after export; blank lines and comments are
-// skipped; a value in double quotes takes \" \\ \n escapes, one in single quotes is kept as it is, an unquoted one ends at a # after a space
+// Variables a .env file assigns, none when there is no file. Lines are NAME=value, optionally after export. Blank lines and comments are
+// skipped. A value in double quotes takes \" \\
+// escapes, one in single quotes is kept as it is, an unquoted one ends at a # after a space
 func ReadDotenv(path string) (map[string]string, error) {
 	out := map[string]string{}
 	data, err := os.ReadFile(path)

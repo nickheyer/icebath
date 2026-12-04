@@ -37,7 +37,7 @@ func Named(host *status.Status) func(cfg *config.Config) []logs.Named {
 }
 
 // The logs in the report of the install: in the full report where they are, what they keep and how, each log of icebath with its size and
-// when it was written, the crash reports and the processes that ended without stopping; at every depth a log that can't be written and a
+// when it was written, the crash reports and the processes that ended without stopping. At every depth a log that can't be written and a
 // process that ended without stopping lately
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
@@ -58,7 +58,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		for _, exit := range ended {
 			said := "started " + exit.Started.Local().Format(time.DateTime) + ", found gone " + exit.Found.Local().Format(time.DateTime)
 			if exit.Crashed {
-				said += "; crash details in crash.log"
+				said += " (crash details in crash.log)"
 			}
 			row.Rows = append(row.Rows, status.Row{Label: "icebath " + exit.Kind() + " " + exit.Version, Value: said})
 		}
@@ -92,7 +92,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		if file.Name == "crash" && !file.Written.IsZero() && time.Since(file.Written) < lately {
 			row.Mark = status.Warn
-			row.Notes = []string{"A process of icebath crashed in the last week. /logs crash shows what it said as it died."}
+			row.Notes = []string{"An icebath process crashed in the last week. /logs crash shows its last output."}
 		}
 		files.Rows = append(files.Rows, row)
 	}

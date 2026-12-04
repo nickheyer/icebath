@@ -92,7 +92,7 @@ func (s *Store) sync(ctx context.Context, room string) error {
 				return err
 			}
 			if len(batch) == 0 {
-				return errors.New("The log of the room could not be read on from where its index stands, so the room was left alone.")
+				return errors.New("The room's log could not be read from its index position, so the room was not changed.")
 			}
 			for _, event := range batch {
 				if err := t.index(ctx, event); err != nil {
@@ -113,7 +113,7 @@ func (s *Store) sync(ctx context.Context, room string) error {
 	}
 }
 
-// Takes one event of the log into the index, by its kind; every kind the policy does not decide by is passed over
+// Takes one event of the log into the index, by its kind. Every kind the policy does not decide by is passed over
 func (t *tx) index(ctx context.Context, event Event) error {
 	switch said := event.Payload.(type) {
 	case Message:
@@ -178,7 +178,7 @@ func (t *tx) activate(ctx context.Context, event Event, thread, discussion strin
 	return err
 }
 
-// Puts an event of a reply among those the policy reads of its discussion, when that discussion is still read; whether it is
+// Puts an event of a reply among those the policy reads of its discussion, when that discussion is still read. Whether it is
 func (t *tx) joined(ctx context.Context, event Event, at Coordinates) (bool, error) {
 	var known bool
 	if err := t.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM active WHERE room_id = ? AND discussion = ?)`, event.Room,
@@ -248,8 +248,8 @@ func (t *tx) transcribe(ctx context.Context, room, thread string, seq int64, kin
 	return err
 }
 
-// Has the policy read a discussion again that the person lets go on: its thread is at it again and its replies and how they ended are
-// read again, unless a newer message of the person took the thread since
+// Has the policy read a discussion again that the user lets go on: its thread is at it again and its replies and how they ended are
+// read again, unless a newer message of the user took the thread since
 func (t *tx) reopen(ctx context.Context, event Event, said Continuation) error {
 	source, ok, err := eventOf(ctx, t, event.Room, said.Discussion)
 	if err != nil {
@@ -300,8 +300,8 @@ func discussionEvents(ctx context.Context, q sqlitex.Querier, room, thread, disc
 		kept = transcriptKept * (capacity + maxDeferrals + 2)
 	}
 	if read > capacity || deferrals > maxDeferrals || said > kept {
-		return nil, errors.New("The discussion holds more than a room reads of one at once, so the room was left alone. Stop the work of " +
-			"the room, then send a new message.")
+		return nil, errors.New("The discussion is over the room's read limit, so the room was not changed. Stop the room's " +
+			"work, then send a new message.")
 	}
 	return events(ctx, q, `SELECT `+eventColumns+` FROM events WHERE room_id = ? AND seq IN (SELECT seq FROM active WHERE room_id = ? AND `+
 		`discussion = ? UNION SELECT seq FROM transcript WHERE room_id = ? AND thread = ? UNION SELECT settled_seq FROM transcript WHERE `+
@@ -311,7 +311,7 @@ func discussionEvents(ctx context.Context, q sqlitex.Querier, room, thread, disc
 // What the policy reads of the room now: the index brought up to the newest event of the log, then the oldest discussion that is not
 // at rest and was not stopped, with what each member read of its thread. ErrNoRoom for a room that is gone or disbanded
 func (s *Store) Snapshot(ctx context.Context, room string) (Snapshot, error) {
-	room, err := ident(room, "id of a room")
+	room, err := ident(room, "room id")
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -369,7 +369,7 @@ type Pause struct {
 	// Times it was let go on already
 	Grants int
 	// It rests at the most rounds or replies it may take, and nothing stopped or replaced it since: no stop of the work of the room and
-	// no newer message of the person on its thread
+	// no newer message of the user on its thread
 	Paused bool
 	// Seq of the newest event of the log as this was read, which the event that lets the discussion go on is fenced on
 	Latest int64
@@ -378,7 +378,7 @@ type Pause struct {
 // How the discussion stands for letting it go on, the one that came to rest last when none is named. ErrInvalid for an id that is no
 // discussion of the room, ErrNoRoom for a room that is gone or disbanded
 func (s *Store) Pause(ctx context.Context, room, discussion string) (Pause, error) {
-	room, err := ident(room, "id of a room")
+	room, err := ident(room, "room id")
 	if err != nil {
 		return Pause{}, err
 	}
@@ -404,7 +404,7 @@ func (s *Store) Pause(ctx context.Context, room, discussion string) (Pause, erro
 		}
 		message, asked := source.Payload.(Message)
 		if !ok || !asked {
-			return refuse(causeInvalid, "%s is no discussion of the room. A discussion is named by the id of the message that started it.",
+			return refuse(causeInvalid, "%s is not a discussion in the room. A discussion's id is the id from its first message.",
 				discussion)
 		}
 		pause.Discussion, pause.Thread = source.ID, message.Thread
@@ -436,7 +436,7 @@ func (s *Store) Pause(ctx context.Context, room, discussion string) (Pause, erro
 }
 
 // Whether the outcome of the task as it stands is in the log, as the index last read it: for a task put off, that it was put off at
-// its try; for one that ended, how it ended
+// its try. For one that ended, how it ended
 func (s *Store) Published(ctx context.Context, task Task) (bool, error) {
 	query, args := `SELECT EXISTS (SELECT 1 FROM publications WHERE room_id = ? AND task_id = ? AND kind IN ('turn.settled', 'turn.failed', `+
 		`'turn.cancelled'))`, []any{task.Room, task.Task}
@@ -454,7 +454,7 @@ func (s *Store) Published(ctx context.Context, task Task) (bool, error) {
 // Tasks of the room that ended or were put off and whose outcome is not in the log, as the index last read it, in the order they go:
 // what is left to write of them
 func (s *Store) Unpublished(ctx context.Context, room string) ([]Task, error) {
-	room, err := ident(room, "id of a room")
+	room, err := ident(room, "room id")
 	if err != nil {
 		return nil, err
 	}
@@ -499,7 +499,7 @@ func (s *Store) TaskEvents(ctx context.Context, task Task) ([]Event, error) {
 			}
 		}
 		if thread == "" {
-			return errors.New("The reply answers an event that is no message of the person, so the reply was left alone.")
+			return errors.New("The reply answers an event that is not a user message, so the reply was not changed.")
 		}
 		newest, err := events(ctx, q, `SELECT `+eventColumns+` FROM events WHERE room_id = ? AND kind = 'message.user' AND thread = ? ORDER `+
 			`BY seq DESC LIMIT 1`, task.Room, thread)

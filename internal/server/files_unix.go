@@ -25,7 +25,7 @@ func bound(n uint64) int64 {
 	return int64(n)
 }
 
-// Raises the files this process may hold open to the target: the most first with it where the process may, as root may, else as far as
+// Raises the files this process may hold open to the target: the most first with it where the process may, as root may, otherwise as far as
 // the most allows. What the bounds are once it is done, and why the target was not reached, empty when it was
 func raiseFiles(target int64) (int64, int64, string) {
 	var limit unix.Rlimit
@@ -41,7 +41,7 @@ func raiseFiles(target int64) (int64, int64, string) {
 	}
 	soft := min(want, limit.Max)
 	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: soft, Max: limit.Max}); err != nil {
-		return bound(limit.Cur), bound(limit.Max), fmt.Sprintf("The system refused to let icebath hold %d files open, so it holds at most %d: %v.",
+		return bound(limit.Cur), bound(limit.Max), fmt.Sprintf("The system refused an open file limit of %d for icebath, so its limit is %d: %v.",
 			soft, limit.Cur, err)
 	}
 	if soft < want {

@@ -25,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// How long an inspected source waits for the person's answer before it is let go, and how long what a review staged or an install moved
+// How long an inspected source waits for the user's answer before it is let go, and how long what a review staged or an install moved
 // aside may stay in the profile's cache before it is let go of whatever left it there, such as an icebath that ended as it installed
 const (
 	reviewLife = 30 * time.Minute
@@ -44,22 +44,22 @@ type Review struct {
 	Entry *Entry
 	// Extension of the profile it replaces, nil for a new one
 	Replaces *Extension
-	// What the scan found, empty when the scan was off or found nothing; whether it found something dangerous, and something to look at
+	// What the scan found, empty when the scan was off or found nothing. Whether it found something dangerous, and something to look at
 	Report    string
 	Dangerous bool
 	Caution   bool
-	// What it may do, and whether it reaches past what the person agreed to for the extension it replaces
+	// What it may do, and whether it reaches past what the user agreed to for the extension it replaces
 	Grants  []string
 	Widened bool
 	// Variables it needs that the profile has not set
 	Missing []EnvSpec
-	// What the person is told, such as the known issues of a catalog entry
+	// What the user is told, such as the known issues of a catalog entry
 	Notes []string
 	// Built from its Go source as it installs, its entry missing from the source
 	Builds bool
 }
 
-// A source inspected and waiting for the person's answer
+// A source inspected and waiting for the user's answer
 type review struct {
 	Review
 	profile string
@@ -110,7 +110,7 @@ func (h *Extensions) stage(ctx context.Context, cfg *config.Config, r *review, s
 	}
 	if source == "." || source == ".." || strings.HasPrefix(source, "./") || strings.HasPrefix(source, "../") {
 		// The server may run in another folder than the window, so a folder is named whole
-		return errors.New("Give the whole path of the folder, such as ~/code/my-extension.")
+		return errors.New("Give the folder's absolute path, such as ~/code/my-extension.")
 	}
 	if folder, ok := localFolder(source); ok {
 		if !fsx.IsDir(folder) {
@@ -132,7 +132,7 @@ func (h *Extensions) stage(ctx context.Context, cfg *config.Config, r *review, s
 	case strings.HasPrefix(address, "http://"):
 		return errors.New("Extensions are fetched over https or ssh, not http.")
 	default:
-		return fmt.Errorf("%s is no name of the catalog, owner/repo, git address or folder.", source)
+		return fmt.Errorf("%s is not a catalog name, owner/repo, git address or folder.", source)
 	}
 	subdir = strings.Trim(subdir, "/")
 	if subdir != "" && !filepath.IsLocal(filepath.FromSlash(subdir)) {
@@ -152,7 +152,7 @@ func localFolder(source string) (string, bool) {
 }
 
 // Clones a repository into a folder beside the staging one, then copies its folder of the extension into the staging folder, the commit it
-// is at kept; a commit asked for is checked out and must be the one the clone ends at
+// is at kept. A commit asked for is checked out and must be the one the clone ends at
 func (h *Extensions) clone(ctx context.Context, cfg *config.Config, r *review, address, ref, commit, subdir string) error {
 	limit := cfg.GetDuration(extensionsconfig.DownloadLimit)
 	work := r.staged + ".clone"
@@ -178,15 +178,15 @@ func (h *Extensions) clone(ctx context.Context, cfg *config.Config, r *review, a
 	env := git.Env(ctx, base)
 	if commit != "" {
 		if result, err := git.Run(ctx, work, env, limit, nil, "checkout", "--quiet", "--detach", commit); err != nil || result.Code != 0 {
-			return fmt.Errorf("%s has no commit %s, which the catalog pins it to.", address, commit)
+			return fmt.Errorf("%s does not have the catalog's pinned commit %s.", address, commit)
 		}
 	}
 	head, ok := git.Output(ctx, work, env, time.Minute, "rev-parse", "HEAD")
 	if !ok {
-		return fmt.Errorf("Couldn't read the commit %s was downloaded at.", address)
+		return fmt.Errorf("Couldn't read the downloaded commit for %s.", address)
 	}
 	if commit != "" && head != commit {
-		return fmt.Errorf("%s is at %s, not at %s that the catalog pins it to.", address, head, commit)
+		return fmt.Errorf("%s is at %s, not at the catalog's pinned commit %s.", address, head, commit)
 	}
 	r.Record.Commit = head
 	root := work
@@ -205,13 +205,13 @@ func firstLine(text string) string {
 }
 
 // Registrant that reads what the folder of an extension brings for it as the extension is inspected to be installed or updated, such as
-// its language packs: a folder whose part for it can't be used is refused with the error, in words a person reads; the lines it answers say
+// its language packs: a folder whose part for it can't be used is refused with the error, in words a user reads. The lines it answers say
 // what the extension brings for it, shown before it is installed
 type Examiner interface {
 	Examine(cfg *config.Config, manifest *Manifest, dir string) ([]string, error)
 }
 
-// What every registrant that examines extensions says of the folder, in the order they were registered; the first error refuses it
+// What every registrant that examines extensions says of the folder, in the order they were registered. The first error refuses it
 func (r *Registry) Examine(cfg *config.Config, manifest *Manifest, dir string) ([]string, error) {
 	var out []string
 	for _, registrant := range r.registrants {
@@ -238,7 +238,7 @@ func (h *Extensions) examine(ctx context.Context, cfg *config.Config, r *review,
 	r.Manifest = manifest
 	if r.Entry != nil && manifest.Name != r.Entry.Name {
 		// Else an entry of the catalog could install in place of another extension of the profile, a default one without asking
-		return fmt.Errorf("The catalog lists %s, but its manifest names it %s, so it was not installed.", r.Entry.Name, manifest.Name)
+		return fmt.Errorf("The catalog lists %s, but its manifest says %s, so it was not installed.", r.Entry.Name, manifest.Name)
 	}
 	if gone, ok := pulled(removed, manifest.Name, r.Record.URL); ok {
 		return errors.New(gone.told(manifest.Name))
@@ -311,7 +311,7 @@ func (h *Extensions) examine(ctx context.Context, cfg *config.Config, r *review,
 
 // Installs what a review staged: built when it is Go source, moved into the extensions folder over the extension it replaces, its record
 // written, the variables given kept in the profile's keys file and the extension turned on. Something dangerous the scan found stops it
-// unless the person installs it anyway
+// unless the user installs it anyway
 func (h *Extensions) Install(ctx context.Context, cfg *config.Config, token string, values map[string]string, anyway bool) (*Extension, error) {
 	defer h.working(cfg.Profile())()
 	// The update loop counts what is installed, so it looks again
@@ -377,7 +377,7 @@ func (h *Extensions) Install(ctx context.Context, cfg *config.Config, token stri
 	h.mu.Unlock()
 	e, ok := h.Extension(cfg, name)
 	if !ok {
-		return nil, fmt.Errorf("%s was installed, but its folder went from the extensions folder as it was.", name)
+		return nil, fmt.Errorf("%s was installed, but its folder then disappeared from the extensions folder.", name)
 	}
 	return e, nil
 }
@@ -436,7 +436,7 @@ func (h *Extensions) take(cfg *config.Config, token string) *review {
 	return r
 }
 
-// Lets go of a review of the profile the person turned down
+// Lets go of a review of the profile the user turned down
 func (h *Extensions) Cancel(cfg *config.Config, token string) {
 	if r := h.take(cfg, token); r != nil {
 		os.RemoveAll(r.staged)
@@ -484,7 +484,7 @@ func (h *Extensions) drop(profile string) {
 	}
 }
 
-// Whether the files of an installed extension are those it was installed with, a program it built from source aside; why not when they are
+// Whether the files of an installed extension are those it was installed with, a program it built from source aside. Why not when they are
 // not
 func (h *Extensions) Check(cfg *config.Config, name string) (bool, string, error) {
 	e, ok := h.Extension(cfg, name)
@@ -492,7 +492,7 @@ func (h *Extensions) Check(cfg *config.Config, name string) (bool, string, error
 		return false, "", fmt.Errorf("No extension is called %s.", name)
 	}
 	if e.Record.Digest == "" {
-		return false, "It has no record of the files it was installed with, so it can't be checked.", nil
+		return false, "It has no install record, so it can't be verified.", nil
 	}
 	now, err := digest(e.Dir)
 	if err != nil {
@@ -513,7 +513,7 @@ func builtHere(e *Extension) bool {
 	return err == nil && without == e.Record.Digest
 }
 
-// Removes an extension of the profile: its code stopped, whether it loads forgotten and its folder deleted; its data folder and settings
+// Removes an extension of the profile: its code stopped, whether it loads forgotten and its folder deleted. Its data folder and settings
 // too when purge is set
 func (h *Extensions) Remove(cfg *config.Config, name string, purge bool) error {
 	defer h.rouse()

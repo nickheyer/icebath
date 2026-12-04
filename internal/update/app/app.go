@@ -188,7 +188,7 @@ func (p *page) open(words string) tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, p.hub, p.settings, p.profile)
 	p.options.Watch(p.list)
-	p.hub.Busy("Reading the updates of icebath...")
+	p.hub.Busy("Checking for icebath updates...")
 	reads := 2
 	read := func() tea.Cmd {
 		if reads--; reads == 0 && p.hub.Waiting() {
@@ -344,13 +344,13 @@ func (p *page) detail(r row, cut bool) []string {
 		case in.GetSteward() != "":
 			lines = append(lines, "Installed by "+in.GetSteward()+".")
 		case in.GetCheckout() != "":
-			lines = append(lines, "Built in the source checkout at "+in.GetCheckout()+", which an update moves and builds anew.")
+			lines = append(lines, "Built in the source checkout at "+in.GetCheckout()+", which an update moves and builds again.")
 		case in.GetTree() != "":
 			lines = append(lines, "Installed by the install script in "+in.GetTree()+".")
 		}
 		return lines
 	case rowChannel:
-		about := "Stable follows releases; main follows main-branch builds. Other channels follow their published builds."
+		about := "Stable follows releases, and main follows main-branch builds. Other channels follow their published builds."
 		return []string{"This icebath follows " + st.GetChannel() + chosen(st.GetFrom()) + ".", render.Dim(about, t)}
 	case rowNewest:
 		o := st.GetOffer()
@@ -492,7 +492,7 @@ func (p *page) plan(l *cards.List, yes bool) tea.Cmd {
 	})
 }
 
-// Runs the update, each step shown under its row as it comes; asked to agree to more on the way, asks and runs it again agreed
+// Runs the update, each step shown under its row as it comes. Asked to agree to more on the way, asks and runs it again agreed
 func (p *page) apply(l *cards.List, yes bool) tea.Cmd {
 	p.updating, p.lines = true, nil
 	p.list.Refresh()

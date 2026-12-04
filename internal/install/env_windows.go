@@ -210,7 +210,7 @@ func announce() {
 // Windows keeps a file's owner through a replace, so there is nothing to put back
 func keepOwner(string, os.FileInfo) {}
 
-// Documents folder of the user wherever it was moved, such as into OneDrive; the one in the home when Windows names none
+// Documents folder of the user wherever it was moved, such as into OneDrive. The one in the home when Windows names none
 func documentsFolder(home string) string {
 	if dir, err := windows.KnownFolderPath(windows.FOLDERID_Documents, 0); err == nil && dir != "" {
 		return dir

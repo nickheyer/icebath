@@ -18,7 +18,7 @@ const (
 	rewriteMax       = 400_000
 )
 
-// Why write_file must not replace the file, decided before anything is written; empty to go ahead
+// Why write_file must not replace the file, decided before anything is written. Empty to go ahead
 func (o *ops) staleBlock(raw, resolved string) string {
 	if o.unguarded() || !o.host {
 		return ""
@@ -37,11 +37,11 @@ func (o *ops) staleBlock(raw, resolved string) string {
 		return ""
 	}
 	if m.ownBlind(o.track, resolved) {
-		return "Your patch changed this file without a full view of its current content. Read the current file in full before a whole-file " +
+		return "Your patch changed this file without a full read. Read the current file in full before a whole-file " +
 			"overwrite, or continue with targeted patches."
 	}
 	return resolved + " exists but this task has not seen its full current content (never read, patched without a prior full read, or only a " +
-		"redacted/partial view). Read the file (every page of it, if it needs offset/limit) or use patch for a targeted edit, as a stale " +
+		"redacted/partial view). Read the file (every page, if it needs offset/limit) or use patch for a targeted edit, because a stale " +
 		"conversation copy must not overwrite the current disk content."
 }
 
@@ -167,7 +167,7 @@ func (o *ops) write(raw, content string, crossProfile bool) string {
 	warnings := o.editWarnings([]string{raw}, paths)
 	hint := o.rewriteHint(resolved, content)
 	if o.asking() {
-		// The write runs once with nothing written, so the person is asked about exactly what it would change; one that would be refused
+		// The write runs once with nothing written, so the user is asked about exactly what it would change. One that would be refused
 		// changes nothing and is asked about not at all
 		planned := o.tried(func() { o.writeFile(resolved, content, nil) })
 		if refusal := o.approveEdits(planned); refusal != "" {
@@ -204,7 +204,7 @@ func (o *ops) write(raw, content string, crossProfile bool) string {
 	return result(written)
 }
 
-// Text of a file on this machine before a write replaces it, which the user is shown the change against; empty for a new file, one not on
+// Text of a file on this machine before a write replaces it, which the user is shown the change against. Empty for a new file, one not on
 // this machine, or one that can't be read as text
 func (o *ops) before(resolved string) string {
 	if !o.host {

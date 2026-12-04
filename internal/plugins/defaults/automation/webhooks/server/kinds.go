@@ -17,22 +17,23 @@ const Signed = "signed"
 type Kind struct {
 	// Lower case word a webhook keeps and the screens pick it by, such as signed or graph
 	Name string
-	// What a person calls it, and what it takes, a phrase
+	// What a user calls it, and what it takes, a phrase
 	Title, About string
-	// A person is given the webhook's secret to hand to the service that posts, and its events are posted to its address at the listener.
+	// A user is given the webhook's secret to hand to the service that posts, and its events are posted to its address at the listener.
 	// A kind whose events come another way keeps the secret to icebath, which signs what it carries to the icebath that runs the profile
 	Posted bool
-	// Checks what the kind asks of a webhook about to be saved, filling in what it leaves to icebath; nil for nothing more
+	// Checks what the kind asks of a webhook about to be saved, filling in what it leaves to icebath. nil for nothing more
 	Check func(ctx context.Context, cfg *config.Config, hook *Hook) error
-	// Where the webhook takes its events, as a person is told; nil for its address at the listener
+	// Where the webhook takes its events, as a user is told. nil for its address at the listener
 	Address func(cfg *config.Config, hook *Hook) string
-	// Has what the kind keeps outside the webhooks follow a webhook of the name saved, changed or removed; nil for none
+	// Has what the kind keeps outside the webhooks follow a webhook of the name saved, changed or removed. nil for none
 	Changed func(ctx context.Context, cfg *config.Config, name string)
-	// What the agent is sent for an event: the webhook's prompt filled in, and the event whole as data; nil for the prompt of every webhook
+	// What the agent is sent for an event: the webhook's prompt filled in, and the event whole as data. nil for the prompt of every webhook
 	Prompt func(hook *Hook, payload any, event string) string
-	// Lines a person reads of the webhook beside its address, such as what it subscribes to; nil for none
+	// Lines a user reads of the webhook beside its address, such as what it subscribes to. nil for none
 	Detail func(cfg *config.Config, hook *Hook) []string
-	// Puts what the kind keeps for the webhook right now, such as its subscriptions, saying what it did; nil for a kind with nothing to keep
+	// Puts what the kind keeps for the webhook right now, such as its subscriptions, saying what it did. nil for a kind with nothing to
+	// keep
 	Renew func(ctx context.Context, cfg *config.Config, hook *Hook) (string, error)
 }
 
@@ -65,7 +66,7 @@ func (r *Registry) Host() *Service {
 	return r.host
 }
 
-// The kind of the name, the signed events for none; false for a name no registrant brings
+// The kind of the name, the signed events for none. false for a name no registrant brings
 func (r *Registry) kind(name string) (Kind, bool) {
 	if name == "" {
 		name = Signed
@@ -100,7 +101,7 @@ func (s *Service) Load(cfg *config.Config) (map[string]*Hook, error) {
 }
 
 // Carries an event a kind took another way to the webhook of the name, signed with the webhook's secret as icebath signs its own, to the
-// icebath that runs the profile, this one when none does; what the webhook answered. The event goes the way of every event: the list of
+// icebath that runs the profile, this one when none does. What the webhook answered. The event goes the way of every event: the list of
 // events, the filters, the run and where it is delivered
 func (s *Service) Carry(ctx context.Context, cfg *config.Config, name, event, id string, body []byte) (int, map[string]any) {
 	hooks, err := s.routes(ctx, cfg)

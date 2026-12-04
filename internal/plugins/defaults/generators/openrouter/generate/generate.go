@@ -29,7 +29,7 @@ func Register(registry *generation.Registry, providers *provider.Registry, creds
 		videos: generation.Catalogs[[]map[string]any]{Retry: generation.Retry}})
 }
 
-// Key and address of the profile's OpenRouter provider, added the first time an OpenRouter key is found for it; false when there is
+// Key and address of the profile's OpenRouter provider, added the first time an OpenRouter key is found for it. false when there is
 // neither
 func (s *Services) route(ctx context.Context, cfg *config.Config) (provider.Route, bool) {
 	route, ok := s.creds.Kind(ctx, s.providers, cfg, openrouterprovider.Name)

@@ -17,8 +17,8 @@ import (
 )
 
 // Programs of yours that read text aloud, in the settings of a profile whose settings file holds the text, written once as icebath writes
-// it so a write after it changes only what it writes; the programs, the settings and the path of the file. The services there are edge,
-// which is icebath's, and every program of yours that runs a command, wherever it sits, as the services of programs are found; they are the
+// it so a write after it changes only what it writes. The programs, the settings and the path of the file. The services there are edge,
+// which is icebath's, and every program of yours that runs a command, wherever it sits, as the services of programs are found. They are the
 // voices the choice of a service takes, so a pin of one of them holds
 func programmed(t *testing.T, text string) (Programs, *config.Config, string) {
 	t.Helper()
@@ -131,7 +131,7 @@ func TestSettingsRenameFollowsTheChoice(t *testing.T) {
 	if err := cfg.Rename(speechconfig.TTSCommands, "programs"); err == nil {
 		t.Fatal("the table of programs was renamed")
 	}
-	// A field renamed so the program has no command is refused; one the program runs without is renamed in place
+	// A field renamed so the program has no command is refused. One the program runs without is renamed in place
 	if err := cfg.Rename(speechconfig.TTSCommands+".yours.command", "cmd"); err == nil {
 		t.Fatal("the command of a program was renamed away")
 	}

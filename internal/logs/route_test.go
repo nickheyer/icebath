@@ -15,7 +15,7 @@ import (
 )
 
 // What the terminal shows of the log is what On the terminal names, and left to itself the whole log while Detail keeps the records of
-// debug or of a level below it; while it keeps fewer, nothing of a window or a command, and the warnings and errors of a process that
+// debug or of a level below it. While it keeps fewer, nothing of a window or a command, and the warnings and errors of a process that
 // serves every profile. A level is named by its value, or as a variable may hold it, by any word a log calls it by
 func TestWhatTheTerminalShowsOfTheLog(t *testing.T) {
 	for _, c := range []struct {
@@ -55,8 +55,8 @@ func TestWhatTheTerminalShowsOfTheLog(t *testing.T) {
 }
 
 // The log as a window takes it, over settings of the test's own, with a file in place of the terminal's error stream. The terminal shows
-// nothing of the log as the settings come, whatever its weight; with Detail at debug it shows every record, those written before the
-// settings were read too, but never one the person was told there already; what On the terminal names wins over that; and nothing is
+// nothing of the log as the settings come, whatever its weight. With Detail at debug it shows every record, those written before the
+// settings were read too, but never one the user was told there already. What On the terminal names wins over that. And nothing is
 // shown while the app draws. The files keep every record their level takes, whatever the terminal shows. A process that serves every
 // profile shows its warnings and errors as the settings come, and nothing lighter
 func TestTheTerminalShowsTheLogOnlyAsTheSettingsSay(t *testing.T) {

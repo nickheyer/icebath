@@ -54,7 +54,7 @@ type Terminal struct {
 	title string
 	// Rows scrolled back into the scrollback, zero for the live screen
 	scroll int
-	// How the steps of the mouse wheel over the window have come, which how far the next scrolls goes by; nil before the first
+	// How the steps of the mouse wheel over the window have come, which how far the next scrolls goes by. nil before the first
 	turns *wheel.Wheel
 	// Rows ever scrolled out as of the last frame, so the view keeps its place while output flows
 	scrolled  uint64
@@ -304,7 +304,7 @@ type terminalState struct {
 	Dir string `json:"dir,omitempty"`
 }
 
-// Directory of the shell for the next run; none for a window that runs one command, which does not come back
+// Directory of the shell for the next run. None for a window that runs one command, which does not come back
 func (t *Terminal) State() any {
 	if t.line != "" || len(t.argv) > 0 {
 		return nil
@@ -322,8 +322,8 @@ func (t *Terminal) SetState(raw json.RawMessage) error {
 	return nil
 }
 
-// Working directory of the shell, what it announced, else what the kernel reported, as the last output found them, read off the UI loop
-// since the frame asks for it every time it is drawn; else where it started
+// Working directory of the shell, what it announced, otherwise what the kernel reported, as the last output found them, read off the UI
+// loop since the frame asks for it every time it is drawn. Otherwise where it started
 func (t *Terminal) Cwd() string {
 	if t.sess != nil && t.cwd != "" {
 		return t.cwd
@@ -331,7 +331,7 @@ func (t *Terminal) Cwd() string {
 	return t.startDir()
 }
 
-// Directory a fresh shell starts in: the one a saved layout asked for, else its own
+// Directory a fresh shell starts in: the one a saved layout asked for, otherwise its own
 func (t *Terminal) startDir() string {
 	if t.saved != "" {
 		return t.saved
@@ -339,7 +339,7 @@ func (t *Terminal) startDir() string {
 	return t.ownDir()
 }
 
-// Directory the window was given, else that of the agent shell
+// Directory the window was given, otherwise that of the agent shell
 func (t *Terminal) ownDir() string {
 	if t.dir != "" {
 		return t.dir
@@ -391,7 +391,7 @@ func (l launch) name() string {
 	return ""
 }
 
-// Command the window runs: the program given, else the shell, on its own or running the line, in the directory to start in or the one
+// Command the window runs: the program given, otherwise the shell, on its own or running the line, in the directory to start in or the one
 // taken instead once that is gone, with the environment of this process and the terminal variables. It reads the disk, so it runs off the UI
 // loop
 func (l launch) command() term.Command {
@@ -571,7 +571,7 @@ func (t *Terminal) Run(line string) tea.Cmd {
 	return nil
 }
 
-// Counts a message before the window takes it: what it paints changes with the program and with what the person does in the window, and
+// Counts a message before the window takes it: what it paints changes with the program and with what the user does in the window, and
 // how the program ended and messages the window does not take may change what other cards show. A pointer moving over the window changes
 // what it paints only while it drags a selection, which motion marks itself
 func (t *Terminal) count(msg tea.Msg) {
@@ -1287,7 +1287,7 @@ func (t *Terminal) reveal() {
 	t.show(row - uint64(min(int(row-(t.sess.Emu.Base()-uint64(t.sess.Emu.ScrollbackLen()))), t.h/2)))
 }
 
-// Takes the size the window is drawn at, telling the program at once when the size had rested and else once it rests again, so a drag
+// Takes the size the window is drawn at, telling the program at once when the size had rested and otherwise once it rests again, so a drag
 // through many sizes reflows the scrollback for the size it ends at rather than for every size on the way
 func (t *Terminal) fit(w, h int) {
 	if w == t.w && h == t.h {

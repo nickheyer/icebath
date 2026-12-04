@@ -63,7 +63,7 @@ func parseAt(text string, at int, known map[string]Prefix) (Reference, bool) {
 	name := strings.ToLower(text[at+1 : end])
 	prefix, ok := known[name]
 	if !ok || prefix.Bare {
-		// A bare prefix ends where no letter, digit or underscore follows, so @diff-only still reads @diff; the longest that does wins
+		// A bare prefix ends where no letter, digit or underscore follows, so @diff-only still reads @diff. The longest that does wins
 		longest := ""
 		for _, candidate := range known {
 			if candidate.Bare && len(candidate.Name) > len(longest) && strings.HasPrefix(name, candidate.Name) &&
@@ -103,7 +103,7 @@ func bareEnd(text string, at int) bool {
 	return !word(next)
 }
 
-// A value between quotes from the place, the line range after it for a prefix that takes one; false when the quote does not close on
+// A value between quotes from the place, the line range after it for a prefix that takes one. false when the quote does not close on
 // its line or closes on nothing
 func quoted(text string, at, start int, prefix Prefix) (Reference, bool) {
 	mark := text[start]
@@ -128,7 +128,7 @@ func quoted(text string, at, start int, prefix Prefix) (Reference, bool) {
 }
 
 // A bare value from the place: what is no space, a space after a backslash taken into it, without the punctuation a sentence puts after
-// it; the line range at its end for a prefix that takes one. False for a value that is empty once that is left out
+// it. The line range at its end for a prefix that takes one. False for a value that is empty once that is left out
 func bare(text string, at, start int, prefix Prefix) (Reference, bool) {
 	var value strings.Builder
 	end := start

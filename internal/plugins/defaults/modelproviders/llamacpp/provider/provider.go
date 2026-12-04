@@ -29,8 +29,8 @@ func Register(registry *provider.Registry, e *engine.Engine) {
 	registry.Register(&specs{engine: e})
 }
 
-// The local models: llama.cpp's server icebath runs on this computer, or one a person runs at an address of their own; chat completions
-// with no key of a person's, each model's window and abilities read from its file
+// The local models: llama.cpp's server icebath runs on this computer, or one a user runs at an address of their own. Chat completions
+// with no key of a user's, each model's window and abilities read from its file
 func (s *specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               llamacppconfig.Name,

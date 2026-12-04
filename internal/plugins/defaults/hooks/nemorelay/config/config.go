@@ -1,9 +1,9 @@
 package config
 
-// Settings each profile has for NeMo Relay, the runtime whose plugins of the person's see and may change what the agent does
+// Settings each profile has for NeMo Relay, the runtime whose plugins of the user's see and may change what the agent does
 const (
 	Key = "nemo_relay"
-	// Relay runs for the profile's sessions: off until a person turns it on, which installs its runtime
+	// Relay runs for the profile's sessions: off until a user turns it on, which installs its runtime
 	Enabled = Key + ".enabled"
 	// The plugins.toml the plugins are set up in, the profile's own when empty
 	PluginsFile = Key + ".plugins_file"
@@ -13,7 +13,7 @@ const (
 	ScopeTimeout = Key + ".scope_timeout"
 	// Longest the plugins may hold one tool call or model request before it goes ahead without them
 	PluginTimeout = Key + ".plugin_timeout"
-	// A session starts a new segment once its context is compacted, and after this many of the person's messages
+	// A session starts a new segment once its context is compacted, and after this many of the user's messages
 	RotateOnCompaction = Key + ".rotate_on_compaction"
 	SegmentLength      = Key + ".segment_length"
 )

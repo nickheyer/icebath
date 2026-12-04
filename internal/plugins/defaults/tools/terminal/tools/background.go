@@ -13,7 +13,7 @@ import (
 )
 
 // Nudge for a background process nobody will hear of, almost always a bounded job missing its flag
-const silentHint = "background=true without notify=true means this process runs SILENTLY: you will not be told when it exits. If this is a " +
+const silentHint = "background=true without notify=true means this process runs SILENTLY: you will not be notified when it exits. If this is a " +
 	"bounded task (test suite, build, CI poller, deploy, anything with a defined end), you almost certainly wanted notify=true so the system " +
 	"pings you on exit. Re-launch with notify=true, or call process_manage(action='poll') / process_manage(action='wait') yourself to learn " +
 	"the outcome. Only ignore this hint for genuine long-lived processes that never exit (servers, watchers, daemons)."
@@ -22,10 +22,10 @@ const silentHint = "background=true without notify=true means this process runs 
 const ciPollerHint = "This looks like a homebrewed CI poller built from `gh pr view --json statusCheckRollup` and/or `gh pr checks | jq`. That " +
 	"shape fails silently again and again in real CI loops: stdout buffering kills output capture, jq null-key edge cases silently exit the " +
 	"loop, conclusion-vs-status field confusion exits early with bogus all-green verdicts, TTY-only summary banners never appear when piped. " +
-	"Use one of the two canonical shapes instead: the exit-code-driven `gh pr checks $PR >/dev/null` (rc 0 = green, 8 = pending, else fail) " +
+	"Use one of the two canonical shapes instead: the exit-code-driven `gh pr checks $PR >/dev/null` (rc 0 = green, 8 = pending, otherwise fail) " +
 	"for exit-on-first-fail behavior, or the column-2 awk-on-tabs poller (`awk -F\"\\t\" \"$2==\\\"pending\\\"\"`) for sharded matrices. Or " +
-	"run `gh pr checks $PR --watch --fail-fast` to let gh itself wait and exit non-zero on the first failing check, its exit codes listed by " +
-	"`gh pr checks --help`. If you must roll a custom loop with rich structured output, write each tick to a known file " +
+	"run `gh pr checks $PR --watch --fail-fast` to let gh itself wait and exit non-zero on the first failing check (see its exit codes in " +
+	"`gh pr checks --help`). If you must roll a custom loop with rich structured output, write each tick to a known file " +
 	"(`tee -a $TMPDIR/ci.log`) and rely on `process_manage(action='log')` to read THAT file. Do not rely on background-process stdout " +
 	"capture for line-buffered shell loops."
 
@@ -34,7 +34,7 @@ const autoNote = "Ran in the background, the trailing & converted to background=
 	"process_manage (poll/log/wait/kill, session_id above) to check it."
 
 // Note when the session can't be told of anything once the turn ends
-const unsupportedNote = "notify_on_complete / watch_patterns are not available in this session, as it cannot receive an async completion after " +
+const unsupportedNote = "notify_on_complete / watch_patterns are not available in this session because it cannot receive an async completion after " +
 	"the turn ends, or background notices are off in its settings. The process is running in the background. Retrieve its result with " +
 	"process_manage(action='poll') or process_manage(action='wait')."
 

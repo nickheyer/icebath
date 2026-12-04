@@ -28,12 +28,12 @@ type Info struct {
 	DistributionSource  string
 	// It gets every skill that comes with icebath, and keeps pulling what another profile imports from other agents
 	Bundled, SyncImports bool
-	// Why no window can be on it, such as a folder made by hand under a name no profile can have; empty when one can
+	// Why no window can be on it, such as a folder made by hand under a name no profile can have. Empty when one can
 	Unusable string
 	Meta
 }
 
-// What a profile is: where, what it runs and what tells about it; an error for one that is not there. A folder whose name breaks the rule
+// What a profile is: where, what it runs and what tells about it. An error for one that is not there. A folder whose name breaks the rule
 // of names is told of too, with why no window can be on it
 func (p *Profiles) Info(name string) (Info, error) {
 	canon, err := Canon(name)
@@ -60,7 +60,7 @@ func (p *Profiles) Info(name string) (Info, error) {
 	return info, nil
 }
 
-// Manifests of the profiles' folders as their listing reads them, kept until a file changes; only read, never changed
+// Manifests of the profiles' folders as their listing reads them, kept until a file changes. Only read, never changed
 var keptManifests kept[*Manifest]
 
 // Most profiles whose details a listing reads at once

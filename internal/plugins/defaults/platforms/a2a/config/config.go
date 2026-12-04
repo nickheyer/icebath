@@ -54,10 +54,10 @@ const (
 // How long a request to another agent may take unless its entry says
 const DefaultAgentTimeout = 2 * time.Minute
 
-// What the settings hold until a person sets them
+// What the settings hold until a user sets them
 const (
 	DefaultHost        = "127.0.0.1"
 	DefaultPort        = 9900
-	DefaultDescription = "A general-purpose icebath agent that other agents reach over A2A."
+	DefaultDescription = "General-purpose icebath agent."
 	DefaultProviderOrg = "icebath"
 )

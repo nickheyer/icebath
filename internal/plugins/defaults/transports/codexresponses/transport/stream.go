@@ -189,7 +189,7 @@ func (a *assembler) textDelta(event map[string]any) error {
 	return a.text(delta)
 }
 
-// Pending call by its item id, else by its output index
+// Pending call by its item id, otherwise by its output index
 func (a *assembler) key(id string, index any) (string, bool) {
 	if _, ok := a.pending[id]; ok {
 		return id, true
@@ -315,7 +315,7 @@ func (a *assembler) end(event map[string]any, kind string) {
 	}
 }
 
-// Folds one event in, true at a terminal event; an error for an error event or a consumer that stopped
+// Folds one event in, true at a terminal event. An error for an error event or a consumer that stopped
 func (a *assembler) feed(event map[string]any) (bool, error) {
 	kind, _ := event["type"].(string)
 	switch kind {

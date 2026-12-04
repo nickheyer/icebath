@@ -14,5 +14,5 @@ func Register(registry *pause.Registry) {
 
 func (held) Holds(*config.Config) []pause.Hold {
 	return []pause.Hold{{Title: "Loops and heartbeats", Waiting: -1,
-		Resume: "A wakeup due meanwhile comes once the stop is lifted, one for each loop however many it missed."}}
+		Resume: "A wakeup due in the meantime runs when the stop is lifted, once per loop regardless of missed wakeups."}}
 }

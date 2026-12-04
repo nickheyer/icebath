@@ -20,9 +20,9 @@ const unexpectedSilence = "The agent chose to say nothing, though this message w
 
 // What the agent is told of staying silent in a chat where it may leave any message alone, and in a chat of several people
 const (
-	silenceAny  = "You may leave a message of this chat without a reply: answer with " + silenceWord + " alone, and nothing is posted."
-	silenceSome = "Not every message of this chat is meant for you. When one that does not name you needs no answer from you, reply with " +
-		silenceWord + " alone, and nothing is posted."
+	silenceAny  = "You may leave a message in this chat unanswered: reply with only " + silenceWord + ", and nothing is posted."
+	silenceSome = "Not every message in this chat is meant for you. When a message that does not mention you needs no answer, reply with " +
+		"only " + silenceWord + ", and nothing is posted."
 )
 
 // The text as the words for staying silent are compared: in capitals, a run of blank space as one space, and both without the marks of
@@ -66,7 +66,7 @@ func silentSoFar(text string) bool {
 	return false
 }
 
-// The text before its last line, and that line, blank space after the text aside; no text before for a single line
+// The text before its last line, and that line, blank space after the text aside. No text before for a single line
 func lastLine(text string) (before, line string) {
 	text = strings.TrimRightFunc(text, unicode.IsSpace)
 	at := strings.LastIndex(text, "\n")
@@ -98,7 +98,7 @@ func unsaid(text string) string {
 }
 
 // What the chat is sent for a message the agent wrote: nothing for the word for staying silent, unless it ends a reply the chat waited
-// for, which is said in its place; any other text without that word closing it
+// for, which is said in its place. Any other text without that word closing it
 func (r *route) voiced(text string, interim bool) string {
 	if !silent(text) {
 		return unmarked(text)

@@ -19,7 +19,7 @@ func Register(registry *slash.Registry, verbs *server.Verbs) {
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
 		{Name: "rooms", Usage: "[help|list|show|log|new|send|stop|continue|retry|discard|approve|deny|rename|disband|peers|share|unshare|" +
-			"replica|promote|work …]",
+			"replica|promote|work ...]",
 			Help: "Rooms where several profiles answer you together", Run: c.rooms},
 	}
 }

@@ -53,7 +53,7 @@ type spawnScreen struct {
 	chat *chat
 	hub  *cards.Hub
 	list *cards.List
-	// 0 for the live turn, k for the kth newest finished tree of the window; a tree loaded from disk in place of both
+	// 0 for the live turn, k for the kth newest finished tree of the window. A tree loaded from disk in place of both
 	index  int
 	loaded *agentv1.SpawnTree
 	sort   int
@@ -66,7 +66,7 @@ type spawnScreen struct {
 	drawn int
 	made  spawnMade
 	rows  [][]string
-	// A row of the rows as last made counts a running time, so they are made again as it moves on; kept for the reading of the status too,
+	// A row of the rows as last made counts a running time, so they are made again as it moves on. Kept for the reading of the status too,
 	// which has them drawn again each second meanwhile
 	ticking  bool
 	counting atomic.Bool
@@ -99,7 +99,7 @@ type spawnDetail struct {
 }
 
 // Notes that what the tree shows changed. Subagent events come fast, so nothing is made here: the tree's rows are made again once, when
-// the list next reads them, and every card reads what it shows anew at the next frame
+// the list next reads them, and every card reads what it shows again at the next frame
 func (s *spawnScreen) refresh() {
 	if s != nil && s.list != nil && !s.closed {
 		s.drawn++
@@ -120,7 +120,7 @@ func (s *spawnScreen) snapshot() *agentv1.SpawnTree {
 
 func (s *spawnScreen) replay() bool { return s.snapshot() != nil }
 
-// Subagents shown: those of the snapshot, else the session's one list of them (subagents.go)
+// Subagents shown: those of the snapshot, otherwise the session's one list of them (subagents.go)
 func (s *spawnScreen) agents() []*agentv1.Subagent {
 	if snap := s.snapshot(); snap != nil {
 		return snap.GetSubagents()
@@ -181,7 +181,7 @@ func (c *chat) openTree(index int, loaded *agentv1.SpawnTree) tea.Cmd {
 	return c.showTree(&spawnScreen{chat: c, index: index, loaded: loaded})
 }
 
-// Makes the rows of the tree anew: the totals of the whole tree the lines above it say, the nodes in view sorted and filtered, and the
+// Makes the rows of the tree again: the totals of the whole tree the lines above it say, the nodes in view sorted and filtered, and the
 // cells of each, the details said of them forgotten
 func (s *spawnScreen) build() {
 	t := s.chat.kit.Env.Theme
@@ -351,7 +351,7 @@ func (s *spawnScreen) tick() tea.Cmd {
 		}
 		var cmd tea.Cmd
 		if s.counting.Load() {
-			// The rows count the second that passed as the list reads them anew
+			// The rows count the second that passed as the list reads them again
 			cards.Stir()
 			cmd = s.chat.kit.WM.Touch(s.hub)
 		}
@@ -423,7 +423,7 @@ func (s *spawnScreen) more(n *spawnNode) tea.Cmd {
 		deeds = append(deeds, deed{"Show subagents from the previous reply", all, "agent.spawntree.older", "show", func() tea.Cmd { return s.step(1) }})
 	}
 	if s.loaded == nil && s.index > 0 {
-		deeds = append(deeds, deed{"Show the subagents of the next reply", all, "agent.spawntree.newer", "show", func() tea.Cmd { return s.step(-1) }})
+		deeds = append(deeds, deed{"Show the next reply's subagents", all, "agent.spawntree.newer", "show", func() tea.Cmd { return s.step(-1) }})
 	}
 	return showDeeds(s.chat.kit, s.hub, title, deeds)
 }
@@ -441,7 +441,7 @@ func (s *spawnScreen) onUI(ask func() bool) bool {
 	}
 }
 
-// Runs the control on the subagents of the reply running now; those of a reply that ended take none, and nor do those of a session this
+// Runs the control on the subagents of the reply running now. Those of a reply that ended take none, and nor do those of a session this
 // terminal may not write
 func (s *spawnScreen) live(action func() tea.Cmd) tea.Cmd {
 	switch {
@@ -456,7 +456,7 @@ func (s *spawnScreen) live(action func() tea.Cmd) tea.Cmd {
 // Opens the session the subagent runs in, in a window of its own
 func (s *spawnScreen) open(a *agentv1.Subagent) tea.Cmd {
 	if a.GetSessionId() == "" {
-		return s.hub.Fail("This subagent has no session of its own.")
+		return s.hub.Fail("This subagent has no separate session.")
 	}
 	return tea.Batch(s.hub.Leave(), s.chat.kit.OpenSession(s.chat.on(), a.GetSessionId()))
 }
@@ -550,7 +550,7 @@ func (s *spawnScreen) pause() tea.Cmd {
 			s.chat.limits = s.status
 			s.refresh()
 			if response.GetPaused() {
-				return s.hub.Done("New subagents are now held back. Those running go on.")
+				return s.hub.Done("New subagents are now held back. Running subagents continue.")
 			}
 			return s.hub.Done("New subagents can start again.")
 		}
@@ -593,7 +593,7 @@ func (s *spawnScreen) step(delta int) tea.Cmd {
 	next := s.index + delta
 	switch {
 	case next < 0:
-		return s.hub.Say("This is the reply running now, the newest there is.", cards.NoteInfo)
+		return s.hub.Say("This is the newest reply, and it is still running.", cards.NoteInfo)
 	case next > len(s.chat.spawn.trees):
 		return s.hub.Say("This is the oldest reply kept.", cards.NoteInfo)
 	}
@@ -613,16 +613,16 @@ func (s *spawnScreen) intro() []string {
 		lines = append(lines, render.Warm(s.chat.runBy()+" You can read its subagents and open their sessions.", s.chat.kit.Env.Theme))
 	}
 	if snap := s.snapshot(); snap != nil {
-		head := "Subagents of a reply that ended"
+		head := "Subagents from a finished reply"
 		if s.index > 0 {
-			head = fmt.Sprintf("Subagents of reply %d of %d", s.index, len(s.chat.spawn.trees))
+			head = fmt.Sprintf("Subagents from reply %d out of %d", s.index, len(s.chat.spawn.trees))
 		}
 		if label := snap.GetLabel(); label != "" {
 			head += ": " + label
 		}
 		lines = append(lines, head+".")
 	} else {
-		line := "The subagents of the reply running now."
+		line := "Subagents from the running reply."
 		if n := s.status.GetMaxConcurrentChildren(); n > 0 {
 			line += fmt.Sprintf(" Up to %d run at once.", n)
 		}
@@ -674,8 +674,8 @@ func (s *spawnScreen) banner() string {
 	return said + " " + strs.Sentence(newest)
 }
 
-// What is known of the subagent: in full for its own page, a row below zero, else the short form the detail pane shows, which leaves out
-// what the row in hand already says
+// What is known of the subagent: in full for its own page, a row below zero, otherwise the short form the detail pane shows, which leaves
+// out what the row in hand already says
 func (s *spawnScreen) detail(n *spawnNode, row int) []string {
 	t := s.chat.kit.Env.Theme
 	a := n.agent
@@ -808,7 +808,7 @@ func (s *spawnScreen) page(n *spawnNode) tea.Cmd {
 			if lines != nil && drawn == s.drawn && width == w && look == t.ID() && second == now {
 				return lines
 			}
-			// The subagent as the tree has it now, else as it was when the page opened
+			// The subagent as the tree has it now, otherwise as it was when the page opened
 			node := n
 			for _, each := range flatten(spawnTree(s.agents())) {
 				if each.agent.GetId() == id {
@@ -845,7 +845,7 @@ func (s *spawnScreen) tail(a *agentv1.Subagent) tea.Cmd {
 			case err != nil:
 				text = "The transcript could not be read. " + tui.Reason(err)
 			case !response.GetAvailable():
-				text = "This subagent left no transcript."
+				text = "This subagent has no transcript."
 			default:
 				text = response.GetText()
 				if response.GetTruncated() {
@@ -897,7 +897,7 @@ func (s *spawnScreen) tail(a *agentv1.Subagent) tea.Cmd {
 					case <-time.After(1500 * time.Millisecond):
 					}
 					// Read again while the page shows a subagent that still runs, and once more for the end of the transcript of one that
-					// finished meanwhile; nothing once the page closed
+					// finished meanwhile. Nothing once the page closed
 					shows := false
 					if !s.onUI(func() bool {
 						shows = !s.closed && s.hub.Holds(page)
@@ -934,7 +934,7 @@ func (c *chat) saveTree(tree *agentv1.SpawnTree) tea.Cmd {
 	})
 }
 
-// /agents or /subagents: the subagents of the session, bare; with words they go to the server as /agents
+// /agents or /subagents: the subagents of the session, bare. With words they go to the server as /agents
 func (c *chat) agents(argument string) (tea.Cmd, bool) {
 	if words := strings.TrimSpace(argument); words != "" {
 		return c.send("/agents " + words), true
@@ -988,9 +988,9 @@ func (c *chat) savedTrees(every bool) tea.Cmd {
 	id, on := c.id, c.on()
 	intro := "Saved for this session, newest first."
 	if every {
-		intro = "Saved for every session of this profile, newest first."
+		intro = "Saved for every session in this profile, newest first."
 	}
-	// The trees as read, with how many subagents each ran and its file as the detail names it; whether they were read, or why not
+	// The trees as read, with how many subagents each ran and its file as the detail names it. Whether they were read, or why not
 	var trees []*agentv1.SpawnTree
 	var counts, files []string
 	loaded := false
@@ -1083,7 +1083,7 @@ func (c *chat) loadTree(path string) tea.Cmd {
 			case err != nil:
 				s.failed = "The file could not be read. " + tui.Reason(err)
 			case len(response.GetTree().GetSubagents()) == 0:
-				s.failed = "That file holds no subagents icebath can read."
+				s.failed = "That file has no readable subagents."
 			default:
 				s.loaded = response.GetTree()
 			}
@@ -1148,7 +1148,7 @@ func (c *chat) replayDiff(argument string) (tea.Cmd, bool) {
 		return lines
 	}
 	first, second := "Reply "+words[0], "Reply "+words[1]
-	lines := []string{render.Dim("How the subagents of the second reply differ from the first.", t), "",
+	lines := []string{render.Dim("Differences between the first and second reply's subagents.", t), "",
 		render.Heading(fmt.Sprintf("%-10s %12s %12s   %s", "", first, second, "Change"), t),
 		metric("Subagents", float64(ta.descendants), float64(tb.descendants), number),
 		metric("Depth", float64(ta.depth), float64(tb.depth), number),

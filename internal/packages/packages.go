@@ -36,11 +36,11 @@ type Registrant interface {
 	Extras() []Extra
 }
 
-// Readies an installed package for this machine once a person installed it, such as registering it with the system, telling the person what
-// it does; a failure says what is left to do
+// Readies an installed package for this machine once a user installed it, such as registering it with the system, telling the user what
+// it does. A failure says what is left to do
 type Settle func(ctx context.Context, cfg *config.Config, binary string, r Reporter) error
 
-// What readies some packages once a person installed them, by package, which the feature that runs them registers
+// What readies some packages once a user installed them, by package, which the feature that runs them registers
 type Settles map[string]Settle
 
 func (Settles) Packages() []Package { return nil }
@@ -83,7 +83,7 @@ func (r *Registry) Extras() []Extra {
 	return extras
 }
 
-// What readies each package once it installs, those of nested registries too; a package readied twice is a mistake of the code
+// What readies each package once it installs, those of nested registries too. A package readied twice is a mistake of the code
 func (r *Registry) settles(into Settles) {
 	for _, registrant := range r.registrants {
 		switch got := registrant.(type) {
@@ -131,7 +131,7 @@ type Packages struct {
 	lookups map[programKey]*programLookup
 	// Environment of a program run for a profile, nil until Spawning names it
 	spawning atomic.Pointer[func(cfg *config.Config, extra map[string]string) map[string]string]
-	// What runs a program with sudo as it can run here, asking the sudo password at the windows where sudo needs one; nil until Sudoing
+	// What runs a program with sudo as it can run here, asking the sudo password at the windows where sudo needs one. nil until Sudoing
 	// names it, when sudo asks for none
 	sudoing atomic.Pointer[func(ctx context.Context, cfg *config.Config, argv []string) ([]string, string, error)]
 	// What the last look at the links of the commands found wrong
@@ -158,7 +158,7 @@ func (h *Packages) Sudoing(sudo func(ctx context.Context, cfg *config.Config, ar
 	h.sudoing.Store(&sudo)
 }
 
-// A program run with sudo as it can run here, and what goes on its stdin, by what Sudoing named; through sudo -n before it named one
+// A program run with sudo as it can run here, and what goes on its stdin, by what Sudoing named. Through sudo -n before it named one
 func (h *Packages) sudo(ctx context.Context, argv []string) ([]string, string, error) {
 	if sudo := h.sudoing.Load(); sudo != nil && *sudo != nil {
 		return (*sudo)(ctx, h.config, argv)
@@ -174,7 +174,7 @@ func (h *Packages) spawned(cfg *config.Config) map[string]string {
 	return proc.Machine()
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (h *Packages) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = h
@@ -182,7 +182,7 @@ func (h *Packages) Register(registrant Registrant) {
 	h.Registry.Register(registrant)
 }
 
-// Declarations by name: a name declared twice, a package a person sees without the words it is listed with, and a package readied that
+// Declarations by name: a name declared twice, a package a user sees without the words it is listed with, and a package readied that
 // none declares being mistakes of the code
 func (h *Packages) index() (map[string]*Package, map[string]*Extra) {
 	h.mu.Lock()
@@ -199,7 +199,7 @@ func (h *Packages) index() (map[string]*Package, map[string]*Extra) {
 			panic("packages: package " + p.Name + " is declared twice")
 		}
 		if !p.Internal && (p.About == "" || p.Feature == "") {
-			panic("packages: package " + p.Name + " says nothing of what it does or of the feature that needs it")
+			panic("packages: package " + p.Name + " is missing its description or its feature")
 		}
 		byName[p.Name] = &p
 	}
@@ -209,7 +209,7 @@ func (h *Packages) index() (map[string]*Package, map[string]*Extra) {
 			panic("packages: extra " + e.Name + " is declared twice")
 		}
 		if e.Title == "" || e.About == "" || e.Feature == "" {
-			panic("packages: extra " + e.Name + " has no title, says nothing of what it does or of the feature that needs it")
+			panic("packages: extra " + e.Name + " is missing its title, its description or its feature")
 		}
 		extras[e.Name] = &e
 	}
@@ -224,7 +224,7 @@ func (h *Packages) index() (map[string]*Package, map[string]*Extra) {
 	return byName, extras
 }
 
-// What readies a package once a person installed it, nil for one that needs nothing more
+// What readies a package once a user installed it, nil for one that needs nothing more
 func (h *Packages) settleOf(name string) Settle {
 	h.index()
 	h.mu.Lock()
@@ -257,7 +257,7 @@ func (h *Packages) Names() []string {
 type UnknownError struct{ Name string }
 
 func (e *UnknownError) Error() string {
-	return "No feature of icebath needs a program called " + e.Name + "."
+	return "No icebath feature needs a program called " + e.Name + "."
 }
 
 // Packages of the names with the ones each needs on the target ahead of it, refusing a cycle
@@ -301,7 +301,7 @@ func (h *Packages) dir() string {
 	return h.config.Dir()
 }
 
-// Store of this process: the one ICEBATH_RUNTIME_DIR names, else tools under the config folder
+// Store of this process: the one ICEBATH_RUNTIME_DIR names, otherwise tools under the config folder
 func (h *Packages) storeRoot() string {
 	if override := os.Getenv(RuntimeDirEnv); override != "" {
 		if abs, err := filepath.Abs(override); err == nil {

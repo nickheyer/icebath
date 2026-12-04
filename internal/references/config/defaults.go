@@ -25,12 +25,12 @@ func Register(cfg *config.Config) {
 			{Key: Outside, Title: "Outside paths", About: "Permission required to attach files outside the session folder.",
 				Help: "Also applies to editors. Unattended runs and chat apps cannot attach files outside the session folder.", Default: OutsideAsk,
 				Apply: config.NextMessage, Options: config.Options(
-					config.Option{Value: OutsideAsk, Title: "Ask first", About: "Ask you before a file outside the folder is read"},
+					config.Option{Value: OutsideAsk, Title: "Ask", About: "Ask you before a file outside the folder is read"},
 					config.Option{Value: OutsideAllow, Title: "Allow", About: "Read it without asking"},
 					config.Option{Value: OutsideNever, Title: "Never", About: "Refuse every file outside the folder"},
 				)},
-			{Key: Chats, Title: "In chat apps", About: "Let people who write in chat apps attach files of the session's folder and web pages.",
-				Help: "They reach the session's folder and the files sent in the chat alone, never what the chat may not be sent.", Default: true,
+			{Key: Chats, Title: "In chat apps", About: "Let chat app users attach web pages and files from the session's folder.",
+				Help: "They can only reach the session's folder and files sent in the chat, never files blocked from the chat.", Default: true,
 				Apply: config.NextMessage},
 		},
 	}})

@@ -36,18 +36,18 @@ type Sheet struct {
 func Decode(data []byte) (*Sheet, error) {
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("the sheet is no picture that reads: %w", err)
+		return nil, fmt.Errorf("the sheet is not a readable picture: %w", err)
 	}
 	cols, rows := config.Width/FrameW, config.Height/FrameH
 	switch {
 	case cols < 1 || rows < 1:
 		return nil, fmt.Errorf("the sheet is %dx%d pixels, smaller than one frame of %dx%d", config.Width, config.Height, FrameW, FrameH)
 	case cols > mostCols || rows > mostRows:
-		return nil, fmt.Errorf("the sheet is %dx%d pixels, larger than a sheet of a pet is", config.Width, config.Height)
+		return nil, fmt.Errorf("the sheet is %dx%d pixels, over the pet sheet size limit", config.Width, config.Height)
 	}
 	decoded, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("the sheet is no picture that reads: %w", err)
+		return nil, fmt.Errorf("the sheet is not a readable picture: %w", err)
 	}
 	return &Sheet{img: NRGBA(decoded), cols: cols, rows: rows}, nil
 }
@@ -80,7 +80,7 @@ func (s *Sheet) cell(row, col int) *image.NRGBA {
 // Whether the sheet is of the second layout of petdex, whose rows 9 and 10 hold the ways the pet looks
 func (s *Sheet) looking() bool { return s.rows >= len(lookingRows) && s.cols >= Directions/2 }
 
-// Frames of a row: its cells up to the first blank one, each a copy; the idle row of the second layout stops before the neutral frame
+// Frames of a row: its cells up to the first blank one, each a copy. The idle row of the second layout stops before the neutral frame
 func (s *Sheet) row(row int) []*image.NRGBA {
 	cols := s.cols
 	if row == 0 && s.looking() {
@@ -120,7 +120,7 @@ func (s *Sheet) Looks() []*image.NRGBA {
 // Whether the pet can look around: its sheet holds the sixteen ways it looks
 func (s *Sheet) CanLook() bool { return len(s.Looks()) >= Directions }
 
-// Frames the state is drawn with: those of its row, the first of idle alone for asleep, the ways it looks for Look; none for a sheet whose
+// Frames the state is drawn with: those of its row, the first of idle alone for asleep, the ways it looks for Look. None for a sheet whose
 // row is blank
 func (s *Sheet) Frames(state State) []*image.NRGBA {
 	if state == Look {
@@ -156,7 +156,7 @@ func Blank(img *image.NRGBA) bool {
 	return true
 }
 
-// Smallest box holding every pixel that is not empty of every frame of every state the sheet draws, in the pixels of one cell; the whole
+// Smallest box holding every pixel that is not empty of every frame of every state the sheet draws, in the pixels of one cell. The whole
 // cell for a sheet with none
 func (s *Sheet) Bounds() image.Rectangle {
 	box := image.Rectangle{}
@@ -193,10 +193,10 @@ func Opaque(img *image.NRGBA) image.Rectangle {
 	return image.Rect(x0, y0, x1, y1)
 }
 
-// Problem of a sheet a pet can't be drawn from: one whose idle row is blank; nil for a sheet that draws
+// Problem of a sheet a pet can't be drawn from: one whose idle row is blank. nil for a sheet that draws
 func (s *Sheet) Check() error {
 	if len(s.row(0)) == 0 {
-		return errors.New("the first row of the sheet, the pet at rest, is blank")
+		return errors.New("the sheet's first row, the idle pose, is blank")
 	}
 	return nil
 }

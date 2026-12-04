@@ -49,7 +49,7 @@ type Received struct {
 	Reason string    `json:"reason,omitempty"`
 	Run    string    `json:"run,omitempty"`
 	Code   int       `json:"code"`
-	// Scheme of the signature that proved it, a name of pkg/hooksig, empty for an event no signature proved; and that it was signed with
+	// Scheme of the signature that proved it, a name of pkg/hooksig, empty for an event no signature proved. And that it was signed with
 	// the secret before the webhook's last rotation
 	Scheme   string `json:"scheme,omitempty"`
 	Previous bool   `json:"previous,omitempty"`
@@ -107,7 +107,7 @@ func (j journal) change(ctx context.Context, change func(all []Received) []Recei
 	return fsx.Replace(j.path(), append(data, '\n'), 0o600)
 }
 
-// Why the event can't be taken: the webhook took its most events this minute, or the same event came within the hour; else it is kept as
+// Why the event can't be taken: the webhook took its most events this minute, or the same event came within the hour. Else it is kept as
 // received, and the entry it was kept under is what becomes of it from now on
 func (j journal) admit(ctx context.Context, received Received, limit int) (string, string, error) {
 	received.Entry, received.Status = strs.Random(8), statusReceived
@@ -141,7 +141,7 @@ func (j journal) admit(ctx context.Context, received Received, limit int) (strin
 func (j journal) add(ctx context.Context, received Received) {
 	received.Entry = strs.Random(8)
 	if err := j.change(ctx, func(all []Received) []Received { return append(all, received) }); err != nil {
-		log.Warn().Str("webhook", received.Hook).Err(err).Msg("An event of a webhook could not be kept")
+		log.Warn().Str("webhook", received.Hook).Err(err).Msg("A webhook event could not be saved")
 	}
 }
 
@@ -157,7 +157,7 @@ func (j journal) update(ctx context.Context, entry string, change func(*Received
 		return all
 	})
 	if err != nil {
-		log.Warn().Err(err).Msg("What became of an event of a webhook could not be kept")
+		log.Warn().Err(err).Msg("A webhook event's outcome could not be saved")
 	}
 }
 

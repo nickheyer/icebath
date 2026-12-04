@@ -239,7 +239,7 @@ func (m *charsMap) transform(chunk string) (string, bool) {
 	return "", false
 }
 
-// Applies the map to each grapheme cluster under six bytes, else to each of its runes
+// Applies the map to each grapheme cluster under six bytes, otherwise to each of its runes
 func (m *charsMap) normalize(t text) (text, error) {
 	var w builder
 	rest, state, at := t.s, -1, 0

@@ -8,7 +8,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// What the person's messages of a session say now
+// What the user's messages of a session say now
 func typed(t *testing.T, g *Gateway, session string) []string {
 	t.Helper()
 	store, err := g.store(g.config)

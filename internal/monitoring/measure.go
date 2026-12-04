@@ -30,7 +30,7 @@ type Sample struct {
 // Most points one measure keeps at a collection, those past it left out, so a measure of many labels can't flood the collector
 const pointsKept = 2000
 
-// Longest the measures of every registrant may take at a collection; a measure that has not answered by then is left out
+// Longest the measures of every registrant may take at a collection. A measure that has not answered by then is left out
 const measureTime = 10 * time.Second
 
 type sharedKey struct{}
@@ -47,7 +47,7 @@ type sharedValue struct {
 }
 
 // What read gives, read once for every measure of a collection that asks for the key, so the measures of one feature that come from one
-// look at it, such as the services of the runner, cost one look; read anew outside a collection
+// look at it, such as the services of the runner, cost one look. Read again outside a collection
 func Shared[T any](ctx context.Context, key string, read func() T) T {
 	memo, ok := ctx.Value(sharedKey{}).(*shared)
 	if !ok {

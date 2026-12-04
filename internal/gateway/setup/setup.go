@@ -51,5 +51,5 @@ func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	case len(set) > 1:
 		return firstrun.Found{Done: true, Said: strs.Capital(strs.And(set)) + " are set up."}
 	}
-	return firstrun.Found{Said: "No chat app is set up. The agent answers in this app alone."}
+	return firstrun.Found{Said: "No chat app is set up."}
 }

@@ -137,7 +137,7 @@ func TestVoiceChannels(t *testing.T) {
 	var _ gateway.Caller = b
 	var _ gateway.Talker = b
 	var _ gateway.Worker = b
-	// A join needs a server, the person in one of its voice channels, and the bot let into that channel
+	// A join needs a server, the user in one of its voice channels, and the bot let into that channel
 	for person, where := range map[string]gateway.Chat{"7": {ID: "d", Kind: gateway.Direct}, "9": chat} {
 		if _, err := b.Join(ctx, where, gateway.Person{ID: person}); err == nil || !strings.Contains(err.Error(), "/voice join") {
 			t.Fatalf("%s joined from %+v: %v", person, where, err)
@@ -183,7 +183,7 @@ func TestVoiceChannels(t *testing.T) {
 	if _, in := b.Room(gateway.Chat{ID: "x", Scope: "other"}); in {
 		t.Fatal("the bot is in a room of a server it never joined")
 	}
-	// What a person says there arrives as a recording of theirs in the chat, marked as spoken to the bot
+	// What a user says there arrives as a recording of theirs in the chat, marked as spoken to the bot
 	frames := make([][]byte, 30)
 	for i := range frames {
 		frames[i] = voicetest.Packed(4000)

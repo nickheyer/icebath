@@ -66,7 +66,8 @@ type Plan struct {
 	Profile  Profile
 }
 
-// Launch window as the largest rung that leaves no weights spilled, else the floor with the cache held to a share of the graphics' memory
+// Launch window as the largest rung that leaves no weights spilled, otherwise the floor with the cache held to a share of the graphics'
+// memory
 func initial(p Profile, b Budget, flash bool, overhead int64) (*Decision, *Refusal) {
 	if refusal := Physics(p, b, Floor, flash, overhead); refusal != nil {
 		return nil, refusal
@@ -132,7 +133,7 @@ func logits(vocab int64, drafts, prefill bool) int64 {
 	return 2048 * v * 4
 }
 
-// Window first, then the posture prompts are read at, both priced at the window; a window asked for, such as one a session grew to or the
+// Window first, then the posture prompts are read at, both priced at the window. A window asked for, such as one a session grew to or the
 // settings give, taken where the computer holds it
 func PlanLaunch(p Profile, b Budget, drafts bool, fixed int64, asked int) Plan {
 	if drafts && p.Scale == 1.0 {

@@ -32,7 +32,7 @@ import (
 // Lines the session shows while its context is compacted and once it is done
 const (
 	compactionStatus  = "Summarizing older messages to make room for the reply."
-	compactionDone    = "✓ Older messages are summarized. The reply goes on."
+	compactionDone    = "✓ Older messages are summarized. The reply continues."
 	overflowRetryHint = "Type /new to start a new session, or /compress to try summarizing again."
 	// Reply of a turn whose compression timed out while the request was over the window
 	compressionTimeoutReply = "Summarizing older messages took too long and made no room, but no message was lost. Start a new session with " +
@@ -42,17 +42,17 @@ const (
 	// Failure texts a turn ends with when the session can't be made to fit
 	overflowCopy = "This session has grown too long for %s, and icebath couldn't summarize enough of it. Start a new session with /new, " +
 		"which keeps this one, or try /compress again.\nA model with a bigger context window also works."
-	tooLargeCopy = "This session, its attachments included, has grown too large to send to %s, and icebath couldn't make it small enough. " +
+	tooLargeCopy = "This session, including its attachments, is too large to send to %s, and icebath couldn't shrink it enough. " +
 		"Start a new session with /new, which keeps this one, or try /compress again."
 	disabledCopy = "This session is too long for %s, and Shorten long sessions is off, which /settings shorten long sessions turns on. Type " +
 		"/compress to summarize it now, /new to start a new session, or pick a model with a bigger context window."
-	rejectionCopy = "The model server refused this request as too large, though the session holds only about %s of the %s tokens icebath " +
+	rejectionCopy = "The model server refused this request as too large, though the session only uses about %s out of the %s tokens that icebath " +
 		"expects %s to read, so summarizing would not help. Another request on the same server may have been using its room, or the server " +
 		"runs %s with a smaller context window.\nWait a moment and send /retry. If it keeps happening, check the context size set on the server."
 	// Replies of a turn whose compression was held off for a moment, which does not count against its attempts
 	transientReply = "Summarizing older messages is paused for a moment after an attempt failed. Send your message again shortly, or type " +
 		"/compress to try now."
-	lockedReply = "Older messages of this session are being summarized right now. Send your message again in a moment."
+	lockedReply = "This session's older messages are being summarized right now. Send your message again in a moment."
 )
 
 func preflightStatus(tokens, threshold int) string {
@@ -124,7 +124,7 @@ type compaction struct {
 	// Compressions in a row the watchdog gave up on, which no stored compression has cleared since
 	stalls int
 	// Why the last automatic compression did not run: lock:<holder> while another one runs, transient:<reason> while a cooldown or backoff
-	// holds it off; empty when it ran
+	// holds it off. Empty when it ran
 	deferred string
 	// Kind of the last overflow warning, given once until compression runs again
 	warned string
@@ -145,7 +145,7 @@ type compaction struct {
 	shrink int
 	// The pictures of tool results are left out of the turn's requests, the request staying too large with them
 	stripTools bool
-	// The provider's count of the newest request with the messages it priced, which later sizes start from; nil when none holds since the
+	// The provider's count of the newest request with the messages it priced, which later sizes start from. nil when none holds since the
 	// last change of the messages under it
 	usage *contexts.Anchor
 	// What counts tokens for the model of the session's newest step, nil before its first
@@ -165,8 +165,8 @@ func (a *Agent) counter(settings *config.Config, route provider.Route) contexts.
 	return a.tokenizers.Counter(settings, route)
 }
 
-// How the tokens of a model of the profile are counted, a sentence: with its own tokenizer, named; estimated until its tokenizer is
-// downloaded; or estimated, as none of it is published
+// How the tokens of a model of the profile are counted, a sentence: with its own tokenizer, named. Estimated until its tokenizer is
+// downloaded. Or estimated, as none of it is published
 func (a *Agent) Counting(ctx context.Context, settings *config.Config, name, model string) string {
 	instance, ok := a.providers.Instance(settings, name)
 	if !ok || a.tokenizers == nil {
@@ -182,11 +182,11 @@ func (a *Agent) Counting(ctx context.Context, settings *config.Config, name, mod
 	switch {
 	case len(a.tokenizers.Tokenizers(ctx, settings, route)) == 0:
 	case !settings.GetBool(tokenizersconfig.Fetch):
-		return "Estimated from the length of the text, as Offer downloads is off under Tokenizers."
+		return "Estimated from the text length because Offer downloads is off under Tokenizers."
 	default:
 		return "Estimated until you agree to download the model's tokenizer, which the session asks at your next message."
 	}
-	return "Estimated from the length of the text, as no tokenizer of this model is published."
+	return "Estimated from the text length because this model has no published tokenizer."
 }
 
 // What counts tokens for the model of the session's newest step
@@ -239,7 +239,7 @@ func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config,
 	}
 }
 
-// Engine of the session bound to the env, opened the first time; nil when no engine is registered, and for a route whose provider keeps
+// Engine of the session bound to the env, opened the first time. nil when no engine is registered, and for a route whose provider keeps
 // the session's messages itself within the model's window, such as the Codex app
 func (a *Agent) engine(r *run, env *contexts.Env) contexts.Engine {
 	if a.contexts == nil || a.transports.Holds(env.Route) {
@@ -250,7 +250,7 @@ func (a *Agent) engine(r *run, env *contexts.Env) contexts.Engine {
 	if opened {
 		engine = a.contexts.Open(env)
 		if env.Config.GetBool(contextsconfig.CheckpointRequired) && !a.contexts.Checkpointed(env.Config) {
-			log.Warn().Msgf("%s is on but the memory service of this profile saves no checkpoint of a session, so summaries stop until it does. "+
+			log.Warn().Msgf("%s is on but this profile's memory service does not save session checkpoints, so summaries are disabled. "+
 				"Turn %s off, or pick a memory service that saves checkpoints in /memory.", contextsconfig.CheckpointRequired,
 				contextsconfig.CheckpointRequired)
 		}
@@ -290,7 +290,7 @@ func (a *Agent) raisedNotice(r *run, env *contexts.Env, engine contexts.Engine) 
 	}
 }
 
-// Shows what the session does besides the reply, empty once it is done; a line marked as a row, and with progress notices on any line, is
+// Shows what the session does besides the reply, empty once it is done. A line marked as a row, and with progress notices on any line, is
 // kept in the transcript as well
 func (a *Agent) activity(r *run, settings *config.Config, text string, row bool) {
 	r.mu.Lock()
@@ -365,7 +365,7 @@ func requestTokens(counter contexts.Counter, system []*sessionsv1.Message, messa
 }
 
 // Size of a request in tokens: the system prompt, the messages and the tool definitions, counted with the model's own tokenizer where
-// the counter has it, else estimated; whether it was counted
+// the counter has it, otherwise estimated. Whether it was counted
 func requestCount(counter contexts.Counter, system []*sessionsv1.Message, messages []*sessionsv1.Message, definitions []map[string]any) (int,
 	bool) {
 	text := ""
@@ -384,7 +384,7 @@ func requestCount(counter contexts.Counter, system []*sessionsv1.Message, messag
 const measureWait = 10 * time.Second
 
 // Size of a request in tokens as the model's own tokenizer or, where none is here and Ask the provider is on, the provider counts it, for
-// a decision that rests on the exact number; the estimate given and false where neither counted it
+// a decision that rests on the exact number. The estimate given and false where neither counted it
 func (a *Agent) measured(ctx context.Context, settings *config.Config, route provider.Route, system, messages []*sessionsv1.Message,
 	definitions []map[string]any, estimate int) (int, bool) {
 	if a.tokenizers == nil {

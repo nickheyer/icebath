@@ -52,7 +52,7 @@ func TestApprovalPromptsCloseWhereTheyStand(t *testing.T) {
 	if err := g.converse(g.ctx, f.link, press("ap:a1:deny"), true, nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(conn.did) != did || len(answers.approved) != 1 || !strings.Contains(conn.acks[len(conn.acks)-1], "waits for no answer here") {
+	if len(conn.did) != did || len(answers.approved) != 1 || !strings.Contains(conn.acks[len(conn.acks)-1], "is not waiting for an answer here") {
 		t.Fatalf("a second press: did %q, acks %q", conn.did[did:], conn.acks)
 	}
 	// An answer the agent refuses leaves the prompt open, and one answered elsewhere closes as the agent stops telling of it
@@ -86,7 +86,7 @@ func TestApprovalPromptsCloseWhereTheyStand(t *testing.T) {
 	if last := conn.did[len(conn.did)-1]; !strings.HasPrefix(last, "edit p3 ") || !strings.Contains(last, "No longer waiting") {
 		t.Fatalf("a prompt answered elsewhere became %q", last)
 	}
-	if want := []string{"", "That prompt waits for no answer here. It was answered already, or it is someone else's to answer.",
+	if want := []string{"", "That prompt is not waiting for an answer here. It was already answered, or someone else must answer it.",
 		"The command changed since."}; !slices.Equal(conn.acks, want) {
 		t.Fatalf("acks %q", conn.acks)
 	}

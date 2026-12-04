@@ -35,7 +35,7 @@ func (c checks) signin(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	signin, found, err := c.accounts.Kept(cfg)
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The Spotify sign-in can't be read", Detail: doctor.Said(err), Key: "unread",
-			Fix: "Sign in to Spotify again in /spotify, which writes it anew."}}, nil
+			Fix: "Sign in to Spotify again in /spotify, which writes it again."}}, nil
 	}
 	clientSet := strings.TrimSpace(cfg.GetString(spotifyconfig.ClientID)) != ""
 	if !found {
@@ -43,16 +43,16 @@ func (c checks) signin(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 			return nil, nil
 		}
 		if why := account.Unusable(cfg.GetString(spotifyconfig.Redirect)); why != "" {
-			return []doctor.Finding{{Status: doctor.Warn, Text: "The redirect address of Spotify is one Spotify refuses",
+			return []doctor.Finding{{Status: doctor.Warn, Text: "Spotify refuses the redirect address",
 				Detail: cfg.GetString(spotifyconfig.Redirect), Fix: why, Key: "redirect"}}, nil
 		}
-		return []doctor.Finding{{Status: doctor.Note, Text: "A Client ID of Spotify is set, but the profile is not signed in",
+		return []doctor.Finding{{Status: doctor.Note, Text: "A Spotify Client ID is set, but the profile is not signed in",
 			Fix: "Sign in to Spotify in /spotify so the agent can use it.", Key: "signed_out"}}, nil
 	}
 	var out []doctor.Finding
 	switch {
 	case signin.Refused != "":
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Spotify stopped taking the sign-in of the profile", Detail: signin.Refused,
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Spotify stopped accepting the profile's sign-in", Detail: signin.Refused,
 			Fix: "Sign in to Spotify again in /spotify.", Key: "refused"})
 	case signin.Refresh == "" && time.Now().After(signin.Expires):
 		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The Spotify sign-in expired and can't renew",
@@ -63,11 +63,11 @@ func (c checks) signin(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	}
 	if missing := account.Missing(signin); len(missing) > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The Spotify sign-in lacks permissions the tools use",
-			Detail: strings.Join(missing, ", "), Fix: "Sign in to Spotify again in /spotify, which asks for them; check Permissions asked too.",
+			Detail: strings.Join(missing, ", "), Fix: "Sign in to Spotify again in /spotify, which asks for them. Check Permissions asked too.",
 			Key: "scopes"})
 	}
 	if len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Signed in to Spotify as " + strs.Filled(signin.Who(), "an account that gave no name")})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Signed in to Spotify as " + strs.Filled(signin.Who(), "an unnamed account")})
 	}
 	return out, nil
 }
@@ -86,14 +86,14 @@ func (c checks) answer(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		return []doctor.Finding{{Status: doctor.Good, Text: "Spotify takes the sign-in and answers"}}, nil
 	}
 	if failure, ok := errors.AsType[*account.Failure](err); ok {
-		finding := doctor.Finding{Status: doctor.Fail, Text: "Spotify refuses the sign-in of the profile", Detail: failure.Detail, Fix: failure.Message,
+		finding := doctor.Finding{Status: doctor.Fail, Text: "Spotify refuses the profile's sign-in", Detail: failure.Detail, Fix: failure.Message,
 			Key: "refused"}
 		switch failure.Outcome {
 		case account.Limited, account.Unreached:
 			finding.Status, finding.Text, finding.Key = doctor.Warn, "Spotify could not answer just now", "unreached"
 		case account.Refusal:
-			finding.Fix += " Spotify asks the account that made the app of the Client ID to have Premium, and lets in only the accounts " +
-				"added under User Management of the app."
+			finding.Fix += " Spotify requires Premium for the Client ID app owner's account, and only allows accounts " +
+				"added under the app's User Management."
 		}
 		return []doctor.Finding{finding}, nil
 	}
@@ -102,5 +102,5 @@ func (c checks) answer(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 			Fix: "Sign in to Spotify again in /spotify.", Key: "renewal"}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Warn, Text: "Spotify could not be asked", Detail: doctor.Said(err),
-		Fix: "Check the internet connection or proxy of the profile.", Key: "unreached"}}, nil
+		Fix: "Check the profile's internet connection or proxy.", Key: "unreached"}}, nil
 }

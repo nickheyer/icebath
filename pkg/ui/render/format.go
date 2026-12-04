@@ -75,9 +75,9 @@ type wrapKey struct {
 // Sequences a style of each color and weight opens and closes a line of text with, learned once each
 var wraps sync.Map
 
-// Text in the foreground color, bold when asked, exactly as a style of that color and weight renders it. One line of text, what nearly every
-// caller hands, is wrapped in the sequences the style opens and closes a line with, learned once for each color and weight; text over several
-// lines or with tabs or carriage returns, which the style lays out itself, is rendered by the style
+// Text in the foreground color, bold when asked, exactly as a style of that color and weight renders it. One line of text, what nearly
+// every caller hands, is wrapped in the sequences the style opens and closes a line with, learned once for each color and weight. Text over
+// several lines or with tabs or carriage returns, which the style lays out itself, is rendered by the style
 func tinted(text string, fg color.Color, bold bool) string {
 	if strings.ContainsAny(text, "\n\r\t") {
 		return lipgloss.NewStyle().Foreground(fg).Bold(bold).Render(text)
@@ -109,7 +109,8 @@ func Elapsed(d time.Duration) string {
 	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 }
 
-// When something happened, in the person's own zone: the time for today, the day for this year, else the day and the year; empty for no time
+// When something happened, in the user's own zone: the time for today, the day for this year, otherwise the day and the year. Empty for no
+// time
 func When(at time.Time) string {
 	if at.IsZero() || at.Unix() == 0 {
 		return ""
@@ -125,8 +126,8 @@ func When(at time.Time) string {
 	return at.Format("Jan 2 2006")
 }
 
-// When something happened as a sentence says it after a verb, in the person's own zone: at the time for today, on the day for this year,
-// else on the day and the year; empty for no time
+// When something happened as a sentence says it after a verb, in the user's own zone: at the time for today, on the day for this year,
+// otherwise on the day and the year. Empty for no time
 func On(at time.Time) string {
 	switch text := When(at); {
 	case text == "":
@@ -138,7 +139,7 @@ func On(at time.Time) string {
 	}
 }
 
-// A time to come or gone, in words: now, in 5 minutes, 3 hours ago, or the day and time past a day either way; empty for no time
+// A time to come or gone, in words: now, in 5 minutes, 3 hours ago, or the day and time past a day either way. Empty for no time
 func Relative(at time.Time) string {
 	if at.IsZero() {
 		return ""

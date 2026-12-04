@@ -23,7 +23,7 @@ import (
 )
 
 // Publishes a skill, by its path in the skills folder or an absolute one, ~ for the user's home folder, to a registry once its scan finds
-// nothing dangerous; false when it was not published
+// nothing dangerous. false when it was not published
 func (h *Hub) Publish(ctx context.Context, scope *skills.Scope, skillPath, target, repo string, say Say) (bool, error) {
 	r := h.run(scope, say)
 	dir := fsx.ExpandHome(skillPath)
@@ -50,7 +50,7 @@ func (h *Hub) Publish(ctx context.Context, scope *skills.Scope, skillPath, targe
 		r.fail("The SKILL.md needs a description: line in its front matter.")
 		return false, nil
 	}
-	r.line(Heading, "Scanning %s for risks before it is published…", name)
+	r.line(Heading, "Scanning %s for risks before it is published...", name)
 	result, _, err := r.scan(ctx, dir, "self", "", "")
 	if err != nil {
 		return false, err
@@ -70,7 +70,7 @@ func (h *Hub) Publish(ctx context.Context, scope *skills.Scope, skillPath, targe
 			r.fail("Publishing to GitHub needs a sign-in. Set the GitHub token of the skills hub, or run gh auth login.")
 			return false, nil
 		}
-		r.line(Heading, "Publishing %s to %s…", name, repo)
+		r.line(Heading, "Publishing %s to %s...", name, repo)
 		message, ok := r.publish(ctx, dir, name, repo)
 		if !ok {
 			r.fail("%s", message)
@@ -117,7 +117,7 @@ func (r *run) githubCall(ctx context.Context, method, path string, timeout time.
 	return resp.StatusCode, data, err
 }
 
-// Forks the repository, makes a branch, uploads the skill's files under skills/<name> and opens a pull request; what happened, as the
+// Forks the repository, makes a branch, uploads the skill's files under skills/<name> and opens a pull request. What happened, as the
 // user reads it
 func (r *run) publish(ctx context.Context, dir, name, target string) (string, bool) {
 	status, body, err := r.githubCall(ctx, http.MethodPost, target+"/forks", 30*time.Second, nil)

@@ -13,7 +13,7 @@ import (
 )
 
 // Sections of the settings of the extensions a profile installed, one for each under extensions.<name>: whether it loads, and the
-// settings its manifest declares; and under it, for one granted requests that reach what the person picks, such as MCP servers, what the
+// settings its manifest declares. And under it, for one granted requests that reach what the user picks, such as MCP servers, what the
 // person allows it there
 type sections struct {
 	host *Extensions
@@ -24,7 +24,7 @@ func (s sections) Sections(values *config.Config) []config.Section {
 	// Whether each is on is not read, as reading it would make these sections again
 	for _, e := range s.host.installed(values, false) {
 		section := config.Section{Key: extensionsconfig.Section(e.Name), Parent: extensionsconfig.Key, Title: e.Title(),
-			About: "Settings of the extension " + e.Title(), Into: extensionsconfig.Key,
+			About: e.Title() + " extension settings", Into: extensionsconfig.Key,
 			Settings: []config.Setting{{Key: extensionsconfig.Of(e.Name, extensionsconfig.Enabled), Title: "On",
 				About: "Whether the extension loads.", Default: false, Custom: true}}}
 		if e.Manifest != nil {

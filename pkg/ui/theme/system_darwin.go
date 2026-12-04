@@ -11,7 +11,7 @@ import (
 )
 
 // Whether the desktop asks programs for light colors, as macOS says it, alpha's way: AppleInterfaceStyle is Dark in dark mode and unset in
-// light mode; false where it can't be asked
+// light mode. false where it can't be asked
 func SystemLight(ctx context.Context) (light, ok bool) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()

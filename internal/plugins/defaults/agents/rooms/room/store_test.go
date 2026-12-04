@@ -27,7 +27,7 @@ import (
 // How long the leases the tests work under last: long enough that none runs out under a test however slow its disk is
 const testHold = time.Hour
 
-// Settings and a runner host of a folder of the test's own, as an icebath started in it has them, with what tells the person
+// Settings and a runner host of a folder of the test's own, as an icebath started in it has them, with what tells the user
 func testHome(t *testing.T) (*config.Config, *runner.Runner, *sessions.Sessions) {
 	t.Helper()
 	dir := t.TempDir()
@@ -143,7 +143,7 @@ func testRoom(t *testing.T, s *Store, id string) Room {
 	return made
 }
 
-// A message of the person written at the end of the log of the room
+// A message of the user written at the end of the log of the room
 func testSay(t *testing.T, s *Store, found Room, client, text string) Event {
 	t.Helper()
 	id, err := UserEventID(client)
@@ -219,7 +219,7 @@ func testIDs(events []Event) []string {
 	return out
 }
 
-// The file of the rooms is made on its first use, found as it should be by a second store, moved aside with the person told when it is
+// The file of the rooms is made on its first use, found as it should be by a second store, moved aside with the user told when it is
 // no file of the rooms, and closed for good
 func TestTheStoreOpensItsFile(t *testing.T) {
 	t.Run("a new file is made, shaped, opened a second time and closed", func(t *testing.T) {
@@ -263,7 +263,7 @@ func TestTheStoreOpensItsFile(t *testing.T) {
 			t.Errorf("the rooms after the file was closed and opened: expected the one room kept, got %+v", rooms)
 		}
 	})
-	t.Run("a file that is no database is moved aside and the person told", func(t *testing.T) {
+	t.Run("a file that is no database is moved aside and the user told", func(t *testing.T) {
 		cfg, host, stores := testHome(t)
 		s := New(cfg, host)
 		defer s.Close()
@@ -277,11 +277,11 @@ func TestTheStoreOpensItsFile(t *testing.T) {
 		testOK(t, "looking for the file moved aside", err)
 		testSame(t, "the files moved aside", len(aside), 1)
 		told := stores.Registry.Read("default", "")
-		if !slices.ContainsFunc(told, func(text string) bool { return strings.Contains(text, "moved aside") }) {
-			t.Errorf("what the person was told: expected a notice that the file was moved aside, got %q", told)
+		if !slices.ContainsFunc(told, func(text string) bool { return strings.Contains(text, "was moved to") }) {
+			t.Errorf("what the user was told: expected a notice that the file was moved aside, got %q", told)
 		}
 	})
-	t.Run("a file of another layout is moved aside and the person told", func(t *testing.T) {
+	t.Run("a file of another layout is moved aside and the user told", func(t *testing.T) {
 		cfg, host, stores := testHome(t)
 		s := New(cfg, host)
 		defer s.Close()
@@ -300,7 +300,7 @@ func TestTheStoreOpensItsFile(t *testing.T) {
 		testSame(t, "the files moved aside", len(aside), 1)
 		told := stores.Registry.Read("default", "")
 		if !slices.ContainsFunc(told, func(text string) bool { return strings.Contains(text, "another version") }) {
-			t.Errorf("what the person was told: expected a notice that the file was of another version, got %q", told)
+			t.Errorf("what the user was told: expected a notice that the file was of another version, got %q", told)
 		}
 	})
 }
@@ -661,10 +661,10 @@ func TestTheLogOfARoom(t *testing.T) {
 		refused(t, "an event that says the room was disbanded", probe(Disbanding{}), ErrInvalid)
 		member := probe(Message{Thread: "main", Text: "Hello"})
 		member.Actor = Actor{Kind: ActorMember, ID: "ann"}
-		refused(t, "a message of the person written by a member", member, ErrInvalid)
+		refused(t, "a message of the user written by a member", member, ErrInvalid)
 		person := probe(Activity{Discussion: first, Thread: "main", Status: ActivitySettled, Reason: "silent_round"})
 		person.Actor = Actor{Kind: ActorUser, ID: "local"}
-		refused(t, "an event of the host written by the person", person, ErrInvalid)
+		refused(t, "an event of the host written by the user", person, ErrInvalid)
 		wrong := probe(Reply{Coordinates: at, Text: "Hi"})
 		wrong.Actor = Actor{Kind: ActorMember, ID: "bob"}
 		refused(t, "a reply written by another member than its own", wrong, ErrInvalid)
@@ -923,7 +923,7 @@ func TestTheLogOfARoom(t *testing.T) {
 	})
 }
 
-// A room keeps so many events and bytes, every room together so many bytes, and so many rooms live or stay disbanded; what stops or
+// A room keeps so many events and bytes, every room together so many bytes, and so many rooms live or stay disbanded. What stops or
 // ends a room is still written past those
 func TestRoomsKeepNoMoreThanTheyMay(t *testing.T) {
 	s := testStore(t)
@@ -1038,7 +1038,7 @@ func TestRoomsKeepNoMoreThanTheyMay(t *testing.T) {
 	})
 }
 
-// One run of icebath holds a room at a time; a reply is queued once, started in its order, and ends by exactly one of the moves a task
+// One run of icebath holds a room at a time. A reply is queued once, started in its order, and ends by exactly one of the moves a task
 // makes, each told again without harm and refused once the task or the lease moved on; approvals, stalls and sessions are kept with it
 func TestTheRepliesMembersOwe(t *testing.T) {
 	s := testStore(t)
@@ -1175,7 +1175,7 @@ func TestTheRepliesMembersOwe(t *testing.T) {
 		created := work
 		created.Discussion, created.Source, created.Input = "system:room-created", 1, Input{Seqs: []int64{1}}
 		_, err = s.Admit(ctx, fresh, created, at)
-		testRefused(t, "queueing a reply to an event that is no message of the person", err, ErrInvalid)
+		testRefused(t, "queueing a reply to an event that is no message of the user", err, ErrInvalid)
 		misnamed := work
 		misnamed.Discussion = "user:elsewhere"
 		_, err = s.Admit(ctx, fresh, misnamed, at)
@@ -1640,11 +1640,11 @@ func TestTheRepliesMembersOwe(t *testing.T) {
 		testTrue(t, "a lease taken again by its holder leaves the room stalled", stalled(t).Stalled)
 		testOK(t, "letting the lease go", s.Release(ctx, lease))
 		lease, err = s.Acquire(ctx, binding, "p7", LeaseTTL)
-		testOK(t, "taking the lease anew", err)
-		testTrue(t, "a lease taken anew by another run of icebath leaves the room stalled", stalled(t).Stalled)
+		testOK(t, "taking the lease again", err)
+		testTrue(t, "a lease taken again by another run of icebath leaves the room stalled", stalled(t).Stalled)
 		testOK(t, "forgetting the failures of a stalled room", s.Unstall(ctx, "work"))
 		testDeep(t, "how the preparation of a stalled room stands once its failures are forgotten", stalled(t), Stall{})
-		testOK(t, "stalling a room at once", s.Stall(ctx, "work", "The person asked, and it failed again."))
+		testOK(t, "stalling a room at once", s.Stall(ctx, "work", "The user asked, and it failed again."))
 		stall = stalled(t)
 		testTrue(t, "a room stalled at once is stalled", stall.Failures == StallAfter && stall.Stalled)
 		testOK(t, "forgetting the failures of a room", s.Unstall(ctx, "work"))
@@ -1763,7 +1763,7 @@ func TestTheRepliesMembersOwe(t *testing.T) {
 }
 
 // The index of a log hands the policy the one discussion that is not at rest, with what was said before it and what each member read,
-// after every kind of event; and tells what of a task is in the log, what is left to write of it, and whether a discussion paused
+// after every kind of event. And tells what of a task is in the log, what is left to write of it, and whether a discussion paused
 func TestWhatThePolicyReadsOfALog(t *testing.T) {
 	s := testStore(t)
 	ctx := t.Context()
@@ -1845,7 +1845,7 @@ func TestWhatThePolicyReadsOfALog(t *testing.T) {
 		testTrue(t, "what the members read of a room where nobody spoke", shot.Watermarks != nil && len(shot.Watermarks) == 0)
 		testTrue(t, "a room read to its end with no task has nothing to do", !due(t))
 	})
-	t.Run("a message of the person starts a discussion", func(t *testing.T) {
+	t.Run("a message of the user starts a discussion", func(t *testing.T) {
 		first = testSay(t, s, found, "m1", "What do you think?")
 		testTrue(t, "a room with a message nobody read has something to do", due(t))
 		shot := snapshot(t)
@@ -1914,7 +1914,7 @@ func TestWhatThePolicyReadsOfALog(t *testing.T) {
 		snapshot(t)
 		testTrue(t, "the log tells of a task put off at the try it was put off at", published(t, off))
 		testDeep(t, "the tasks whose outcome the log does not tell, once it tells of the one put off", owed(t), []string{})
-		testTrue(t, "a room whose task waits on the person has nothing to do", !due(t))
+		testTrue(t, "a room whose task waits on the user has nothing to do", !due(t))
 		_, err = s.RequeueDeferred(ctx, ident(5), binding, 1, 0)
 		testOK(t, "trying the reply that was put off again", err)
 		again, err := s.DeferRunning(ctx, run(t, 5), "The member is still busy.")
@@ -1953,7 +1953,7 @@ func TestWhatThePolicyReadsOfALog(t *testing.T) {
 		testDeep(t, "the events of the next discussion, with what was said before", testIDs(shot.Events), said)
 		testSame(t, "what a member read before, kept for the next discussion", shot.Watermarks["ann"], replied)
 	})
-	t.Run("a discussion that paused goes on when the person lets it", func(t *testing.T) {
+	t.Run("a discussion that paused goes on when the user lets it", func(t *testing.T) {
 		bounded := testTell(t, s, found, "dactivity:2", Activity{Discussion: second.ID, Thread: "main", Status: ActivityBounded,
 			Reason: "max_rounds"})
 		testSame(t, "the thread once the discussion paused", snapshot(t).Thread, "")
@@ -2070,7 +2070,7 @@ func testOnDisk(s *Store, blob string) bool {
 	return err == nil
 }
 
-// A message of the person that lists the files, sent as the service sends one: the files bound to its event, then the event written
+// A message of the user that lists the files, sent as the service sends one: the files bound to its event, then the event written
 func testSend(t *testing.T, s *Store, in Room, client string, files ...File) Event {
 	t.Helper()
 	id, err := UserEventID(client)
@@ -2097,8 +2097,8 @@ func testBulk(t *testing.T, s *Store, room, tag, blob string, n int) {
 		`'committed', 0, 0, NULL FROM n`, n, tag, tag, room, blob)
 }
 
-// A file is told by its bytes and kept once under the id it was uploaded with, within what a room and every room together keep; bound to
-// the message that will list it and let go when that is not written; and read by whom it is for, whole and checked against the digest it
+// A file is told by its bytes and kept once under the id it was uploaded with, within what a room and every room together keep. Bound to
+// the message that will list it and let go when that is not written. And read by whom it is for, whole and checked against the digest it
 // was kept with
 func TestTheFilesOfRooms(t *testing.T) {
 	s := testStore(t)
@@ -2436,7 +2436,7 @@ func TestTheFilesOfRooms(t *testing.T) {
 }
 
 // A file bound to a message is kept for good once its message is written, let go when its message came without it or never came, and
-// held on while a reply still owes it; one past its time goes with its bytes once nothing else lists them, and the files of a room go
+// held on while a reply still owes it. One past its time goes with its bytes once nothing else lists them, and the files of a room go
 // with the room
 func TestFilesAreKeptHeldAndRemoved(t *testing.T) {
 	s := testStore(t)

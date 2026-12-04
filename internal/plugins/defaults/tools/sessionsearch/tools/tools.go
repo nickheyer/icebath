@@ -77,12 +77,12 @@ func (r registrant) Tools() []tools.Def {
 		Group:   "Sessions",
 		Icon:    tools.IconSearch,
 		Subject: "query",
-		Schema: tools.Schema("Search or read past Icebath conversations of this profile (FTS5), or scroll inside one. The arguments pick one of "+
+		Schema: tools.Schema("Search or read this profile's past Icebath conversations (FTS5), or scroll inside one. The arguments pick one of "+
 			"four shapes. `query` is discovery: the top matching sessions, the best one fully hydrated. `session_id` with `around_message_id` is "+
-			"scroll: a window of messages around an anchor. `session_id` alone reads a whole session, which is how you open an "+
+			"scroll: a message window around an anchor. `session_id` alone reads a whole session, which is how you open an "+
 			"`@session:<profile>/<id>` link, passing the whole link as session_id. No arguments browse recent sessions. Results are actual DB "+
 			"messages, no LLM. Searches conversation history ONLY. When the user gave a direct source (URL, file, contact, live system), inspect "+
-			"that first, and never conclude 'not found' from history alone. Use for questions about past conversations: 'what did we do about X', "+
+			"that first, and never conclude 'not found' only from history. Use for questions about past conversations: 'what did we do about X', "+
 			"'where did we leave Y'. When referring the user to a session, write its `link` value verbatim inline, where it renders as a titled link.",
 			[]string{},
 			map[string]any{
@@ -96,13 +96,13 @@ func (r registrant) Tools() []tools.Def {
 					"only. 'adaptive' (default) fully hydrates the top-ranked result and returns only the exact anchor message for lower-ranked results. " +
 					"'full' returns bookends and the complete anchored window for every result."},
 				"after": tools.Property("string", "Discovery shape only. Inclusive lower bound on session start time. ISO date/datetime (e.g. 2026-06-01) "+
-					"or relative duration (7d, 24h, 2w = within the last N). Use only when the user names a time frame. sort is a ranking bias, not a bound."),
+					"or relative duration (7d, 24h, 2w = within the last N). Use only when the user gives a time frame. sort is a ranking bias, not a bound."),
 				"before": tools.Property("string", "Discovery shape only. Exclusive upper bound on session start time. ISO date/datetime (a date-only value "+
-					"is midnight UTC that day) or relative duration (7d = older than a week). Use only when the user names a time frame."),
+					"is midnight UTC that day) or relative duration (7d = older than a week). Use only when the user gives a time frame."),
 				"exclude_session_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Discovery shape only. " +
 					"Session ids already inspected this task. Those sessions and their lineage are omitted so a later query explores instead of repeating " +
 					"the same hit. Cap 20."},
-				"session_id": tools.Property("string", "Read and scroll shapes. Session to read whole, or to scroll inside with around_message_id. Use "+
+				"session_id": tools.Property("string", "Read and scroll shapes. Session to read in full, or to scroll inside with around_message_id. Use "+
 					"a session_id or link a prior result returned."),
 				"around_message_id": tools.Property("integer", "Scroll shape. Message id to center the window on: match_message_id from a discovery "+
 					"result, or any id from a prior window."),
@@ -157,8 +157,8 @@ func (r registrant) handle(ctx context.Context, call *tools.Call) string {
 	s := search{store: store, profile: cfg.Profile(), current: call.SessionID, zone: zone}
 	id, foreign := s.bare(transport.Text(args["session_id"]))
 	if foreign {
-		return failure("That session belongs to another profile.", fmt.Sprintf("%s is a session of another profile, and a session reads only "+
-			"those of its own profile, %s.", id, s.profile))
+		return failure("That session belongs to another profile.", fmt.Sprintf("%s belongs to another profile, and a session can only read "+
+			"sessions from its own profile, %s.", id, s.profile))
 	}
 	if id != "" {
 		if anchor, present := args["around_message_id"]; present && anchor != nil {
@@ -254,7 +254,7 @@ func clamp(value any, fallback, low, high int) int {
 	return int(min(max(n, int64(low)), int64(high)))
 }
 
-// Sessions a discovery leaves out, by id or link, each once, at most twenty; a link to another profile's names none it could find
+// Sessions a discovery leaves out, by id or link, each once, at most twenty. A link to another profile's names none it could find
 func (s search) excluded(raw any) []string {
 	var items []any
 	switch v := raw.(type) {
@@ -304,7 +304,7 @@ func within(started *timestamppb.Timestamp, after, before *time.Time) bool {
 	return (after == nil || !at.Before(*after)) && (before == nil || at.Before(*before))
 }
 
-// Result the model reads when the call fails: why, in words the person reads too, and what the model alone needs to know of it
+// Result the model reads when the call fails: why, in words the user reads too, and what the model alone needs to know of it
 func failure(message, hint string) string {
 	return tools.JSON(struct {
 		Error   string `json:"error"`
@@ -437,7 +437,7 @@ func shape(m *sessionsv1.Message, anchor int64, limit int) shaped {
 		out.ToolCalls = append(out.ToolCalls, entry)
 	}
 	if limit > 0 {
-		if fitted := strs.Fit(content, limit+1, "…"); fitted != content {
+		if fitted := strs.Fit(content, limit+1, "..."); fitted != content {
 			out.Content, out.Truncated, out.Original = fitted, true, utf8.RuneCountInString(content)
 		}
 	}
@@ -579,7 +579,7 @@ func bookends(messages []*sessionsv1.Message) []shaped {
 	return out
 }
 
-// Result of a match: the messages around it, all of them in full detail, only the match itself otherwise; nil when they can't be read
+// Result of a match: the messages around it, all of them in full detail, only the match itself otherwise. nil when they can't be read
 func (s search) hydrate(ctx context.Context, root string, hit *sessionsv1.Hit, detail string) *found {
 	id := cmp.Or(hit.GetSessionId(), root)
 	window, err := s.store.Around(ctx, id, hit.GetId(), 5, 3, roles)
@@ -863,7 +863,7 @@ func (s search) scroll(ctx context.Context, id string, raw any, size any) string
 	warning := ""
 	if len(window.Messages) == 0 && owner != "" && owner != id && s.sameLineage(ctx, id, owner) {
 		if moved, err := s.store.Around(ctx, owner, anchor, width, 0, nil); err == nil && len(moved.Messages) > 0 {
-			warning = fmt.Sprintf("around_message_id %d lives in %s, of the same lineage as %s, so the window shown is of %s.", anchor, owner, id,
+			warning = fmt.Sprintf("around_message_id %d lives in %s, which shares a lineage with %s, so the window shown comes from %s.", anchor, owner, id,
 				owner)
 			window, id = moved, owner
 			if described := s.session(ctx, owner); described.GetId() != "" {

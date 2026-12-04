@@ -335,7 +335,7 @@ func dates(from, to string) (string, string, error) {
 	return fromDate, toDate, nil
 }
 
-// Day a date argument names, month and day with or without a leading zero; false when it is blank
+// Day a date argument names, month and day with or without a leading zero. false when it is blank
 func day(value, field string) (time.Time, bool, error) {
 	if value = strings.TrimSpace(value); value == "" {
 		return time.Time{}, false, nil
@@ -361,8 +361,8 @@ func (e *statusError) Error() string {
 	return fmt.Sprintf("%d %s Error: %s for url: %s", e.response.Status, class, http.StatusText(e.response.Status), e.response.URL)
 }
 
-// What xAI said: the code and error of its JSON answer, else its answer as text, else the status line, which also stands for a page of
-// HTML such as a gateway's error page
+// What xAI said: the code and error of its JSON answer, otherwise its answer as text, otherwise the status line, which also stands for a
+// page of HTML such as a gateway's error page
 func (e *statusError) message() string {
 	text := strings.TrimSpace(e.response.Text())
 	var detail map[string]web.Text

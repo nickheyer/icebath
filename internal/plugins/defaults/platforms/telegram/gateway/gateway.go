@@ -65,7 +65,7 @@ const (
 	floodTries = 3
 )
 
-// Largest file the bot takes from Telegram's own servers and sends to them, and those of a Bot API server of the person's own
+// Largest file the bot takes from Telegram's own servers and sends to them, and those of a Bot API server of the user's own
 const (
 	fetchLimit      = 20 << 20
 	sendLimit       = 50 << 20
@@ -74,7 +74,7 @@ const (
 )
 
 // How often the bot asks who it is, as BotFather may give it another handle, and how old a kept place in the messages may be: past a
-// week without messages Telegram numbers them anew, lower than before
+// week without messages Telegram numbers them again, lower than before
 const (
 	refreshEvery = 5 * time.Minute
 	offsetFor    = 6 * 24 * time.Hour
@@ -88,7 +88,7 @@ var updates = []string{"message", "edited_message", "channel_post", "edited_chan
 
 const hint = "You are on Telegram. Standard Markdown is shown as rich text: bold, italic, struck text, code, blocks of code, links and " +
 	"quotes all render, tables are shown as a block of plain text, so prefer short lists to wide tables. Keep replies conversational; a " +
-	"long one is split into several messages. To send a file, put MEDIA:/absolute/path on a line of its own: images show as photos, audio " +
+	"long one is split into several messages. To send a file, put MEDIA:/absolute/path on its own line: images show as photos, audio " +
 	"plays in the chat, and with [[audio_as_voice]] in the reply an audio file is sent as a voice message. Other files arrive as documents."
 
 // Registers Telegram with the chat apps. The speech of the computer, when there is any, is what reads how large and how long the videos
@@ -97,7 +97,7 @@ func Register(registry *gateway.Registry, sounds *speech.Speech) {
 	registry.Register(gateway.Platform{
 		Name:        telegramconfig.Name,
 		Title:       "Telegram",
-		About:       "A bot of yours on Telegram",
+		About:       "Your Telegram bot",
 		VoiceFormat: "ogg",
 		Limit:       messageLimit,
 		Measure:     markup.UTF16,
@@ -129,7 +129,7 @@ type bot struct {
 	client             *http.Client
 	// Who the bot is, which never changes
 	id int64
-	// The bot talks to a Bot API server of the person's own, which takes larger files and may hand them out from its disk
+	// The bot talks to a Bot API server of the user's own, which takes larger files and may hand them out from its disk
 	local bool
 	// The speech of the computer, which reads the videos the bot sends, nil when it has none
 	speech *speech.Speech
@@ -162,7 +162,7 @@ type bot struct {
 	turns   map[string]*turn
 	rests   map[string]time.Time
 	retyped map[string]time.Time
-	// The commands a person may run, those the menu lists, the name each listed one has elsewhere by the name it has there, and the forums
+	// The commands a user may run, those the menu lists, the name each listed one has elsewhere by the name it has there, and the forums
 	// the menu was set for since it changed (menu.go)
 	commands []gateway.Command
 	menu     []listing
@@ -241,7 +241,7 @@ func (b *bot) call(ctx context.Context, method string, params, out any) error {
 	}, out)
 }
 
-// A file a call carries: the part of the form it goes in, and what opens its bytes anew for each try of the call
+// A file a call carries: the part of the form it goes in, and what opens its bytes again for each try of the call
 type enclosure struct {
 	part wire.Part
 	open func() (io.ReadCloser, error)
@@ -310,7 +310,7 @@ func later(err error) error {
 // The failure without the token, which the address of every call holds
 func scrub(err error, token string) error {
 	if token != "" && strings.Contains(err.Error(), token) {
-		return errors.New(strings.ReplaceAll(err.Error(), token, "…"))
+		return errors.New(strings.ReplaceAll(err.Error(), token, "..."))
 	}
 	return err
 }
@@ -453,13 +453,13 @@ func (b *bot) handle() string {
 }
 
 // File of the profile that keeps the last update the bot took, so one Telegram hands out again after a restart is not answered twice.
-// It is the bot's own, so a profile given another bot starts afresh
+// It is the bot's own, so a profile given another bot starts again
 func (b *bot) offsetPath() string {
 	return filepath.Join(b.link.Folder(), "offset-"+strconv.FormatInt(b.id, 10))
 }
 
 // Asks Telegram for new messages until the connection ends, each ask held open until some arrive. A failure waits before the next ask, a
-// longer wait each time; a token Telegram took away or another program asking with the same token ends the connection. The place kept
+// longer wait each time. A token Telegram took away or another program asking with the same token ends the connection. The place kept
 // from before is taken up again unless it is older than Telegram keeps numbering on from
 func (b *bot) poll(ctx context.Context) {
 	defer close(b.done)

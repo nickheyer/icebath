@@ -22,7 +22,7 @@ func (foundry) Specs() []provider.Spec {
 
 // A request is billed at the tier its answer names, as the meters of the Azure Retail Prices API of Dec 1, 2026 price it: default at the
 // standard prices, priority at its own, flex at half the standard ones, past 272K tokens of input at the long context ones, not known where
-// Microsoft meters no such price; a Data Zone deployment at its share, each figure the one of the Data Zone meter
+// Microsoft meters no such price. A Data Zone deployment at its share, each figure the one of the Data Zone meter
 func TestTheCostOfTheTierServed(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	p := provider.New(cfg)

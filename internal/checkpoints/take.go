@@ -43,7 +43,7 @@ func (s *Store) Take(workdir, reason string) string {
 }
 
 // Takes one snapshot into the project's ref, the store lock held: the snapshot the files are as of, the one taken or the last when nothing
-// changed, empty when there is none; an error for a failure of the disk
+// changed, empty when there is none. An error for a failure of the disk
 func (s *Store) take(wd, reason string, prune bool) (string, error) {
 	failure, err := s.init()
 	if err != nil {
@@ -165,8 +165,8 @@ func key(path string) string {
 	return filepath.Clean(path)
 }
 
-// Folder whose snapshots a path belongs to: the deepest project of the store holding it, else the nearest folder above it with a
-// project marker below the home folder and its parents, else its own folder
+// Folder whose snapshots a path belongs to: the deepest project of the store holding it, otherwise the nearest folder above it with a
+// project marker below the home folder and its parents, otherwise its own folder
 func (s *Store) Project(path string) string {
 	if owner, ok := s.Holding(path); ok {
 		return owner

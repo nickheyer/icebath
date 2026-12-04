@@ -30,7 +30,7 @@ func blanking(registry *monitoring.Registry, agent *server.Agent) {
 
 func (blankReplies) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.agent.empty.replies", About: "Replies of the model with nothing in them, by what became of each", Unit: "{reply}",
+		{Name: "icebath.agent.empty.replies", About: "Empty model replies, by outcome", Unit: "{reply}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "kind", Values: blanks}}, From: blanked},
 	}
 }

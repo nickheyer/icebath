@@ -56,7 +56,7 @@ func readRef(path string) (*keyRef, error) {
 		return nil, &Error{fmt.Sprintf("%s can't be read: %v. Key in /vault says where the key should be.", filepath.Base(path), err)}
 	}
 	if ref.Storage != "keychain" || ref.Account == "" {
-		return nil, &Error{filepath.Base(path) + " does not name an entry in the keychain. Key in /vault says where the key should be."}
+		return nil, &Error{filepath.Base(path) + " does not point to a keychain entry. Key in /vault shows the expected key location."}
 	}
 	return &ref, nil
 }
@@ -91,7 +91,7 @@ func loadKey(ref *keyRef) ([]byte, error) {
 	}
 	value, ok, err := k.get(ref.service(), ref.Account)
 	if err != nil {
-		return nil, &KeychainUnavailable{Msg: refused("The keychain of this computer did not answer.", err)}
+		return nil, &KeychainUnavailable{Msg: refused("This computer's keychain did not respond.", err)}
 	}
 	if !ok || value == "" {
 		return nil, nil
@@ -106,14 +106,14 @@ func storeKey(ref *keyRef, key []byte) error {
 		return err
 	}
 	if err := k.set(ref.service(), ref.Account, string(key)); err != nil {
-		return &KeychainUnavailable{Msg: refused("The keychain of this computer refused the key.", err)}
+		return &KeychainUnavailable{Msg: refused("This computer's keychain refused the key.", err)}
 	}
 	back, _, err := k.get(ref.service(), ref.Account)
 	if err != nil {
-		return &KeychainUnavailable{Msg: refused("The keychain of this computer refused the key.", err)}
+		return &KeychainUnavailable{Msg: refused("This computer's keychain refused the key.", err)}
 	}
 	if back != string(key) {
-		return &KeychainUnavailable{Msg: "The keychain of this computer did not give back the key it was given."}
+		return &KeychainUnavailable{Msg: "This computer's keychain returned a different key than the stored one."}
 	}
 	return nil
 }

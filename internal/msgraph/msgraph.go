@@ -1,4 +1,4 @@
-// Package msgraph is icebath's one way to Microsoft Graph: the app registration a profile reaches it with (its own settings, else the
+// Package msgraph is icebath's one way to Microsoft Graph: the app registration a profile reaches it with (its own settings, otherwise the
 // sign-in a chat app of the same organisation keeps), the subscriptions every feature asks for, made and renewed before Graph ends them and
 // made again when Graph removes them, and the one receiver of the change notifications Graph posts, which checks each against the secret of
 // its subscription, takes it once, decrypts the resource data it carries and hands it to the feature the subscription is for. The host
@@ -23,7 +23,7 @@ type Want struct {
 	// Who it is for, unique within the profile and the same from one look to the next, the feature first: "teams_pipeline:<resource>",
 	// "webhook:<name>:<resource>"
 	Owner string
-	// What a person calls what it is for, such as "Teams meetings" or "the webhook mail"
+	// What a user calls what it is for, such as "Teams meetings" or "the webhook mail"
 	Title string
 	// Resource of Graph as Graph names it, without Graph's address: communications/onlineMeetings/getAllTranscripts
 	Resource string
@@ -42,8 +42,8 @@ type Registrant interface {
 // Registrant that takes the notifications of its subscriptions
 type Taker interface {
 	// Takes the notifications of the subscription of the owner, each checked against its secret, taken once and its resource data
-	// decrypted; the news that Graph removed it or could not deliver some of it among them, with Lifecycle set. An error is answered to Graph
-	// as a failure, which posts them again later, so take quickly: Graph waits three seconds, and what takes longer goes on after
+	// decrypted. The news that Graph removed it or could not deliver some of it among them, with Lifecycle set. An error is answered to
+	// Graph as a failure, which posts them again later, so take quickly: Graph waits three seconds, and what takes longer goes on after
 	Take(ctx context.Context, cfg *config.Config, owner string, notifications []graph.Notification) error
 }
 
@@ -102,7 +102,7 @@ func (r *Registry) taker(cfg *config.Config, owner string) (Taker, Want, bool) {
 type Told struct {
 	// notification, subscribed, renewed, removed or failed
 	Kind string
-	// For a notification: what became of it, accepted, duplicate, refused, other or undecrypted; for the rest the resource's kind
+	// For a notification: what became of it, accepted, duplicate, refused, other or undecrypted. For the rest the resource's kind
 	Outcome string
 	Count   int
 }
@@ -149,7 +149,7 @@ func New(cfg *config.Config, chats *gateway.Gateway) *Graph {
 	return g
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (g *Graph) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = g

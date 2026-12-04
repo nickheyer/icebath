@@ -62,7 +62,7 @@ const messageLimit = 4096
 
 // What the agent is told of writing in Buzz
 const hint = "You are collaborating in a Buzz workspace (Block's Nostr-based human+agent platform). Markdown IS supported. Users address " +
-	"you by @-mentioning your name or npub in channels; direct messages reach you without a mention. Keep responses conversational."
+	"you by @-mentioning your name or npub in channels, and direct messages reach you without a mention. Keep responses conversational."
 
 func Register(registry *gateway.Registry, host *terminal.Terminal) {
 	registry.Register(gateway.Platform{
@@ -168,7 +168,7 @@ type marks struct {
 	Channels map[string]*channel `json:"channels"`
 }
 
-// What a person was last found to be called, and when
+// What a user was last found to be called, and when
 type label struct {
 	name string
 	at   time.Time
@@ -251,8 +251,8 @@ var (
 	invoke = (*account).execute
 )
 
-// The buzz program: the one the settings name, else the one on the PATH the profile's commands get, else the one in the bin folder of the
-// person's home; empty when there is none
+// The buzz program: the one the settings name, otherwise the one on the PATH the profile's commands get, otherwise the one in the bin
+// folder of the user's home. Empty when there is none
 func (a *account) find(configured string) string {
 	if configured = strings.TrimSpace(configured); configured != "" {
 		if path := fsx.ExpandHome(configured); fsx.Executable(path) {
@@ -271,8 +271,8 @@ func (a *account) find(configured string) string {
 	return ""
 }
 
-// The key and the owner's approval of the credentials the buzz program keeps: those of the file named, else those of the first file of
-// the program's own folder in the person's home that holds a key
+// The key and the owner's approval of the credentials the buzz program keeps: those of the file named, otherwise those of the first file of
+// the program's own folder in the user's home that holds a key
 func credentials(file string) (key, approval string) {
 	var paths []string
 	if file = strings.TrimSpace(file); file != "" {
@@ -386,7 +386,7 @@ func (a *account) start(ctx context.Context) error {
 		return fmt.Errorf("Buzz could not say who the account is at %s: %w.", a.relay, err)
 	}
 	if len(who) == 0 || text(who[0]["pubkey"]) == "" {
-		return errors.New("Buzz knows no account for this key. Check that the key is a member of the community.")
+		return errors.New("Buzz has no account for this key. Check that the key is a community member.")
 	}
 	a.self = strings.ToLower(text(who[0]["pubkey"]))
 	a.selfNpub, a.displayName = npub(a.self), strings.TrimSpace(text(who[0]["display_name"]))
@@ -466,12 +466,12 @@ func (a *account) Close() error {
 	return nil
 }
 
-// Whether the profile lets the person talk to the agent in the chat, as the host of the chat apps says; false with no host to ask
+// Whether the profile lets the user talk to the agent in the chat, as the host of the chat apps says. false with no host to ask
 func (a *account) lets(chat gateway.Chat, person gateway.Person) bool {
 	return a.link.Lets(chat, person)
 }
 
-// Environment of the buzz program: the profile's as its commands get it, the home folder the person's own so the program finds what it
+// Environment of the buzz program: the profile's as its commands get it, the home folder the user's own so the program finds what it
 // keeps there, and what the account signs in with, forced through as the credentials they are
 func (a *account) environ() map[string]string {
 	extra := map[string]string{"BUZZ_RELAY_URL": a.relay, "_ICEBATH_FORCE_BUZZ_PRIVATE_KEY": a.key}
@@ -575,7 +575,7 @@ func (a *account) listed(ctx context.Context, args ...string) ([]map[string]any,
 	return out, nil
 }
 
-// A value the buzz program or the relay wrote, as text; empty for none
+// A value the buzz program or the relay wrote, as text. Empty for none
 func text(value any) string {
 	switch held := value.(type) {
 	case nil:
@@ -588,7 +588,7 @@ func text(value any) string {
 	return fmt.Sprint(value)
 }
 
-// A value the buzz program or the relay wrote, as a whole number; zero for one that is no number
+// A value the buzz program or the relay wrote, as a whole number. Zero for one that is no number
 func number(value any) int64 {
 	switch held := value.(type) {
 	case json.Number:

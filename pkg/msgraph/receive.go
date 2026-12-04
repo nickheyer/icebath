@@ -15,7 +15,7 @@ const DefaultLimit = 1 << 20
 
 // What a receiver knows of the subscriptions a batch may name
 type Book interface {
-	// The secret notifications of the subscription carry and the resource it tells of; false for a subscription the app does not keep
+	// The secret notifications of the subscription carry and the resource it tells of. false for a subscription the app does not keep
 	Subscription(id string) (secret, resource string, ok bool)
 	// Whether a notification of the key was taken before
 	Taken(key string) bool
@@ -51,9 +51,9 @@ func (r Received) Taken() int {
 	return len(r.Changes) + len(r.Lifecycle)
 }
 
-// Reads what Graph made of the address: its check of a new subscription's address answered with its token as plain text, else a batch of
-// notifications, each taken only when its subscription is kept, its secret is that subscription's and it was not taken before. The answer
-// is alpha's: 202 when any was taken or known, 403 when every one failed its secret, 400 otherwise; 413 past the limit
+// Reads what Graph made of the address: its check of a new subscription's address answered with its token as plain text, otherwise a batch
+// of notifications, each taken only when its subscription is kept, its secret is that subscription's and it was not taken before. The
+// answer is alpha's: 202 when any was taken or known, 403 when every one failed its secret, 400 otherwise; 413 past the limit
 func Receive(r Request, book Book) Received {
 	if token := r.Query.Get("validationToken"); token != "" {
 		return Received{Status: http.StatusOK, Type: "text/plain; charset=utf-8", Body: token, Validation: true}

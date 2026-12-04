@@ -69,7 +69,7 @@ func (a *API) listSkills(w http.ResponseWriter, r *http.Request, cfg *config.Con
 }
 
 // Lists the toolsets of the profile: the tools of each, whether any of them is on for the API's sessions, and whether those that are on
-// have what they need; then the composites, each with what it is made of and the tools it comes to
+// have what they need. Then the composites, each with what it is made of and the tools it comes to
 func (a *API) listToolsets(w http.ResponseWriter, _ *http.Request, cfg *config.Config) error {
 	data := []any{}
 	if a.tools != nil {
@@ -128,13 +128,13 @@ func (a *API) listToolsets(w http.ResponseWriter, _ *http.Request, cfg *config.C
 }
 
 // The providers of the profile as a program is told them, each with the models it offers: those that are ready, and those that are
-// not when every one is asked for, each of which says what it needs; and the provider and the model the agent of the profile answers
+// not when every one is asked for, each of which says what it needs. And the provider and the model the agent of the profile answers
 // with. What it failed for where nothing lists the providers of this icebath, or the listing failed
 func (a *API) offered(ctx context.Context, cfg *config.Config, refresh, every bool) ([]map[string]any, string, string, error) {
 	listing := a.listing
 	if listing == nil {
 		return nil, "", "", &failure{Status: http.StatusInternalServerError, Kind: serverError, Code: "model_options_failed",
-			Message: "Nothing lists the providers in this icebath, so there are no models to tell of."}
+			Message: "Providers are unavailable in this icebath, so no models are listed."}
 	}
 	listed, err := listing.List(ctx, &providerv1.ListRequest{Profile: cfg.Profile()})
 	if err != nil {
@@ -341,12 +341,12 @@ func (a *API) posted(w http.ResponseWriter, r *http.Request, cfg *config.Config)
 	conn, err := a.apps.Connection(cfg.Profile(), app.Name)
 	if err != nil {
 		return &failure{Status: http.StatusServiceUnavailable, Kind: serverError, Code: "platform_unavailable",
-			Message: "The profile keeps no connection to " + app.Title + " in this icebath. " + strs.Full(err.Error())}
+			Message: "The profile is not connected to " + app.Title + " in this icebath. " + strs.Full(err.Error())}
 	}
 	taking, ok := conn.(gateway.Webhook)
 	if !ok {
 		return &failure{Status: http.StatusServiceUnavailable, Kind: serverError, Code: "platform_http_events_unsupported",
-			Message: app.Title + " takes nothing posted over HTTP, so the post was not handed on."}
+			Message: app.Title + " does not accept HTTP posts, so the post was dropped."}
 	}
 	taking.Posted(w, r)
 	return nil

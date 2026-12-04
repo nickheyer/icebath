@@ -136,7 +136,7 @@ func (s Scrollbar) Column(t theme.Theme) []string {
 			}
 		}
 	}
-	// Each cell is one glyph in a color, wrapped in the sequences of its color learned once rather than styled anew for every row
+	// Each cell is one glyph in a color, wrapped in the sequences of its color learned once rather than styled again for every row
 	for row := ts; row < ts+tl; row++ {
 		onThumb := row >= th && row < th+thl
 		fg, bold, glyph := t.Steel, false, gl.Track

@@ -146,12 +146,12 @@ func (c cancelling) Close() error {
 	return err
 }
 
-// Voice of a request: the one the call picked, else tts.elevenlabs.voice_id
+// Voice of a request: the one the call picked, otherwise tts.elevenlabs.voice_id
 func voice(job *speech.Job, request string) string {
 	return strs.Filled(strings.TrimSpace(request), job.Text(config.VoiceID, config.DefaultVoice))
 }
 
-// Opus at 48 kHz for an .ogg path, else MP3 at 44.1 kHz
+// Opus at 48 kHz for an .ogg path, otherwise MP3 at 44.1 kHz
 func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	if key(job) == "" {
 		return "", speech.Misconfigured(config.KeyEnv + " not set. Get one at " + config.Link)
@@ -190,7 +190,7 @@ func sttBase(job *speech.Job) string {
 	return strings.TrimRight(job.Text(config.STTBaseURL, config.DefaultSTTBase), "/")
 }
 
-// Error detail of a reply: the message of its detail or error object, else the field as it is
+// Error detail of a reply: the message of its detail or error object, otherwise the field as it is
 func detail(body map[string]any) string {
 	value := body["detail"]
 	if !speech.Held(value) {

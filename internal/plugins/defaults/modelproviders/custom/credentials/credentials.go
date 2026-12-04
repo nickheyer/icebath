@@ -12,7 +12,7 @@ func Register(registry *credentials.Registry) {
 	registry.Register(source{})
 }
 
-// API key of the account, else of the variable the endpoint names
+// API key of the account, otherwise of the variable the endpoint names
 func (source) Credential(account credentials.Account) (credentials.Credential, bool) {
 	if account.Spec() != customconfig.Name {
 		return credentials.Credential{}, false

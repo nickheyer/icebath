@@ -33,7 +33,7 @@ func Folder(dir string) string {
 
 // Something of icebath that is not well
 type Problem struct {
-	// What it is, by the name a person controls it by, and what a person calls it
+	// What it is, by the name a user controls it by, and what a user calls it
 	Name, Title string
 	// Why it is not well, a sentence
 	Why string
@@ -47,7 +47,7 @@ type Keeper interface {
 
 // Something of icebath its health tells beside whether it is well, such as a stop a person put in force on purpose, which leaves it well
 type Remark struct {
-	// What it is of, by a name of the code, and what a person calls it
+	// What it is of, by a name of the code, and what a user calls it
 	Name, Title string
 	// What it says, a sentence
 	Says string

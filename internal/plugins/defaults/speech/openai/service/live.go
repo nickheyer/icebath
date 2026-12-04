@@ -14,7 +14,7 @@ import (
 // Rate OpenAI's realtime transcription takes
 const realtimeRate = 24000
 
-// Live transcription through OpenAI's realtime API, the 16 kHz audio resampled to 24 kHz; none without a key
+// Live transcription through OpenAI's realtime API, the 16 kHz audio resampled to 24 kHz. None without a key
 func live(ctx context.Context, job *speech.Job, hints speech.Hints, partial func(string)) (speech.Live, error) {
 	key, base, err := listenRoute(job)
 	if err != nil {

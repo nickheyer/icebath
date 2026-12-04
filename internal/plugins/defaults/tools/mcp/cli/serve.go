@@ -90,6 +90,6 @@ func serve(service mcpv1connect.McpServiceClient) *cobra.Command {
 	flags := cmd.Flags()
 	flags.BoolVarP(&verbose, "verbose", "v", false, "Log in detail on standard error")
 	flags.BoolVar(&tools, "tools", false, "Also let the app use the agent's web, browser, image, skills and speech tools")
-	flags.BoolVar(&acceptHooks, "accept-hooks", false, "With --tools, run the hooks of this profile without asking first")
+	flags.BoolVar(&acceptHooks, "accept-hooks", false, "With --tools, run this profile's hooks without asking first")
 	return cmd
 }

@@ -3,7 +3,7 @@ package config
 // Settings each profile has for the batches it runs
 const (
 	Key = "batch"
-	// Folder the batches keep their files in, one folder of each batch's name below it; the profile's batches folder when empty
+	// Folder the batches keep their files in, one folder of each batch's name below it. The profile's batches folder when empty
 	Folder = Key + ".folder"
 	// Rows of one batch of the dataset, which one worker runs in turn
 	Size = Key + ".batch_size"
@@ -11,7 +11,7 @@ const (
 	Workers = Key + ".num_workers"
 	// Toolset distribution the toolsets of each row are sampled from when a batch names none
 	Distribution = Key + ".distribution"
-	// Distributions of the person's own beside the built in ones, by name, each a description and the chances of its toolsets
+	// Distributions of the user's own beside the built in ones, by name, each a description and the chances of its toolsets
 	Distributions = Key + ".distributions"
 	// Most model calls of a row
 	Turns = Key + ".max_turns"
@@ -29,7 +29,7 @@ const (
 	Lines = Key + ".log_lines"
 )
 
-// Fields of one distribution of the person's own: what it is for, and its toolsets each with its chance, such as web:90, file:60
+// Fields of one distribution of the user's own: what it is for, and its toolsets each with its chance, such as web:90, file:60
 const (
 	About   = "description"
 	Chances = "toolsets"

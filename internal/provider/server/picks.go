@@ -12,7 +12,7 @@ import (
 )
 
 // What the guards of the models host say of a model of the provider picked, before the pick takes effect: the picker of the app asks it
-// and shows the person what it says, and hands the token on to what keeps the pick. The guards judge the kind, the model and its prices,
+// and shows the user what it says, and hands the token on to what keeps the pick. The guards judge the kind, the model and its prices,
 // so they speak whether or not the provider is ready
 func (s *service) Guard(ctx context.Context, request *providerv1.GuardRequest) (*providerv1.GuardResponse, error) {
 	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
@@ -40,7 +40,7 @@ func (s *service) Guard(ctx context.Context, request *providerv1.GuardRequest) (
 	return out, nil
 }
 
-// Has the guards stop asking about a model of the provider, as the person answered in the picker
+// Has the guards stop asking about a model of the provider, as the user answered in the picker
 func (s *service) Allow(ctx context.Context, request *providerv1.AllowRequest) (*providerv1.AllowResponse, error) {
 	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
 	if err != nil {
@@ -52,7 +52,7 @@ func (s *service) Allow(ctx context.Context, request *providerv1.AllowRequest) (
 	}
 	model := strings.TrimSpace(request.GetModel())
 	if model == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Name the model icebath should stop asking about.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Give the model to stop asking about.")
 	}
 	viewed, _ := s.credentials.View(instance, model, "", nil)
 	g := s.models.Guards(ctx, cfg, models.Pick{Route: viewed.Route})

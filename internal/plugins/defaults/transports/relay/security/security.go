@@ -13,7 +13,7 @@ type checks struct {
 	relay *relayserver.Relay
 }
 
-// What lets the relay lend the profile's sign-ins further than the person meant: an address other computers reach, its clients' file
+// What lets the relay lend the profile's sign-ins further than the user meant: an address other computers reach, its clients' file
 // open to others, and a client of no limit on such an address
 func Register(registry *security.Registry, relay *relayserver.Relay) {
 	registry.Register(checks{relay: relay})

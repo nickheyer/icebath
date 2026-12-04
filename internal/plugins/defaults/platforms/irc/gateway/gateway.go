@@ -46,8 +46,8 @@ const (
 	identifyWait = 3 * time.Second
 )
 
-const hint = "You are on IRC, in plain text: no Markdown, as its marks would show as they are. Every line is sent as a message of " +
-	"its own, so answer in a few short lines, never in long paragraphs or lists. Files can't be sent; share a link instead."
+const hint = "You are on IRC, in plain text: no Markdown, because its markup would show literally. Every line is sent as a separate " +
+	"message, so answer in a few short lines, never in long paragraphs or lists. Files can't be sent, so share a link instead."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
@@ -401,7 +401,7 @@ func (c *client) arrived(l line) {
 	if nick == "" || strings.EqualFold(nick, self) {
 		return
 	}
-	// What a person does rather than says comes wrapped as an action, and anything else wrapped so is no message
+	// What a user does rather than says comes wrapped as an action, and anything else wrapped so is no message
 	if strings.HasPrefix(text, "\x01") {
 		action, ok := strings.CutPrefix(strings.Trim(text, "\x01"), "ACTION ")
 		if !ok {
@@ -432,13 +432,13 @@ func (c *client) arrived(l line) {
 	c.link.Receive(out)
 }
 
-// The nick by the network it is on, as one nick is another person's on another network
+// The nick by the network it is on, as one nick is another user's on another network
 func (c *client) Identity() gateway.Person {
 	nick := c.name()
 	return gateway.Person{ID: nick + "@" + strings.ToLower(strings.TrimSpace(c.link.Config.GetString(ircconfig.Server))), Name: nick, Bot: true}
 }
 
-// What IRC tells of a chat: a channel by its name, else the person of the nick
+// What IRC tells of a chat: a channel by its name, otherwise the user of the nick
 func (c *client) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	if channel(id) {
 		return gateway.Chat{ID: strings.ToLower(id), Kind: gateway.Channel, Title: id}, nil
@@ -488,7 +488,7 @@ func (c *client) mark(chat gateway.Chat, id, tag, emoji string) error {
 	tagged := c.tagged
 	c.mu.Unlock()
 	if !tagged || id == "" {
-		return errors.New("The IRC server carries no reactions, as it gives messages no ids.")
+		return errors.New("The IRC server does not support reactions because its messages have no ids.")
 	}
 	return c.write("@+draft/reply=" + escaped(id) + ";" + tag + "=" + escaped(emoji) + " TAGMSG " + chat.ID)
 }
@@ -517,15 +517,15 @@ func wrapped(text string, limit int) []string {
 	return out
 }
 
-// Says the message in the channel or to the person, each line of it a message of its own within the length the profile sets and what
+// Says the message in the channel or to the user, each line of it a message of its own within the length the profile sets and what
 // a line to the chat leaves room for, the lines past the first few spaced out so the network does not take the nick for a flood
 func (c *client) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	if len(out.Files) > 0 && out.Text == "" {
-		return gateway.Sent{}, gateway.Refuse(errors.New("IRC carries no files."))
+		return gateway.Sent{}, gateway.Refuse(errors.New("IRC does not support files."))
 	}
 	target := place.ID
 	if strings.ContainsAny(target, " \r\n,") || target == "" {
-		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("%q is no channel or nick of IRC.", target))
+		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("%q is not an IRC channel or nick.", target))
 	}
 	limit := c.link.Config.GetInt(ircconfig.LineLength)
 	if limit <= 0 {

@@ -32,7 +32,7 @@ func write() error {
 	out := cmp.Or(os.Getenv("WHEELS_DIR"), "dist/wheels")
 	sums, err := os.ReadFile(filepath.Join(dir, install.Checksums))
 	if err != nil {
-		return fmt.Errorf("The %s of the release can't be read from %s: %v.", install.Checksums, dir, err)
+		return fmt.Errorf("The release's %s can't be read from %s: %v.", install.Checksums, dir, err)
 	}
 	tag := os.Getenv("RELEASE_TAG")
 	if tag == "" {
@@ -44,12 +44,12 @@ func write() error {
 		tag = "v" + versions[0]
 	}
 	if !install.Stable(tag) {
-		return fmt.Errorf("%s is no stable release tag vX.Y.Z, and only stable releases go to PyPI.", tag)
+		return fmt.Errorf("%s is not a stable release tag vX.Y.Z, and only stable releases go to PyPI.", tag)
 	}
 	version := strings.TrimPrefix(tag, "v")
 	license, err := os.ReadFile("LICENSE")
 	if err != nil {
-		return fmt.Errorf("The LICENSE of the checkout can't be read: %v.", err)
+		return fmt.Errorf("The checkout's LICENSE can't be read: %v.", err)
 	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
@@ -77,7 +77,7 @@ func write() error {
 		fmt.Println(path)
 	}
 	if len(built) == 0 {
-		return fmt.Errorf("%s holds no archive of icebath %s.", dir, version)
+		return fmt.Errorf("%s has no archive for icebath %s.", dir, version)
 	}
 	// The release's source archive, goreleaser's git archive of the tag under its default name
 	source := filepath.Join(dir, "icebath-"+version+".tar.gz")
@@ -87,7 +87,7 @@ func write() error {
 	// The commit of the release, which every program of it names alike
 	first := built[0]
 	if i := slices.IndexFunc(built, func(b install.Build) bool { return b.Commit != first.Commit }); i >= 0 {
-		return fmt.Errorf("The programs of the release name two commits, %s and %s.", first.Commit, built[i].Commit)
+		return fmt.Errorf("The release's programs report two commits, %s and %s.", first.Commit, built[i].Commit)
 	}
 	path, err := writeSdist(out, version, source, first)
 	if err != nil {
@@ -97,12 +97,12 @@ func write() error {
 	return nil
 }
 
-// Whether the file has the digest the checksums of the release give it; an error that says how it does not
+// Whether the file has the digest the checksums of the release give it. An error that says how it does not
 func checked(path string, sums []byte) error {
 	name := filepath.Base(path)
 	want := install.ChecksumOf(sums, name)
 	if want == "" {
-		return fmt.Errorf("The %s of the release lists no %s.", install.Checksums, name)
+		return fmt.Errorf("The release's %s does not list %s.", install.Checksums, name)
 	}
 	got, err := fsx.Digest(path)
 	if err != nil {

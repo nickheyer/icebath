@@ -79,7 +79,7 @@ func fillsOut(text string, values []string) string {
 const gotKept = 256
 
 // Secrets the process got at run time rather than from the settings, by profile, empty for every profile, such as a key a sign-in
-// returned, a token a renewal replaced or one a request carries; and what hears of a profile that got one it did not have
+// returned, a token a renewal replaced or one a request carries. And what hears of a profile that got one it did not have
 var got = struct {
 	mu     sync.Mutex
 	values map[string][]string
@@ -107,7 +107,7 @@ func Got(profile string, values ...string) {
 	}
 }
 
-// Secrets the headers of a request carry: the credential of an Authorization header, but not one that signs each request anew, the values
+// Secrets the headers of a request carry: the credential of an Authorization header, but not one that signs each request again, the values
 // of its cookies, and the value of each header whose name says it holds a secret, such as x-api-key or X-Amz-Security-Token
 func Carried(header map[string][]string) []string {
 	var out []string

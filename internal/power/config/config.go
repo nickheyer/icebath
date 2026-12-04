@@ -22,7 +22,7 @@ const (
 	Upkeep = "upkeep"
 )
 
-// Every kind, in the order they are listed, each with what a person calls it
+// Every kind, in the order they are listed, each with what a user calls it
 var Kinds = []config.Option{
 	{Value: Downloads, Title: "Downloads", About: "Automatic program, model and update downloads"},
 	{Value: Indexing, Title: "Indexing", About: "Search indexing and database cleanup"},

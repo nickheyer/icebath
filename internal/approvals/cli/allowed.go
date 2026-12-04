@@ -95,8 +95,8 @@ func remove(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 
 func mode(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 	return &cobra.Command{Use: "mode <manual|smart|off>", Short: "Set the approval policy",
-		Long: "Sets when the agent asks before a risky command, for every session of the profile: manual asks before every one, smart lets a " +
-			"helper model pass clearly safe ones, and off never asks.",
+		Long: "Sets when the agent asks before a risky command, for all the profile's sessions. manual always asks, smart lets a " +
+			"helper model approve clearly safe commands, and off never asks.",
 		Args: cobra.ExactArgs(1), ValidArgs: []string{"manual", "smart", "off"}, RunE: func(cmd *cobra.Command, args []string) error {
 			response, err := service.Mode(cmd.Context(), &approvalsv1.ModeRequest{Mode: args[0]})
 			if err != nil {

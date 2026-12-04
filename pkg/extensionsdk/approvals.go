@@ -15,20 +15,20 @@ import (
 )
 
 // Way approval prompts reach a person and their answers come back, such as a push notification, a pager or a company's approval system,
-// which a person picks as the channel of approvals in /approvals: in place of the session, or beside it with the first answer taken, and alone
-// where nobody watches, such as a scheduled job whose setting is Ask the channel. A prompt
-// comes with everything the session shows of it, and Present answers it with one of its choices and who answered. icebath takes an answer
-// only for the prompt it was asked for, among its choices and before its deadline; it hands the channel only the kinds of approval the
-// person lets through it, and an answer that lasts past that one time only where the person allows it. It can't tell whether a person or
-// the extension itself gave an answer, so the manifest grants the kind approvals, which the person agrees to as the extension installs:
+// which a user picks as the channel of approvals in /approvals: in place of the session, or beside it with the first answer taken, and
+// alone where nobody watches, such as a scheduled job whose approvals setting is Channel. A prompt comes with everything the session shows
+// of it, and Present answers it with one of its choices and who answered. icebath takes an answer only for the prompt it was asked for,
+// among its choices and before its deadline. It hands the channel only the kinds of approval the person lets through it, and an answer that
+// lasts past that one time only where the user allows it. It can't tell whether a person or the extension itself gave an answer, so the
+// manifest grants the kind approvals, which the user agrees to as the extension installs:
 //
 //	grants:
 //	  kinds: [approvals]
 //	  net: [approve.example]
 //	needs: [APPROVE_TOKEN]
 //
-// A prompt answered elsewhere first, out of time, or withdrawn as the turn stopped ends Present's context, and Settled is told which so
-// the extension takes back what it showed. A whole extension that asks a company's approval service and waits for its answer:
+// A prompt answered elsewhere first, out of time, or withdrawn as the turn stopped ends Present's context, and Settled is told which so the
+// extension takes back what it showed. A whole extension that asks a company's approval service and waits for its answer:
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
@@ -72,20 +72,20 @@ import (
 //
 //	func main() { extensionsdk.Main() }
 type ApprovalTransport struct {
-	// Value of the channel setting that picks it, in lower case, what a person calls it, and what it is, for the picker
+	// Value of the channel setting that picks it, in lower case, what a user calls it, and what it is, for the picker
 	Name  string
 	Title string
 	About string
 	// Shows the prompt to a person and waits for their answer, until ctx ends at the prompt's deadline or once it was answered elsewhere
 	Present func(ctx context.Context, prompt ApprovalPrompt) (ApprovalAnswer, error)
-	// Takes back what was shown of a prompt the transport did not answer; nil for a transport with nothing to take back
+	// Takes back what was shown of a prompt the transport did not answer. nil for a transport with nothing to take back
 	Settled func(ctx context.Context, prompt ApprovalPrompt, settlement ApprovalSettlement) error
 }
 
 // A prompt to show a person, with everything the session shows of it
 type ApprovalPrompt struct {
 	ID string
-	// Heading of a prompt that is no approval of a command, empty for the usual one; what would run or change; what it was flagged as
+	// Heading of a prompt that is no approval of a command, empty for the usual one. What would run or change. What it was flagged as
 	Title       string
 	Command     string
 	Description string
@@ -122,7 +122,7 @@ type ApprovalEdit struct {
 	Before, After *string
 }
 
-// What a person answered: one of the prompt's choices, who answered as the extension knows them, such as a name or an address, and what
+// What a user answered: one of the prompt's choices, who answered as the extension knows them, such as a name or an address, and what
 // they said denying it
 type ApprovalAnswer struct {
 	Choice string
@@ -219,7 +219,7 @@ func (s *shown) get(id string) (*showing, error) {
 	return nil, wire.Unknown("no prompt %s is shown", id)
 }
 
-// The prompt of the id, no longer shown and its Present ended; one with the id alone when it was not shown
+// The prompt of the id, no longer shown and its Present ended. One with the id alone when it was not shown
 func (s *shown) take(id string) ApprovalPrompt {
 	s.mu.Lock()
 	w := s.prompts[id]
@@ -240,7 +240,7 @@ func (s *shown) release() {
 	s.cancel()
 }
 
-// The answer to the prompt once Present gave it, waiting up to wait; empty while nobody answered, the prompt let go of once it is answered
+// The answer to the prompt once Present gave it, waiting up to wait. Empty while nobody answered, the prompt let go of once it is answered
 func (s *shown) answered(ctx context.Context, w *showing, wait time.Duration) (*protocolv1.ApprovalAnswer, error) {
 	// A module serves one call at a time, so it waits a little alone, which lets Present's own work go on meanwhile
 	if runtime.GOOS == "wasip1" {

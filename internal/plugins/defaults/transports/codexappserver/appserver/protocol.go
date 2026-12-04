@@ -1,6 +1,6 @@
 // The record of the app server protocol of the Codex program and the client of it: the messages icebath sends and reads, as `codex
 // app-server` speaks them on its standard streams. Their shapes are those of codex-rs/app-server-protocol in the Codex repository at
-// rust-v0.125.0, the oldest release the runtime takes, and at the newest; a field a later release added says so
+// rust-v0.125.0, the oldest release the runtime takes, and at the newest. A field a later release added says so
 package appserver
 
 import (
@@ -107,7 +107,7 @@ type InitializeParams struct {
 	Capabilities *Capabilities `json:"capabilities,omitempty"`
 }
 
-// The program's answer to initialize; codexHome and the platform fields came after rust-v0.125.0
+// The program's answer to initialize. codexHome and the platform fields came after rust-v0.125.0
 type InitializeResponse struct {
 	UserAgent string `json:"userAgent"`
 	CodexHome string `json:"codexHome,omitempty"`
@@ -160,7 +160,7 @@ func (r ThreadResponse) ID() string {
 	return ""
 }
 
-// One part of what the person or icebath gives a turn
+// One part of what the user or icebath gives a turn
 type Input struct {
 	Type string `json:"type"`
 	// Of text
@@ -531,7 +531,7 @@ type PermissionsAnswer struct {
 	Scope       string          `json:"scope"`
 }
 
-// The program asks the person questions
+// The program asks the user questions
 type UserInputAsk struct {
 	ThreadID  string          `json:"threadId"`
 	TurnID    string          `json:"turnId"`
@@ -589,7 +589,7 @@ const (
 	ContentImage = "inputImage"
 )
 
-// A server of the thread's MCP servers asks the person something: a form to fill in, an address to open, or a check of who they are
+// A server of the thread's MCP servers asks the user something: a form to fill in, an address to open, or a check of who they are
 type ElicitationAsk struct {
 	ThreadID   string          `json:"threadId"`
 	TurnID     string          `json:"turnId"`
@@ -672,7 +672,7 @@ type LoginParams struct {
 	PlanType    *string `json:"chatgptPlanType,omitempty"`
 }
 
-// Answer of account/login/start: where the person signs in, or the code they type there
+// Answer of account/login/start: where the user signs in, or the code they type there
 type LoginResponse struct {
 	Type            string `json:"type"`
 	LoginID         string `json:"loginId"`
@@ -721,7 +721,7 @@ type ModelListParams struct {
 	IncludeHidden bool   `json:"includeHidden,omitempty"`
 }
 
-// Codex's own plugins, as plugin/list lists them by marketplace; availability came after rust-v0.125.0
+// Codex's own plugins, as plugin/list lists them by marketplace. Availability came after rust-v0.125.0
 type PluginList struct {
 	Marketplaces []struct {
 		Name    string `json:"name"`
@@ -734,7 +734,7 @@ type PluginList struct {
 	} `json:"marketplaces"`
 }
 
-// Codex's own MCP servers and how each stands; runtimeStatus and toolsError came after rust-v0.125.0
+// Codex's own MCP servers and how each stands. runtimeStatus and toolsError came after rust-v0.125.0
 type MCPServerList struct {
 	Data []struct {
 		Name    string                     `json:"name"`

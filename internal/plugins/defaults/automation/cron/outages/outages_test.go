@@ -95,11 +95,11 @@ func TestQuotaHoldUnderTheFakeClock(t *testing.T) {
 		if !changed || !hold.Since.Equal(now) {
 			t.Fatalf("first hold %+v, changed %v", hold, changed)
 		}
-		// The provider's jobs and the jobs that follow the main model are held; another provider's are not
+		// The provider's jobs and the jobs that follow the main model are held. Another provider's are not
 		if book.Holding("openai", now) == nil || book.Holding("", now) == nil || book.Holding("anthropic", now) != nil {
 			t.Fatal("the hold holds the wrong jobs")
 		}
-		// A hold ending sooner leaves the longer one; one ending later lengthens it
+		// A hold ending sooner leaves the longer one. One ending later lengthens it
 		if _, changed := book.Hold(Hold{Provider: "openai", Until: now.Add(time.Hour), Job: "b2"}, now); changed || book.Of("openai").Job != "a1" {
 			t.Fatal("a shorter hold shortened the hold")
 		}
@@ -129,7 +129,7 @@ func TestQuotaHoldUnderTheFakeClock(t *testing.T) {
 		if book.Holding("openai", time.Now()) != nil || book.Holding("", time.Now()) != nil || len(book.Active(time.Now())) != 0 {
 			t.Fatal("the hold lasted past its end")
 		}
-		// A new hold drops those that ended; a person lifts one
+		// A new hold drops those that ended. A user lifts one
 		book.Hold(Hold{Provider: "mistral", Until: time.Now().Add(time.Hour)}, time.Now())
 		if len(book.Holds) != 1 || !book.Lift("mistral") || book.Lift("mistral") || len(book.Holds) != 0 {
 			t.Fatalf("holds after the ended ones were dropped and one lifted: %+v", book.Holds)
@@ -161,7 +161,7 @@ func TestWhatRunsWhenTheHoldEnds(t *testing.T) {
 				t.Fatalf("%s: a run was made up", name)
 			}
 		}
-		// What the person is told, as alpha words it, with the other jobs held beside it
+		// What the user is told, as alpha words it, with the other jobs held beside it
 		at := time.Date(2026, 9, 18, 12, 1, 0, 0, time.UTC)
 		want := "The provider's usage window is closed for about 2.0h. This job is held through 2026-09-18 14:02 UTC and resumes at the first " +
 			"safe opportunity afterwards. No further alerts are sent while the provider is unavailable. 2 other jobs on the same provider " +

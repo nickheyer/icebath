@@ -30,8 +30,8 @@ func announce(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 	if !meet.Used(cfg) || cfg.GetBool(meetconfig.Announce) {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "The Google Meet bot writes down calls without saying so",
-		About: "The bot joins under its name and writes down what everyone says from the call's captions, and says nothing of it in the " +
+	return []security.Finding{{Severity: security.Medium, Title: "The Google Meet bot transcribes calls without announcing it",
+		About: "The bot joins under its name and transcribes the call from its captions, without announcing it in the " +
 			"call's chat. Recording people without telling them is unlawful in many places.",
 		Fix:     "Turn on Announce under Google Meet in the settings, or tell the people in each call yourself.",
 		Repairs: "Turns on Announce under Google Meet.", Repair: func(context.Context) (string, error) {
@@ -50,12 +50,12 @@ func chats(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	return []security.Finding{{Severity: security.Low, Title: "People in chat apps send the Google Meet bot into calls",
 		About: "Whoever a chat app lets run /meet can have the bot join a call under this profile, speak there and read what was said in " +
 			"it, its signed-in Google account too.",
-		Fix:     "Limit who may run /meet in the access settings of each chat app, or turn off From chat apps under Google Meet.",
+		Fix:     "Limit who can run /meet in each chat app's access settings, or turn off From chat apps under Google Meet.",
 		Repairs: "Turns off From chat apps under Google Meet.", Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(meetconfig.FromChats, false); err != nil {
 				return "", err
 			}
-			return "People in chat apps can only read how the bot's call stands now.", nil
+			return "People in chat apps can now only read the bot's call status.", nil
 		}}}, nil
 }
 
@@ -68,5 +68,5 @@ func signin(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	return []security.Finding{{Severity: security.Low, Title: "The Google Meet bot's browser is signed in to Google",
 		About: "The bot joins calls as that Google account, and its browser profile, kept in the profile's folder, holds a sign-in that " +
 			"reaches the account's mail, files and calendar.",
-		Fix: "Sign the bot in to a Google account made for it alone. /meet signout forgets the sign-in."}}, nil
+		Fix: "Sign the bot in to a dedicated Google account. /meet signout forgets the sign-in."}}, nil
 }

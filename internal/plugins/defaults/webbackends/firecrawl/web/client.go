@@ -24,7 +24,7 @@ const cloud = firecrawlconfig.Cloud
 const timeout = 60 * time.Second
 
 // Firecrawl at an address and the key sent to it, none for the keyless cloud, called for the profile of the settings. Shown is the address
-// as the settings write it, which an error says in its place; the address itself when empty
+// as the settings write it, which an error says in its place. The address itself when empty
 type client struct {
 	cfg              *config.Config
 	base, key, shown string
@@ -106,7 +106,7 @@ type metadata struct {
 	Error       web.Text `json:"error"`
 }
 
-// Status of the page: statusCode when it is usable, else status_code
+// Status of the page: statusCode when it is usable, otherwise status_code
 func (m metadata) status() any {
 	if _, ok := web.Status(m.StatusCode); ok {
 		return m.StatusCode
@@ -164,7 +164,7 @@ func rows(raw json.RawMessage) []web.Hit {
 	return found
 }
 
-// Rank Firecrawl gives a result as a whole number, a fraction cut toward zero; zero when it gives none
+// Rank Firecrawl gives a result as a whole number, a fraction cut toward zero. Zero when it gives none
 func position(value any) int {
 	switch v := value.(type) {
 	case float64:
@@ -190,7 +190,7 @@ func list(raw json.RawMessage) bool {
 	return len(raw) > 0 && raw[0] == '['
 }
 
-// JSON scalar read as text, a string as it is and a number or boolean as written; an array, object or null as nothing
+// JSON scalar read as text, a string as it is and a number or boolean as written. An array, object or null as nothing
 type scalar string
 
 func (s *scalar) UnmarshalJSON(data []byte) error {

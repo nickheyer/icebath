@@ -63,7 +63,7 @@ func (c checks) servers(_ context.Context, cfg *config.Config) ([]doctor.Finding
 					if len(reload.Failed) > 0 {
 						return "", fmt.Errorf("These MCP servers still fail to connect: %s.", strs.And(reload.Failed))
 					}
-					return "Connected the MCP servers of the profile again", nil
+					return "Reconnected the profile's MCP servers", nil
 				}})
 		case server.State == "connected":
 			connected++

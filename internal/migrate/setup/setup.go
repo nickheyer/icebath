@@ -23,11 +23,11 @@ func Register(host *setup.Setup, mg *migrate.Migrate) {
 func (s steps) Steps(*config.Config) []setup.Step {
 	return []setup.Step{{Step: firstrun.Step{ID: "import", Title: "Another agent's setup", Order: 90, Slash: "/migrate",
 		Ways:  []string{firstrun.Import},
-		About: "Settings, memory, skills, MCP servers and more of another agent program, brought in once you saw what comes and said so."},
+		About: "Import settings, memory, skills, MCP servers and more from another agent program after you review the plan."},
 		Look: s.look}}
 }
 
-// The setups of other agent programs on this computer the profile never brought in, each with where it is kept; one brought in already
+// The setups of other agent programs on this computer the profile never brought in, each with where it is kept. One brought in already
 // is done
 func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	var left, brought []string

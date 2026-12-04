@@ -37,7 +37,7 @@ import (
 // Most a message holds
 const messageLimit = 15000
 
-// How long a command waits for the program's answer, how long a file a person sent is waited on, and how often the socket is checked
+// How long a command waits for the program's answer, how long a file a user sent is waited on, and how often the socket is checked
 const (
 	answerLimit = 30 * time.Second
 	fileLimit   = 2 * time.Minute
@@ -61,14 +61,14 @@ const (
 )
 
 const hint = "You are on SimpleX Chat. Its own marks are used: stars for bold, underscores for italic, tildes for struck text and " +
-	"backticks for code. Keep replies conversational. To send a file, put MEDIA:/absolute/path on a line of its own: images show in the " +
+	"backticks for code. Keep replies conversational. To send a file, put MEDIA:/absolute/path on its own line: images show in the " +
 	"chat, an audio file with [[audio_as_voice]] is sent as a voice message, and other files arrive as documents."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:         simplexconfig.Name,
 		Title:        "SimpleX",
-		About:        "A profile of yours in SimpleX Chat",
+		About:        "Your SimpleX Chat profile",
 		VoiceFormat:  "m4a",
 		VoiceLongest: 5 * time.Minute,
 		Limit:        messageLimit,
@@ -268,7 +268,7 @@ type client struct {
 	live map[string]string
 	// The number the program gives the profile, and what the profile is called
 	id, name string
-	// Folder the program was told to keep files in, which the paths it names are within; none for a program that took no such folder
+	// Folder the program was told to keep files in, which the paths it names are within. None for a program that took no such folder
 	folder string
 	// Which of the two forms the program takes a changed text in, once one was taken
 	form int
@@ -364,7 +364,7 @@ func (c *client) serve(ctx context.Context, conn *websocket.Conn) error {
 		}
 	}()
 	// Who the profile is is asked apart from the read, which the answer comes through. The program is also told to keep the files people
-	// send in the profile's own folder rather than among the person's downloads
+	// send in the profile's own folder rather than among the user's downloads
 	go func() {
 		if who, err := c.command(serving, "/user"); err == nil {
 			c.mu.Lock()
@@ -548,12 +548,12 @@ func (c *client) withdrawn(e entry) {
 	c.link.Receive(gateway.Message{ID: strconv.FormatInt(one.Meta.ID, 10), Chat: chat, Withdrawn: true})
 }
 
-// What someone is called: the name the program knows them by, else the one they gave themselves
+// What someone is called: the name the program knows them by, otherwise the one they gave themselves
 func called(local string, own profile) string {
 	return strs.Filled(own.Name, own.Full, local)
 }
 
-// Hands a message a person wrote to the host. One whose file is still on its way is held back until the file arrived, and goes
+// Hands a message a user wrote to the host. One whose file is still on its way is held back until the file arrived, and goes
 // without it when that takes too long
 func (c *client) arrived(e entry) {
 	one := e.Item
@@ -594,7 +594,7 @@ func (c *client) missed(file int64) {
 			}
 		}
 	}
-	c.deliver(held.entry, "[The person sent "+strs.Filled(one.File.Name, "a file")+", which never arrived]")
+	c.deliver(held.entry, "[The user sent "+strs.Filled(one.File.Name, "a file")+", which never arrived]")
 }
 
 // Hands on the message a file that just arrived belongs to, with where the file is
@@ -649,7 +649,7 @@ func placed(where info, dir direction) (gateway.Chat, gateway.Person, bool) {
 	return chat, from, from.ID != "" && from.ID != "0"
 }
 
-// Hands the host a mark someone set on a message or took off it; the marks of the profile itself come to nothing
+// Hands the host a mark someone set on a message or took off it. The marks of the profile itself come to nothing
 func (c *client) reacted(told answer) {
 	r := told.Reaction
 	if r == nil || r.Set.Target.Meta.ID == 0 || r.Set.Emoji.Emoji == "" || r.Set.Direction.own() {
@@ -711,7 +711,7 @@ func (c *client) deliver(e entry, note string) {
 	c.link.Receive(out)
 }
 
-// The profile of the program by the address of the program and its number there, which every program numbers from one; no id before the
+// The profile of the program by the address of the program and its number there, which every program numbers from one. No id before the
 // program said which profile it runs
 func (c *client) Identity() gateway.Person {
 	c.mu.Lock()
@@ -741,7 +741,7 @@ func (c *client) Close() error {
 func target(chat gateway.Chat) (string, error) {
 	id, grouped := strings.CutPrefix(chat.ID, group)
 	if _, err := strconv.ParseInt(id, 10, 64); err != nil {
-		return "", gateway.Refuse(fmt.Errorf("%q is no chat of SimpleX. A contact is named by its number, and a group as group: and its "+
+		return "", gateway.Refuse(fmt.Errorf("%q is not a SimpleX chat. A contact is written as its number, and a group as group: and its "+
 			"number.", chat.ID))
 	}
 	if grouped {
@@ -868,7 +868,8 @@ func (c *client) outbox() (string, error) {
 }
 
 // The file at the path under a name of its own in the outbox, kept there for as long as the program takes to send it, in a folder of its
-// own so it keeps its name, which is the one the chat is shown: another name of the same file where the disk lets one be given, else a copy
+// own so it keeps its name, which is the one the chat is shown: another name of the same file where the disk lets one be given, otherwise a
+// copy
 func (c *client) kept(path string) (string, error) {
 	folder, err := c.outbox()
 	if err != nil {

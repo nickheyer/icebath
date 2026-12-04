@@ -113,7 +113,7 @@ func Remote(ctx context.Context) bool {
 // How long a window of another process stays live after its last stream closed
 const windowGrace = 20 * time.Second
 
-// Windows connected to this server. A window is live while a stream of it is open; another process's window stays live for twenty seconds
+// Windows connected to this server. A window is live while a stream of it is open. Another process's window stays live for twenty seconds
 // after that, and this process's own window stays live while the process runs
 type Windows struct {
 	mu sync.Mutex
@@ -147,7 +147,7 @@ func (w *Windows) OnGone(fn func(id string)) {
 	w.gone = append(w.gone, fn)
 }
 
-// Counts an open stream of the window until the returned leave is called; own marks a window of this process
+// Counts an open stream of the window until the returned leave is called. Own marks a window of this process
 func (w *Windows) Attend(id string, own bool) (leave func()) {
 	if id == "" {
 		return func() {}
@@ -166,7 +166,7 @@ func (w *Windows) Attend(id string, own bool) (leave func()) {
 	return func() { once.Do(func() { w.leave(id) }) }
 }
 
-// Counts a closed stream; when another process's window has none left, its grace timer starts
+// Counts a closed stream. When another process's window has none left, its grace timer starts
 func (w *Windows) leave(id string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

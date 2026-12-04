@@ -172,7 +172,7 @@ func (r *registry) unshown() []*agentv1.LiveSession {
 	return out
 }
 
-// The first session this terminal runs that no window shows and that waits for the person, nil for none
+// The first session this terminal runs that no window shows and that waits for the user, nil for none
 func (r *registry) waiting() *agentv1.LiveSession {
 	for _, s := range r.unshown() {
 		if s.GetWaiting() {
@@ -212,7 +212,7 @@ func (d *desk) ours(s *agentv1.LiveSession) bool {
 	return d.showing(s.GetSessionId()) != nil || d.showing(s.GetConversationId()) != nil
 }
 
-// Name a session goes by in a line: its title, else what it is
+// Name a session goes by in a line: its title, otherwise what it is
 func sessionName(s *agentv1.LiveSession) string {
 	if title := strs.Line(s.GetTitle()); title != "" {
 		return title
@@ -220,7 +220,7 @@ func sessionName(s *agentv1.LiveSession) string {
 	return "A session"
 }
 
-// Tells the person what changed in the sessions this terminal runs that no window shows: one that began to wait for them, one whose reply
+// Tells the user what changed in the sessions this terminal runs that no window shows: one that began to wait for them, one whose reply
 // ended or failed
 func (d *desk) heard(before map[string]*agentv1.LiveSession) tea.Cmd {
 	// A reply that finished well while no window in front showed its session reads as not looked at yet until a window shows it
@@ -258,7 +258,7 @@ func (d *desk) heard(before map[string]*agentv1.LiveSession) tea.Cmd {
 }
 
 // The sessions of this terminal on the bar: one entry per session that is not started under another, by order of start, each family in
-// its colour with the sessions under it as marks after it; and in the field, the first session no window shows that waits for the person
+// its colour with the sessions under it as marks after it. And in the field, the first session no window shows that waits for the user
 func (d *desk) entries(status *wm.Status) {
 	roots, under := d.registry.families()
 	for i, s := range roots {
@@ -325,7 +325,7 @@ func (r *registry) families() ([]*agentv1.LiveSession, map[string][]*agentv1.Liv
 	return roots, under
 }
 
-// Mark of a session on the bar: waiting for the person, working, its last reply failed, a reply finished that nobody looked at, or idle
+// Mark of a session on the bar: waiting for the user, working, its last reply failed, a reply finished that nobody looked at, or idle
 func (d *desk) signalOf(s *agentv1.LiveSession) wm.Signal {
 	id := s.GetSessionId()
 	switch {
@@ -367,7 +367,7 @@ type ongoingRow struct {
 	depth int
 }
 
-// The sessions of this terminal as a tree, each family after the one before it, a session under the one it was started under; the rows
+// The sessions of this terminal as a tree, each family after the one before it, a session under the one it was started under. The rows
 // follow what the server runs while the list shows, and enter opens the session in a window
 func (d *desk) ongoing() tea.Cmd {
 	kit := d.kit
@@ -391,7 +391,7 @@ func (d *desk) ongoing() tea.Cmd {
 	}
 	var hub *cards.Hub
 	list := cards.NewList(kit.Env, cards.ListSpec{
-		Title:   "Sessions of this terminal",
+		Title:   "Sessions in this terminal",
 		Glyph:   t.Glyphs.Sessions,
 		Key:     ongoingScreen,
 		Context: cards.HubContext,
@@ -406,7 +406,7 @@ func (d *desk) ongoing() tea.Cmd {
 			}
 			return cells
 		},
-		Empty: func() string { return "This terminal runs no session now." },
+		Empty: func() string { return "This terminal has no running sessions." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 {
 				return nil
@@ -458,7 +458,7 @@ func (d *desk) openEntry(key string) tea.Cmd {
 	return d.openSession(d.registry.of(key).GetProfile(), key)
 }
 
-// Asks the server what it has to tell the person, such as a session database it set aside, on the terminal's profile and on each other
+// Asks the server what it has to tell the user, such as a session database it set aside, on the terminal's profile and on each other
 // profile a window here shows a session of, and shows each once
 func (d *desk) hear() tea.Cmd {
 	profiles := []string{""}
@@ -490,7 +490,7 @@ func (d *desk) hear() tea.Cmd {
 
 // Follows whether this terminal keeps a breadcrumb of the session in front, to continue it there
 func (d *desk) follow(_ *tui.Kit, value string) tea.Cmd {
-	// A toggle written as ${NAME} comes as the text its variable holds, which reads as on or off as the server reads it; on for none
+	// A toggle written as ${NAME} comes as the text its variable holds, which reads as on or off as the server reads it. On for none
 	var held any
 	d.crumbs = yaml.Unmarshal([]byte(value), &held) != nil || held == nil || app.On(value)
 	return nil

@@ -18,8 +18,8 @@ import (
 // Longest a program the setup asks or runs may take
 const programWait = 10 * time.Second
 
-// This computer as the setup reads it: its system, its environment, the home folder of the person, its files, and its programs asked
-// within a time limit; a home folder that can't be told leaves the setup only the files its variables name
+// This computer as the setup reads it: its system, its environment, the home folder of the user, its files, and its programs asked
+// within a time limit. A home folder that can't be told leaves the setup only the files its variables name
 func Here(ctx context.Context) System {
 	home, _ := os.UserHomeDir()
 	return System{GOOS: runtime.GOOS, Env: os.Getenv, Home: home, Now: time.Now(), Read: os.ReadFile,
@@ -32,7 +32,7 @@ func Here(ctx context.Context) System {
 }
 
 // Carries out the changes of a plan in order: each file copied to its backup first and written whole, keeping the permissions it had, each
-// program run, each file of the setup's own taken away; it stops at the first that fails, saying which and what was done before it
+// program run, each file of the setup's own taken away. It stops at the first that fails, saying which and what was done before it
 func Apply(ctx context.Context, plan Plan) error {
 	for i, change := range plan.Changes {
 		var err error
@@ -49,7 +49,7 @@ func Apply(ctx context.Context, plan Plan) error {
 				err = nil
 			}
 		default:
-			// A file that is a link, as one kept with the person's other settings in a folder of their own often is, is written where it
+			// A file that is a link, as one kept with the user's other settings in a folder of their own often is, is written where it
 			// points, so the link stays and what it points at changes
 			path := change.Path
 			if target, linked := filepath.EvalSymlinks(path); linked == nil {

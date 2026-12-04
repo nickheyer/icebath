@@ -16,7 +16,7 @@ func Register(host *status.Status, ps *pause.Pause) {
 	host.Register(report{pause: ps})
 }
 
-// The emergency stop at every depth, as icebath itself stands: whether a stop holds the profile, by whom, since when and why; in the full
+// The emergency stop at every depth, as icebath itself stands: whether a stop holds the profile, by whom, since when and why. In the full
 // report every stop in force and what each feature holds while one does
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	row := status.Row{Label: "Emergency stop", Value: "Not paused", Mark: status.Off}
@@ -25,7 +25,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if since := stop.Since(); since != "" {
 			row.Value += " " + since
 		}
-		row.Notes = []string{"Nothing starts on its own and no message of a chat app is passed on. /unpause lifts it."}
+		row.Notes = []string{"Nothing starts automatically and chat app messages are dropped. /unpause lifts it."}
 	}
 	if ask.Depth != status.Brief {
 		for _, stop := range r.pause.Stops() {

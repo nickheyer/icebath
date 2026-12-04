@@ -15,9 +15,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Pages inside Skills that a search of Settings finds: finding skills, the bundles, the sources, the trusted projects, the skills you changed,
-// the changes waiting for approval and the settings of the skills hub at once; each category, each skill under its category, each bundle and
-// the sections of options a skill asks for from the last reading of the skills, read again behind, as reading every skill takes time
+// Pages inside Skills that a search of Settings finds: finding skills, the bundles, the sources, the trusted projects, the skills you
+// changed, the changes waiting for approval and the settings of the skills hub at once. Each category, each skill under its category, each
+// bundle and the sections of options a skill asks for from the last reading of the skills, read again behind, as reading every skill takes
+// time
 func skillPages(kit *tui.Kit, service skillsv1connect.SkillsServiceClient, name string) []tui.Page {
 	pages := []tui.Page{
 		{Title: "Find skills", About: "Browse, search and install skills from the skill hub", Words: "hub install browse", Argument: "hub"},
@@ -33,7 +34,7 @@ func skillPages(kit *tui.Kit, service skillsv1connect.SkillsServiceClient, name 
 }
 
 // Pages of the skills as they are now: each category, each skill under its category, each bundle, and the sections of secrets and options
-// while a skill asks for one; nil when the skills can't be read
+// while a skill asks for one. nil when the skills can't be read
 func readPages(kit *tui.Kit, service skillsv1connect.SkillsServiceClient, name string) []tui.Page {
 	scope := &skillsv1.Scope{Profile: name, Directory: workDir(kit)}
 	response, err := service.List(kit.Env.Ctx, &skillsv1.ListRequest{Scope: scope, Surface: surface})
@@ -74,8 +75,8 @@ var (
 		sections[2]: "How the skills hub signs in to GitHub"}
 )
 
-// Opens a section of the options of the area over its page: its everyday settings, and its advanced ones in place while few, else behind
-// a row of their own
+// Opens a section of the options of the area over its page: its everyday settings, and its advanced ones in place while few, otherwise
+// behind a row of their own
 func (s *screen) sectionPage(key string) tea.Cmd {
 	t := s.kit.Env.Theme
 	info := s.options.Info(key)

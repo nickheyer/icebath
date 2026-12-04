@@ -20,13 +20,13 @@ import (
 // Word of the slash command the verbs are typed after
 const Command = "security-guidance"
 
-// The words of /security-guidance as sessions, the screen and the Connect service run them, answered in text a person reads
+// The words of /security-guidance as sessions, the screen and the Connect service run them, answered in text a user reads
 type Verbs struct {
 	config   *config.Config
 	guidance *guidance.Guidance
 }
 
-// Who runs words of /security-guidance: the profile they act on, whether a chat app limits the person to some of its commands, who then
+// Who runs words of /security-guidance: the profile they act on, whether a chat app limits the user to some of its commands, who then
 // reads alone, and the folder the session works in, which a path typed without its folder is read from
 type From struct {
 	Profile string
@@ -50,7 +50,7 @@ var modes = map[string]string{guidance.Warn: "warns the agent and allows the wri
 	guidance.First: "blocks the first matching write per file in a session, then allows retries",
 	guidance.Block: "blocks every write that introduces a dangerous pattern"}
 
-// Runs the line for who typed it, status when it is empty; what it answered, or an error the person reads
+// Runs the line for who typed it, status when it is empty. What it answered, or an error the user reads
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
 	cfg, err := v.config.Of(from.Profile)
 	if err != nil {

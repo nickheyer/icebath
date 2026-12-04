@@ -27,7 +27,7 @@ func Lines(cfg *config.Config, path string, stamped bool) *logx.LineWriter {
 }
 
 // What one program writes, into a log file several programs write: each whole line masked as every log line is and, when stamped, led by
-// the time it came, so the lines of the programs never mix. Flush writes what is left; Close closes the file too
+// the time it came, so the lines of the programs never mix. Flush writes what is left. Close closes the file too
 func Masking(file *logx.File, stamped bool) *logx.LineWriter {
 	return logx.Lines(file, func(line string) string {
 		line = redact.Logged(line)
@@ -50,7 +50,7 @@ func Note(path, text string) error {
 	return logx.Note(path, []byte(redact.Logged(text)))
 }
 
-// Values the profile of the settings keeps as secrets, which a text that leaves this computer has masked; none before main.go handed the
+// Values the profile of the settings keeps as secrets, which a text that leaves this computer has masked. None before main.go handed the
 // way to them over
 func (l *Logs) Known(cfg *config.Config) []string {
 	l.mu.Lock()

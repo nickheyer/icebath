@@ -30,7 +30,7 @@ func run(ctx context.Context, dir string, env map[string]string, timeout time.Du
 	return git.Run(ctx, dir, env, timeout, nil, args...)
 }
 
-// Trimmed output of git in the folder and whether it exited zero; an error when it could not run
+// Trimmed output of git in the folder and whether it exited zero. An error when it could not run
 func output(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, bool, error) {
 	result, err := run(ctx, dir, nil, timeout, args...)
 	if err != nil {
@@ -169,7 +169,7 @@ func includeLinks(tree, repo string) map[string]bool {
 	return links
 }
 
-// Trunk of a repository without remote branches: main or master, else the branch of its main checkout; empty when none
+// Trunk of a repository without remote branches: main or master, otherwise the branch of its main checkout. Empty when none
 func localTrunk(ctx context.Context, path string, timeout time.Duration) (string, error) {
 	for _, name := range []string{"main", "master"} {
 		out, ok, err := output(ctx, path, timeout, "rev-parse", "--verify", "--quiet", "refs/heads/"+name)
@@ -193,7 +193,7 @@ func localTrunk(ctx context.Context, path string, timeout time.Duration) (string
 	return "", nil
 }
 
-// Ref merged work is judged against: the trunk of origin, or the local trunk of a repository with no remote branches; empty when nothing
+// Ref merged work is judged against: the trunk of origin, or the local trunk of a repository with no remote branches. Empty when nothing
 // compares
 func mergeBase(ctx context.Context, path string, timeout time.Duration) (string, error) {
 	for _, candidate := range []string{"origin/HEAD", "origin/main", "origin/master"} {
@@ -215,7 +215,7 @@ func mergeBase(ctx context.Context, path string, timeout time.Duration) (string,
 	return "", nil
 }
 
-// Whether the tree's branch holds commits no remote branch has, or no trunk when there are no remotes; true when git can't tell
+// Whether the tree's branch holds commits no remote branch has, or no trunk when there are no remotes. true when git can't tell
 func Unpushed(tree string, timeout time.Duration) bool {
 	return unpushed(context.Background(), tree, timeout)
 }
@@ -238,7 +238,7 @@ func unpushed(ctx context.Context, tree string, timeout time.Duration) bool {
 	return err != nil || !ok || commits != ""
 }
 
-// Whether the tree holds staged, unstaged or untracked changes, or edits git was told to overlook; true when git can't tell. Links back to
+// Whether the tree holds staged, unstaged or untracked changes, or edits git was told to overlook. true when git can't tell. Links back to
 // the main checkout that .worktreeinclude made are no change
 func Dirty(tree, repo string, timeout time.Duration) bool {
 	ctx := context.Background()
@@ -269,7 +269,7 @@ func Dirty(tree, repo string, timeout time.Duration) bool {
 	return false
 }
 
-// Whether the repository is a shallow clone, whose push state can't be told; false when git can't tell
+// Whether the repository is a shallow clone, whose push state can't be told. false when git can't tell
 func Shallow(ctx context.Context, repo string, timeout time.Duration) bool {
 	out, ok, err := output(ctx, repo, timeout, "rev-parse", "--is-shallow-repository")
 	return err == nil && ok && out == "true"
@@ -325,7 +325,7 @@ type verdicts struct {
 	vals map[string]bool
 	// A verdict was added or changed since the file was read, so what the file holds differs from what it would be written with
 	changed bool
-	// The history the verdicts of commits upstream are reached on is a shallow clone's, too short for them to be kept; set before the
+	// The history the verdicts of commits upstream are reached on is a shallow clone's, too short for them to be kept. Set before the
 	// verdicts are reached and never changed while they are
 	frozen bool
 }
@@ -400,7 +400,7 @@ func (v *verdicts) save() {
 }
 
 // Whether every commit of the tree's branch not upstream is the same change as one that is, judged by git cherry for branches at most
-// the given count ahead; the verdict kept by the commits it was made for, unless it was reached on a shallow clone's history
+// the given count ahead. The verdict kept by the commits it was made for, unless it was reached on a shallow clone's history
 func allMerged(ctx context.Context, tree string, timeout time.Duration, ahead int, cache *verdicts) bool {
 	base, err := mergeBase(ctx, tree, timeout)
 	if err != nil || base == "" {
@@ -456,7 +456,7 @@ func currentBranch(ctx context.Context, tree string, timeout time.Duration) stri
 }
 
 // Whether the pull request of the tree's branch was merged on GitHub, asked of the gh command in the environment, the profile's with its
-// GitHub token; only a merged verdict is kept
+// GitHub token. Only a merged verdict is kept
 func prMerged(tree string, env map[string]string, timeout time.Duration, cache *verdicts) bool {
 	branch := currentBranch(context.Background(), tree, timeout)
 	if branch == "" {
@@ -496,7 +496,7 @@ func prMerged(tree string, env map[string]string, timeout time.Duration, cache *
 	return merged
 }
 
-// Every branch of origin with the commit it is at, from one ls-remote in the environment of the profile's remote runs; nil when origin
+// Every branch of origin with the commit it is at, from one ls-remote in the environment of the profile's remote runs. nil when origin
 // can't be read
 func remoteHeads(ctx context.Context, repo string, env map[string]string, timeout time.Duration) map[string]string {
 	result, err := run(ctx, repo, env, timeout, "ls-remote", "--heads", "origin")
@@ -517,13 +517,13 @@ func remoteHeads(ctx context.Context, repo string, env map[string]string, timeou
 const headsFresh = 30 * time.Second
 
 // Origin's branches of each repository as the reads of the worktrees found them lately, by the repository and the profile whose
-// environment asked, so a page opened or refreshed again soon asks origin once; a prune asks origin itself
+// environment asked, so a page opened or refreshed again soon asks origin once. A prune asks origin itself
 type origins struct {
 	mu   sync.Mutex
 	kept map[string]*origin
 }
 
-// Origin's branches of one repository as last read, nil when origin could not be read, and when that read began; or the read under way
+// Origin's branches of one repository as last read, nil when origin could not be read, and when that read began. Or the read under way
 type origin struct {
 	heads map[string]string
 	at    time.Time
@@ -531,7 +531,7 @@ type origin struct {
 	reading chan struct{}
 }
 
-// Origin's branches of the key as a read begun within headsFresh found them, else as read finds them, one read at a time for a key:
+// Origin's branches of the key as a read begun within headsFresh found them, otherwise as read finds them, one read at a time for a key:
 // a caller that finds a read under way waits for it for as long as its own context lasts. A read cut short by its context is not kept,
 // and reads older than headsFresh are let go of as each read ends. The map is shared, so no caller changes it
 func (o *origins) get(ctx context.Context, key string, read func() map[string]string) map[string]string {
@@ -588,6 +588,6 @@ func pushedExact(ctx context.Context, tree string, heads map[string]string, time
 	return err == nil && ok && head == heads[branch]
 }
 
-// Environment of git runs that stay in one repository, this machine's variables alone, that also turns off its filter drivers; nil when
+// Environment of git runs that stay in one repository, this machine's variables alone, that also turns off its filter drivers. nil when
 // they can't be found with certainty. Under a context that remembers, the repository's config is read once for all the work done under it
 func repoEnv(ctx context.Context, dir string) map[string]string { return git.RepoEnv(ctx, nil, dir) }

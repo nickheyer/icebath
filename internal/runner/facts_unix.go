@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Facts of the regular file at the path, through links, its version taken first; false for a path that is no regular file or can't be
+// Facts of the regular file at the path, through links, its version taken first. false for a path that is no regular file or can't be
 // looked at
 func factsOf(path string) (facts, bool) {
 	version, settled := fsx.Settled(path)

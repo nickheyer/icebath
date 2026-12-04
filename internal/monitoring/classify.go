@@ -58,7 +58,7 @@ var rules = []struct {
 	words []string
 	match *regexp.Regexp
 }{
-	{cause: Panic, words: []string{"panic", "fault of the code", "failed with a fault", "nil pointer", "runtime error", "index out of range"}},
+	{cause: Panic, words: []string{"panic", "crashed", "nil pointer", "runtime error", "index out of range"}},
 	{cause: Shutdown, words: []string{"icebath stopped", "icebath stops", "shutdown", "shutting down", "sigterm", "sigint", "stop signal",
 		"signal to end"}},
 	{cause: AuthFailed, match: refusedKey},
@@ -69,7 +69,7 @@ var rules = []struct {
 		"broken pipe", "eof", "tls", "certificate", "x509", "handshake", "proxy", "dial tcp", "dial udp", "can't reach", "could not reach",
 		"name resolution", "offline"}},
 	{cause: Disk, words: []string{"no space left", "disk full", "disk is full", "read-only file system", "permission denied",
-		"takes no writes", "can't be written", "could not be written", "database is locked", "database is full", "access is denied",
+		"not writable", "can't be written", "could not be written", "database is locked", "database is full", "access is denied",
 		"too many open files", "input/output error"}},
 	{cause: NotFound, words: []string{"404", "not found", "no such", "does not exist", "doesn't exist", "is gone", "no longer exists"}},
 	{cause: Refused, words: []string{"denied", "banned", "blocked", "not allowed", "rejected", "refused", "conflict", "409", "taken by",

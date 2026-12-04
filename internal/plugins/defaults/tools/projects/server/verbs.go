@@ -41,7 +41,7 @@ type From struct {
 	Chat bool
 }
 
-// What words of /projects answered: the text a person reads, and the folder the session moved to, empty when it stayed
+// What words of /projects answered: the text a user reads, and the folder the session moved to, empty when it stayed
 type Answer struct {
 	Text, Folder string
 }
@@ -51,13 +51,13 @@ const guide = "**/projects** — organize session folders into named projects.\n
 	"\n" +
 	"  `list [--all]`                List projects, including the active and default projects\n" +
 	"  `show <project>`              Show project details\n" +
-	"  `create <name> [folder]…`     Create a project and switch to it; defaults to the session's folder\n" +
+	"  `create <name> [folder]...`     Create a project and switch to it (defaults to the session's folder)\n" +
 	"  `switch <project>`            Switch this session to the project's main folder\n" +
 	"  `use <project>|none`          Set the default project for new sessions and switch this session\n" +
 	"  `rename <project> <name>`     Rename a project\n" +
 	"  `describe <project> [text]`   Set or clear the description\n" +
 	"  `icon <project> [mark]`       Set or clear the icon\n" +
-	"  `add <project> <folder>`      Add a folder; supports --label L and --main\n" +
+	"  `add <project> <folder>`      Add a folder (supports --label L and --main)\n" +
 	"  `remove <project> <folder>`   Remove a folder from the project without deleting it\n" +
 	"  `main <project> <folder>`     Set the main folder\n" +
 	"  `label <project> <folder> [label]`  Set or clear a folder label\n" +
@@ -96,7 +96,7 @@ type call struct {
 	slash.Given
 }
 
-// Runs the words after /projects: an error the person reads for words refused
+// Runs the words after /projects: an error the user reads for words refused
 func (v *Verbs) Run(ctx context.Context, from From, line string) (Answer, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -164,7 +164,7 @@ func (spec verb) synopsis() string {
 	return "Usage: /projects " + spec.usage
 }
 
-// The words of the verb as one text on one line, such as the name of a project of several words typed without quotes; a usage error saying
+// The words of the verb as one text on one line, such as the name of a project of several words typed without quotes. A usage error saying
 // why when there are none
 func (c *call) named(why string) (string, error) {
 	if text := strs.Line(strings.Join(c.Words, " ")); text != "" {
@@ -212,7 +212,7 @@ func (v *Verbs) Cd(ctx context.Context, from From, text string) (string, error) 
 		case err != nil:
 			return "", err
 		case folder == "":
-			return "This session works in no folder. Name one, such as /cd ~/code/site.", nil
+			return "This session has no working folder. Give one, such as /cd ~/code/site.", nil
 		}
 		return "This session works in " + fsx.Tilde(folder) + ".", nil
 	}
@@ -239,7 +239,7 @@ func (v *Verbs) enter(ctx context.Context, cfg *config.Config, id string, projec
 	}
 	switch {
 	case sessions.Surface(session) == acp.Source:
-		return projects.Entered{}, fmt.Errorf("A code editor shows this session and names the folder it works in, so it stays in %s. "+
+		return projects.Entered{}, fmt.Errorf("A code editor shows this session and sets its working folder, so it stays in %s. "+
 			"Open %s in the editor to work in the project %s.", fsx.Tilde(session.GetDirectory()), fsx.Tilde(project.Main()),
 			project.Title())
 	case session.GetSource() == sessions.SourceSubagent:
@@ -249,7 +249,7 @@ func (v *Verbs) enter(ctx context.Context, cfg *config.Config, id string, projec
 	return v.projects.Enter(ctx, cfg, id, project)
 }
 
-// Folder relative folders of the words are read in: the one they came from, else the one their session works in; empty for none
+// Folder relative folders of the words are read in: the one they came from, otherwise the one their session works in. Empty for none
 func (v *Verbs) base(c *call) (string, error) {
 	if c.from.Cwd != "" {
 		return c.from.Cwd, nil
@@ -257,7 +257,7 @@ func (v *Verbs) base(c *call) (string, error) {
 	return v.folder(c.ctx, c.cfg, c.from)
 }
 
-// Folder word made whole: a leading ~ written out, and a relative one read in the base folder; left relative when there is no base folder
+// Folder word made whole: a leading ~ written out, and a relative one read in the base folder. Left relative when there is no base folder
 func whole(base, text string) string {
 	path := expanded(strings.TrimSpace(text))
 	if !filepath.IsAbs(path) && base != "" {
@@ -270,7 +270,7 @@ func whole(base, text string) string {
 }
 
 // Path as typed with a leading ~ written out, as the projects read it: the home folder for ~ alone or before a separator, the home folder
-// of the user of the name for ~name; left as it is when there is no such home
+// of the user of the name for ~name. Left as it is when there is no such home
 func expanded(text string) string {
 	name, ok := strings.CutPrefix(text, "~")
 	if !ok || name == "" || strings.HasPrefix(name, "/") || strings.HasPrefix(name, `\`) {
@@ -287,11 +287,11 @@ func expanded(text string) string {
 }
 
 // Folder of this computer the word names, made whole in the folder relative folders of the words are read in. Words typed in a session bring
-// into a project only a folder inside the folder the session works in, its links followed; a folder a project holds already, named
+// into a project only a folder inside the folder the session works in, its links followed. A folder a project holds already, named
 // to take it out, make it the main one or label it, reaches nothing new, and so does any folder named on the Projects screen
 func (v *Verbs) path(c *call, text string, brings bool) (string, error) {
 	if strings.TrimSpace(text) == "" {
-		return "", errors.New("Name the folder by its whole path, such as ~/code/site.")
+		return "", errors.New("Give the folder's absolute path, such as ~/code/site.")
 	}
 	base, err := v.base(c)
 	if err != nil {
@@ -300,20 +300,20 @@ func (v *Verbs) path(c *call, text string, brings bool) (string, error) {
 	path := whole(base, text)
 	switch {
 	case !filepath.IsAbs(path):
-		return "", errors.New("Name the folder by its whole path, such as ~/code/site.")
+		return "", errors.New("Give the folder's absolute path, such as ~/code/site.")
 	case !c.from.Chat || !brings:
 		return path, nil
 	case base == "":
-		return "", errors.New("This session works in no folder, so /projects brings no folder of this computer into a project from it. Name " +
-			"the folder on the Projects screen of the terminal app.")
+		return "", errors.New("This session has no working folder, so /projects can't add local folders from it. Pick " +
+			"the folder on the Projects screen in the terminal app.")
 	}
 	if real := fsx.Resolved(path); !fsx.Within(real, fsx.Resolved(base)) {
 		named := fsx.Tilde(path)
 		if real != path {
 			named += ", which leads to " + fsx.Tilde(real) + ","
 		}
-		return "", fmt.Errorf("From a session, /projects brings into a project only folders inside the folder the session works in, %s, and %s "+
-			"is outside it. Name the folder on the Projects screen of the terminal app.", fsx.Tilde(base), named)
+		return "", fmt.Errorf("From a session, /projects can only add folders inside the session's working folder, %s, and %s "+
+			"is outside it. Pick the folder on the Projects screen in the terminal app.", fsx.Tilde(base), named)
 	}
 	return path, nil
 }
@@ -323,7 +323,7 @@ func bare(word string) bool {
 	return !strings.ContainsAny(word, "/"+string(filepath.Separator)) && !strings.HasPrefix(word, "~") && !strings.HasPrefix(word, ".")
 }
 
-// Text of an error as a person reads it, without the code an error of a service carries; an error that wraps one keeps its own words
+// Text of an error as a user reads it, without the code an error of a service carries. An error that wraps one keeps its own words
 func reason(err error) string {
 	if failure, ok := err.(*connect.Error); ok {
 		return failure.Message()
@@ -364,7 +364,7 @@ func unused(profile string, err error) string {
 	return fmt.Sprintf("New sessions of %s still start where they did. %s", profile, strs.Full(reason(err)))
 }
 
-// gone returns where new sessions start when the project's main folder is missing, else empty.
+// gone returns where new sessions start when the project's main folder is missing, otherwise empty.
 func gone(project projects.Project) string {
 	if fsx.IsDir(project.Main()) {
 		return ""
@@ -398,7 +398,7 @@ func archival(done projects.Archived, err error) []string {
 	return said
 }
 
-// Board of tasks the text names in any case as the feature that keeps it lists it, with the project it is bound to; the text itself, bound
+// Board of tasks the text names in any case as the feature that keeps it lists it, with the project it is bound to. The text itself, bound
 // to none, and false when no feature lists it
 func (v *Verbs) board(text string) (projects.Board, bool) {
 	text = strings.TrimSpace(text)
@@ -411,7 +411,7 @@ func (v *Verbs) board(text string) (projects.Board, bool) {
 	return projects.Board{Slug: text}, false
 }
 
-// Title of the project of the id as a person reads it, the id itself when the project is gone
+// Title of the project of the id as a user reads it, the id itself when the project is gone
 func (v *Verbs) title(id string) string {
 	project, err := v.projects.Get(id)
 	if err != nil {
@@ -427,7 +427,7 @@ func (v *Verbs) deleted(id string) bool {
 	return ok
 }
 
-// Folder of a project as a person reads it: where it is, what it is to the project, and whether it is gone from this computer
+// Folder of a project as a user reads it: where it is, what it is to the project, and whether it is gone from this computer
 func held(folder projects.Folder) string {
 	text := fsx.Tilde(folder.Path)
 	if folder.Label != "" {
@@ -444,17 +444,17 @@ func (v *Verbs) catalog() []verb {
 	return []verb{
 		{name: "list", aliases: []string{"ls"}, usage: "list [--all]", flags: "all", reads: true, run: v.list},
 		{name: "show", usage: "show <project>", reads: true, run: v.show},
-		{name: "create", usage: "create <name> [folder]… [--slug S] [--about T] [--icon I] [--board B] [--use]", flags: "use",
+		{name: "create", usage: "create <name> [folder]... [--slug S] [--about T] [--icon I] [--board B] [--use]", flags: "use",
 			values: "slug about icon board", run: v.create},
 		{name: "switch", usage: "switch <project>", run: v.move},
 		{name: "use", usage: "use <project>|none", run: v.use},
-		{name: "rename", usage: "rename <project> <name>…", run: v.rename},
-		{name: "describe", usage: "describe <project> [text]…", run: v.describe},
+		{name: "rename", usage: "rename <project> <name>...", run: v.rename},
+		{name: "describe", usage: "describe <project> [text]...", run: v.describe},
 		{name: "icon", usage: "icon <project> [mark]", run: v.icon},
 		{name: "add", usage: "add <project> <folder> [--label L] [--main]", flags: "main", values: "label", run: v.add},
 		{name: "remove", aliases: []string{"rm"}, usage: "remove <project> <folder>", run: v.remove},
 		{name: "main", usage: "main <project> <folder>", run: v.main},
-		{name: "label", usage: "label <project> <folder> [label]…", run: v.label},
+		{name: "label", usage: "label <project> <folder> [label]...", run: v.label},
 		{name: "bind", usage: "bind <project> <board>", run: v.bind},
 		{name: "unbind", usage: "unbind <board>", run: v.unbind},
 		{name: "archive", usage: "archive <project>", run: v.archive},
@@ -467,7 +467,7 @@ func (v *Verbs) catalog() []verb {
 // session works in
 func (v *Verbs) list(c *call) (Answer, error) {
 	if len(c.Words) > 0 {
-		return Answer{}, c.Wrong(fmt.Sprintf("/projects list takes no words but --all, and %s is none of them.", strs.Typed(c.Words[0])))
+		return Answer{}, c.Wrong(fmt.Sprintf("/projects list only accepts --all, not %s.", strs.Typed(c.Words[0])))
 	}
 	kept, err := v.projects.List(c.Has("all"))
 	if err != nil {
@@ -475,11 +475,11 @@ func (v *Verbs) list(c *call) (Answer, error) {
 	}
 	if len(kept) == 0 {
 		if every, err := v.projects.List(true); err == nil && len(every) > 0 {
-			return Answer{Text: "Every project is archived. /projects list --all shows them, and /projects create <name> [folder] makes " +
-				"one of a folder, this session's own when you name none."}, nil
+			return Answer{Text: "Every project is archived. /projects list --all shows them, and /projects create <name> [folder] creates " +
+				"one from a folder (default: this session's folder)."}, nil
 		}
-		return Answer{Text: "No projects yet. /projects create <name> [folder] makes one of a folder, this session's own when you name " +
-			"none."}, nil
+		return Answer{Text: "No projects yet. /projects create <name> [folder] creates one from a folder (default: this session's " +
+			"folder)."}, nil
 	}
 	folder, err := v.folder(c.ctx, c.cfg, c.from)
 	if err != nil {
@@ -519,7 +519,7 @@ func (v *Verbs) list(c *call) (Answer, error) {
 
 // One project whole: what it is for, its folders, the boards bound to it, and whether the profile and the session work in it
 func (v *Verbs) show(c *call) (Answer, error) {
-	text, err := c.named("Name the project to show, by its name, slug or id.")
+	text, err := c.named("Give the project to show, by name, slug or id.")
 	if err != nil {
 		return Answer{}, err
 	}
@@ -558,7 +558,7 @@ func (v *Verbs) show(c *call) (Answer, error) {
 		lines = append(lines, "Boards: "+strings.Join(slugs, ", "))
 	}
 	if err != nil {
-		lines = append(lines, "Some boards of tasks could not be read, so this may not name every board bound to it. "+
+		lines = append(lines, "Some task boards could not be read, so this list of bound boards may be incomplete. "+
 			strs.Full(reason(err)))
 	}
 	if active, ok := v.projects.Active(c.cfg); ok && active.ID == project.ID {
@@ -576,11 +576,11 @@ func (v *Verbs) show(c *call) (Answer, error) {
 	return Answer{Text: strings.Join(lines, "\n")}, nil
 }
 
-// Makes a project of the folders named, else of the folder the words came from, binds the board named to it, has the profile work in it
-// when asked, and moves the session the words came from into it
+// Makes a project of the folders named, otherwise of the folder the words came from, binds the board named to it, has the profile work in
+// it when asked, and moves the session the words came from into it
 func (v *Verbs) create(c *call) (Answer, error) {
 	if len(c.Words) == 0 {
-		return Answer{}, c.Wrong("Name the project, such as /projects create Payments ~/Work/payments.")
+		return Answer{}, c.Wrong("Give a project name, such as /projects create Payments ~/Work/payments.")
 	}
 	var folders []string
 	for _, word := range c.Words[1:] {
@@ -600,7 +600,7 @@ func (v *Verbs) create(c *call) (Answer, error) {
 			return Answer{}, err
 		}
 		if base == "" {
-			return Answer{}, errors.New("Name a folder of the project, such as /projects create Payments ~/Work/payments.")
+			return Answer{}, errors.New("Give a folder for the project, such as /projects create Payments ~/Work/payments.")
 		}
 		folders = append(folders, base)
 	}
@@ -627,7 +627,7 @@ func (v *Verbs) create(c *call) (Answer, error) {
 		if err != nil {
 			lines = append(lines, fmt.Sprintf("The board %s was not bound to it. %s", bound.Slug, beyond(err)))
 		} else {
-			lines = append(lines, fmt.Sprintf("New tasks of the board %s are linked to it.", bound.Slug))
+			lines = append(lines, fmt.Sprintf("New tasks on the board %s are linked to it.", bound.Slug))
 		}
 	}
 	answer := Answer{}
@@ -642,7 +642,7 @@ func (v *Verbs) create(c *call) (Answer, error) {
 
 // Moves the session the words came from into the main folder of the project
 func (v *Verbs) move(c *call) (Answer, error) {
-	text, err := c.named("Name the project to move this session into, by its name, slug or id.")
+	text, err := c.named("Give the project to move this session into, by name, slug or id.")
 	if err != nil {
 		return Answer{}, err
 	}
@@ -664,7 +664,7 @@ func (v *Verbs) move(c *call) (Answer, error) {
 // Has new sessions of the profile start in the main folder of the project, or in the home folder for none, and moves the session the words
 // came from into it
 func (v *Verbs) use(c *call) (Answer, error) {
-	text, err := c.named("Name the project new sessions start in, by its name, slug or id, or none for your home folder.")
+	text, err := c.named("Give the default project for new sessions, by name, slug or id, or none for your home folder.")
 	if err != nil {
 		return Answer{}, err
 	}
@@ -704,7 +704,7 @@ func (v *Verbs) use(c *call) (Answer, error) {
 // Gives the project another name, its slug kept
 func (v *Verbs) rename(c *call) (Answer, error) {
 	if len(c.Words) < 2 {
-		return Answer{}, c.Wrong("Name the project, then the name it takes, such as /projects rename payments Card payments.")
+		return Answer{}, c.Wrong("Give the project, then its new name, such as /projects rename payments Card payments.")
 	}
 	project, err := v.projects.Get(c.Words[0])
 	if err != nil {
@@ -721,7 +721,7 @@ func (v *Verbs) rename(c *call) (Answer, error) {
 // Says what the project is for, or clears it for no words
 func (v *Verbs) describe(c *call) (Answer, error) {
 	if len(c.Words) == 0 {
-		return Answer{}, c.Wrong("Name the project, then what it is for, such as /projects describe payments Card payments and their web " +
+		return Answer{}, c.Wrong("Give the project, then its description, such as /projects describe payments Card payments and their web " +
 			"pages.")
 	}
 	project, err := v.projects.Get(c.Words[0])
@@ -734,7 +734,7 @@ func (v *Verbs) describe(c *call) (Answer, error) {
 		return Answer{}, err
 	}
 	if changed.Description == "" {
-		return Answer{Text: fmt.Sprintf("**%s** says nothing of what it is for now.", changed.Title())}, nil
+		return Answer{Text: fmt.Sprintf("**%s** no longer has a description.", changed.Title())}, nil
 	}
 	return Answer{Text: fmt.Sprintf("**%s** is for: %s", changed.Title(), changed.Description)}, nil
 }
@@ -742,7 +742,7 @@ func (v *Verbs) describe(c *call) (Answer, error) {
 // Sets the mark shown before the project's name, or clears it for none
 func (v *Verbs) icon(c *call) (Answer, error) {
 	if len(c.Words) == 0 {
-		return Answer{}, c.Wrong("Name the project, then the mark shown before its name, such as /projects icon payments 💳.")
+		return Answer{}, c.Wrong("Give the project, then its icon, such as /projects icon payments 💳.")
 	}
 	project, err := v.projects.Get(c.Words[0])
 	if err != nil {
@@ -762,7 +762,7 @@ func (v *Verbs) icon(c *call) (Answer, error) {
 // Adds a folder to the project, as its main folder when asked
 func (v *Verbs) add(c *call) (Answer, error) {
 	if len(c.Words) != 2 {
-		return Answer{}, c.Wrong("Name the project, then the folder it takes, such as /projects add payments ~/Work/payments-web.")
+		return Answer{}, c.Wrong("Give the project, then the folder to add, such as /projects add payments ~/Work/payments-web.")
 	}
 	project, err := v.projects.Get(c.Words[0])
 	if err != nil {
@@ -791,7 +791,7 @@ func (v *Verbs) add(c *call) (Answer, error) {
 // Takes a folder out of the project, the folder itself left as it is
 func (v *Verbs) remove(c *call) (Answer, error) {
 	if len(c.Words) != 2 {
-		return Answer{}, c.Wrong("Name the project, then the folder it lets go of, such as /projects remove payments ~/Work/payments-web.")
+		return Answer{}, c.Wrong("Give the project, then the folder to remove, such as /projects remove payments ~/Work/payments-web.")
 	}
 	project, err := v.projects.Get(c.Words[0])
 	if err != nil {
@@ -812,7 +812,7 @@ func (v *Verbs) remove(c *call) (Answer, error) {
 			break
 		}
 	}
-	text := fmt.Sprintf("Took %s out of **%s**; the folder itself stays.", fsx.Tilde(removed), changed.Title())
+	text := fmt.Sprintf("Removed %s from **%s**. The folder itself was not deleted.", fsx.Tilde(removed), changed.Title())
 	if changed.Main() != project.Main() {
 		text += fmt.Sprintf(" Its main folder is %s now.", fsx.Tilde(changed.Main()))
 	}
@@ -822,7 +822,7 @@ func (v *Verbs) remove(c *call) (Answer, error) {
 // Makes one of the project's folders its main one
 func (v *Verbs) main(c *call) (Answer, error) {
 	if len(c.Words) != 2 {
-		return Answer{}, c.Wrong("Name the project, then the folder that becomes its main one, such as /projects main payments " +
+		return Answer{}, c.Wrong("Give the project, then its new main folder, such as /projects main payments " +
 			"~/Work/payments-api.")
 	}
 	project, err := v.projects.Get(c.Words[0])
@@ -843,7 +843,7 @@ func (v *Verbs) main(c *call) (Answer, error) {
 // Says what one of the project's folders is to it, such as web, or clears it for no words
 func (v *Verbs) label(c *call) (Answer, error) {
 	if len(c.Words) < 2 {
-		return Answer{}, c.Wrong("Name the project, then its folder and what the folder is to it, such as /projects label payments " +
+		return Answer{}, c.Wrong("Give the project, then its folder and a label, such as /projects label payments " +
 			"~/Work/payments-web web.")
 	}
 	project, err := v.projects.Get(c.Words[0])
@@ -875,7 +875,7 @@ func (v *Verbs) label(c *call) (Answer, error) {
 // Binds a board of tasks to the project, so the board's new tasks are linked to it
 func (v *Verbs) bind(c *call) (Answer, error) {
 	if len(c.Words) != 2 {
-		return Answer{}, c.Wrong("Name the project, then the board of the task board whose new tasks are linked to it, such as " +
+		return Answer{}, c.Wrong("Give the project, then the task board to link new tasks from, such as " +
 			"/projects bind payments ops.")
 	}
 	project, err := v.projects.Get(c.Words[0])
@@ -889,7 +889,7 @@ func (v *Verbs) bind(c *call) (Answer, error) {
 	if err := v.projects.Bind(c.ctx, c.Words[1], project.ID); err != nil {
 		return Answer{}, err
 	}
-	text := fmt.Sprintf("New tasks of the board %s are linked to **%s** now.", before.Slug, project.Title())
+	text := fmt.Sprintf("New tasks on the board %s are now linked to **%s**.", before.Slug, project.Title())
 	if before.Project != "" && before.Project != project.ID {
 		text += fmt.Sprintf(" Before, they were linked to **%s**.", v.title(before.Project))
 	}
@@ -898,7 +898,7 @@ func (v *Verbs) bind(c *call) (Answer, error) {
 
 // Binds a board of tasks to no project, so the board's new tasks are linked to none
 func (v *Verbs) unbind(c *call) (Answer, error) {
-	slug, err := c.One("Name the board of the task board whose new tasks are linked to no project from now on, such as /projects " +
+	slug, err := c.One("Give the task board to unlink from its project, such as /projects " +
 		"unbind ops.")
 	if err != nil {
 		return Answer{}, err
@@ -907,12 +907,12 @@ func (v *Verbs) unbind(c *call) (Answer, error) {
 	if err := v.projects.Bind(c.ctx, slug, ""); err != nil {
 		return Answer{}, err
 	}
-	return Answer{Text: fmt.Sprintf("New tasks of the board %s are linked to no project now.", before.Slug)}, nil
+	return Answer{Text: fmt.Sprintf("New tasks on the board %s are no longer linked to a project.", before.Slug)}, nil
 }
 
 // Archives the project: hidden from the lists, holding no session, its boards bound to none and no profile working in it
 func (v *Verbs) archive(c *call) (Answer, error) {
-	text, err := c.named("Name the project to archive, by its name, slug or id.")
+	text, err := c.named("Give the project to archive, by name, slug or id.")
 	if err != nil {
 		return Answer{}, err
 	}
@@ -930,7 +930,7 @@ func (v *Verbs) archive(c *call) (Answer, error) {
 
 // Brings an archived project back
 func (v *Verbs) restore(c *call) (Answer, error) {
-	text, err := c.named("Name the project to restore, by its name, slug or id.")
+	text, err := c.named("Give the project to restore, by name, slug or id.")
 	if err != nil {
 		return Answer{}, err
 	}
@@ -947,7 +947,7 @@ func (v *Verbs) restore(c *call) (Answer, error) {
 
 // Deletes an archived project for good, its folders and the tasks linked to it left as they are
 func (v *Verbs) drop(c *call) (Answer, error) {
-	text, err := c.named("Name the archived project to delete, by its name, slug or id.")
+	text, err := c.named("Give the archived project to delete, by name, slug or id.")
 	if err != nil {
 		return Answer{}, err
 	}

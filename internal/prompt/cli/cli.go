@@ -66,7 +66,7 @@ func sized10(n int64) string {
 func breakdown(size *promptv1.SizeResponse) string {
 	model := cmp.Or(size.GetModel(), "no model set")
 	lines := []string{
-		"System prompt of a session in this folder, shown in " + strings.ToLower(prompt.SurfaceTitle(size.GetPlatform())) + ", with " + model, "",
+		"System prompt for a session in this folder, shown in " + strings.ToLower(prompt.SurfaceTitle(size.GetPlatform())) + ", with " + model, "",
 		"  Whole prompt   " + sized10(size.GetBytes()) + ", " + strs.Counted(float64(size.GetChars()), "characters"),
 	}
 	if sections := size.GetSections(); len(sections) > 0 {

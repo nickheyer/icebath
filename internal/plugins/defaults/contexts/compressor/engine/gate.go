@@ -16,7 +16,7 @@ func (c *compressor) tripped() bool {
 	return c.ineffective >= 2
 }
 
-// Why automatic compression is held off now: a cooldown or a backoff with the seconds left, or the guard tripped; empty when nothing holds
+// Why automatic compression is held off now: a cooldown or a backoff with the seconds left, or the guard tripped. Empty when nothing holds
 // it off
 func (c *compressor) blockReason(ignoreCooldown bool) string {
 	until := c.cooldownUntil

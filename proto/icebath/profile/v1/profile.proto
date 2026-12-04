@@ -28,7 +28,7 @@ service ProfileService {
   // Counts the terminal that asks as on its profile for as long as the stream is open, so no other terminal deletes that profile without
   // saying so, and tells the terminal when its profile was renamed or deleted. A terminal that ends, however it ends, stops counting
   rpc Attend(AttendRequest) returns (stream AttendResponse);
-  // Checks that the terminal that asks can be on the profile and says how it stands; the terminal names it from its next request on.
+  // Checks that the terminal that asks can be on the profile and says how it stands. The terminal names it from its next request on.
   // Nothing else of the server changes
   rpc Switch(SwitchRequest) returns (SwitchResponse);
   // Makes a profile the one a new terminal opens with
@@ -80,7 +80,7 @@ message Profile {
   bool sync_imports = 20;
   // Terminals on it now, counted across every process of the settings folder, besides the one that asks
   int32 windows = 21;
-  // Why no terminal can be on it, such as a folder made by hand under a name no profile can have; empty when one can. It can still be
+  // Why no terminal can be on it, such as a folder made by hand under a name no profile can have. Empty when one can. It can still be
   // renamed and deleted
   string unusable = 22;
 }
@@ -139,7 +139,7 @@ message CreateResponse {
 
 message DeleteRequest {
   string name = 1;
-  // Deletes it while other terminals work on it, which move to the default profile; refused without it while any does
+  // Deletes it while other terminals work on it, which move to the default profile. Refused without it while any does
   bool others = 2;
 }
 
@@ -147,7 +147,7 @@ message DeleteResponse {
   string path = 1;
   // What the delete did besides deleting, each a sentence
   repeated string done = 2;
-  // What failed, each a sentence, the profile deleted all the same; every terminal tries it again
+  // What failed, each a sentence, the profile deleted all the same. Every terminal tries it again
   repeated string failed = 3;
   // Why the folder would not go, the rest done all the same
   string failure = 5;
@@ -158,7 +158,7 @@ message DeleteResponse {
 message RenameRequest {
   string old = 1;
   string new = 2;
-  // Renames it while other terminals work on it, which follow it to the new name; refused without it while any does
+  // Renames it while other terminals work on it, which follow it to the new name. Refused without it while any does
   bool others = 3;
 }
 
@@ -168,7 +168,7 @@ message RenameResponse {
   string name = 2;
   // What the rename did besides renaming, each a sentence
   repeated string done = 3;
-  // What failed, each a sentence, the profile renamed all the same; every terminal tries it again
+  // What failed, each a sentence, the profile renamed all the same. Every terminal tries it again
   repeated string failed = 4;
   // Other terminals are on it, so nothing changed: asked again with others, the rename goes ahead
   int32 windows = 6;
@@ -177,13 +177,13 @@ message RenameResponse {
 message DescribeRequest {
   // Profile to describe, none with all
   string name = 1;
-  // Description to keep, as a person wrote it
+  // Description to keep, as a user wrote it
   string text = 2;
   // Has the helper model write it
   bool auto = 3;
-  // Replaces a description a person wrote
+  // Replaces a description a user wrote
   bool overwrite = 4;
-  // Every profile without a description a person wrote, with auto
+  // Every profile without a description a user wrote, with auto
   bool all = 5;
 }
 

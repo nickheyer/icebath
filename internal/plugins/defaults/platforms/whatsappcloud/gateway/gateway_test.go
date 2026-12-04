@@ -230,7 +230,7 @@ func TestSend(t *testing.T) {
 		t.Errorf("the image went as %v", messages[5])
 	}
 
-	// Writing is shown by marking the last message of the person as read
+	// Writing is shown by marking the last message of the user as read
 	deliver(t, n, value(map[string]any{"from": "15550001", "id": "wamid.9", "type": "text", "text": map[string]any{"body": "x"}}), "SECRET")
 	heard.Next(t)
 	if err := n.Typing(ctx, place); err != nil {

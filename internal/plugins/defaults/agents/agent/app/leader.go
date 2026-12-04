@@ -16,7 +16,7 @@ const (
 )
 
 // Session actions in the key map that keys after the leader fire, then the keys after the leader in a session window: a new session, the
-// sessions, the model and the subagents of the session; the prompt in the editor, the image on the clipboard, taking out the waiting
+// sessions, the model and the subagents of the session. The prompt in the editor, the image on the clipboard, taking out the waiting
 // message being changed, and a recording into the prompt
 var leading = []keys.Action{
 	{ID: agentsAction, Context: keys.Session, Label: "subagents", Doc: "Show the subagents this session started, as /agents does"},
@@ -46,7 +46,7 @@ func (c *chat) led(id string) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// Takes out the waiting message the prompt is changing, as /queue edit put it there, clearing the prompt; with none being changed it says
+// Takes out the waiting message the prompt is changing, as /queue edit put it there, clearing the prompt. With none being changed it says
 // how one is
 func (c *chat) dropQueued() tea.Cmd {
 	if c.readOnly() {

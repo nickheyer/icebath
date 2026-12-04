@@ -105,8 +105,8 @@ func (c *client) normalize(p *prepared, payload map[string]any, header http.Head
 		Header: header, Model: served}, nil
 }
 
-// Reasoning a reply shows, each part once: its plain and reasoning_content fields, the text of its detail entries, else the thinking blocks
-// of its content parts, else the reasoning tags in its text
+// Reasoning a reply shows, each part once: its plain and reasoning_content fields, the text of its detail entries, otherwise the thinking
+// blocks of its content parts, otherwise the reasoning tags in its text
 func extractReasoning(plain, reasoning string, details []any, content any) string {
 	var parts []string
 	add := func(text string) {
@@ -147,7 +147,7 @@ func extractReasoning(plain, reasoning string, details []any, content any) strin
 	return strings.Join(parts, "\n\n")
 }
 
-// Stored message of a reply: the text the person was shown, the reasoning, the calls, and what the provider wants back on replay
+// Stored message of a reply: the text the user was shown, the reasoning, the calls, and what the provider wants back on replay
 func (c *client) message(p *prepared, content, reasoning string, calls []*sessionsv1.ToolCall, kept carried) *sessionsv1.Message {
 	scrub := transport.NewScrubber()
 	visible := strings.TrimLeft(scrub.Feed(content)+scrub.Flush(), "\n")
@@ -182,7 +182,7 @@ var (
 	reasoningCounts = [][]string{{"completion_tokens_details", "reasoning_tokens"}, {"output_tokens_details", "reasoning_tokens"}}
 )
 
-// Tokens a usage report gives, the input counted without its cached part; nil without a report
+// Tokens a usage report gives, the input counted without its cached part. nil without a report
 func usageOf(report map[string]any, tier string) *provider.Usage {
 	if len(report) == 0 {
 		return nil

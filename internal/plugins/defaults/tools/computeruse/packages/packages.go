@@ -26,7 +26,7 @@ var (
 //go:embed lock.json
 var lock []byte
 
-// Declares the driver, which settle readies for this computer each time a person installs it
+// Declares the driver, which settle readies for this computer each time a user installs it
 func Register(registry *packages.Registry, settle packages.Settle) {
 	registry.Register(packages.Declared{Tools: []packages.Package{cuaDriver(packages.Pins(lock)[CuaDriver])}})
 	registry.Register(packages.Settles{CuaDriver: settle})

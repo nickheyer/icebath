@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kinds of event a follow is told of; archived and unblocked ones are taken in silence
+// Kinds of event a follow is told of. Archived and unblocked ones are taken in silence
 var kinds = []string{board.EventCompleted, board.EventBlocked, board.EventGaveUp, board.EventCrashed, board.EventTimedOut, board.EventStatus,
 	board.EventArchived, board.EventUnblocked, board.EventBlockLoop, board.EventReview, board.EventChanges}
 
@@ -30,7 +30,7 @@ type told struct {
 	handoff, review string
 }
 
-// What a follow is pinged with for the event of the task on the board; false for a kind it is told of in silence
+// What a follow is pinged with for the event of the task on the board. false for a kind it is told of in silence
 func ping(slug string, task board.Task, event board.Event) (told, bool) {
 	title, named := strs.Head(task.Title, 120), head(slug, task)
 	payload := event.Payload
@@ -80,11 +80,11 @@ func ping(slug string, task board.Task, event board.Event) (told, bool) {
 		if limit := value(payload, "limit_seconds"); limit != nil {
 			span = fmt.Sprintf("its %d-minute limit", max(1, int(math.RoundToEven(float64(whole(limit))/60))))
 		}
-		return told{line: "⏱ " + named + " ran past " + span + " and was stopped; it will be retried automatically."}, true
+		return told{line: "⏱ " + named + " ran past " + span + " and was stopped. It will be retried automatically."}, true
 	case board.EventBlocked:
 		return told{line: "⏸ " + named + " blocked" + clip(payload, "reason", ": %s", 160)}, true
 	case board.EventCrashed:
-		return told{line: "✖ " + named + " — its worker stopped unexpectedly; it will be retried automatically."}, true
+		return told{line: "✖ " + named + ": its worker stopped unexpectedly. It will be retried automatically."}, true
 	case board.EventStatus:
 		return told{line: "🔄 " + named + " → " + text(value(payload, "status"))}, true
 	}
@@ -121,22 +121,22 @@ func phrase(kind string) string {
 	case board.EventGaveUp:
 		return "gave up (retries exhausted)"
 	case board.EventCrashed:
-		return "crashed (worker exited); dispatcher will retry"
+		return "crashed (worker exited), dispatcher will retry"
 	case board.EventTimedOut:
-		return "timed out; dispatcher will retry"
+		return "timed out, dispatcher will retry"
 	case board.EventBlocked:
-		return "blocked; needs attention"
+		return "blocked, needs attention"
 	case board.EventReview:
-		return "handed off for review; the implementation is done"
+		return "sent for review, the implementation is done"
 	case board.EventChanges:
-		return "review requested changes (BLOCK); implementation is not approved"
+		return "review requested changes (BLOCK), implementation is not approved"
 	case board.EventBlockLoop:
-		return "routed to triage after repeated blocks; orchestration attention needed"
+		return "routed to triage after repeated blocks, orchestration attention needed"
 	}
 	return "status changed"
 }
 
-// What the session that follows the task is told of the events, so it decides what comes next; empty when none of them hands it a
+// What the session that follows the task is told of the events, so it decides what comes next. Empty when none of them hands it a
 // decision
 func wake(slug string, task board.Task, events []board.Event) string {
 	seen := map[string]bool{}
@@ -173,15 +173,15 @@ func wake(slug string, task board.Task, events []board.Event) string {
 		out += "\nResult: " + handoff
 	}
 	if review != "" {
-		out += "\nReview feedback: " + review + "\nInspect the existing card and its current review run; return work to the same " +
+		out += "\nReview feedback: " + review + "\nInspect the existing card and its current review run, and return work to the same " +
 			"implementation task. Do not treat this BLOCK as approval and do not create a duplicate task."
 	}
 	return out + "\n\nThis is an automatic task-status notification, not a request to decompose the task again. Inspect the current board " +
-		"before creating follow-up tasks; do not recreate tasks or graphs that already exist."
+		"before creating follow-up tasks. Do not recreate tasks or graphs that already exist."
 }
 
 // Whether the event tells of trouble rather than of a decision someone made, which a chat that keeps warnings out is not pinged for: a
-// crash, a time out, a task that gave up, a block that waits on no person's answer, and a task put back in blocked or triage
+// crash, a time out, a task that gave up, a block that waits on no user's answer, and a task put back in blocked or triage
 func trouble(event board.Event) bool {
 	switch event.Kind {
 	case board.EventCrashed, board.EventTimedOut, board.EventGaveUp:
@@ -199,7 +199,7 @@ func trouble(event board.Event) bool {
 // Paths of this computer a reviewer's words may name, from the start of a word
 var localPath = regexp.MustCompile(`/(?:Users|home|private|tmp|var|etc|workspace)/[^\s,;]+|[A-Za-z]:\\[^\s,;]+`)
 
-// Words of a reviewer as a chat is shown them: their secrets masked, the values of secret named assignments such as password=… among
+// Words of a reviewer as a chat is shown them: their secrets masked, the values of secret named assignments such as password=... among
 // them, each path of this computer they name shown as [local path], on one line and at most limit characters
 func reviewed(said any, limit int) string {
 	words := redact.File(text(said), true)
@@ -216,7 +216,7 @@ func reviewed(said any, limit int) string {
 		last = at[1]
 	}
 	out.WriteString(words[last:])
-	return strs.Fit(strs.Line(out.String()), limit, "…")
+	return strs.Fit(strs.Line(out.String()), limit, "...")
 }
 
 // The form filled with the first limit characters of the value the payload holds under the key, nothing when it holds none

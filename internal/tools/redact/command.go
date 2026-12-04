@@ -18,8 +18,8 @@ var (
 )
 
 // Output of a shell command with its secrets masked by their ends: the values of secret named assignments too when the command dumps the
-// environment or prints a file that holds secrets, as secretFile judges each path it is given, else the credential fields of the Python
-// diagnostics it printed
+// environment or prints a file that holds secrets, as secretFile judges each path it is given, otherwise the credential fields of the
+// Python diagnostics it printed
 func Command(output, command string, secretFile func(path string) bool) string {
 	if output == "" {
 		return output

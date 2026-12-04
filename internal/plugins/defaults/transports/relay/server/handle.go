@@ -97,7 +97,7 @@ func authority(raw string) (string, int, bool) {
 	return canonicalHost(parsed.Hostname()), port, true
 }
 
-// Why a request must be refused as one a page of a browser made, or one sent to a name that leads here by a DNS trick; empty when its
+// Why a request must be refused as one a page of a browser made, or one sent to a name that leads here by a DNS trick. Empty when its
 // Host, Origin and Sec-Fetch-Site pass. A listener of every address takes any Host, and no Origin at all
 func browserRefusal(r *http.Request, bound string) string {
 	wildcard := false
@@ -254,7 +254,7 @@ func (r *Relay) serve(w http.ResponseWriter, request *http.Request, profile, nam
 	r.told(served)
 }
 
-// The failure the relay answers for an error: its own as it is; a provider's with its status and its words, a refused sign-in as the
+// The failure the relay answers for an error: its own as it is. A provider's with its status and its words, a refused sign-in as the
 // relay's failure to reach the provider, as the client's key was fine
 func failed(err error) *failure {
 	if f, ok := errors.AsType[*failure](err); ok {
@@ -301,7 +301,7 @@ func (r *Relay) offered(cfg *config.Config, client Client) []provider.Instance {
 }
 
 // The route and the client of the transport that answer the model a request names: provider/model goes to that provider, a model alone
-// to the provider of new sessions where it is offered, else to the first provider offered; the model as answers name it
+// to the provider of new sessions where it is offered, otherwise to the first provider offered. The model as answers name it
 func (r *Relay) resolve(ctx context.Context, cfg *config.Config, client Client, asked string) (provider.Route, provider.Client, string, error) {
 	offered := r.offered(cfg, client)
 	if len(offered) == 0 {

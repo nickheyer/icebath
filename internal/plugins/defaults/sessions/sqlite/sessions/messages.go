@@ -187,7 +187,7 @@ func (s *store) ToolTraffic(ctx context.Context, id string, after int64) ([]*ses
 	return out, rows.Err()
 }
 
-// Counts the messages Messages reads for Display from the index of what a person sees, reading none of them
+// Counts the messages Messages reads for Display from the index of what a user sees, reading none of them
 func (s *store) Shown(ctx context.Context, id string) (int, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -398,7 +398,7 @@ func (s *store) Retract(ctx context.Context, id, platform, text string, reworded
 		if err := held.Err(); err != nil {
 			return err
 		}
-		// A copy is changed only in a session no other live process runs, each checked in this transaction; one another process runs keeps
+		// A copy is changed only in a session no other live process runs, each checked in this transaction. One another process runs keeps
 		// its copy, as that process alone writes it
 		var allowed []any
 		for _, session := range copies {
@@ -501,7 +501,7 @@ func (s *store) Rewind(ctx context.Context, id string, message int64) (int, erro
 		if roleText != "user" {
 			return fmt.Errorf("The session can go back only to a message you sent, and message %d is not one.", message)
 		}
-		// The message as the person saw it, the first stored under its uid, and the copy compaction left of it for the model
+		// The message as the user saw it, the first stored under its uid, and the copy compaction left of it for the model
 		origin := message
 		var first sql.NullInt64
 		if err := tx.QueryRowContext(ctx, `SELECT MIN(id) FROM messages WHERE session_id = ? AND message_uid = ? AND compacted = 1`, id, uid).
@@ -532,7 +532,7 @@ func (s *store) Rewind(ctx context.Context, id string, message int64) (int, erro
 		}
 		n, _ := result.RowsAffected()
 		count = int(n)
-		// What the person still saw from the target on, the messages compaction folded away, goes with the copies of them
+		// What the user still saw from the target on, the messages compaction folded away, goes with the copies of them
 		if origin < message {
 			if _, err := tx.ExecContext(ctx, `UPDATE messages SET compacted = 0 WHERE session_id = ? AND id >= ? AND compacted = 1 AND active = 0`,
 				id, origin); err != nil {
@@ -550,8 +550,8 @@ func (s *store) Rewind(ctx context.Context, id string, message int64) (int, erro
 	return count, err
 }
 
-// Messages of the session as a person sees them around the one given, those taken back and those only the model saw left out as a search
-// leaves them out, the one given among them only when a person sees it too, which a summary only the model reads is not; an empty window
+// Messages of the session as a user sees them around the one given, those taken back and those only the model saw left out as a search
+// leaves them out, the one given among them only when a user sees it too, which a summary only the model reads is not. An empty window
 // when the message is not of the session
 func (s *store) Around(ctx context.Context, id string, message int64, window, bookend int, keep []sessionsv1.Role) (sessions.Window, error) {
 	db, done, err := s.read(ctx)
@@ -579,7 +579,7 @@ func (s *store) Around(ctx context.Context, id string, message int64, window, bo
 		return sessions.Window{}, err
 	}
 	out := sessions.Window{After: len(after)}
-	// The window holds as many messages before the one given as after it, the one given counted apart when a person sees it
+	// The window holds as many messages before the one given as after it, the one given counted apart when a user sees it
 	if len(before) > 0 && before[0].GetId() == message {
 		out.Before = len(before) - 1
 	} else {

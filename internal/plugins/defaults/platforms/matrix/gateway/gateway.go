@@ -33,7 +33,7 @@ import (
 )
 
 // Most bytes the text of a message holds, as it goes twice into an event, plain and as HTML, and an event of Matrix holds 65536 bytes
-// at most, more again once it is encrypted; most bytes of the content of an event sent, past which its HTML is left out; and how many
+// at most, more again once it is encrypted. Most bytes of the content of an event sent, past which its HTML is left out. And how many
 // of the events, marks and threads of the account are remembered
 const (
 	messageLimit = matrixconfig.MessageLimit
@@ -48,9 +48,9 @@ const (
 )
 
 const hint = "You are on Matrix. Markdown is shown as formatted text: bold, italic, struck text, text hidden between || and ||, " +
-	"headings, lists, quotes, links, code and blocks of code, and math between dollar signs where the app sets math; tables are shown as " +
-	"a block of plain text. Writing @ and the name of someone who wrote in the room, or their Matrix id such as @name:server, calls on " +
-	"them. To send a file, put MEDIA:/absolute/path on a line of its own, and it is uploaded into the room, where images, sound and " +
+	"headings, lists, quotes, links, code and blocks of code, and math between dollar signs where the app renders math. Tables are shown as " +
+	"a block of plain text. Writing @ and a room member's name, or their Matrix id such as @name:server, mentions " +
+	"them. To send a file, put MEDIA:/absolute/path on its own line, and it is uploaded into the room, where images, sound and " +
 	"video play in place."
 
 // What the agent is told besides where the profile lets a reply call on everyone in a room
@@ -82,7 +82,7 @@ func Register(registry *gateway.Registry) {
 			return gateway.Chat{ID: strings.TrimSpace(address)}
 		},
 		Access: matrixconfig.Shape,
-		// An access token says whose it is; a password needs the account named
+		// An access token says whose it is. A password needs the account named
 		Ready: func(cfg *config.Config) bool {
 			token := strings.TrimSpace(cfg.GetString(matrixconfig.AccessToken)) != ""
 			password := cfg.GetString(matrixconfig.Password) != "" && strings.TrimSpace(cfg.GetString(matrixconfig.UserID)) != ""
@@ -133,11 +133,11 @@ type account struct {
 	marks memory[string, id.EventID]
 	// Threads by the message they hang under, with whether the account takes part in each
 	threads memory[id.EventID, bool]
-	// Who wrote the messages handed to the host or posted by the account, by id, and where; and the marks people set, as they were handed
+	// Who wrote the messages handed to the host or posted by the account, by id, and where. And the marks people set, as they were handed
 	// to the host, by the event that set each
 	origins   memory[id.EventID, origin]
 	reactions memory[id.EventID, gateway.Message]
-	// Commands a person may run in the chats, by each name they answer to
+	// Commands a user may run in the chats, by each name they answer to
 	commands map[string]bool
 	// Largest file the homeserver takes, read once, none when it does not say
 	most int64
@@ -152,7 +152,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	token := strings.TrimSpace(cfg.GetString(matrixconfig.AccessToken))
 	client, err := mautrix.NewClient(strings.TrimSpace(cfg.GetString(matrixconfig.Homeserver)), user, token)
 	if err != nil {
-		return nil, fmt.Errorf("The address of the homeserver can't be used: %w", err)
+		return nil, fmt.Errorf("The homeserver address can't be used: %w", err)
 	}
 	web := link.Client(0)
 	web.Transport = paced{next: web.Transport}
@@ -218,7 +218,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		return fail(fmt.Errorf("The keys of encrypted rooms could not be set up: %w.", err))
 	}
 	// Where the last sync left off is kept with the keys: with none, or where the profile skips what it missed, what the first sync brings
-	// from before the minute it connected in is the rooms' history, which is nobody's message to the agent; with one, what was written
+	// from before the minute it connected in is the rooms' history, which is nobody's message to the agent. With one, what was written
 	// since is still read. Later syncs bring what is new, whatever the clock of this computer says
 	a.first, _ = client.Store.LoadNextBatch(ctx, client.UserID)
 	a.missed, a.since = a.first == "" || cfg.GetBool(matrixconfig.SkipMissed), time.Now().Add(-time.Minute)
@@ -247,14 +247,14 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	return a, nil
 }
 
-// Finds the device of an access token whose homeserver did not name it: the one the profile names, else the account's only device. One
+// Finds the device of an access token whose homeserver did not name it: the one the profile names, otherwise the account's only device. One
 // the profile names that is not the token's is said in the log, as a token can only ever speak for its own device
 func (a *account) device(ctx context.Context) {
 	named := id.DeviceID(strings.TrimSpace(a.link.Config.GetString(matrixconfig.DeviceID)))
 	switch {
 	case a.client.DeviceID != "" && named != "" && named != a.client.DeviceID:
 		a.link.Log().Warn().Stringer("named", named).Stringer("token", a.client.DeviceID).
-			Msg("The device named in /settings matrix is not the one of the access token, which is used")
+			Msg("The device in /settings matrix does not match the access token's device, so the token's device is used")
 	case a.client.DeviceID == "":
 		a.client.DeviceID = named
 	}
@@ -272,7 +272,7 @@ func (a *account) device(ctx context.Context) {
 }
 
 // The sync of the account as mautrix runs it, but a sync that falls is said in the log and waited out longer each time it falls again,
-// and at least as long as the homeserver asks; one no wait mends, a token the homeserver took away or never got or an account it shut,
+// and at least as long as the homeserver asks. One no wait mends, a token the homeserver took away or never got or an account it shut,
 // ends the sync
 type syncer struct {
 	*mautrix.DefaultSyncer
@@ -313,7 +313,7 @@ func (a *account) sync(ctx context.Context) {
 				"/settings matrix."))
 			return
 		case errors.Is(err, mautrix.MUserDeactivated):
-			a.link.Lost(errors.New("The homeserver shut the account. Name another one in /settings matrix."))
+			a.link.Lost(errors.New("The homeserver deactivated the account. Set another account in /settings matrix."))
 			return
 		}
 		if time.Since(began) > time.Minute {
@@ -329,7 +329,7 @@ func (a *account) sync(ctx context.Context) {
 	}
 }
 
-// How long the homeserver asked to be left alone, as it turned a call away for coming too often; none for another failure or where it
+// How long the homeserver asked to be left alone, as it turned a call away for coming too often. None for another failure or where it
 // did not say
 func later(err error) time.Duration {
 	var refused mautrix.HTTPError
@@ -416,7 +416,7 @@ type origin struct {
 	thread string
 }
 
-// Values remembered by key, the oldest let go once more than ownKept are; read and changed with the account's lock held
+// Values remembered by key, the oldest let go once more than ownKept are. Read and changed with the account's lock held
 type memory[K comparable, V any] struct {
 	values map[K]V
 	order  []K

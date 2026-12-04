@@ -52,7 +52,7 @@ func (s *services) videoModels(ctx context.Context, cfg *config.Config) []genera
 	return rows
 }
 
-// Picture model: the one image_gen.deepinfra.model names, else the first of the catalog; empty when there is none
+// Picture model: the one image_gen.deepinfra.model names, otherwise the first of the catalog. Empty when there is none
 func (s *services) imageModel(ctx context.Context, cfg *config.Config, model string) string {
 	if model = strings.TrimSpace(model); model != "" {
 		return model

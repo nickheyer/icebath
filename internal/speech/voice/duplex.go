@@ -124,7 +124,7 @@ func (b *barge) track(playing bool) {
 	}
 }
 
-// Feeds one block's level: the phase that tripped, playback or generation, else empty
+// Feeds one block's level: the phase that tripped, playback or generation, otherwise empty
 func (b *barge) feed(level float64, playing bool) string {
 	b.index++
 	if !b.locked && !b.calibrate(level, playing) {
@@ -172,7 +172,7 @@ func (b *barge) feed(level float64, playing bool) string {
 }
 
 // Listens on its own stream while a reply is written or speech is to say or sounds: talking over it cuts the speech and, while the reply is
-// still written, stops the turn; what was said goes in as the next message. One listener at a time, there is one microphone, carried on
+// still written, stops the turn. What was said goes in as the next message. One listener at a time, there is one microphone, carried on
 // across the replies that follow
 func (m *Mode) listen(ctx context.Context) {
 	m.mu.Lock()
@@ -240,7 +240,7 @@ func (m *Mode) listen(ctx context.Context) {
 	}()
 }
 
-// Listens in 30 ms blocks while live holds; a trip cuts every speech, stops a reply still written, and records until quiet
+// Listens in 30 ms blocks while live holds. A trip cuts every speech, stops a reply still written, and records until quiet
 func (m *Mode) overheard(live func() bool, mult float64, graceMS int) (string, string) {
 	pa, err := audio()
 	if err != nil {
@@ -285,7 +285,7 @@ func (m *Mode) overheard(live func() bool, mult float64, graceMS int) (string, s
 	return "", ""
 }
 
-// Latches the interruption and cuts every speech; while the reply was still written the app stops it
+// Latches the interruption and cuts every speech. While the reply was still written the app stops it
 func (m *Mode) tripped(phase string) {
 	if phase == "playback" {
 		log.Debug().Msg("TTS CUT: full-duplex listener tripped during playback")

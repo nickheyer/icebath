@@ -97,8 +97,8 @@ type page struct {
 }
 
 // Rows of a list as last made and what they were made from: the generation of what they show and the look. Rows that tell how long ago
-// something was are made again once a second; rows made again that read as before are handed back as the rows made before, so the list
-// finds nothing changed, until the minute turns, when they go anew so the lines under the list that tell the time are asked for again
+// something was are made again once a second. Rows made again that read as before are handed back as the rows made before, so the list
+// finds nothing changed, until the minute turns, when they go again so the lines under the list that tell the time are asked for again
 type table struct {
 	ok   bool
 	gen  int
@@ -160,7 +160,7 @@ func (p *page) open(argument string) tea.Cmd {
 				// The spinner along the bottom tells of the first read
 				return ""
 			}
-			return tui.Waiting(p.loaded, p.err, "No loops yet. Set one in a session with /loop or /heartbeat, or add one to the session in front.")
+			return tui.Waiting(p.loaded, p.err, "No loops yet. Create one in a session with /loop or /heartbeat, or add one to the focused session.")
 		},
 		OnFocus: func(*cards.List) tea.Cmd { return p.watch() },
 		Free:    map[string]bool{"hub.add": true, "hub.refresh": true},
@@ -217,7 +217,7 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.load(then), p.watch())
 }
 
-// What a person calls the session of a loop
+// What a user calls the session of a loop
 func named(loop *loopsv1.Loop) string {
 	return cmp.Or(loop.GetTitle(), "the session "+strs.Head(loop.GetSession(), 8))
 }
@@ -266,7 +266,7 @@ func (p *page) detail(loop *loopsv1.Loop) []string {
 	}
 	lines := []string{render.Dim(strings.Join(facts, " · "), t)}
 	if loop.GetUntil() != "" {
-		lines = append(lines, "Ends once this holds: "+loop.GetUntil())
+		lines = append(lines, "Ends when this is true: "+loop.GetUntil())
 	}
 	if loop.GetReason() != "" {
 		lines = append(lines, render.Warm(strs.Full(loop.GetReason()), t))
@@ -361,7 +361,7 @@ func (p *page) add() tea.Cmd {
 	}
 	session := sessions[0]
 	if said := p.kit.RunBy(session, nil); said != "" {
-		return p.hub.Fail(said + " Add a loop to a session of this terminal, or clone this one.")
+		return p.hub.Fail(said + " Add a loop to a session in this terminal, or clone this loop.")
 	}
 	fields := []cards.Field{
 		{ID: "kind", Label: "Kind", Kind: cards.FieldChoice, Value: kindLoop, Choices: []cards.Choice{
@@ -370,13 +370,13 @@ func (p *page) add() tea.Cmd {
 		{ID: "prompt", Label: "Prompt", Required: true, Help: "What the agent does at each wakeup, or a slash command."},
 		{ID: "every", Label: "Every", Help: "How often it comes back. A heartbeat needs one."},
 		{ID: "times", Label: "Runs", Kind: cards.FieldNumber, More: true, Help: "How many wakeups a loop makes, then it ends."},
-		{ID: "until", Label: "Until", More: true, Help: "What ends a loop once the agent's judge finds it holds."},
+		{ID: "until", Label: "Until", More: true, Help: "A condition that ends the loop when the agent's judge finds it true."},
 		{ID: "writable", Label: "Writable folders", Path: cards.PathFolder, More: true,
 			Help: "Folders separated by " + string(os.PathListSeparator) + "."},
 	}
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title:  "New loop",
-		Intro:  []string{"It comes back to the session in front, " + strs.Head(session, 8) + "."},
+		Intro:  []string{"It runs in the focused session, " + strs.Head(session, 8) + "."},
 		Fields: fields,
 		Submit: "Set",
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {

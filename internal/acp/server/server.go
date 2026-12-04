@@ -78,7 +78,7 @@ func (s *socket) Read(into []byte) (int, error) {
 		if data = bytes.TrimSpace(data); len(data) == 0 {
 			continue
 		}
-		// A message of the socket that is one message of the protocol is put on one line, however it was laid out; one that holds several
+		// A message of the socket that is one message of the protocol is put on one line, however it was laid out. One that holds several
 		// lines, each a message of its own, is several messages
 		var line bytes.Buffer
 		if json.Valid(data) && json.Compact(&line, data) == nil {
@@ -125,14 +125,13 @@ func (s *service) serve(w http.ResponseWriter, r *http.Request) {
 	cfg := server.Routed(r.Context())
 	switch {
 	case !cfg.GetBool(acpconfig.Enabled):
-		refuse(http.StatusNotFound, "The profile "+cfg.Profile()+" answers no editors. Turn on Answer editors in /settings editors.")
+		refuse(http.StatusNotFound, "The profile "+cfg.Profile()+" does not accept editors. Turn on Answer editors in /settings editors.")
 		return
 	case foreign(r):
-		refuse(http.StatusForbidden, "Pages of websites do not reach the agent here.")
+		refuse(http.StatusForbidden, "Requests from web pages are refused.")
 		return
 	case !websocket.IsWebSocketUpgrade(r):
-		refuse(http.StatusUpgradeRequired, "The agent speaks the Agent Client Protocol here over a WebSocket, one message of the protocol "+
-			"to a message of the socket.")
+		refuse(http.StatusUpgradeRequired, "This endpoint speaks the Agent Client Protocol over a WebSocket, one protocol message per frame.")
 		return
 	}
 	s.mu.Lock()

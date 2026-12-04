@@ -14,7 +14,7 @@ type measures struct {
 	skills *skills.Skills
 }
 
-// What skills measure: the changes to skills of each profile held for the person's approval, as nobody could give it where they were made
+// What skills measure: the changes to skills of each profile held for the user's approval, as nobody could give it where they were made
 func Register(host *monitoring.Monitoring, cfg *config.Config, sk *skills.Skills) {
 	host.Register(measures{config: cfg, skills: sk})
 }
@@ -37,6 +37,6 @@ func (m measures) waiting(context.Context) []monitoring.Point {
 }
 
 func (m measures) Metrics() []monitoring.Metric {
-	return []monitoring.Metric{{Name: "icebath.skills.waiting", About: "Changes to skills that wait for the person to approve them", Unit: "{write}",
+	return []monitoring.Metric{{Name: "icebath.skills.waiting", About: "Changes to skills that wait for the user to approve them", Unit: "{write}",
 		Kind: monitoring.Gauge, Labels: []monitoring.Label{{Name: "profile", Opaque: true}}, Read: m.waiting}}
 }

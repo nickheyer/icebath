@@ -206,7 +206,7 @@ func (s *store) optimizeStorage(ctx context.Context, r *sessionsv1.MaintainReque
 		if err != nil {
 			return err
 		}
-		// A rebuild left unfinished goes on from where it stopped; anything else starts over
+		// A rebuild left unfinished goes on from where it stopped. Anything else starts over
 		if stale || !running {
 			progress("  Rebuilding the search index...", sessions.ToneSaid)
 			if err := s.reindex(ctx); err != nil {
@@ -228,7 +228,7 @@ func (s *store) optimizeStorage(ctx context.Context, r *sessionsv1.MaintainReque
 	}
 	if !r.GetNoVacuum() {
 		started := time.Now()
-		progress(fmt.Sprintf("  Compacting the database, from %s to about %s…", bytesOf(current), bytesOf(current*7/10)), sessions.ToneSaid)
+		progress(fmt.Sprintf("  Compacting the database, from %s to about %s...", bytesOf(current), bytesOf(current*7/10)), sessions.ToneSaid)
 		if err := s.vacuum(ctx); err != nil {
 			return fmt.Errorf("The database could not be compacted: %s\nNo data was lost. Rebuild it again to go on.", strs.Sentence(err.Error()))
 		}
@@ -305,7 +305,7 @@ func (s *store) cleanMarkers(ctx context.Context, r *sessionsv1.MaintainRequest,
 		if err != nil {
 			return err
 		}
-		// The replies of a session another live process runs are left to that process, which alone writes its transcript; each session is
+		// The replies of a session another live process runs are left to that process, which alone writes its transcript. Each session is
 		// checked here, in the transaction that clears its replies
 		ids, held = nil, nil
 		left := map[string]bool{}
@@ -408,7 +408,7 @@ func inspect(ctx context.Context, path string) (sqlitex.Plan, error) {
 	return sqlitex.Inspect(ctx, db, want)
 }
 
-// What a plan changes, in words; empty when it changes nothing
+// What a plan changes, in words. Empty when it changes nothing
 func changes(plan sqlitex.Plan) string {
 	var why []string
 	for _, table := range plan.Missing {
@@ -428,7 +428,7 @@ func changes(plan sqlitex.Plan) string {
 	return strings.Join(why, ", ")
 }
 
-// File a task works on: the one the request names, else the database the settings name
+// File a task works on: the one the request names, otherwise the database the settings name
 func (s *store) target(r *sessionsv1.MaintainRequest) (string, error) {
 	path := fsx.ExpandHome(strings.TrimSpace(r.GetPath()))
 	switch {
@@ -582,8 +582,8 @@ func (s *store) setAside(ctx context.Context, path string, progress sessions.Pro
 	return nil
 }
 
-// Opens the file at the path afresh under the lock of its first open, after the function readies it, the store letting go of it first
-// when it is the one in use; the store opens it again when it is next asked for
+// Opens the file at the path again under the lock of its first open, after the function readies it, the store letting go of it first
+// when it is the one in use. The store opens it again when it is next asked for
 func (s *store) reopen(ctx context.Context, path string, before func() error) error {
 	if s.inUse(path) {
 		return s.exclusively(func() error { return s.firstOpen(ctx, path, before) })
@@ -743,7 +743,7 @@ func (s *store) surgery(ctx context.Context, path string, keepBackup bool) (stri
 			os.Remove(path + sidecar)
 		}
 		if err := os.Rename(scratch, path); err != nil {
-			return fmt.Errorf("the repaired copy could not take the place of the database: %w", err)
+			return fmt.Errorf("the repaired copy could not replace the database: %w", err)
 		}
 		return nil
 	})
@@ -763,7 +763,7 @@ func (s *store) surgery(ctx context.Context, path string, keepBackup bool) (stri
 	return backup, strategy, nil
 }
 
-// Copies the database and its journals to the target, the main file last; returns the target
+// Copies the database and its journals to the target, the main file last. Returns the target
 func copyBundle(source, target string) (string, error) {
 	for _, sidecar := range []string{"-wal", "-shm", "-journal", ""} {
 		in, err := os.Open(source + sidecar)

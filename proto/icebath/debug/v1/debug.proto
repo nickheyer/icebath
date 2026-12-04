@@ -6,7 +6,7 @@ import "google/protobuf/timestamp.proto";
 
 service DebugService {
   // Collects the debug report of the profile as it will leave this computer, every secret in it masked, kept by a token for the share that
-  // uploads it, with what a person is told before it leaves
+  // uploads it, with what a user is told before it leaves
   rpc Collect(CollectRequest) returns (CollectResponse);
   // Uploads exactly what a collect gave, under its token, to the first paste service that takes each part
   rpc Share(ShareRequest) returns (ShareResponse);
@@ -43,9 +43,9 @@ message CollectResponse {
 message Link {
   string title = 1;
   string address = 2;
-  // Service it is on, as a person calls it
+  // Service it is on, as a user calls it
   string service = 3;
-  // When it is deleted, or dropped by a service that can't delete it; unset for a paste kept for good
+  // When it is deleted, or dropped by a service that can't delete it. Unset for a paste kept for good
   google.protobuf.Timestamp until = 4;
   // It is deleted when its time is up, rather than dropped by the service
   bool deletes = 5;

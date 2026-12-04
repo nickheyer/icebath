@@ -30,7 +30,7 @@ const pendingWait = 10 * time.Second
 type Link struct {
 	// Part of the report it holds, its address, and the service it is on
 	Title, Address, Service string
-	// When it is deleted, or when the service drops it where it can't be deleted; zero for a paste kept for good
+	// When it is deleted, or when the service drops it where it can't be deleted. Zero for a paste kept for good
 	Until time.Time
 	// The paste is deleted when its time is up, rather than dropped by the service
 	Deletes bool
@@ -43,13 +43,13 @@ type Shared struct {
 }
 
 // Uploads the report collected under the token exactly as it was collected, each part to the first paste service that takes it, and keeps
-// the pastes of the services that delete them to be deleted once the time the settings keep them passed. The report itself must go; a log
+// the pastes of the services that delete them to be deleted once the time the settings keep them passed. The report itself must go. A log
 // shared whole that no service took is told among the failures
 func (d *Debug) Share(ctx context.Context, cfg *config.Config, token string) (Shared, error) {
 	d.Sweep(ctx)
 	bundle, ok := d.take(token)
 	if !ok {
-		return Shared{}, errors.New("That report is no longer kept, as a report is kept 15 minutes after it is made. Make it again, then share it.")
+		return Shared{}, errors.New("That report expired. Reports are kept for 15 minutes. Create it again, then share it.")
 	}
 	services := d.Ordered()
 	if len(services) == 0 {
@@ -100,7 +100,7 @@ func serviceOf(services []Service, link Link) string {
 	return link.Service
 }
 
-// Uploads the text to the first service that takes it, each within the time an upload may take: the address and the service, else why
+// Uploads the text to the first service that takes it, each within the time an upload may take: the address and the service, otherwise why
 // each service did not take it
 func (d *Debug) upload(ctx context.Context, cfg *config.Config, services []Service, text string, keep time.Duration) (string, Service,
 	[]string) {
@@ -136,7 +136,7 @@ func (d *Debug) Delete(ctx context.Context, cfg *config.Config, addresses []stri
 		service, ok := d.owner(address)
 		switch {
 		case !ok:
-			out = append(out, Deleted{Address: address, Said: "That is the address of no paste service icebath knows."})
+			out = append(out, Deleted{Address: address, Said: "That URL is not from a known paste service."})
 			continue
 		case service.Delete == nil:
 			out = append(out, Deleted{Address: address, Said: d.Fate(service)})
@@ -229,7 +229,7 @@ func (d *Debug) pendingPath() string {
 	return filepath.Join(d.config.Dir(), "pastes", "pending.json")
 }
 
-// The pastes kept to be deleted, none when the file is not there; an entry that does not read is left out
+// The pastes kept to be deleted, none when the file is not there. An entry that does not read is left out
 func (d *Debug) read() ([]pending, error) {
 	data, err := os.ReadFile(d.pendingPath())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -240,7 +240,7 @@ func (d *Debug) read() ([]pending, error) {
 	}
 	var list []pending
 	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, fmt.Errorf("The list of pastes to delete, %s, does not read: %w", d.pendingPath(), err)
+		return nil, fmt.Errorf("The list of pastes to delete, %s, is unreadable: %w", d.pendingPath(), err)
 	}
 	return slices.DeleteFunc(list, func(p pending) bool { return p.Address == "" }), nil
 }

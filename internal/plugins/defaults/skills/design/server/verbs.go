@@ -27,13 +27,13 @@ const (
 )
 
 // The words of /design, /hallmark-install and /hallmark-install-hook as sessions, the screen and the Connect service run them, answered in
-// text a person reads
+// text a user reads
 type Verbs struct {
 	config *config.Config
 	packs  *packs.Packs
 }
 
-// Who runs the words: the profile they act on, whether a chat app limits the person to some of its commands, who then reads alone, and
+// Who runs the words: the profile they act on, whether a chat app limits the user to some of its commands, who then reads alone, and
 // the folder the session works in, the project /hallmark-install-hook acts on
 type From struct {
 	Profile string
@@ -157,7 +157,7 @@ type EngineReport struct {
 	Err error
 }
 
-// Where Impeccable's engine is, or why none can run; downloaded and checked first when install is asked and none is here
+// Where Impeccable's engine is, or why none can run. Downloaded and checked first when install is asked and none is here
 func (v *Verbs) Engine(ctx context.Context, cfg *config.Config, install bool) (EngineReport, error) {
 	resolver, found, passed, err := v.packs.Engine(ctx, cfg, install)
 	if resolver == nil {
@@ -230,7 +230,7 @@ func (v *Verbs) status(ctx context.Context, cfg *config.Config) string {
 	return strings.Join(lines, "\n")
 }
 
-// The flags a command was given, each once, a word asking for help as help; and the words it does not take
+// The flags a command was given, each once, a word asking for help as help. And the words it does not take
 func flags(line string, allowed ...string) (map[string]bool, []string) {
 	out := map[string]bool{}
 	var unknown []string
@@ -247,7 +247,7 @@ func flags(line string, allowed ...string) (map[string]bool, []string) {
 	return out, unknown
 }
 
-// Runs one of Hallmark's scripts with Node installed when it is not there, as a person asked: whether it ended well, and what it printed
+// Runs one of Hallmark's scripts with Node installed when it is not there, as a user asked: whether it ended well, and what it printed
 func (v *Verbs) gate(ctx context.Context, cfg *config.Config, script string, args ...string) (bool, string, error) {
 	cmd, err := v.packs.Hallmark(ctx, cfg, true, script, args...)
 	if err != nil {
@@ -345,7 +345,7 @@ func (v *Verbs) Install(ctx context.Context, from From, line string) (string, er
 }
 
 // Runs /hallmark-install-hook: runs Hallmark's lint on what the agent writes in the project of the session, or in every project; says
-// which settings that sets; or stops it
+// which settings that sets. Or stops it
 func (v *Verbs) InstallHook(ctx context.Context, from From, line string) (string, error) {
 	cfg, err := v.config.Of(from.Profile)
 	if err != nil {

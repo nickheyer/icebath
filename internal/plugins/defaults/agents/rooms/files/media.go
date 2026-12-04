@@ -27,9 +27,9 @@ import (
 var blank = regexp.MustCompile(`\n{3,}`)
 
 // Files the text of a reply shares by MEDIA: tags: read through host.Unreadable, kept in the room and committed to the event id, for the
-// members named; the text with the tags taken out and one note for each file left out. cfg is of the member's profile, whose guards say
+// members named. The text with the tags taken out and one note for each file left out. cfg is of the member's profile, whose guards say
 // what the member may read, and session the session the reply was written in. A tag names a file by its whole path, in quotes or
-// backticks where it holds spaces; a web address a tag names stays in the text as the address, for whoever reads the room to follow.
+// backticks where it holds spaces. A web address a tag names stays in the text as the address, for whoever reads the room to follow.
 // Where the profile runs its commands in a sandbox a path is the sandbox's, and its file is had as a chat has it (terminal.Fetched): one
 // of the profile's caches where it is kept here, one of the folder the sandbox shares by its place in it, any other read out of the
 // session's sandbox, whose lease the files of the reply share, never from the folders kept back and never with strict sending on as the
@@ -191,10 +191,10 @@ func collect(ctx context.Context, host *runner.Runner, shells *terminal.Terminal
 		}
 		switch {
 		case !filepath.IsAbs(path):
-			note(named, "A file is shared by its whole path.")
+			note(named, "Sharing a file needs its absolute path.")
 			return rest
 		case fsx.IsDir(path):
-			note(name, "It is a folder. Name each file of it that is to be shared.")
+			note(name, "It is a folder. List each file to share separately.")
 			return rest
 		case !fsx.IsFile(path):
 			note(name, "There is no such file.")
@@ -215,7 +215,7 @@ func collect(ctx context.Context, host *runner.Runner, shells *terminal.Terminal
 		}
 		// A file larger than a room takes is told so before any copy of it is made
 		if info, err := os.Stat(resolved); err == nil && info.Size() > room.MaxFileBytes {
-			note(name, fmt.Sprintf("It takes %s, over the %s one file of a room may take.", strs.Size(float64(info.Size())),
+			note(name, fmt.Sprintf("It is %s, over the room's %s limit per file.", strs.Size(float64(info.Size())),
 				strs.Size(room.MaxFileBytes)))
 			return rest
 		}
@@ -233,7 +233,7 @@ func collect(ctx context.Context, host *runner.Runner, shells *terminal.Terminal
 			note(name, why)
 			return rest
 		case total+int64(len(data)) > room.MaxMessageBytes:
-			note(name, fmt.Sprintf("The files of one message take %s at most together.", strs.Size(room.MaxMessageBytes)))
+			note(name, fmt.Sprintf("One message's files are limited to %s in total.", strs.Size(room.MaxMessageBytes)))
 			return rest
 		}
 		refused, err := take(name, data)
@@ -258,7 +258,7 @@ func collect(ctx context.Context, host *runner.Runner, shells *terminal.Terminal
 func unshared(unsent *terminal.Unsent) string {
 	switch unsent.Kind {
 	case terminal.UnsentPartial:
-		return "A file is shared by its whole path."
+		return "Sharing a file needs its absolute path."
 	case terminal.UnsentMissing:
 		return "There is no such file."
 	case terminal.UnsentStopped:
@@ -274,7 +274,7 @@ func unshared(unsent *terminal.Unsent) string {
 	return "It could not be read out of the sandbox."
 }
 
-// The bytes of the file at the path, read no further than the most one file of a room takes; else why it is not shared: it can't be read,
+// The bytes of the file at the path, read no further than the most one file of a room takes. Else why it is not shared: it can't be read,
 // it is empty, or it is larger than that
 func contents(path string) ([]byte, string) {
 	file, err := os.Open(path)
@@ -283,7 +283,7 @@ func contents(path string) ([]byte, string) {
 	}
 	defer file.Close()
 	if info, err := file.Stat(); err == nil && info.Size() > room.MaxFileBytes {
-		return nil, fmt.Sprintf("It takes %s, over the %s one file of a room may take.", strs.Size(float64(info.Size())),
+		return nil, fmt.Sprintf("It is %s, over the room's %s limit per file.", strs.Size(float64(info.Size())),
 			strs.Size(room.MaxFileBytes))
 	}
 	data, err := io.ReadAll(io.LimitReader(file, room.MaxFileBytes+1))
@@ -293,7 +293,7 @@ func contents(path string) ([]byte, string) {
 	case len(data) == 0:
 		return nil, "The file is empty."
 	case len(data) > room.MaxFileBytes:
-		return nil, fmt.Sprintf("It is over the %s one file of a room may take.", strs.Size(room.MaxFileBytes))
+		return nil, fmt.Sprintf("It is over the room's %s limit per file.", strs.Size(room.MaxFileBytes))
 	}
 	return data, ""
 }

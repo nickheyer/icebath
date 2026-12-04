@@ -9,7 +9,7 @@ const (
 
 // Prices of the tiers a request asks Bedrock for, as shares of the model's standard price: "Priority tier pricing is at 75% premium to
 // Standard tier pricing" and "Flex tier pricing is at 50% discount to Standard tier pricing" (https://aws.amazon.com/bedrock/pricing/,
-// fetched Dec 1, 2026); default is the standard tier by its name in the answer
+// fetched Dec 1, 2026). Default is the standard tier by its name in the answer
 var tierShares = map[string]string{"priority": "1.75", "flex": "0.5"}
 
 // Prices Amazon publishes for the models Bedrock serves

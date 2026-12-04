@@ -95,7 +95,7 @@ func DescribeSkill(content, separator string) (string, bool) {
 	return "", false
 }
 
-// A turn a skill was loaded into by itself: what the user wrote after the skill's notes, else the skill's command
+// A turn a skill was loaded into by itself: what the user wrote after the skill's notes, otherwise the skill's command
 func describeAutoSkill(content string) (string, bool) {
 	name := ""
 	if match := autoSkillName.FindStringSubmatch(content); match != nil {

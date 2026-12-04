@@ -16,7 +16,7 @@ const loopLimit = 2
 const rekinded = `kind="dependency" only waits on an incomplete parent; no parent is open, so this was recorded as needs_input (sticky ` +
 	`until a human unblocks) instead of parking in todo where the dispatcher would respawn it.`
 
-// A block a worker or a person asks: the run it closes, zero for a caller that holds none; why, and the kind of wait
+// A block a worker or a user asks: the run it closes, zero for a caller that holds none; why, and the kind of wait
 type Blocking struct {
 	Run          int64
 	Reason, Kind string
@@ -24,12 +24,12 @@ type Blocking struct {
 }
 
 // Stops work on a ready or running task and routes it by why: a dependency waits in todo while a parent is open and is recorded as
-// needs_input when none is; a block of the kind of the one before goes to triage; any other waits in blocked. Each of them tells the
+// needs_input when none is. A block of the kind of the one before goes to triage. Any other waits in blocked. Each of them tells the
 // hooks of the blocked task. A blocked task with no kind is given the kind in place
 func (s *Store) Block(ctx context.Context, id string, block Blocking) (Landed, error) {
 	wanted, reason := strings.TrimSpace(block.Kind), strings.TrimSpace(block.Reason)
 	if wanted != "" && wanted != Dependency && wanted != NeedsInput && wanted != Capability && wanted != Transient {
-		return Landed{}, fmt.Errorf("A block is of the kind dependency, needs_input, capability or transient, not %s.", wanted)
+		return Landed{}, fmt.Errorf("A block kind is dependency, needs_input, capability or transient, not %s.", wanted)
 	}
 	var landed Landed
 	err := s.write(ctx, func(t *tx) error {
@@ -113,7 +113,7 @@ func (s *Store) Block(ctx context.Context, id string, block Blocking) (Landed, e
 	return landed, err
 }
 
-// A park a worker or a person asks: the run it closes, zero for a caller that holds none; why, and when the task wakes on its own, zero for
+// A park a worker or a user asks: the run it closes, zero for a caller that holds none; why, and when the task wakes on its own, zero for
 // an unblock alone
 type Scheduling struct {
 	Run    int64
@@ -122,7 +122,7 @@ type Scheduling struct {
 	Actor  string
 }
 
-// Parks a todo, ready, running or blocked task in scheduled until its time comes, or until an unblock when it names none; the column it
+// Parks a todo, ready, running or blocked task in scheduled until its time comes, or until an unblock when it names none. The column it
 // was taken from, review for a review, is kept for its return
 func (s *Store) Schedule(ctx context.Context, id string, schedule Scheduling) (Landed, error) {
 	reason := strings.TrimSpace(schedule.Reason)
@@ -175,8 +175,8 @@ func (s *Store) Schedule(ctx context.Context, id string, schedule Scheduling) (L
 	return landed, err
 }
 
-// Sends a blocked or scheduled task back to work, its failures forgotten: to todo while a parent is open, else to where it goes back to,
-// review for a review
+// Sends a blocked or scheduled task back to work, its failures forgotten: to todo while a parent is open, otherwise to where it goes back
+// to, review for a review
 func (s *Store) Unblock(ctx context.Context, id, reason, actor string) (Landed, error) {
 	reason = strings.TrimSpace(reason)
 	var landed Landed
@@ -225,7 +225,7 @@ func (s *Store) Unblock(ctx context.Context, id, reason, actor string) (Landed, 
 	return landed, err
 }
 
-// Moves a todo or blocked task to ready by hand once its parents are done; a dry run only checks that it may
+// Moves a todo or blocked task to ready by hand once its parents are done. A dry run only checks that it may
 func (s *Store) Promote(ctx context.Context, id, reason, actor string, dry bool) (Landed, error) {
 	reason = strings.TrimSpace(reason)
 	var landed Landed
@@ -262,7 +262,7 @@ func (s *Store) Promote(ctx context.Context, id, reason, actor string, dry bool)
 	return landed, err
 }
 
-// Wakes the scheduled tasks whose time came, each back to the column it was taken from, to todo while a parent is open; how many
+// Wakes the scheduled tasks whose time came, each back to the column it was taken from, to todo while a parent is open. How many
 func (s *Store) Wake(ctx context.Context) (int, error) {
 	woke := 0
 	err := s.write(ctx, func(t *tx) error {
@@ -318,7 +318,7 @@ func (s *Store) Wake(ctx context.Context) (int, error) {
 	return woke, err
 }
 
-// Column a ready or running task goes back to once let go of: the lane of its open run, else ready
+// Column a ready or running task goes back to once let go of: the lane of its open run, otherwise ready
 func (t *tx) lane(task Task) (string, error) {
 	if task.Status != Running || task.Run == 0 {
 		return Ready, nil

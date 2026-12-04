@@ -37,7 +37,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 }
 
 // Hatches of the profile left halfway: one icebath stopped while it drew, one that failed keeping the pictures it paid for, a pet made
-// and never kept. Going on draws more pictures, which cost money, so only the person goes on
+// and never kept. Going on draws more pictures, which cost money, so only the user goes on
 func (c checks) hatching(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var findings []doctor.Finding
 	for _, it := range c.hatches.List(cfg.Profile()) {
@@ -108,7 +108,7 @@ func (c checks) files(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 	return findings, nil
 }
 
-// A pet that does not read: one that was downloaded is downloaded again by a repair; one of the person's own only they can mend
+// A pet that does not read: one that was downloaded is downloaded again by a repair. One of the user's own only they can mend
 func (c checks) broken(cfg *config.Config, name, dir, why string) doctor.Finding {
 	finding := doctor.Finding{Status: doctor.Warn, Text: "The pet " + name + " can't be drawn", Detail: why, Key: "broken/" + name,
 		Fix: "Remove it in /pets, or put back the files of " + dir + "."}

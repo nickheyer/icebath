@@ -24,7 +24,7 @@ const (
 	toolset = "todo"
 	// Characters of one item's content kept, the rest cut with a mark
 	contentChars = 4000
-	cutMark      = "… [truncated]"
+	cutMark      = "... [truncated]"
 	// Items a list keeps
 	maxItems = 256
 	// Largest result of the tool, the most a list's text can take, and the largest one read back from the session
@@ -93,7 +93,7 @@ func (r registrant) Tools() []tools.Def {
 							"id":      map[string]any{"type": "string"},
 							"content": tools.Property("string", "Task description"),
 							"status":  map[string]any{"type": "string", "enum": statuses},
-							"parent":  tools.Property("string", "Optional id of another item, making this a nested subtask. Omit for top-level."),
+							"parent":  tools.Property("string", "Optional parent item id, making this a nested subtask. Omit for top-level."),
 						},
 						"required": []string{"id", "content", "status"},
 					},
@@ -193,7 +193,7 @@ func kind(value any) string {
 	return "nothing"
 }
 
-// The list the session last had: the newest result of the tool among the messages the person sees, of the session and then of those it
+// The list the session last had: the newest result of the tool among the messages the user sees, of the session and then of those it
 // went on from after a compression, paired with a call of the tool by the reply before it, at most the largest result long, and holding a
 // list. Results compaction folded away still count, the model being shown the list again after it
 func (r registrant) current(session string) ([]Item, int, error) {
@@ -261,7 +261,7 @@ const carriedHeader = "[Your active task list was preserved across context compr
 var marks = map[string]string{"completed": "[x]", "in_progress": "[>]", "pending": "[ ]", "cancelled": "[~]"}
 
 // The session's list as it is put back into the context after a compaction: the items still pending or in progress, and those holding
-// such an item, nested under their parents; empty when none is left
+// such an item, nested under their parents. Empty when none is left
 func (r registrant) Carried(_ *tools.Env, session string) string {
 	items, _, err := r.current(session)
 	if err != nil || len(items) == 0 {
@@ -404,7 +404,7 @@ func merged(items []Item, todos []any) ([]Item, error) {
 	return ordered(items), nil
 }
 
-// One item as given, made whole: an id of ? when it has none, pending for a missing or unknown status, no parent that is itself; an item
+// One item as given, made whole: an id of ? when it has none, pending for a missing or unknown status, no parent that is itself. An item
 // that is not an object is a placeholder, and one without content is an error the model is told
 func check(todo any) (Item, error) {
 	fields, ok := todo.(map[string]any)

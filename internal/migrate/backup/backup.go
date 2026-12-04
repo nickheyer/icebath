@@ -13,7 +13,7 @@ func Register(host *backup.Backup) {
 }
 
 // The record of what the profile brought in from other agent programs, which brings a source in again and takes an import back, and what
-// each import kept for the person: its account and the settings with no place here
+// each import kept for the user: its account and the settings with no place here
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: profile.ImportRecord, Kind: backup.State},

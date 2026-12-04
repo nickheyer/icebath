@@ -4,7 +4,7 @@
 // processes writing one safely. The log files every feature keeps are written the same way through File, Lines, Capture and Note. The
 // terminal shows what the settings say of the log, which left to themselves is all of it while the log keeps every record, for finding
 // out what went wrong, and otherwise none of it but the warnings and errors of icebath server, and nothing while the terminal app draws
-// over it; a process that ended without stopping is told of at the next start, and what the runtime said as one crashed is kept
+// over it. A process that ended without stopping is told of at the next start, and what the runtime said as one crashed is kept
 package logs
 
 import (
@@ -42,7 +42,7 @@ const folder = "logs"
 
 // A log file a feature keeps, as the features name theirs in the report of the install
 type Named struct {
-	// What a person calls it, such as Chat apps
+	// What a user calls it, such as Chat apps
 	Title string
 	Path  string
 }
@@ -53,7 +53,7 @@ type Logs struct {
 	// The process serves every profile, as icebath server does, said as it starts, before anything of it can fail
 	serving atomic.Bool
 
-	// Writer the records go through once the logs opened, nil before; read without the lock, as the settings tell of a change holding
+	// Writer the records go through once the logs opened, nil before. Read without the lock, as the settings tell of a change holding
 	// their own lock while Open holds this one and reads them
 	live atomic.Pointer[router]
 	// Profiles whose values came into the process before the logs opened, nil once they opened: their secrets are learned as they open
@@ -64,7 +64,7 @@ type Logs struct {
 	// Writer the records go through once open, nil before Open and after Close, and what sends them back where they went
 	router *router
 	back   func()
-	// The log files every feature keeps for the profile of the settings, and the values the profile keeps that are secrets; nil until
+	// The log files every feature keeps for the profile of the settings, and the values the profile keeps that are secrets. nil until
 	// main.go hands them over
 	named func(cfg *config.Config) []Named
 	known func(cfg *config.Config) []string
@@ -73,10 +73,10 @@ type Logs struct {
 	// Ends the upkeep, and closes once it ended
 	stop context.CancelFunc
 	done chan struct{}
-	// What hears each warning and error as it is written, nil until main.go hands it over; read without the lock, as records are written
+	// What hears each warning and error as it is written, nil until main.go hands it over. Read without the lock, as records are written
 	// while it is held
 	watch atomic.Pointer[func(level zerolog.Level, profile string, fields map[string]string)]
-	// What tells the person of each process found ended without stopping, nil for the log alone
+	// What tells the user of each process found ended without stopping, nil for the log alone
 	tell func(text string)
 	// Whether a program icebath started may still run and write a log of its own, nil until main.go hands it over
 	outliving func() bool
@@ -86,7 +86,7 @@ type Logs struct {
 const sweepEvery = time.Minute
 
 // Has the files every feature keeps looked at for their size only while a program icebath started may still run and write one of them,
-// as running says; until it is handed over they are looked at every minute
+// as running says. Until it is handed over they are looked at every minute
 func (l *Logs) Outliving(running func() bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -101,7 +101,7 @@ func (l *Logs) outside() bool {
 	return running == nil || running()
 }
 
-// Has each process of the settings folder found ended without stopping told to the person as well, once, by the process that finds it
+// Has each process of the settings folder found ended without stopping told to the user as well, once, by the process that finds it
 func (l *Logs) Telling(tell func(text string)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -257,7 +257,7 @@ func (l *Logs) Open() {
 }
 
 // Has the records go to the log files alone until the function given back is called, as the terminal app draws over the terminal they
-// would be drawn on; nothing changes before Open
+// would be drawn on. Nothing changes before Open
 func (l *Logs) Alone() (back func()) {
 	l.mu.Lock()
 	r := l.router
@@ -302,8 +302,8 @@ func (l *Logs) Close() error {
 	return r.close()
 }
 
-// Values that mask a record written before the logs opened: those of the profile it names when this computer has it, else those of the
-// profile this process works on and of every profile whose values came in, read through their settings alone; none before main.go handed
+// Values that mask a record written before the logs opened: those of the profile it names when this computer has it, otherwise those of the
+// profile this process works on and of every profile whose values came in, read through their settings alone. None before main.go handed
 // the way to them over. Each profile is read once through learned
 func (l *Logs) secretsFor(known func(cfg *config.Config) []string, field string, learned map[string][]string) []string {
 	if known == nil {
@@ -350,7 +350,7 @@ func (l *Logs) Hide(profile, text string) string {
 
 // Writes every record that waits for the secrets of its profile at once, as the process ends without closing its logs, such as when its
 // cleanup hangs or a second stop signal ends it: masked by the secrets learned within spillWait, the rest with everything that reads as a
-// secret masked too, each saying so; never one unmasked and never one left out. Safe on any goroutine
+// secret masked too, each saying so. Never one unmasked and never one left out. Safe on any goroutine
 func (l *Logs) Spill() {
 	r := l.live.Load()
 	if r == nil {
@@ -378,7 +378,7 @@ func Spill() {
 
 // Keeps the logs as long as they are open, woken only by what is due: the settings read again as anything they come from changes; the
 // secrets of a profile learned as its values come in or it is first written for, and again as anything it reads changes, and what waited
-// for them written; and every minute, while a program icebath started may still run and write a log of its own, the files every feature
+// for them written. And every minute, while a program icebath started may still run and write a log of its own, the files every feature
 // keeps that grew past their size turned over. The files of icebath turn over as a record that takes them past their size is written
 func (l *Logs) upkeep(ctx context.Context, r *router) {
 	defer close(l.done)
@@ -452,7 +452,7 @@ func (l *Logs) open() *router {
 	return l.router
 }
 
-// Why the log files of icebath of the profile could not be written last, each with since when, by path; none while every write goes through
+// Why the log files of icebath of the profile could not be written last, each with since when, by path. None while every write goes through
 func (l *Logs) Failing() map[string]Failure {
 	r := l.open()
 	if r == nil {

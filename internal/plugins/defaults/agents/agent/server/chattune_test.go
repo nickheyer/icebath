@@ -124,7 +124,7 @@ func chatting(t *testing.T) (*agentserver.Agent, *config.Config, sessions.Store,
 	if _, err := providers.Connect(settings, "acme", "", "", "", map[string]any{providerconfig.APIKeyField: "key-default"}); err != nil {
 		t.Fatal(err)
 	}
-	// A known window, else each reply asks acme.test over the network for it
+	// A known window, otherwise each reply asks acme.test over the network for it
 	if err := settings.Set(modelsconfig.Overrides, map[string]any{"acme": map[string]any{modelsconfig.EveryModel: map[string]any{
 		modelsconfig.OverrideContext: 128000}}}); err != nil {
 		t.Fatal(err)
@@ -224,7 +224,7 @@ func TestChatsTuneTheirSessions(t *testing.T) {
 	if kept, _ := store.Get(ctx, id); !strings.Contains(kept.GetModelConfig(), `"_skills":["notes","trips"]`) {
 		t.Fatalf("the session keeps %s", kept.GetModelConfig())
 	}
-	// A model the person picks in the chat holds while the rules name the same one
+	// A model the user picks in the chat holds while the rules name the same one
 	if _, err := agent.SetModel(ctx, id, "", "a3", false); err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestChatsTuneTheirSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := reply(); got.model != "a3" {
-		t.Fatalf("the model the person picked gave way to %q", got.model)
+		t.Fatalf("the model the user picked gave way to %q", got.model)
 	}
 	// Rules that name nothing more take what they said away, and the session answers as any other again
 	if err := chats.Tune(ctx, id, gateway.Tuning{}); err != nil {
@@ -265,7 +265,7 @@ type held struct {
 	asked   int
 	dropped int
 	release chan struct{}
-	// What the person wrote last in each request, as the model was sent it
+	// What the user wrote last in each request, as the model was sent it
 	texts []string
 }
 
@@ -369,7 +369,7 @@ func TestMessagesSentInARowDoNotStopTheReply(t *testing.T) {
 			t.Fatal("the chat never heard that the reply was stopped")
 		}
 	}
-	// What a person said over a reply read aloud tells the model that it was cut off
+	// What a user said over a reply read aloud tells the model that it was cut off
 	if err := chats.Send(ctx, id, gateway.Said{Text: "fourth", Spoken: true, Cut: true}); err != nil {
 		t.Fatal(err)
 	}

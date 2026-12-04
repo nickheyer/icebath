@@ -34,10 +34,10 @@ type HTTPOptions struct {
 	// Names of the headers the server's settings set, lower cased, dropped on a redirect to another origin when strict
 	Configured map[string]bool
 	Strict     bool
-	// TLS verification: true, false, or the path of a CA bundle, as a toggle or as text such as off; nil verifies
+	// TLS verification: true, false, or the path of a CA bundle, as a toggle or as text such as off. nil verifies
 	SSLVerify any
-	// Client certificate: a path to a PEM holding both, a path with ClientKey, or a list of the certificate and the key; the passphrase of a
-	// key protected by one
+	// Client certificate: a path to a PEM holding both, a path with ClientKey, or a list of the certificate and the key. The passphrase of
+	// a key protected by one
 	ClientCert any
 	ClientKey  any
 	Passphrase string
@@ -194,7 +194,7 @@ func (e *HTTPStatusError) Error() string {
 }
 
 // A 404 the server gave for a session id it knew
-var ErrSessionExpired = errors.New("The MCP session expired, as the server no longer knows it.")
+var ErrSessionExpired = errors.New("The MCP session expired on the server.")
 
 // Streamable HTTP transport: one POST per message, answers as JSON or a stream of events, an optional GET stream for server requests
 type StreamableHTTP struct {
@@ -213,7 +213,7 @@ type StreamableHTTP struct {
 	err       error
 }
 
-// The transport; nothing is sent before the first message
+// The transport. Nothing is sent before the first message
 func StartStreamableHTTP(opts HTTPOptions) (*StreamableHTTP, error) {
 	client, err := NewClient(opts)
 	if err != nil {

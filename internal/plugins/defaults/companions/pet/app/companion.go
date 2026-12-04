@@ -79,12 +79,12 @@ type companion struct {
 	settings configv1connect.ConfigServiceClient
 	kit      *tui.Kit
 	set      settings
-	// The pet read last: its name, title and the revision of its sheet, the sheet decoded and the box every frame of it fills; no sheet
+	// The pet read last: its name, title and the revision of its sheet, the sheet decoded and the box every frame of it fills. No sheet
 	// before one is read, or while none is installed
 	name, title, revision string
 	sheet                 *pet.Sheet
 	bounds                image.Rectangle
-	// Frames of Look the sheet holds: none, the sixteen ways the pet looks, or them and the frame facing front; and the frame of Look the
+	// Frames of Look the sheet holds: none, the sixteen ways the pet looks, or them and the frame facing front. And the frame of Look the
 	// head shows, -1 while the pet shows the moves of its mood
 	ways, head int
 	// A reading of the sheet is under way, and when one last ended
@@ -150,7 +150,7 @@ func (c *companion) start(kit *tui.Kit) tea.Cmd {
 	return tea.Batch(c.changed(), c.hatches())
 }
 
-// Goes as the settings say once one of them changed: put away, or read the pet they name, and start the clock; what the terminal draws
+// Goes as the settings say once one of them changed: put away, or read the pet they name, and start the clock. What the terminal draws
 // the kit asked as the window opened
 func (c *companion) changed() tea.Cmd {
 	if c.kit == nil {
@@ -287,7 +287,7 @@ func (c *companion) protocol() gfx.Protocol {
 	return c.kit.Env.Graphics.Pick(c.set.way).Protocol
 }
 
-// Moves the pet on: the state the session puts it in, the look of that state made when none is made and the next frame; the window is
+// Moves the pet on: the state the session puts it in, the look of that state made when none is made and the next frame. The window is
 // drawn again only when what the box shows changed, the kit placing a frame drawn by position where the box is
 func (c *companion) step() tea.Cmd {
 	var cmds []tea.Cmd
@@ -356,7 +356,7 @@ func (c *companion) activity() (tui.Activity, bool) {
 	return doing.Doing(), true
 }
 
-// What moves the pet, read from what the session of the window it sits beside does: what it does, and a message the person sent it that was
+// What moves the pet, read from what the session of the window it sits beside does: what it does, and a message the user sent it that was
 // fond
 func (c *companion) signals(now time.Time, a tui.Activity, doing bool) pet.Signals {
 	if !doing {
@@ -427,7 +427,7 @@ func (c *companion) letGo(l *look) {
 	l.close()
 }
 
-// Lets go of every look, the terminal letting go of their images, so the pet is drawn anew
+// Lets go of every look, the terminal letting go of their images, so the pet is drawn again
 func (c *companion) drop() {
 	for key, l := range c.looks {
 		l.close()
@@ -507,7 +507,7 @@ func (c *companion) Seated(x, y int, shown bool) {
 }
 
 // Rows beside the transcript of the window in view: the box of a hatch under way, then the box of the pet, which gives way where both do
-// not fit beside the transcript; where the pet's box lies among them is kept for the way it looks
+// not fit beside the transcript. Where the pet's box lies among them is kept for the way it looks
 func (c *companion) Rows(place string, width, rows int, t theme.Theme) []string {
 	if place != toolsapp.Beside || t.Plain {
 		return nil
@@ -551,7 +551,7 @@ func (c *companion) Animate(float64) bool { return false }
 func (c *companion) Awake() bool          { return false }
 
 // Box of the pet: a frame titled with its name, a heart beside it a moment after something fond and the zZ of its sleep, around its frame
-// with a blank column at each side; none while it shows nothing
+// with a blank column at each side. None while it shows nothing
 func (c *companion) box(t theme.Theme) []string {
 	l := c.shown
 	if l == nil || !c.set.on || c.sheet == nil {

@@ -36,10 +36,10 @@ type scripted struct {
 	mu    sync.Mutex
 	// The runs it drove
 	drove []runner.Request
-	// What it does on the way to the answer to a text, and how the run of a text ends; an echo of the text for a text none is set for
+	// What it does on the way to the answer to a text, and how the run of a text ends. An echo of the text for a text none is set for
 	does map[string][]runner.Step
 	ends map[string]runner.Reply
-	// Held runs wait here until the test lets them go or they are stopped, before they do anything; lingering ones wait here after
+	// Held runs wait here until the test lets them go or they are stopped, before they do anything. Lingering ones wait here after
 	// they did what they do on the way, before they answer
 	hold, linger chan struct{}
 }
@@ -177,7 +177,7 @@ func TestChatCompletions(t *testing.T) {
 		t.Helper()
 		return call(t, http.MethodPost, at+"/v1/chat/completions", body, headers)
 	}
-	// The agent answers the last message of the person, told what the system messages say, in a session of the API
+	// The agent answers the last message of the user, told what the system messages say, in a session of the API
 	status, headers, got := ask(map[string]any{"model": "gpt-any", "messages": talk("system", "Be brief.", "user", "Hello")}, nil)
 	first := headers.Get("X-Icebath-Session-Id")
 	if status != http.StatusOK || answer(t, got) != "You said: Hello" || got["object"] != "chat.completion" || got["model"] != "gpt-any" ||
@@ -268,7 +268,7 @@ func TestChatCompletions(t *testing.T) {
 		t.Errorf("a reply that failed half way gave %d %v with %v", status, got, headers)
 	}
 	// What makes no conversation is refused
-	for what, body := range map[string]map[string]any{"no messages": {"messages": []any{}}, "nothing of the person": {"messages": talk("system", "Be brief.")},
+	for what, body := range map[string]map[string]any{"no messages": {"messages": []any{}}, "nothing of the user": {"messages": talk("system", "Be brief.")},
 		"a message that says nothing": {"messages": talk("user", "  ")}, "no body": nil} {
 		if status, _, got := ask(body, nil); status != http.StatusBadRequest || got["error"].(map[string]any)["type"] != "invalid_request_error" {
 			t.Errorf("%s gave %d %v", what, status, got)
@@ -281,7 +281,7 @@ func TestChatCompletions(t *testing.T) {
 		t.Errorf("a key too long gave %d", status)
 	}
 	// A request says how hard the model thinks and how fast it answers the way the OpenAI API has it said, or under model_options, which
-	// counts over the rest; a name of the profile's own says it too, for a request that does not
+	// counts over the rest. A name of the profile's own says it too, for a request that does not
 	if err := cfg.Set(apiconfig.ModelRoutes, map[string]any{"quick": map[string]any{apiconfig.RouteProvider: "acme", apiconfig.RouteModel: "a-mini",
 		apiconfig.RouteEffort: "low", apiconfig.RouteSpeed: "fast"}}); err != nil {
 		t.Fatal(err)
@@ -342,7 +342,7 @@ func TestChatCompletionsAnswerOnce(t *testing.T) {
 	if len(agent.runs()) != 3 {
 		t.Errorf("the agent ran %d times", len(agent.runs()))
 	}
-	// The answer kept for a request sent again is a file of its own, kept a day: after that the request is one to answer anew, and
+	// The answer kept for a request sent again is a file of its own, kept a day: after that the request is one to answer again, and
 	// the file goes with the next thing the profile keeps
 	kept, _ := os.ReadDir(filepath.Join(cfg.ProfileDir("default"), "api", "replays"))
 	index, _ := os.ReadFile(filepath.Join(cfg.ProfileDir("default"), "api", "state.json"))

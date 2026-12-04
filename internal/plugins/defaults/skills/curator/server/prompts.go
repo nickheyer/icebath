@@ -2,7 +2,7 @@ package server
 
 // Put before the merge pass's prompt when the curator previews a run: skill_manage is off, so the pass reads and says what it would do
 const previewPrompt = "This is a preview. skill_manage is turned off for it, so change nothing. Read the skills with skills_list and " +
-	"skill_view, and work out each merge you would make. The person reads your answer to decide whether to run the curator for real."
+	"skill_view, and work out each merge you would make. The user reads your answer to decide whether to run the curator for real."
 
 // What the merge pass does and the rules it keeps
 const mergePrompt = "You are the skill curator of icebath, merging the skills the agent wrote into a library of skills for whole classes " +

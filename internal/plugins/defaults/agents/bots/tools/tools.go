@@ -37,22 +37,22 @@ func (r registrant) Tools() []tools.Def {
 		Group:   "Bots",
 		Icon:    tools.IconAgent,
 		Subject: "target",
-		Schema: tools.Schema("Send a message to ANOTHER bot (a teammate) of this icebath, or to a bot of a peer of this profile. This is "+
+		Schema: tools.Schema("Send a message to ANOTHER bot (a teammate) on this icebath, or to a bot on one of this profile's peers. This is "+
 			"FIRE-AND-FORGET and asynchronous, like texting: it checks the target against the live roster, delivers your message into "+
-			"that bot's own Bot Session with your name put before it, and returns at once with an acknowledgement, status queued and a "+
-			"delivery_id. It does NOT return the reply, and you must not wait or poll for one: send it and finish your reply. What the "+
-			"bot answers comes back to this session later as a message of its own that starts with \"Reply from 🤖\", or as a note that it "+
-			"was not delivered; relay it to the user then. COMPOSE the message yourself: write what YOU want to say to that bot, lead "+
+			"that bot's own Bot Session prefixed with your name, and returns immediately with an acknowledgement, status queued and a "+
+			"delivery_id. It does NOT return the reply, and you must not wait or poll for one: send it and finish your reply. The "+
+			"bot's answer arrives in this session later in a separate message that starts with \"Reply from 🤖\", or you get a note that it "+
+			"was not delivered. Relay it to the user then. COMPOSE the message yourself: write what YOU want to say to that bot, lead "+
 			"with the point and include the concrete ask or result. Never paste the user's words verbatim: paraphrase the actionable "+
 			"substance, and keep private content of a one-to-one chat private. Message one clearly relevant teammate when it genuinely "+
-			"helps the user's goal; don't fan out to several unless the user explicitly asked. Pick the recipient from the teammate "+
-			"roster in your system prompt (names and roles). Never use this to answer a message a teammate sent you: your reply goes "+
-			"back to it by itself.", []string{"target", "message"}, map[string]any{
-			"target": tools.Property("string", "Who to message: the handle of a teammate from your roster, such as 'researcher' or "+
-				"'icebath' for the bot of the default profile; '<peer>/<handle>' for a bot of a peer, or '<peer>' alone for the peer's "+
-				"own bot."),
+			"helps the user's goal. Don't fan out to several unless the user explicitly asked. Pick the recipient from the teammate "+
+			"roster in your system prompt (names and roles). Never use this to answer a message a teammate sent you: your reply is "+
+			"delivered automatically.", []string{"target", "message"}, map[string]any{
+			"target": tools.Property("string", "Who to message: a teammate's handle from your roster, such as 'researcher' or "+
+				"'icebath' for the default profile's bot, '<peer>/<handle>' for a peer bot, or a bare '<peer>' for that peer's "+
+				"default bot."),
 			"message": tools.Property("string", fmt.Sprintf("The message YOU composed for that bot, %d characters at most. Do not include "+
-				"the 'Message from …' line: it is added by itself.", mail.MaxMessage)),
+				"the 'Message from ...' line: it is added automatically.", mail.MaxMessage)),
 		}),
 		Handler: tools.Bind(r.send),
 		Check: func(env *tools.Env) bool {
@@ -63,7 +63,7 @@ func (r registrant) Tools() []tools.Def {
 			return ok
 		},
 		Lacks: func(*tools.Env) string {
-			return "It is offered in the Bot Session of a bot whose Teammate rules are on, in Bots of /settings."
+			return "It is available in a bot's Bot Session when Teammate rules is on, under Bots in /settings."
 		},
 		Effect: tools.Mutates,
 	}}
@@ -92,7 +92,7 @@ func (r registrant) send(ctx context.Context, call *tools.Call, in input) (strin
 	cfg := call.Env.Config
 	me, ok := r.bots.Here(cfg.Profile())
 	if !ok || !cfg.GetBool(botsconfig.Chat) {
-		return refused(roster.Tool+" is only offered in the Bot Session of a bot, and this session is not one. Do not retry.", "not_bot_chat",
+		return refused(roster.Tool+" is only available in a bot's Bot Session, and this session is not one. Do not retry.", "not_bot_chat",
 			nil, nil), nil
 	}
 	body := strings.TrimSpace(in.Message)
@@ -100,7 +100,7 @@ func (r registrant) send(ctx context.Context, call *tools.Call, in input) (strin
 	case body == "":
 		return refused("message is required: compose what you want to say to that bot.", "invalid", nil, nil), nil
 	case n > mail.MaxMessage:
-		return refused(fmt.Sprintf("message too long (%d characters > %d). Send the essentials; share large content as a file path "+
+		return refused(fmt.Sprintf("message too long (%d characters > %d). Send the essentials, and share large content as a file path "+
 			"instead.", n, mail.MaxMessage), "invalid", nil, nil), nil
 	}
 	local, err := r.bots.Local()
@@ -126,7 +126,7 @@ func (r registrant) send(ctx context.Context, call *tools.Call, in input) (strin
 	bot, err := r.bots.Resolve(ctx, cfg, in.Target)
 	switch {
 	case errors.Is(err, roster.ErrNoBot):
-		return refused(fmt.Sprintf("No teammate named %s on this icebath or on a peer of this profile. Pick a name from the roster "+
+		return refused(fmt.Sprintf("No teammate named %s on this icebath or on this profile's peers. Pick a name from the roster "+
 			"(roles are listed in your system prompt).", strs.Typed(in.Target)), mail.NoBot, mates, peers), nil
 	case err != nil:
 		return refused(strs.Full(err.Error()), mail.NoBot, mates, peers), nil
@@ -136,14 +136,14 @@ func (r registrant) send(ctx context.Context, call *tools.Call, in input) (strin
 	from := mail.Author{Kind: mail.FromBot, Profile: me.Profile, Handle: me.Handle, Name: me.Name, Session: call.SessionID}
 	sent, _, err := r.relay.Send(ctx, relay.Compose(from, bot, body))
 	if err != nil {
-		return refused(strs.Full(err.Error())+" The message was NOT sent; it is safe to send it again.", "not_sent", nil, nil), nil
+		return refused(strs.Full(err.Error())+" The message was NOT sent, so it is safe to send it again.", "not_sent", nil, nil), nil
 	}
 	if sent.Status == mail.Refused {
 		return tools.JSON(map[string]any{"status": sent.Status, "delivery_id": sent.ID, "to": "@" + bot.Handle, "reason": sent.Reason,
-			"error": sent.Error + " The message was NOT sent; it is safe to send it again later."}), nil
+			"error": sent.Error + " The message was NOT sent, so it is safe to send it again later."}), nil
 	}
 	return tools.JSON(map[string]any{"status": mail.Queued, "delivery_id": sent.ID, "to": "@" + bot.Handle,
-		"detail": "Message queued for @" + bot.Handle + ": this acknowledges the hand-off, not a reply. Do NOT wait, poll or resend. Finish " +
-			"your reply now; what the bot answers comes back to this session as a message of its own, or a note that it was not delivered " +
-			"(report that; the message was NOT answered)."}), nil
+		"detail": "Message queued for @" + bot.Handle + ": this acknowledges the handoff, not a reply. Do NOT wait, poll or resend. Finish " +
+			"your reply now. The bot's answer arrives in this session in a separate message, or you get a note that it was not delivered " +
+			"(report that, because the message was NOT answered)."}), nil
 }

@@ -167,7 +167,7 @@ func (j *Job) Read(ctx context.Context, source string) ([]byte, string, error) {
 const maxSource = 50 << 20
 
 // Why the job may not read a file of this machine, the refusal of the tools that guard reads, such as of icebath's credential stores,
-// token folders and env files; empty when it may or nothing guards the job's reads
+// token folders and env files. Empty when it may or nothing guards the job's reads
 func (j *Job) Unreadable(path string) string {
 	if j.Guard == nil {
 		return ""

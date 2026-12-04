@@ -24,7 +24,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// How long a sign-in of Codex's own may wait for the person to finish it
+// How long a sign-in of Codex's own may wait for the user to finish it
 const signingWait = 10 * time.Minute
 
 // How the Codex app stands for a profile, as the screens, the doctor and the report of the install say it
@@ -60,7 +60,7 @@ type Live struct {
 	Window      int64
 }
 
-// How the Codex app stands for the profile of the settings; look reads the program and its release, which runs it
+// How the Codex app stands for the profile of the settings. Look reads the program and its release, which runs it
 func (c *Codex) Standing(ctx context.Context, cfg *config.Config, look bool) Standing {
 	standing := Standing{Providers: c.Providers(cfg), Folder: c.folder(cfg), SignIn: cfg.GetString(codexappconfig.SignIn)}
 	for _, t := range c.threadsOf(cfg.Profile()) {
@@ -134,7 +134,7 @@ func (c *Codex) Reachable(cfg *config.Config, route provider.Route) error {
 	return err
 }
 
-// Request formats of providers Codex can't reach, by the words a person knows each by, as Codex reaches models over the OpenAI responses
+// Request formats of providers Codex can't reach, by the words a user knows each by, as Codex reaches models over the OpenAI responses
 // API alone
 var unreachable = map[provider.APIMode]string{provider.ModeAnthropicMessages: "Anthropic messages", provider.ModeBedrockConverse: "Bedrock Converse",
 	provider.ModeGeminiNative: "Gemini generateContent", provider.ModeACP: "the Agent Client Protocol"}
@@ -189,7 +189,7 @@ func (c *Codex) Install(ctx context.Context, cfg *config.Config) (string, error)
 	return c.packages.Host().Provide(ctx, cfg, codexappconfig.Name)
 }
 
-// What a short-lived app server hears: the end of a sign-in it runs; every ask of it is refused, as it runs no turn
+// What a short-lived app server hears: the end of a sign-in it runs. Every ask of it is refused, as it runs no turn
 type errand struct {
 	signed chan appserver.LoginCompleted
 }
@@ -285,7 +285,7 @@ func (c *Codex) Account(ctx context.Context, cfg *config.Config) (Account, error
 	return account, nil
 }
 
-// A sign-in of Codex's own the person makes: where they sign in, or the code they type there, which ends in the background
+// A sign-in of Codex's own the user makes: where they sign in, or the code they type there, which ends in the background
 type Signing struct {
 	URL  string
 	Code string
@@ -297,8 +297,8 @@ type signings struct {
 	held map[string]*appserver.Program
 }
 
-// Starts a sign-in of Codex's own for the profile, in a browser on this computer or by a code typed on another device; the app server that
-// runs it stays until the person finished or the wait ran out
+// Starts a sign-in of Codex's own for the profile, in a browser on this computer or by a code typed on another device. The app server that
+// runs it stays until the user finished or the wait ran out
 func (c *Codex) SignIn(ctx context.Context, cfg *config.Config, device bool) (Signing, error) {
 	prog, e, err := c.errand(ctx, cfg)
 	if err != nil {
@@ -372,7 +372,7 @@ type Server struct {
 	Failure     string
 }
 
-// Codex's own plugins and MCP servers for the profile, read from a short-lived app server; what could not be read is said in the error
+// Codex's own plugins and MCP servers for the profile, read from a short-lived app server. What could not be read is said in the error
 func (c *Codex) Extras(ctx context.Context, cfg *config.Config) (Extras, error) {
 	prog, _, err := c.errand(ctx, cfg)
 	if err != nil {

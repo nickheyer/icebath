@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-const usage = "[status|models|catalog|servers|jobs|use|download|load|unload|delete|start|stop|install|check|pause|add …]"
+const usage = "[status|models|catalog|servers|jobs|use|download|load|unload|delete|start|stop|install|check|pause|add ...]"
 
 // Longest the licences of the catalog are waited for
 const licenceBudget = 5 * time.Second
@@ -139,7 +139,7 @@ func (c commands) act(ctx context.Context, cfg *config.Config, verb, rest string
 	return "", fmt.Errorf("No server of models answers on port %d of this computer or where OLLAMA_HOST says.", port)
 }
 
-// The reading verbs as a person types them
+// The reading verbs as a user types them
 func prefixed(verbs []string) []string {
 	out := make([]string, len(verbs))
 	for i, verb := range verbs {

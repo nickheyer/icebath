@@ -16,7 +16,7 @@ import (
 // Keymap context of the page of the setup summary
 const dumpContext = "system.summary"
 
-// The setup summary of the profile on a page of its own: the text a person pastes when asking for help, read again with the ends of keys
+// The setup summary of the profile on a page of its own: the text a user pastes when asking for help, read again with the ends of keys
 // shown or hidden
 type dump struct {
 	page *page
@@ -83,7 +83,7 @@ func (d *dump) read() tea.Cmd {
 // Lines of the page: what the summary is for and whether it shows keys, then the summary itself as it is copied
 func (d *dump) lines(w int) []string {
 	t := d.page.kit.Env.Theme
-	said := "Copy this and paste it where you ask for help. Keys and passwords show only as set, and what else reads as a secret is masked."
+	said := "Copy this and paste it where you ask for help. Keys and passwords only show as set, and anything else that looks like a secret is masked."
 	if d.keys {
 		said = "Keys show by their first and last four characters here, so share this only with someone you trust."
 	}

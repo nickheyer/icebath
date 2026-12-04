@@ -27,6 +27,6 @@ func (left) Leftovers(ctx context.Context, _ *config.Config) []uninstall.Leftove
 	for i, id := range ids {
 		names[i] = strconv.Itoa(id)
 	}
-	return []uninstall.Leftover{{Title: "Virtual microphones of Google Meet calls", Where: "PulseAudio modules " + strings.Join(names, ", "),
+	return []uninstall.Leftover{{Title: "Google Meet virtual microphones", Where: "PulseAudio modules " + strings.Join(names, ", "),
 		Part: uninstall.Program, Runs: true, Remove: func(ctx context.Context) error { return meet.Unload(ctx, ids) }}}
 }

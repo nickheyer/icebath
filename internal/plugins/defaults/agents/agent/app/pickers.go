@@ -3,7 +3,6 @@ package app
 import (
 	"cmp"
 	"context"
-	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -53,7 +52,7 @@ func (d *desk) modelAt(ctx context.Context, profile, key string) (name, model, s
 }
 
 // What is known of the model of the provider: the provider in effect for none, the first that is ready, and its default model for no
-// model; nil when the provider gives nothing of it
+// model. nil when the provider gives nothing of it
 func (d *desk) modelDetail(ctx context.Context, profile, name, model string) *providerv1.Model {
 	listed, err := d.providers.List(ctx, &providerv1.ListRequest{Profile: profile})
 	if err != nil {
@@ -81,10 +80,10 @@ func (d *desk) modelDetail(ctx context.Context, profile, name, model string) *pr
 	return nil
 }
 
-// Choices of how hard a model thinks: the choices before them, then the efforts the model has, every effort when it says none, and no
-// reasoning where it allows that; only the choices before them for a model known to take no effort
-func effortChoices(first []tui.Choice, detail *providerv1.Model) []tui.Choice {
-	choices := slices.Clone(first)
+// Choices of how hard a model thinks: the efforts the model has, every effort when it says none, and no reasoning where it allows that;
+// none for a model known to take no effort
+func effortChoices(detail *providerv1.Model) []tui.Choice {
+	var choices []tui.Choice
 	if detail != nil && detail.Reasoning != nil && !detail.GetReasoning() {
 		return choices
 	}
@@ -103,9 +102,9 @@ func effortChoices(first []tui.Choice, detail *providerv1.Model) []tui.Choice {
 	return choices
 }
 
-// Lists how hard the model can think over the hub, to pick one; done is handed the effort, empty for a choice before the efforts. The
-// model is looked up by the name it is used by, and named by shown, as its setting writes it. The note under the hub says the model is
-// being looked up until the list shows
+// Lists how hard the model can think over the hub, to pick one, the current effort marked. Done is handed the effort. While an effort is
+// held the empty key runs the ask's Empty. The model is looked up by the name it is used by, and named by shown, as its setting writes it.
+// The note under the hub says the model is being looked up until the list shows
 func (d *desk) chooseEffort(kit *tui.Kit, hub *cards.Hub, ask tui.Ask, name, model, shown string, current string,
 	done func(effort string) tea.Cmd) tea.Cmd {
 	lookingUp(hub)
@@ -113,54 +112,36 @@ func (d *desk) chooseEffort(kit *tui.Kit, hub *cards.Hub, ask tui.Ask, name, mod
 		detail := d.modelDetail(kit.Env.Ctx, ask.Profile, name, model)
 		return func() tea.Cmd {
 			lookedUp(hub)
-			intro := "How hard the model thinks before it answers."
+			intro := []string{"How hard the model thinks before it answers."}
 			if shown != "" {
-				intro = "How hard " + shown + " thinks before it answers."
+				intro = []string{"How hard " + shown + " thinks before it answers."}
 			}
-			return pickMarkedAsked(kit, hub, ask, "Reasoning effort", []string{intro}, effortChoices(ask.First, detail), current, done)
+			choices := effortChoices(detail)
+			if len(choices) == 0 {
+				intro = append(intro, "This model does not support reasoning effort.")
+			}
+			return kit.PickAsked(hub, ask, "Reasoning effort", intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
+				return done(choice.ID)
+			})
 		}
 	})
 }
 
-// Id of the choice that keeps nothing, which a list must mark as in use while nothing is kept
-const unpicked = ":none"
-
-// pickMarked is Kit.PickFrom for choices that start with an empty choice without an id.
-// That choice is marked while current is empty, and done gets an empty id for it.
-// The empty key picks it too.
-func pickMarked(kit *tui.Kit, hub *cards.Hub, title string, intro []string, choices []tui.Choice, current string, done func(id string) tea.Cmd) tea.Cmd {
-	return pickMarkedAsked(kit, hub, tui.Ask{}, title, intro, choices, current, done)
-}
-
-// pickMarkedAsked is pickMarked for a picker's ask.
-// The empty key runs the ask's Empty while something is kept.
-// An ask with no Empty has the empty key pick the choice that keeps nothing.
-func pickMarkedAsked(kit *tui.Kit, hub *cards.Hub, ask tui.Ask, title string, intro []string, choices []tui.Choice, current string,
+// pickOwn lists the choices of a value a session may hold over the profile's, the value in force marked.
+// While the session holds its own, the empty key lets go of it: done gets an empty id, and the session takes the profile's value again.
+func pickOwn(kit *tui.Kit, hub *cards.Hub, title string, intro []string, choices []tui.Choice, inForce string, own bool,
 	done func(id string) tea.Cmd) tea.Cmd {
-	choices = slices.Clone(choices)
-	for i := range choices {
-		if choices[i].ID == "" {
-			choices[i].ID = unpicked
-			if ask.Empty == nil {
-				ask.Empty = func() tea.Cmd { return done("") }
-			}
-		}
+	var ask tui.Ask
+	if own {
+		ask.Empty = func() tea.Cmd { return done("") }
 	}
-	if current == "" {
-		ask.Empty = nil
-	}
-	return kit.PickAsked(hub, ask, title, intro, "choose", choices, cmp.Or(current, unpicked), func(choice tui.Choice) tea.Cmd {
-		if choice.ID == unpicked {
-			return done("")
-		}
-		return done(choice.ID)
-	})
+	return kit.PickAsked(hub, ask, title, intro, "choose", choices, inForce, func(choice tui.Choice) tea.Cmd { return done(choice.ID) })
 }
 
 // Note under the hub while the efforts of a model are looked up, before their list can show
 func lookingUp(hub *cards.Hub) {
 	if hub != nil {
-		hub.Busy("Looking up the reasoning efforts of the model...")
+		hub.Busy("Looking up the model's reasoning efforts...")
 	}
 }
 
@@ -171,7 +152,7 @@ func lookedUp(hub *cards.Hub) {
 	}
 }
 
-// Picker of how hard the model kept with a setting thinks: the efforts that model has, after what applies when none is picked
+// Picker of how hard the model kept with a setting thinks: the efforts that model has
 func (d *desk) effortPicker() tui.Picker {
 	return tui.Picker{Open: func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		lookingUp(hub)
@@ -188,7 +169,7 @@ func (d *desk) effortPicker() tui.Picker {
 	}}
 }
 
-// Hands the value picked back; the asker keeps it and ends the job
+// Hands the value picked back. The asker keeps it and ends the job
 func picked(ask tui.Ask, value string) tea.Cmd {
 	return ask.Done(map[string]string{ask.Key: value})
 }
@@ -204,7 +185,7 @@ func (d *desk) providerNames(ctx context.Context, profile string) map[string]str
 	return names
 }
 
-// Picker of the method subagents run with: the methods that can run, the one in use marked; one with settings of its own opens its page,
+// Picker of the method subagents run with: the methods that can run, the one in use marked. One with settings of its own opens its page,
 // where it is used and its settings changed, any other is used at once
 func (d *desk) methodPicker() tui.Picker {
 	return tui.Picker{Open: func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
@@ -261,7 +242,7 @@ func (d *desk) methodPage(kit *tui.Kit, hub *cards.Hub, options *configapp.Rows,
 			everyday, _ := options.Own(key)
 			rows = append(rows, optionRows(options, "Options", everyday...)...)
 			cells, open, ok := options.OwnAdvanced(key)
-			return append(rows, advancedRow(cells, open, ok, "Settings of "+method.Title+" that few people change.")...)
+			return append(rows, advancedRow(cells, open, ok, "Advanced "+method.Title+" settings.")...)
 		},
 	})
 	options.Watch(page)

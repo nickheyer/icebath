@@ -37,7 +37,7 @@ func wrong(why string) (string, error) {
 }
 
 // Runs the words typed after /meet for the profile, typed where the platform names and in the session given: what they said. Chat apps
-// read how the call stands; they have the bot join, speak, leave and read what was said only where the profile lets them, and set its
+// read how the call stands. They have the bot join, speak, leave and read what was said only where the profile lets them, and set its
 // Google sign-in never
 func Run(ctx context.Context, calls *meet.Meet, profile *config.Config, line, platform, session string) (string, error) {
 	rest := strings.TrimSpace(line)
@@ -52,11 +52,11 @@ func Run(ctx context.Context, calls *meet.Meet, profile *config.Config, line, pl
 		verb = "status"
 	}
 	if slash.Helping(verb) {
-		return "Usage: " + Usage + "\nWith nothing after it, /meet says how the bot's call stands. join has the bot join the call of the " +
-			"address and write down what is said there from its captions; speak lets it talk too, for 30m ends it after that long, and to " +
-			"names where its summary goes. say has the bot say the text aloud, transcript shows the last lines said, leave ends the call, " +
-			"and calls lists the calls kept. signin opens the bot's own browser to sign in to Google, signed says you are done, and signout " +
-			"forgets it. @ and a peer runs the bot on that peer, @auto on the one peer that sits in calls.", nil
+		return "Usage: " + Usage + "\nWithout arguments, /meet shows the bot's call status. join makes the bot join the call at the " +
+			"address and transcribe it from its captions. speak lets it talk too, for 30m ends it after that time, and to " +
+			"sets the summary destination. say makes the bot say the text aloud, transcript shows the last transcript lines, leave ends the call, " +
+			"and calls lists the saved calls. signin opens the bot's own browser to sign in to Google, signed confirms that you are done, and signout " +
+			"forgets it. @ and a peer runs the bot on that peer, and @auto uses the only peer that can join calls.", nil
 	}
 	local := access.Local(platform)
 	switch verb {
@@ -81,7 +81,7 @@ func Run(ctx context.Context, calls *meet.Meet, profile *config.Config, line, pl
 			return "", err
 		}
 		if !told.Found {
-			return "The bot has not been in a call of this profile yet. Have it join one with /meet join and the address of the call.", nil
+			return "The bot has not been in a call for this profile yet. Use /meet join with a call address.", nil
 		}
 		return Said(told.Status, told.Node, told.Said), nil
 	case "join":
@@ -121,7 +121,7 @@ func Run(ctx context.Context, calls *meet.Meet, profile *config.Config, line, pl
 			return "", err
 		}
 		if told.Status.State == meet.Left {
-			return "Nothing runs the bot in that call now, so it is called off.", nil
+			return "The bot is no longer running in that call, so the call was ended.", nil
 		}
 		return "The bot leaves the call within a few seconds, with " + strs.Count(told.Status.Lines, "line") + " written down.", nil
 	case "calls", "list":
@@ -130,7 +130,7 @@ func Run(ctx context.Context, calls *meet.Meet, profile *config.Config, line, pl
 			return "", err
 		}
 		if len(kept) == 0 {
-			return "The bot has not been in a call of this profile yet.", nil
+			return "The bot has not been in a call for this profile yet.", nil
 		}
 		lines := make([]string, 0, len(kept))
 		for _, st := range kept {
@@ -177,7 +177,7 @@ func join(ctx context.Context, calls *meet.Meet, cfg *config.Config, node, words
 			i++
 			length, ok := runner.Interval(fields[i])
 			if !ok {
-				return wrong(fields[i] + " is no length of time. Give one such as 30m or 2h.")
+				return wrong(fields[i] + " is not a duration. Give one such as 30m or 2h.")
 			}
 			joining.Duration = length
 			continue
@@ -195,7 +195,7 @@ func join(ctx context.Context, calls *meet.Meet, cfg *config.Config, node, words
 		joining.URL = word
 	}
 	if joining.URL == "" {
-		return wrong("join takes the address of the call, such as https://meet.google.com/abc-defg-hij.")
+		return wrong("join needs a call address, such as https://meet.google.com/abc-defg-hij.")
 	}
 	told, err := calls.JoinAt(ctx, cfg, node, joining)
 	if err != nil {
@@ -207,9 +207,9 @@ func join(ctx context.Context, calls *meet.Meet, cfg *config.Config, node, words
 	}
 	said := "The bot joins " + told.Status.URL + where + " as " + told.Status.Name + ", "
 	if told.Status.Mode == meetconfig.Speak {
-		said += "writing down what is said and speaking when asked."
+		said += "transcribing and speaking on request."
 	} else {
-		said += "writing down what is said, its microphone off."
+		said += "transcribing with its microphone off."
 	}
 	if told.Status.Summary {
 		said += " A summary follows once the call ends."
@@ -226,7 +226,7 @@ func Line(st meet.Status) string {
 	return line
 }
 
-// How a call stands, in words a person reads
+// How a call stands, in words a user reads
 func State(st meet.Status) string {
 	switch st.State {
 	case meet.Waiting:
@@ -243,7 +243,7 @@ func State(st meet.Status) string {
 	return st.State
 }
 
-// Why a call ended, in words a person reads
+// Why a call ended, in words a user reads
 func Reason(reason string) string {
 	switch reason {
 	case meet.ReasonAsked:
@@ -263,7 +263,7 @@ func Reason(reason string) string {
 	case meet.ReasonRemoved:
 		return "the bot was removed from the call"
 	case meet.ReasonPageLost:
-		return "the page of the call closed"
+		return "the call page closed"
 	case meet.ReasonFailed:
 		return "it failed"
 	case meet.ReasonStopped:
@@ -287,7 +287,7 @@ func Said(st meet.Status, node, note string) string {
 		through := ""
 		switch st.Route {
 		case meetconfig.Page:
-			through = " through the page of the call"
+			through = " through the call page"
 		case meetconfig.Device:
 			through = " through the virtual microphone " + st.Device
 		}

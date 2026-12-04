@@ -43,8 +43,8 @@ func githubWorkflow(path string) bool {
 	return strings.Contains(path, ".github/workflows/") && (strings.HasSuffix(path, ".yml") || strings.HasSuffix(path, ".yaml"))
 }
 
-// One rule: its name as alpha and Anthropic name it, what a person calls it and what it looks for in the settings, the reminder the agent
-// is handed, and what it fires on. A path check fires on the path alone; a path filter gates the substrings and the pattern, either of
+// One rule: its name as alpha and Anthropic name it, what a user calls it and what it looks for in the settings, the reminder the agent
+// is handed, and what it fires on. A path check fires on the path alone. A path filter gates the substrings and the pattern, either of
 // which fires it
 type Rule struct {
 	Name       string

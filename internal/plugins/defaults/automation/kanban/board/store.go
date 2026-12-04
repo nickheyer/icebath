@@ -64,7 +64,7 @@ type tx struct {
 }
 
 // Error of a run that is not on the board
-var errNoRun = errors.New("There is no such run on the board. /kanban runs lists the runs of a task.")
+var errNoRun = errors.New("There is no such run on the board. /kanban runs lists a task's runs.")
 
 // Runs the change in one IMMEDIATE transaction, tried again while another writer holds the lock up to the lock wait, then what it left
 // for after the commit, in order
@@ -88,8 +88,8 @@ func (s *Store) write(ctx context.Context, change func(t *tx) error) error {
 		if err == nil {
 			if s.torn(ctx) {
 				log.Error().Str("board", s.slug).Str("folder", s.folder).
-					Msg("A board's file is shorter than the pages its header counts after a write, as its disk did not keep all of it")
-				return fmt.Errorf("The board %s lost the end of its file as the change was saved, as the disk did not keep all of it. "+
+					Msg("After a write, a board's file is shorter than its header's page count because the disk did not store all of it")
+				return fmt.Errorf("The board %s lost the end of its file while saving the change because the disk did not store all of it. "+
 					"/kanban --board %s repair checks the board.", s.slug, s.slug)
 			}
 			for _, work := range t.after {
@@ -134,7 +134,7 @@ func contended(err error) bool {
 	return strings.Contains(text, "database is locked") || strings.Contains(text, "database is busy")
 }
 
-// Failure of SQLite on the file of a board said so a person can act on it, by what SQLite reported; any other failure as it is
+// Failure of SQLite on the file of a board said so a user can act on it, by what SQLite reported. Any other failure as it is
 func plainly(slug, path string, err error) error {
 	var problem *sqlite.Error
 	if !errors.As(err, &problem) {
@@ -155,13 +155,13 @@ func plainly(slug, path string, err error) error {
 	case 13:
 		return fmt.Errorf("The disk that holds the board %s is full. Free some space in %s, then try again.", slug, filepath.Dir(path))
 	case 14:
-		return fmt.Errorf("icebath can't open the file %s of the board %s. Check that the folder %s is there and that your user may "+
+		return fmt.Errorf("icebath can't open the file %s for the board %s. Check that the folder %s exists and that your user can "+
 			"write to it.", path, slug, filepath.Dir(path))
 	}
 	return err
 }
 
-// Whether the file is shorter than the pages its header counts, as a disk that lost the end of a write leaves it; never for a file that
+// Whether the file is shorter than the pages its header counts, as a disk that lost the end of a write leaves it. Never for a file that
 // keeps a write-ahead log, whose newest pages wait in the log
 func (s *Store) torn(ctx context.Context) bool {
 	if s.wal.Load() {
@@ -210,12 +210,12 @@ func (t *tx) event(task string, run int64, kind string, payload map[string]any) 
 	return err
 }
 
-// Adds a comment and its commented event; the id
+// Adds a comment and its commented event. The id
 func (t *tx) comment(task, author, body string) (int64, error) {
 	return t.commented(task, author, body, 0)
 }
 
-// Adds a comment and its commented event, both of the run of the worker that wrote it on its own task, zero for anyone else; the id
+// Adds a comment and its commented event, both of the run of the worker that wrote it on its own task, zero for anyone else. The id
 func (t *tx) commented(task, author, body string, run int64) (int64, error) {
 	author, body = strings.TrimSpace(author), strings.TrimSpace(body)
 	switch {
@@ -371,19 +371,19 @@ func (s *Store) reopen(ctx context.Context) error {
 }
 
 // Connections to the file of the board in the folder and the file they were made to: the file made owner only, a damaged one or one of
-// another version of icebath moved aside with the person told, checked, and brought into the board's shape, one icebath of this computer
+// another version of icebath moved aside with the user told, checked, and brought into the board's shape, one icebath of this computer
 // at a time
 func (b *Boards) openFile(ctx context.Context, slug, folder string) (*sql.DB, os.FileInfo, error) {
 	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return nil, nil, fmt.Errorf("The folder %s of the board %s can't be made: %s Check that your user may write there, or set Folder "+
+		return nil, nil, fmt.Errorf("The folder %s for the board %s can't be created: %s Check that your user can write there, or set Folder "+
 			"in /settings under Task board › Dispatch.", folder, slug, strs.Sentence(err.Error()))
 	}
 	path := filepath.Join(folder, "kanban.db")
 	var db *sql.DB
 	err := sqlitex.FirstOpen(path, 5*time.Second, func(locked bool) error {
 		if !locked {
-			log.Warn().Str("board", slug).Str("path", path).Msg("The lock of a board's first open was not taken within 5s; opening " +
-				"without it, and a damaged file or one of another version is left in place")
+			log.Warn().Str("board", slug).Str("path", path).Msg("A board's first-open lock was not acquired within 5s. Opening " +
+				"without it, and a damaged or incompatible file is left in place")
 		} else if kind, size, err := sqlitex.Damaged(path); err != nil {
 			return err
 		} else if kind != "" {
@@ -412,7 +412,7 @@ func (b *Boards) openFile(ctx context.Context, slug, folder string) (*sql.DB, os
 		}
 		log.Warn().Str("board", slug).Str("backup", backup).
 			Msg("A board's file has another layout, so it was moved aside and the board starts empty")
-		b.host.Tell(b.config, fmt.Sprintf("The board %s was made by another version of icebath; its file was moved aside to %s and the "+
+		b.host.Tell(b.config, fmt.Sprintf("The board %s was created by another icebath version. Its file was moved to %s and the "+
 			"board starts empty.", slug, backup))
 		db, err = b.connect(ctx, slug, path)
 		return err
@@ -472,7 +472,7 @@ func (b *Boards) prepare(ctx context.Context, db *sql.DB, path string) error {
 		return err
 	}
 	if id != 0 && id != application {
-		return fmt.Errorf("The file %s is not a board of icebath. Move it aside, then open the board again.", path)
+		return fmt.Errorf("The file %s is not an icebath board. Move it away, then open the board again.", path)
 	}
 	want, err := sqlitex.Declare(ctx, schema)
 	if err != nil {
@@ -511,8 +511,8 @@ func (b *Boards) prepare(ctx context.Context, db *sql.DB, path string) error {
 	return begun.Commit()
 }
 
-// Puts the file in write-ahead log mode, else, where its file system can't keep one, in delete mode with a warning once for the file. A
-// file that keeps a log stays as it is, and one another icebath holds open in delete mode stays in it, as SQLite changes the mode only
+// Puts the file in write-ahead log mode, otherwise, where its file system can't keep one, in delete mode with a warning once for the file.
+// A file that keeps a log stays as it is, and one another icebath holds open in delete mode stays in it, as SQLite changes the mode only
 // while no other connection uses the file
 func (b *Boards) journal(ctx context.Context, db *sql.DB, path string) error {
 	if walMode(ctx, db) {
@@ -539,7 +539,7 @@ func (b *Boards) journal(ctx context.Context, db *sql.DB, path string) error {
 }
 
 // Checks an existing file whole before the board uses it, on a connection of its own closed after: index damage alone is mended with
-// REINDEX once a copy is kept aside; any other damage refuses the open with a copy kept aside, and the refusal stands with no check again
+// REINDEX once a copy is kept aside. Any other damage refuses the open with a copy kept aside, and the refusal stands with no check again
 // while the file and its log keep their versions and were settled as the damage was found. One found while they had changed a moment
 // before is checked again, read only, and told as it was when the damage stands. Called holding the lock of the boards
 func (b *Boards) examine(ctx context.Context, slug, path string) error {
@@ -564,7 +564,7 @@ func (b *Boards) examine(ctx context.Context, slug, path string) error {
 		return found.err
 	}
 	// A check that could not finish refuses the open for damage SQLite found on the way, with a copy kept aside, the probe closed first
-	// so closing the copy's handles lets go of no lock of SQLite; any other failure is said as it is
+	// so closing the copy's handles lets go of no lock of SQLite. Any other failure is said as it is
 	failed := func(err error) error {
 		switch {
 		case broken(err) && known:
@@ -585,7 +585,7 @@ func (b *Boards) examine(ctx context.Context, slug, path string) error {
 	}
 	if id != 0 && id != application {
 		probe.Close()
-		return fmt.Errorf("The file %s is not a board of icebath. Move it aside, then open the board again.", path)
+		return fmt.Errorf("The file %s is not an icebath board. Move it away, then open the board again.", path)
 	}
 	messages, ok, err := integrity(ctx, probe)
 	probe.Close()
@@ -603,7 +603,7 @@ func (b *Boards) examine(ctx context.Context, slug, path string) error {
 		return refuse(backup, messages)
 	}
 	log.Warn().Str("board", slug).Strs("indexes", names).Str("backup", backup).
-		Msg("A board's file failed its integrity check on its indexes alone; mending them with REINDEX")
+		Msg("A board's file failed its integrity check only on its indexes, repairing them with REINDEX")
 	probe, err = sql.Open("sqlite", b.source(path))
 	if err != nil {
 		return err
@@ -624,7 +624,7 @@ func (b *Boards) examine(ctx context.Context, slug, path string) error {
 }
 
 // Damage an open found in a file, which stands while the file and its write-ahead log keep the versions they had as the damage found them
-// (fsx.Settled), empty for a log that was not there, and the refusal the person was told. Settled says neither had changed a moment
+// (fsx.Settled), empty for a log that was not there, and the refusal the user was told. Settled says neither had changed a moment
 // before: a refusal found while one had is checked again, read only, at the next open, as a change right after may keep its version
 type damaged struct {
 	file, log string
@@ -646,7 +646,7 @@ func (d damaged) still(path string) bool {
 
 // Refusal of the open of a damaged board, naming what the check said first and where a copy of its file is kept, when one could be
 func damage(slug, backup string, messages []string) error {
-	what := "its integrity check gave no answer"
+	what := "its integrity check returned nothing"
 	if len(messages) > 0 {
 		what = strs.Clip(strs.Line(messages[0]), 200)
 	}

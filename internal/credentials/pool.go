@@ -89,7 +89,7 @@ type Explainer interface {
 	Why(account Account) (string, bool)
 }
 
-// Why the account has no credential, as the first of its registrants with something to say says it; false when none says
+// Why the account has no credential, as the first of its registrants with something to say says it. false when none says
 func (r *Registry) Why(account Account) (string, bool) {
 	for _, registrant := range r.root().registrants {
 		if explainer, ok := registrant.(Explainer); ok {
@@ -101,7 +101,7 @@ func (r *Registry) Why(account Account) (string, bool) {
 	return "", false
 }
 
-// Why the account has no credential, as its registrant says; empty when none says
+// Why the account has no credential, as its registrant says. Empty when none says
 func (r *Registry) why(account Account) string {
 	reason, _ := r.Why(account)
 	return reason
@@ -133,7 +133,7 @@ func key(account Account) string {
 	return account.Fields.Profile() + ":" + account.Fields.Prefix()
 }
 
-// Holds the account for one renewal, in this process and across processes; the releaser
+// Holds the account for one renewal, in this process and across processes. The releaser
 func (p *pool) hold(ctx context.Context, account Account) (func(), error) {
 	if p == nil {
 		return func() {}, nil
@@ -155,7 +155,7 @@ func (p *pool) hold(ctx context.Context, account Account) (func(), error) {
 	profile := account.Fields.Profile()
 	if profile == "" {
 		local.Unlock()
-		return nil, errors.New("The account names no profile, so its sign-in can't be renewed.")
+		return nil, errors.New("The account has no profile, so its sign-in can't be renewed.")
 	}
 	folder := p.config.ProfileDir(profile)
 	unlock, err := fsx.Lock(ctx, filepath.Join(folder, "locks", "credentials", hex.EncodeToString(sum[:8])+".lock"), renewWait)
@@ -197,7 +197,7 @@ func (s Status) Until(sole bool) time.Time {
 	return s.At.Add(ttl(s.Code, s.Reason, sole))
 }
 
-// When the model may be used with the account again, zero when nothing holds it back; for no model, the latest of every model held back
+// When the model may be used with the account again, zero when nothing holds it back. For no model, the latest of every model held back
 func (s Status) Cooled(model string) time.Time {
 	var latest time.Time
 	for name, until := range s.Cooldowns {
@@ -383,8 +383,8 @@ func (r *Registry) holding(ctx context.Context, instance provider.Instance, mode
 	return account, credential, ok
 }
 
-// Why a provider can't take a request now: whole, as a refusal of the request says it; as the first line of its page says it, the one
-// thing wrong and the one thing to do; the other way out, said in the pane of the option whose setting is named below the provider; and
+// Why a provider can't take a request now: whole, as a refusal of the request says it. As the first line of its page says it, the one
+// thing wrong and the one thing to do. The other way out, said in the pane of the option whose setting is named below the provider; and
 // when the first account it may use frees up, zero when that isn't known
 type Unready struct {
 	Text, Short string
@@ -404,7 +404,7 @@ func (r *Registry) unconnected(instance provider.Instance) error {
 				"turns.", label), Short: "None of the accounts that take turns can sign in. Connect one again.",
 				Instead: "Every account in order would also try the accounts that don't take turns.", Of: providerconfig.Account}
 		}
-		return &Unready{Text: fmt.Sprintf("None of the accounts of %s can sign in, and %s finds no API key or sign-in outside them. Connect an "+
+		return &Unready{Text: fmt.Sprintf("No %s account can sign in, and %s has no other API key or sign-in. Connect an "+
 			"account again.", label, label), Short: "None of the accounts can sign in. Connect one again."}
 	}
 	account, title := Of(instance, instance.Account), instance.AccountTitle(instance.Account)
@@ -459,7 +459,7 @@ func lacks(account Account) string {
 	case account.Holds():
 		return "keeps nothing that can sign in"
 	}
-	return "holds no API key or sign-in"
+	return "has no API key or sign-in"
 }
 
 // Credential outside the accounts as a sentence names it: the key in a variable, or the sign-in another program keeps on this computer
@@ -500,10 +500,10 @@ type Viewed struct {
 }
 
 // What a request to the provider for the model would go out with now, read from what is kept alone: nothing is renewed, probed or written,
-// so a page that shows it never renews a sign-in another process or program shares. Held is the name of the account a session is on, as
-// its record keeps it, empty for none: the view keeps to it while the provider's choice allows it and it can take a request. With wires
-// given, a provider whose API is none that icebath sends is not ready either. Nil while a request can go to the provider, else why not in
-// words a person acts on
+// so a page that shows it never renews a sign-in another process or program shares. Held is the name of the account a session is on, as its
+// record keeps it, empty for none: the view keeps to it while the provider's choice allows it and it can take a request. With wires given,
+// a provider whose API is none that icebath sends is not ready either. Nil while a request can go to the provider, otherwise why not in
+// words a user acts on
 func (r *Registry) View(instance provider.Instance, model, held string, wires map[provider.APIMode]provider.Factory) (Viewed, error) {
 	route := base(instance, model)
 	if !instance.Known {
@@ -529,7 +529,7 @@ func (r *Registry) View(instance provider.Instance, model, held string, wires ma
 	return Viewed{Route: viewed, Account: account, Credential: credential}, err
 }
 
-// When the first account the provider's choice allows frees up, while none can take a request for the model now; false while one can, or
+// When the first account the provider's choice allows frees up, while none can take a request for the model now. false while one can, or
 // when nothing says when one frees up
 func (r *Registry) Frees(instance provider.Instance, model string) (time.Time, bool) {
 	_, err := r.View(instance, model, "", nil)
@@ -541,7 +541,7 @@ func (r *Registry) Frees(instance provider.Instance, model string) (time.Time, b
 
 // Refusal of a provider whose kind no plugin registers
 func unknown(instance provider.Instance) error {
-	return fmt.Errorf("%s is a kind of provider, %s, that no plugin of icebath knows.", instance.Label(), instance.Spec.Name)
+	return fmt.Errorf("%s has the provider type %s, which no plugin supports.", instance.Label(), instance.Spec.Name)
 }
 
 // API of requests as the Request format setting names it
@@ -554,7 +554,7 @@ func format(mode provider.APIMode) string {
 	return strings.ReplaceAll(string(mode), "_", " ")
 }
 
-// Whether the account can take a request for the model now; what stops it when something does. With renew, its credential is renewed when
+// Whether the account can take a request for the model now. What stops it when something does. With renew, its credential is renewed when
 // due and a limit that lifted, on time or early as its registrant can tell, is cleared; without, a limit holds until the time it was given
 func (r *Registry) usable(ctx context.Context, account Account, model string, sole, renew bool) (Credential, bool, *blocked) {
 	if renew {
@@ -609,8 +609,8 @@ func refusal(instance provider.Instance, stopped []blocked, reason string) error
 		until := b.until.Local().Format("15:04")
 		return &Unready{Text: fmt.Sprintf("The account %s of %s has reached its limit until %s: %s. Pick another account, or set When an account "+
 			"runs out to Move on.", b.account, label, until, strings.TrimSuffix(why(b), ".")),
-			Short:   b.account + " reached its limit until " + until + ". Pick another account to go on.",
-			Instead: "Move on would go on with the next account by itself.", Of: providerconfig.OnExhausted, Frees: b.until}
+			Short:   b.account + " reached its limit until " + until + ". Pick another account to continue.",
+			Instead: "Move on would switch to the next account automatically.", Of: providerconfig.OnExhausted, Frees: b.until}
 	}
 	var next time.Time
 	for _, b := range stopped {
@@ -619,12 +619,12 @@ func refusal(instance provider.Instance, stopped []blocked, reason string) error
 		}
 	}
 	if next.IsZero() {
-		return &Unready{Text: fmt.Sprintf("No account of %s can be used, because the sign-in of each was refused for good. Connect one of them "+
-			"again.", label), Short: "The sign-in of every account was refused. Connect one again."}
+		return &Unready{Text: fmt.Sprintf("No %s account can be used because every sign-in was permanently refused. Connect one of them "+
+			"again.", label), Short: "Every account's sign-in was refused. Connect one again."}
 	}
 	until := next.Local().Format("15:04")
-	return &Unready{Text: fmt.Sprintf("Every account of %s is at its limit, and the first frees up at %s. Add another account, or forget the "+
-		"limit of one.", label, until), Short: "Every account reached its limit until " + until + ". Add another account.", Frees: next}
+	return &Unready{Text: fmt.Sprintf("Every %s account is at its limit, and the first frees up at %s. Add another account, or clear "+
+		"one account's limit.", label, until), Short: "Every account reached its limit until " + until + ". Add another account.", Frees: next}
 }
 
 func statusText(code int) string {
@@ -693,7 +693,7 @@ func (r *Registry) Restored(ctx context.Context, account Account) bool {
 }
 
 // Error of an account whose credential nothing renews
-var ErrNotRenewable = errors.New("Nothing renews this account, because it is an API key or a sign-in that can't renew itself.")
+var ErrNotRenewable = errors.New("This account can't be renewed because it is an API key or a non-renewable sign-in.")
 
 // Renews the account's credential when it is due, or now when forced, one renewal at a time across processes. What another process
 // renewed meanwhile is taken instead of renewing again. A refusal that only signing in again fixes leaves the account dead
@@ -753,8 +753,8 @@ type episode struct {
 
 // Route of a request to the provider for the model, renewed when due, with a keeper that renews it or moves on to the next account when the
 // provider refuses it. A seat keeps the session on its account: the route goes out with the account the seat holds while the provider's
-// choice allows it and it can take the request, else with one chosen anew, which the seat keeps on the session's record. A nil seat is a
-// request of no session, which goes out with the account the choice gives now
+// choice allows it and it can take the request, otherwise with one chosen again, which the seat keeps on the session's record. A nil seat
+// is a request of no session, which goes out with the account the choice gives now
 func (r *Registry) Route(ctx context.Context, instance provider.Instance, model string, seat *Seat) (provider.Route, error) {
 	route := base(instance, model)
 	if !instance.Known {
@@ -767,8 +767,8 @@ func (r *Registry) Route(ctx context.Context, instance provider.Instance, model 
 	return r.routed(instance, route, account, credential, seat, &episode{renewals: map[string]int{}})
 }
 
-// Account a request of the seat goes out with on the provider: the one it holds while it can take the request, else one chosen anew and
-// kept on the seat, under the lock new seats of the provider are chosen under. Accounts named in skip are left out
+// Account a request of the seat goes out with on the provider: the one it holds while it can take the request, otherwise one chosen again
+// and kept on the seat, under the lock new seats of the provider are chosen under. Accounts named in skip are left out
 func (r *Registry) seated(ctx context.Context, instance provider.Instance, model string, seat *Seat, skip ...string) (Account, Credential, error) {
 	if held, holds := seat.on(instance.ID); holds && !slices.Contains(skip, held) {
 		if account, credential, ok := r.holding(ctx, instance, model, held, true); ok {
@@ -784,7 +784,7 @@ func (r *Registry) seated(ctx context.Context, instance provider.Instance, model
 	}
 	unlock := sync.OnceFunc(release)
 	defer unlock()
-	// The seat is chosen among the accounts ready as they are kept, so sessions choosing meanwhile never wait on a renewal; only when none
+	// The seat is chosen among the accounts ready as they are kept, so sessions choosing meanwhile never wait on a renewal. Only when none
 	// is ready are renewals and limits that lifted early looked for here
 	account, credential, err := r.choose(ctx, instance, model, false, skip...)
 	if err != nil {
@@ -821,7 +821,7 @@ func base(instance provider.Instance, model string) provider.Route {
 func (r *Registry) routed(instance provider.Instance, route provider.Route, account Account, credential Credential, seat *Seat, ep *episode) (provider.Route, error) {
 	route.APIKey = credential.APIKey
 	route.BaseURL = cmp.Or(credential.BaseURL, route.BaseURL)
-	// An address the account's own settings give is shown as they write it; one made from the provider's keeps the provider's
+	// An address the account's own settings give is shown as they write it. One made from the provider's keeps the provider's
 	if credential.BaseURL != "" && credential.Address.Read != "" {
 		route.Address = credential.Address
 	}
@@ -845,10 +845,10 @@ func (r *Registry) routed(instance provider.Instance, route provider.Route, acco
 		route = instance.Spec.Route(route, instance.Settings)
 	}
 	if route.BaseURL == "" {
-		return route, fmt.Errorf("%s needs the address of its server.", instance.Label())
+		return route, fmt.Errorf("%s needs a server address.", instance.Label())
 	}
 	// What the provider adds to every request of the route, its kind's variables and its own Headers, over the kind's headers and under the
-	// credential's; one that can't be sent refuses the route in words
+	// credential's. One that can't be sent refuses the route in words
 	additions, err := instance.Spec.Additional(instance.Settings, route.BaseURL, credential.APIKey != "" || credential.Sign != nil, credential.Sign != nil)
 	if err != nil {
 		return route, err
@@ -891,8 +891,8 @@ func (r *Registry) routed(instance provider.Instance, route provider.Route, acco
 }
 
 // API a request for the model takes: the Agent Client Protocol for a provider that is a program, which answers the one way its program
-// does whatever a setting names; else the one the provider's settings name, unless that is Responses for a model its kind serves only
-// over chat completions; else the kind's for the model, else the route's
+// does whatever a setting names. Otherwise the one the provider's settings name, unless that is Responses for a model its kind serves only
+// over chat completions. Otherwise the kind's for the model, otherwise the route's
 func mode(instance provider.Instance, model string, current provider.APIMode) provider.APIMode {
 	if instance.Spec.Mode == provider.ModeACP {
 		return provider.ModeACP
@@ -910,8 +910,8 @@ func mode(instance provider.Instance, model string, current provider.APIMode) pr
 	return cmp.Or(perModel, current)
 }
 
-// Route to send a refused request again with: the account's credential renewed after a 401 or a stale credential, else the next account
-// after its limit, which the seat moves to; false when nothing would do better
+// Route to send a refused request again with: the account's credential renewed after a 401 or a stale credential, otherwise the next
+// account after its limit, which the seat moves to. false when nothing would do better
 func (r *Registry) recover(ctx context.Context, instance provider.Instance, model string, account Account, used string, seat *Seat, ep *episode,
 	failure *provider.APIError) (provider.Route, bool) {
 	ep.mu.Lock()
@@ -998,7 +998,7 @@ func (r *Registry) renewed(ctx context.Context, instance provider.Instance, mode
 	return route, err == nil
 }
 
-// Route with the next account the provider may take for the model, leaving out the one that failed; the seat moves to it
+// Route with the next account the provider may take for the model, leaving out the one that failed. The seat moves to it
 func (r *Registry) next(ctx context.Context, instance provider.Instance, model string, failed Account, seat *Seat, ep *episode) (provider.Route, bool) {
 	account, credential, err := r.seated(ctx, instance, model, seat, failed.Name)
 	if err != nil || account.Name == failed.Name {
@@ -1025,7 +1025,7 @@ func entitlement(instance provider.Instance, status int, text string) bool {
 		instance.Spec.Mode == provider.ModeAnthropicMessages && instance.Spec.Name == "anthropic" || instance.Spec.Name == "xai-oauth"
 }
 
-// When a refusal says its limit lifts, else the fallback
+// When a refusal says its limit lifts, otherwise the fallback
 func resets(failure *provider.APIError, fallback time.Time) time.Time {
 	if failure.RetryAfter > 0 {
 		return time.Now().Add(failure.RetryAfter)
@@ -1058,7 +1058,7 @@ func Delay(message string) (time.Duration, bool) {
 	return 0, false
 }
 
-// Benches the account after a refusal: dead when the refusal is for good, else exhausted until its limit lifts
+// Benches the account after a refusal: dead when the refusal is for good, otherwise exhausted until its limit lifts
 func (r *Registry) exhaust(instance provider.Instance, account Account, failure *provider.APIError) {
 	reason := reasonOf(failure)
 	dead := failure.StatusCode == 401 && terminal[reason]

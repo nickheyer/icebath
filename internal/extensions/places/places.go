@@ -31,13 +31,13 @@ type Found struct {
 	Category string
 }
 
-// A folder found and left out, with why, a sentence a person reads
+// A folder found and left out, with why, a sentence a user reads
 type Refused struct {
 	Dir, Why string
 }
 
-// Root of the project a folder is in: the nearest folder holding it, itself among them, that is the top of a git repository, else the folder
-// itself. Both whole, with their links followed
+// Root of the project a folder is in: the nearest folder holding it, itself among them, that is the top of a git repository, otherwise the
+// folder itself. Both whole, with their links followed
 func Root(folder string) string {
 	folder = fsx.Resolved(folder)
 	for dir := folder; ; dir = filepath.Dir(dir) {
@@ -65,8 +65,8 @@ func Find(folder, root string) ([]Found, []Refused) {
 	for dir := folder; ; dir = filepath.Dir(dir) {
 		for _, f := range level(dir, root, &refused) {
 			if nearer, taken := named[f.Name]; taken {
-				refused = append(refused, Refused{Dir: f.Dir, Why: "An extension of the name " + f.Name + " nearer to where the session works, " +
-					"at " + nearer + ", stands in its place."})
+				refused = append(refused, Refused{Dir: f.Dir, Why: "An extension named " + f.Name + " closer to the session's folder, " +
+					"at " + nearer + ", overrides it."})
 				continue
 			}
 			named[f.Name] = f.Dir
@@ -91,8 +91,8 @@ func level(dir, root string, refused *[]Refused) []Found {
 	}
 	for _, folder := range []string{filepath.Dir(real), real} {
 		if who, err := Others(folder); err == nil && who != "" {
-			*refused = append(*refused, Refused{Dir: holder, Why: strs.Capital(who) + " can change " + folder + ", so they could put code " +
-				"of their own among the extensions of the project."})
+			*refused = append(*refused, Refused{Dir: holder, Why: strs.Capital(who) + " can change " + folder + ", so they could add their " +
+				"own code to the project's extensions."})
 			return nil
 		}
 	}
@@ -128,9 +128,9 @@ func extension(dir, name, category, holder, at, root string, refused *[]Refused)
 		return Found{}, false
 	}
 	if who, err := Others(real); err != nil || who != "" {
-		why := strs.Capital(who) + " can change it, so they could put code of their own in it."
+		why := strs.Capital(who) + " can change it, so they could add their own code."
 		if err != nil {
-			why = "Who may change it can't be told: " + err.Error()
+			why = "Its write permissions can't be checked: " + err.Error()
 		}
 		*refused = append(*refused, Refused{Dir: dir, Why: why})
 		return Found{}, false
@@ -183,7 +183,7 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// Who other than its owner may change the file or folder, as a person reads it, such as every user of this computer; empty when nobody may.
+// Who other than its owner may change the file or folder, as a user reads it, such as every user of this computer. Empty when nobody may.
 // A path that is not there is changed by nobody
 func Others(path string) (string, error) {
 	info, err := os.Stat(path)

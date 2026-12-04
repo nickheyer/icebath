@@ -265,7 +265,7 @@ func (v video) cancel(host *extensions.Extensions, cfg *config.Config, handle st
 
 // Makes one video with the extension's service: the job started at the extension, asked how it stands until it is done, what it says of
 // how far it got told to whoever watches the call, and the video kept in the profile's cache of videos. The job is cancelled at the
-// extension when the call is stopped or runs out of time; an extension that stops, or is updated, while it makes the video fails the call
+// extension when the call is stopped or runs out of time. An extension that stops, or is updated, while it makes the video fails the call
 // in words, as its new code knows nothing of the video
 func (v video) generate(ctx context.Context, host *extensions.Extensions, job *generation.Job, request generation.VideoRequest) generation.Result {
 	call := generation.Call{Provider: v.name, Model: cmp.Or(request.Model, v.spec.GetDefaultModel()), Prompt: request.Prompt,

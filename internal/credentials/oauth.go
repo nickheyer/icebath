@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most bytes of an OAuth endpoint's answer read; real ones are a few hundred
+// Most bytes of an OAuth endpoint's answer read. Real ones are a few hundred
 const maxReply = 1 << 20
 
 // Answer of an OAuth endpoint, read whole
@@ -47,7 +47,7 @@ func (r *Reply) JSON() (map[string]any, error) {
 func (r *Reply) Text(limit int) string {
 	text := strings.TrimSpace(strings.ToValidUTF8(string(r.Body), "�"))
 	if limit > 0 {
-		return strs.Fit(text, limit+1, "…")
+		return strs.Fit(text, limit+1, "...")
 	}
 	return text
 }
@@ -163,7 +163,7 @@ func JWTExpiry(token string) time.Time {
 	return time.Unix(int64(exp), int64((exp-float64(int64(exp)))*1e9))
 }
 
-// Who a token signs in as, from its claims: the email, else the user name, empty when it says neither
+// Who a token signs in as, from its claims: the email, otherwise the user name, empty when it says neither
 func Identity(token string) string {
 	claims := Claims(token)
 	for _, key := range []string{"email", "preferred_username", "upn"} {

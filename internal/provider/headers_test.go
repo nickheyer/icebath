@@ -63,17 +63,17 @@ func TestAdditional(t *testing.T) {
 	if added.Headers[1].From != "OPENAI_PROJECT_ID" {
 		t.Fatalf("the project is said to come from %q", added.Headers[1].From)
 	}
-	// A compatible server that is not OpenAI never hears of the variables, and the person is told why
+	// A compatible server that is not OpenAI never hears of the variables, and the user is told why
 	gateway, err := openai.Spec.Additional(settings("openai-test"), "https://llm.example.com/v1", true, false)
 	if err != nil || len(gateway.Headers) != 0 || len(gateway.Unsent) != 2 || !strings.Contains(gateway.Unsent[1], "OPENAI_PROJECT_ID is not sent to llm.example.com") {
 		t.Fatalf("a gateway got %v, %q, %v", gateway.Headers, gateway.Unsent, err)
 	}
-	// The provider's own setting is the person saying so: it goes wherever the provider sends, over the variable
+	// The provider's own setting is the user saying so: it goes wherever the provider sends, over the variable
 	if err := cfg.Set("providers.openai-test.project", "proj_gateway"); err != nil {
 		t.Fatal(err)
 	}
 	gateway, _ = openai.Spec.Additional(settings("openai-test"), "https://llm.example.com/v1", true, false)
-	if got := gateway.Header(); got["OpenAI-Project"] != "proj_gateway" || gateway.Headers[0].From != "Project of the provider" {
+	if got := gateway.Header(); got["OpenAI-Project"] != "proj_gateway" || gateway.Headers[0].From != "the provider's Project setting" {
 		t.Fatalf("the provider's project reached the gateway as %v from %q", got, gateway.Headers[0].From)
 	}
 
@@ -90,19 +90,19 @@ func TestAdditional(t *testing.T) {
 		{"a beta joins the negotiated ones", "anthropic-beta: context-management-2025-06-27", true,
 			map[string]string{"anthropic-beta": "context-management-2025-06-27"}, nil, ""},
 		{"the key of a keyed request is icebath's", "Authorization: Bearer sk-gateway\nX-Api-Key: other", true, map[string]string{},
-			[]string{"Authorization from ANTHROPIC_CUSTOM_HEADERS is left out, because it carries the key",
-				"X-Api-Key from ANTHROPIC_CUSTOM_HEADERS is left out, because it carries the key"}, ""},
+			[]string{"Authorization from ANTHROPIC_CUSTOM_HEADERS is left out because it carries the provider account's key",
+				"X-Api-Key from ANTHROPIC_CUSTOM_HEADERS is left out because it carries the provider account's key"}, ""},
 		{"a request with no key of its own takes the gateway's", "Authorization: Bearer sk-gateway", false,
 			map[string]string{"Authorization": "Bearer sk-gateway"}, nil, ""},
 		{"the version and the body's type are icebath's", "anthropic-version: 2099-01-01\nContent-Type: text/plain\nHost: evil.example", true,
-			map[string]string{}, []string{"anthropic-version from ANTHROPIC_CUSTOM_HEADERS is left out, because icebath sends the version",
+			map[string]string{}, []string{"anthropic-version from ANTHROPIC_CUSTOM_HEADERS is left out because icebath sets the API version",
 				"Content-Type from ANTHROPIC_CUSTOM_HEADERS is left out", "Host from ANTHROPIC_CUSTOM_HEADERS is left out"}, ""},
 		{"a line with no colon", "X-One: 1\nX-Two 2\nX-Three: 3", true, nil, nil,
 			"Header 2 of 3 in ANTHROPIC_CUSTOM_HEADERS has no colon"},
 		{"a name with a space", "X Team: research", true, nil, nil,
-			"The name of header 1 of 1 in ANTHROPIC_CUSTOM_HEADERS holds a character a header name can't, at position 2."},
+			"The name for header 1 of 1 in ANTHROPIC_CUSTOM_HEADERS has an invalid header name character at position 2."},
 		{"a curly quote", "X-Note: “quoted”", true, nil, nil,
-			"The value of header 1 of 1 in ANTHROPIC_CUSTOM_HEADERS holds a character a header can't carry"},
+			"The value for header 1 of 1 in ANTHROPIC_CUSTOM_HEADERS has a character that is not allowed in a header"},
 		{"no name", ": value", true, nil, nil, "Header 1 of 1 in ANTHROPIC_CUSTOM_HEADERS has no header name before its colon."},
 	}
 	for _, c := range cases {
@@ -154,7 +154,7 @@ func TestAdditional(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := added.Header(); len(got) != 1 || got["x-gateway-team"] != "ops" || len(added.Refused) != 1 ||
-		!strings.Contains(strings.ToLower(added.Refused[0]), "accept from headers of the provider is left out") {
+		!strings.Contains(strings.ToLower(added.Refused[0]), "accept from the provider's headers setting is left out") {
 		t.Fatalf("the provider's own headers gave %v and %q", got, added.Refused)
 	}
 	if query := added.Values(); query.Get("api-version") != "2025-04-15" {
@@ -165,14 +165,14 @@ func TestAdditional(t *testing.T) {
 		t.Fatalf("queried address %q", got)
 	}
 	signed, err := anthropic.Spec.Additional(settings("anthropic-test"), "https://bedrock-runtime.us-east-1.amazonaws.com", true, true)
-	if err != nil || len(signed.Query) != 0 || !strings.Contains(strings.Join(signed.Refused, " "), "AWS signs each of its requests") {
+	if err != nil || len(signed.Query) != 0 || !strings.Contains(strings.Join(signed.Refused, " "), "AWS signs each request") {
 		t.Fatalf("a signed request got the query %v, refusals %q, %v", signed.Query, signed.Refused, err)
 	}
 	if err := cfg.Set("providers.anthropic-test.extra_headers", map[string]any{"X-Note": "one\ntwo"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := anthropic.Spec.Additional(settings("anthropic-test"), "https://api.anthropic.com", true, false); err == nil ||
-		!strings.Contains(strings.ToLower(err.Error()), "the value of the header x-note of headers of the provider holds a character") ||
+		!strings.Contains(strings.ToLower(err.Error()), "the value for the header x-note in the provider's headers setting has a character") ||
 		strings.Contains(err.Error(), "two") {
 		t.Fatalf("a header value with a line break was taken, or its value said: %v", err)
 	}

@@ -135,7 +135,7 @@ func npub(key string) string {
 	return out.String()
 }
 
-// A person as their public key of 64 hex digits, whether they were named by it or by an npub; empty for what names nobody
+// A user as their public key of 64 hex digits, whether they were named by it or by an npub. Empty for what names nobody
 func person(named string) string {
 	named = strings.ToLower(strings.TrimSpace(named))
 	if strings.HasPrefix(named, "npub1") {
@@ -150,14 +150,14 @@ func person(named string) string {
 	return ""
 }
 
-// The private key a person wrote, as an nsec or as 64 hex digits, as the number it is
+// The private key a user wrote, as an nsec or as 64 hex digits, as the number it is
 func secret(written string) (*big.Int, error) {
 	written = strings.TrimSpace(written)
 	var raw []byte
 	if strings.HasPrefix(strings.ToLower(written), "nsec1") {
 		held, ok := decoded("nsec", written)
 		if !ok {
-			return nil, errors.New("The private key is no nsec. Copy it again in /settings buzz.")
+			return nil, errors.New("The private key is not an nsec. Copy it again in /settings buzz.")
 		}
 		raw = held
 	} else {
@@ -169,7 +169,7 @@ func secret(written string) (*big.Int, error) {
 	}
 	key := new(big.Int).SetBytes(raw)
 	if key.Sign() < 1 || key.Cmp(curveOrder) >= 0 {
-		return nil, errors.New("The private key is no key of a Nostr account. Copy it again in /settings buzz.")
+		return nil, errors.New("The private key is not a Nostr account key. Copy it again in /settings buzz.")
 	}
 	return key, nil
 }
@@ -244,7 +244,7 @@ func publicKey(private string) (string, error) {
 // signatures of one message differ, random when nil
 func sign(message []byte, private string, aux []byte) ([]byte, error) {
 	if len(message) != 32 {
-		return nil, errors.New("what is signed is of 32 bytes")
+		return nil, errors.New("the signed message must be 32 bytes")
 	}
 	key, err := secret(private)
 	if err != nil {
@@ -261,7 +261,7 @@ func sign(message []byte, private string, aux []byte) ([]byte, error) {
 		}
 	}
 	if len(aux) != 32 {
-		return nil, errors.New("what makes a signature differ is of 32 bytes")
+		return nil, errors.New("the signature's auxiliary data must be 32 bytes")
 	}
 	masked := wide(new(big.Int).Xor(key, new(big.Int).SetBytes(tagged("BIP0340/aux", aux))))
 	nonce := new(big.Int).SetBytes(tagged("BIP0340/nonce", masked, wide(public.x), message))

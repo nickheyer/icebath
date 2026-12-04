@@ -28,12 +28,12 @@ import (
 type Kind int
 
 const (
-	// Full backups only: what the feature made or the person put there, such as skills or logs, and what no entry names
+	// Full backups only: what the feature made or the user put there, such as skills or logs, and what no entry names
 	Data Kind = iota
 	// Every backup, the quick snapshots and the one before an update among them: what the feature can't work without
 	State
 	// Credentials, such as a key or the session of a chat app: every backup that stays on this computer, a full backup only while Keys and
-	// passwords is on; restored for the owner alone
+	// passwords is on. Restored for the owner alone
 	Secret
 	// No backup, and a restore never writes over it: caches, programs fetched again, locks, sockets, what only this computer's processes
 	// read, and keys no one should carry off by accident, such as one kept beside the store it opens
@@ -66,9 +66,9 @@ func kindOf(word string) Kind {
 	return Data
 }
 
-// A file or folder a feature keeps. A folder holds everything below it; a more specific entry below it decides for what it names
+// A file or folder a feature keeps. A folder holds everything below it. A more specific entry below it decides for what it names
 type Kept struct {
-	// Slash separated, below the profile's folder, or below the folder every profile shares when Shared; a whole path for a place outside
+	// Slash separated, below the profile's folder, or below the folder every profile shares when Shared. A whole path for a place outside
 	// icebath's folder, kept under the user's home or where it is. A part of * stands for any one name
 	Path   string
 	Shared bool
@@ -76,8 +76,8 @@ type Kept struct {
 	// A SQLite database, or a folder of them: copied through SQLite while it is in use, checked before it is restored, restored into the
 	// file in use so its holders keep it
 	Database bool
-	// What a person calls it, such as Sessions or File checkpoints: entries of kind Data with a title can be left out of archives in the
-	// settings, and what a backup lists is said by these titles; empty for what is listed with the feature's other files
+	// What a user calls it, such as Sessions or File checkpoints: entries of kind Data with a title can be left out of archives in the
+	// settings, and what a backup lists is said by these titles. Empty for what is listed with the feature's other files
 	Title string
 	// It holds credentials among what is no credential, such as keys among the settings: an archive without keys and passwords holds it
 	// as the feature's Scrubber gives it
@@ -103,7 +103,7 @@ type Registrant interface {
 // Registrant that checks its databases beyond what SQLite finds of them, such as the tables a store needs
 type Checker interface {
 	// Why the database at the path, which is what at names (its path below its part as Keeps names it, whether it is shared, its title)
-	// or a copy of it, can't be used for the profile of the settings; empty when it can, and for what the feature does not keep
+	// or a copy of it, can't be used for the profile of the settings. Empty when it can, and for what the feature does not keep
 	Check(ctx context.Context, cfg *config.Config, at Kept, path string) string
 }
 
@@ -112,23 +112,23 @@ type Restorer interface {
 	// Lets go of what the scope names before a restore in this icebath writes over it: closes its databases, stops writing its files
 	Release(scope Scope) error
 	// Takes up again what the scope names once a restore wrote over it, in this icebath or in another one of this computer: opens its
-	// databases anew, drops what it read of its files before
+	// databases again, drops what it read of its files before
 	Restored(scope Scope) error
 }
 
 // Registrant that keeps credentials inside files beside what is no credential, which it named Mixed
 type Scrubber interface {
-	// What the file, which is what at names, holds once the credentials in it are taken out, for an archive that holds none; the data as
+	// What the file, which is what at names, holds once the credentials in it are taken out, for an archive that holds none. The data as
 	// it is for what the feature does not keep
 	Scrub(cfg *config.Config, at Kept, data []byte) []byte
 	// What the file of an archive without keys becomes once the credentials of the one in use, live, are put back where it holds none, so
-	// a restore of it keeps the keys this computer has; the data as it is for what the feature does not keep
+	// a restore of it keeps the keys this computer has. The data as it is for what the feature does not keep
 	Rekey(cfg *config.Config, at Kept, data, live []byte) []byte
 }
 
-// Registrant whose databases hold records a person counts, so a restore that leaves fewer says so
+// Registrant whose databases hold records a user counts, so a restore that leaves fewer says so
 type Counter interface {
-	// How many records the database at the path holds, which is what at names, and what they are in the plural; false for what the
+	// How many records the database at the path holds, which is what at names, and what they are in the plural. false for what the
 	// feature does not keep, or a database that can't be counted
 	Count(ctx context.Context, at Kept, path string) (int64, string, bool)
 }
@@ -181,9 +181,9 @@ func capable[T any](r *Registry) []T {
 }
 
 // Refusal of a backup or a restore while another one goes on in this icebath or another
-var ErrBusy = errors.New("Another backup or restore is going on. Try again once it finishes.")
+var ErrBusy = errors.New("Another backup or restore is running. Try again once it finishes.")
 
-// How long a backup or a restore asked for by a person waits for one going on
+// How long a backup or a restore asked for by a user waits for one going on
 const busyWait = 250 * time.Millisecond
 
 // The backups of every profile of this installation: the archives, the snapshots, the schedule, the backup before an update and the
@@ -207,7 +207,7 @@ func New(cfg *config.Config, pr *profile.Profiles, rn *runner.Runner) *Backup {
 	return b
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (b *Backup) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = b
@@ -263,7 +263,7 @@ func (b *Backup) SnapshotFolder() string {
 }
 
 // Folders outside icebath's folder where this installation keeps backups, for an uninstall to offer removing or keeping: the folder of
-// archives when the settings point it elsewhere; none while backups stay in icebath's folder, which goes with it
+// archives when the settings point it elsewhere. None while backups stay in icebath's folder, which goes with it
 func (b *Backup) Outside() []string {
 	folder := b.Folder()
 	if fsx.Within(fsx.Resolved(folder), fsx.Resolved(b.root())) {

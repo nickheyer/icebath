@@ -60,7 +60,7 @@ func GitHubBuilds(cfg *config.Config, repo string, pages int) ([]Release, error)
 }
 
 // Digests GitHub publishes for the files of one release of a repository, in hex by the name of each file, so a pin is made without
-// downloading them; a file it publishes none for is left out
+// downloading them. A file it publishes none for is left out
 func GitHubDigests(cfg *config.Config, repo, tag string) (map[string]string, error) {
 	var published struct {
 		Assets []struct {

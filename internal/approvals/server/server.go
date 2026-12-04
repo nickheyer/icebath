@@ -65,7 +65,7 @@ func (s *service) Test(ctx context.Context, request *approvalsv1.TestRequest) (*
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 		}
 	} else if !found {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "icebath has no place to run commands named “"+request.GetBackend()+"”. Name one such as local or docker.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "There is no command environment named “"+request.GetBackend()+"”. Use one such as local or docker.")
 	}
 	e := s.approvals.Evaluate(cfg, "", request.GetCommand(), backend.Name, backend.Isolated)
 	return &approvalsv1.TestResponse{Command: e.Command, Backend: e.Backend, Verdict: e.Verdict, ExitCode: int32(e.Code), Rule: e.Rule,
@@ -82,8 +82,8 @@ func (s *service) Suggest(ctx context.Context, request *approvalsv1.SuggestReque
 	if err != nil {
 		// A store the settings name by a variable is said as they write it, never as the name the variable reads as
 		if written := cast.ToString(cfg.Written(sessionsconfig.Store)); request.GetStore() == "" && written != name {
-			return nil, connect.NewError(connect.CodeNotFound, "There is no session storage that "+strings.TrimSpace(written)+" reads as. "+
-				"Storage, an option of Session storage, picks one.")
+			return nil, connect.NewError(connect.CodeNotFound, "There is no session storage named "+strings.TrimSpace(written)+". "+
+				"Pick one under Storage in Session storage.")
 		}
 		return nil, connect.NewError(connect.CodeNotFound, err.Error())
 	}
@@ -124,8 +124,8 @@ func (s *service) List(ctx context.Context, request *approvalsv1.ListRequest) (*
 	return response, nil
 }
 
-// Refuses a session that is not of the profile the request names, its window's for a request that names none, else the one in use, so a
-// window on a shared server never reads or changes whether a session of another profile asks
+// Refuses a session that is not of the profile the request names, its window's for a request that names none, otherwise the one in use, so
+// a window on a shared server never reads or changes whether a session of another profile asks
 func (s *service) owned(ctx context.Context, named, id string) error {
 	cfg, err := server.Profile(ctx, s.config, named)
 	if err != nil {

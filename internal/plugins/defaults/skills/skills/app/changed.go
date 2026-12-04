@@ -143,7 +143,7 @@ func (s *screen) keepActs() []*act {
 		group: copiesGroup})
 }
 
-// Deletes the built-in skills copied into the profile that the person never edited, after a question naming them
+// Deletes the built-in skills copied into the profile that the user never edited, after a question naming them
 func (s *screen) removePristine(l *cards.List) tea.Cmd {
 	s.hub.Busy("Finding the unedited copies...")
 	preview := &skillsv1.OptOutRequest{Scope: s.scope(), Out: true, Dry: true}
@@ -191,7 +191,7 @@ func (s *screen) repairOfficial(l *cards.List) tea.Cmd {
 }
 
 // Repairs one official skill, or all of them: records those the profile holds as installed from the skill hub, and when restoring puts the
-// official copy in place first, the person's copies moved to a backup folder
+// official copy in place first, the user's copies moved to a backup folder
 func (s *screen) repair(name string, restore bool) tea.Cmd {
 	every := name == "all"
 	switch {
@@ -244,7 +244,7 @@ func (s *screen) optOut(out bool) tea.Cmd {
 	})
 }
 
-// Note of what a copy of the built-in skills did, kept in view with what went wrong in it or is left for the person to do when there is any
+// Note of what a copy of the built-in skills did, kept in view with what went wrong in it or is left for the user to do when there is any
 func (s *screen) copied(message string, synced *skillsv1.Synced) tea.Cmd {
 	if problems := synced.GetProblems(); len(problems) > 0 {
 		return s.hub.Fail(strings.Join(append([]string{message}, problems...), " "))
@@ -307,7 +307,7 @@ func diffLines(files []*skillsv1.FileDiff, w int, t theme.Theme) []string {
 	return lines
 }
 
-// Where a part of a unified diff starts in the person's copy, in words, from its @@ line; the line itself when it can't be read
+// Where a part of a unified diff starts in the user's copy, in words, from its @@ line. The line itself when it can't be read
 func hunkStart(line string) string {
 	for field := range strings.FieldsSeq(line) {
 		if at, ok := strings.CutPrefix(field, "+"); ok {
@@ -328,7 +328,7 @@ func whole(typed string) string {
 	return ""
 }
 
-// Whether a typed path is whole: one from the root, the home folder or, where paths have one, a drive. A ~ that names another person's home
+// Whether a typed path is whole: one from the root, the home folder or, where paths have one, a drive. A ~ that names another user's home
 // is none, as nothing expands it
 func absolute(typed string) bool {
 	typed = strings.TrimSpace(typed)
@@ -461,7 +461,7 @@ func (s *screen) stageNow(request *skillsv1.StageRequest, say func(*skillsv1.Lin
 	return receive(stream.Receive, say)
 }
 
-// Runs installs of the skills of a list on a job page, the skills read again once it is over; the page then offers to install anyway the
+// Runs installs of the skills of a list on a job page, the skills read again once it is over. The page then offers to install anyway the
 // skills the scan stopped
 func (s *screen) listJob(title string, run func(out tui.Output) (fromList, error)) tea.Cmd {
 	return s.kit.Job(s.hub, title, func(out tui.Output) tui.Outcome {
@@ -491,8 +491,8 @@ func (s *screen) listJob(title string, run func(out tui.Output) (fromList, error
 	}, s.reload)
 }
 
-// Shares a skill of your own in steps: where, on GitHub as a pull request to a repository of skills or on ClawHub; for GitHub, the
-// repository; then the publish, its lines on a page
+// Shares a skill of your own in steps: where, on GitHub as a pull request to a repository of skills or on ClawHub. For GitHub, the
+// repository. Then the publish, its lines on a page
 func (s *screen) publish(skill *skillsv1.Skill) tea.Cmd {
 	if skill == nil {
 		return nil

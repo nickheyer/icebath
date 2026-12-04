@@ -50,7 +50,7 @@ func (s *Store) Claim(ctx context.Context, id, process string) (Delivery, bool, 
 	return found, taken, err
 }
 
-// Says the delivery the process holds is sent into the session as the run given, one more try of it; ErrStale once the process no longer
+// Says the delivery the process holds is sent into the session as the run given, one more try of it. ErrStale once the process no longer
 // holds it
 func (s *Store) Launch(ctx context.Context, id, process, session, run string) (Delivery, error) {
 	return s.move(ctx, id, func(t *tx) (bool, error) {
@@ -60,7 +60,7 @@ func (s *Store) Launch(ctx context.Context, id, process, session, run string) (D
 	})
 }
 
-// Says the reply to the delivery the process holds began; ErrStale once the process no longer holds it
+// Says the reply to the delivery the process holds began. ErrStale once the process no longer holds it
 func (s *Store) Begin(ctx context.Context, id, process string) (Delivery, error) {
 	return s.move(ctx, id, func(t *tx) (bool, error) {
 		changed, err := one(t.ExecContext(ctx, `UPDATE deliveries SET status = ?, started_at = COALESCE(started_at, ?), updated_at = ?
@@ -94,7 +94,7 @@ func (s *Store) Renew(ctx context.Context, id, process string) (Delivery, bool, 
 }
 
 // Ends the delivery the process holds as the end says, and admits the answer that goes back to the bot that sent it in the same write,
-// so no delivery ever ends without its answer; ErrStale once the process no longer holds it
+// so no delivery ever ends without its answer. ErrStale once the process no longer holds it
 func (s *Store) Finish(ctx context.Context, id, process string, end End) (Delivery, error) {
 	return s.move(ctx, id, func(t *tx) (bool, error) {
 		answered := ""
@@ -128,7 +128,7 @@ func (s *Store) Requeue(ctx context.Context, id, process string, cut bool) (Deli
 	})
 }
 
-// Runs the move of a delivery within one write, and gives the delivery as it stands after it; ErrStale when the move found it changed
+// Runs the move of a delivery within one write, and gives the delivery as it stands after it. ErrStale when the move found it changed
 func (s *Store) move(ctx context.Context, id string, change func(t *tx) (bool, error)) (Delivery, error) {
 	var found Delivery
 	err := s.write(ctx, func(t *tx) error {
@@ -149,7 +149,7 @@ func (s *Store) move(ctx context.Context, id string, change func(t *tx) (bool, e
 }
 
 // Asks the delivery to stop, saying why: one that waits, was never given to its bot and no claim holds is cancelled at once, the answer
-// that goes back to the bot that sent it admitted with it when one is given; any other keeps the ask, which the icebath that follows it
+// that goes back to the bot that sent it admitted with it when one is given. Any other keeps the ask, which the icebath that follows it
 // acts on. The delivery as it stands, and whether it was cancelled at once
 func (s *Store) Ask(ctx context.Context, id, why string, answer *Mail) (Delivery, bool, error) {
 	var found Delivery
@@ -230,7 +230,7 @@ func (s *Store) Due(ctx context.Context) ([]Delivery, error) {
 }
 
 // Takes the delivery for the icebath of the process whatever its place in its line, one no claim holds as its icebath went away or as it
-// waited past its queue wait, so it alone settles what came of it; whether it was taken
+// waited past its queue wait, so it alone settles what came of it. Whether it was taken
 func (s *Store) Adopt(ctx context.Context, id, process string) (Delivery, bool, error) {
 	var found Delivery
 	var taken bool

@@ -113,7 +113,7 @@ type page struct {
 }
 
 // Reads voice, its services and the option rows, then draws every list again and runs then once both are read, so the rows it goes to are
-// the rows shown. Whatever this machine adds, such as how its listeners stand, is found off the UI loop with the answer; a read that fails
+// the rows shown. Whatever this machine adds, such as how its listeners stand, is found off the UI loop with the answer. A read that fails
 // while a change waits on it says why in place of the wait
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	ctx := p.kit.Env.Ctx

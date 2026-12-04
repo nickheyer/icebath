@@ -132,7 +132,7 @@ func (s *EventStream) Next() (*EventMessage, error) {
 	case headers > maxHeaderBytes:
 		return nil, &FrameReadError{Kind: "InvalidHeadersLength", Detail: fmt.Sprintf("Header length of %d exceeded the maximum of %d", headers, maxHeaderBytes)}
 	case total < minFrame || uint64(headers)+minFrame > uint64(total):
-		return nil, &FrameReadError{Kind: "InvalidFrameLength", Detail: fmt.Sprintf("total length %d cannot hold %d header bytes", total, headers)}
+		return nil, &FrameReadError{Kind: "InvalidFrameLength", Detail: fmt.Sprintf("total length %d is too small for %d header bytes", total, headers)}
 	case uint64(total)-uint64(headers)-minFrame > maxPayload:
 		return nil, &FrameReadError{Kind: "InvalidPayloadLength", Detail: fmt.Sprintf("Payload length of %d exceeded the maximum of %d",
 			uint64(total)-uint64(headers)-minFrame, maxPayload)}

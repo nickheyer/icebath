@@ -101,7 +101,7 @@ func (services) Services(*config.Config) []generation.Service {
 	}}
 }
 
-// Model image_gen.krea.model names when Krea has it, else the default
+// Model image_gen.krea.model names when Krea has it, otherwise the default
 func chosen(name string) model {
 	if i := slices.IndexFunc(models, func(m model) bool { return m.id == strings.TrimSpace(name) }); i >= 0 {
 		return models[i]
@@ -200,7 +200,7 @@ func headers(token string) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + token, "User-Agent": agent}
 }
 
-// Message of a failed submit: its error's message, else its message or detail, else the head of the body
+// Message of a failed submit: its error's message, otherwise its message or detail, otherwise the head of the body
 func submitMessage(_ int, body []byte) string {
 	var reply map[string]any
 	if json.Unmarshal(body, &reply) != nil {
@@ -291,7 +291,7 @@ func draw(ctx context.Context, job *generation.Job, request generation.ImageRequ
 	return call.Made(path, modality, extra)
 }
 
-// Whether the picture is enhanced: as the call asks, else as image_gen.krea.upscale says, else not
+// Whether the picture is enhanced: as the call asks, otherwise as image_gen.krea.upscale says, otherwise not
 func upscaling(cfg *config.Config, asked *bool) bool {
 	if asked != nil {
 		return *asked
@@ -325,7 +325,7 @@ func outcome(finished map[string]any, id string, call generation.Call) (string, 
 	return fail("Krea result contained no image URL", "empty_response")
 }
 
-// First address of a result: of its urls, else its url
+// First address of a result: of its urls, otherwise its url
 func address(result map[string]any) string {
 	for _, candidate := range append(generation.List(result, "urls"), result["url"]) {
 		if text, ok := candidate.(string); ok && strings.TrimSpace(text) != "" {
@@ -335,7 +335,7 @@ func address(result map[string]any) string {
 	return ""
 }
 
-// Waits for the job to end, looking at it more and more slowly through the proxy of the environment; the failure of a call whose job
+// Waits for the job to end, looking at it more and more slowly through the proxy of the environment. The failure of a call whose job
 // can't be followed. A nil fail gives up quietly, for the enhance pass
 func poll(ctx context.Context, env httpx.Env, token, id string, fail func(text, kind string) generation.Result) (map[string]any, *generation.Result) {
 	deadline := time.Now().Add(pollFor)

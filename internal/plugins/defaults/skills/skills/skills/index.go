@@ -101,7 +101,8 @@ func (h *Hub) shippedIndex() *index {
 	return h.shipped
 }
 
-// The index: the copy cached in the last six hours, else the live one, else the cached copy however old, else the one icebath ships
+// The index: the copy cached in the last six hours, otherwise the live one, otherwise the cached copy however old, otherwise the one
+// icebath ships
 func (r *run) loadIndex(ctx context.Context) *index {
 	file := filepath.Join(r.cacheDir(), "skills-index.json")
 	if info, err := os.Stat(file); err == nil && time.Since(info.ModTime()) <= indexTTL {
@@ -136,7 +137,7 @@ type keptIndex struct {
 	idx     *index
 }
 
-// The index the cache file holds, decoded once while the file keeps its version, and on each read while it changed a moment ago; nil when
+// The index the cache file holds, decoded once while the file keeps its version, and on each read while it changed a moment ago. nil when
 // it can't be read or holds no index. One file's index is kept, the one read last
 func (h *Hub) indexFile(file string) *index {
 	version, settled := fsx.Settled(file)
@@ -230,7 +231,7 @@ func stripPrefix(value string, prefixes []string) string {
 	return value
 }
 
-// Entry of the identifier: the same one, else the same once source prefixes are dropped from both
+// Entry of the identifier: the same one, otherwise the same once source prefixes are dropped from both
 func (x *indexSource) find(ctx context.Context, identifier string) *indexEntry {
 	entries := x.skills(ctx)
 	for i := range entries {
@@ -247,7 +248,7 @@ func (x *indexSource) find(ctx context.Context, identifier string) *indexEntry {
 	return nil
 }
 
-// The skill from GitHub at the identifier the index resolved, or at its repository and path; a skills.sh entry found by its folder's
+// The skill from GitHub at the identifier the index resolved, or at its repository and path. A skills.sh entry found by its folder's
 // name in its repository when neither answers
 func (x *indexSource) Fetch(ctx context.Context, identifier string) *Bundle {
 	entry := x.find(ctx, identifier)

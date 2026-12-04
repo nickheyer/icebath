@@ -6,8 +6,8 @@ import (
 	"unicode"
 )
 
-// Where the account of a route adds credit: its kind's vendor, else the vendor any kind names for the route's host; else the provider's
-// name alone, without a page
+// Where the account of a route adds credit: its kind's vendor, otherwise the vendor any kind names for the route's host. Otherwise the
+// provider's name alone, without a page
 func (r *Registry) Billing(route Route) Billing {
 	host := BaseHost(route.BaseURL)
 	matches := func(spec Spec, entry Billing) bool {

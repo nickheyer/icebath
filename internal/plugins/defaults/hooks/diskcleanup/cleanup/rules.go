@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Top level entries of a profile's folder never tracked: icebath's state, its secrets and the person's own trees, as alpha keeps them
+// Top level entries of a profile's folder never tracked: icebath's state, its secrets and the user's own trees, as alpha keeps them
 var neverTop = strs.Set("disk-cleanup", "logs", "memories", "sessions", "config.yaml", "skills", "plugins", ".env", "USER.md", "MEMORY.md",
 	"SOUL.md", "auth.json", "icebath-agent", "patches", "projects", "skins", "themes", "contributors", "profiles", "backups", "optional-skills",
 	"workspace", "plans", "home", "kanban")
@@ -148,7 +148,7 @@ func profileParts(cfg *config.Config, resolved string) ([]string, bool) {
 }
 
 // What a feature keeps at the parts below the profile's folder as the Backup contract has it: the kind of the most specific entry naming
-// them or a folder above them, and its title; false for parts no feature keeps
+// them or a folder above them, and its title. false for parts no feature keeps
 func (c *Cleanup) keptAt(cfg *config.Config, parts []string) (backup.Kind, string, bool) {
 	if c.kept == nil || len(parts) == 0 {
 		return 0, "", false
@@ -199,7 +199,7 @@ func testName(name string) bool {
 }
 
 // Why a path a git repository holds is never the cleanup's: one inside a checkout below the folder it is tracked under, or one a repository
-// at or above that folder tracks; empty for one no repository holds. A repository that can't be asked counts as tracking it
+// at or above that folder tracks. Empty for one no repository holds. A repository that can't be asked counts as tracking it
 func gitHeld(ctx context.Context, resolved, root string) string {
 	var below, above []string
 	for dir := filepath.Dir(resolved); ; dir = filepath.Dir(dir) {
@@ -256,7 +256,7 @@ func (c *Cleanup) never(ctx context.Context, cfg *config.Config, resolved, root 
 	return gitHeld(ctx, resolved, root)
 }
 
-// Kind of what the path is, guessed from where it lies and its name, as alpha guesses it; empty for a path the cleanup does not track
+// Kind of what the path is, guessed from where it lies and its name, as alpha guesses it. Empty for a path the cleanup does not track
 func (c *Cleanup) guess(ctx context.Context, cfg *config.Config, resolved, root string) string {
 	if parts, ok := profileParts(cfg, resolved); ok {
 		switch {

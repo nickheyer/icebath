@@ -18,10 +18,10 @@ const (
 	useOther  = "other"
 )
 
-// Asks the guards of the models host about the model of the row before the pick is handed on, and hands it on as the person answers:
-// at once when nothing is said, never when the settings never allow the model, else once the person went ahead, with the token of their
+// Asks the guards of the models host about the model of the row before the pick is handed on, and hands it on as the user answers:
+// at once when nothing is said, never when the settings never allow the model, otherwise once the user went ahead, with the token of their
 // confirmation under AskConfirmed. A model picked for a setting is used later where nobody may be asked, so going ahead has the guards
-// stop asking about it; a model picked for a session is asked about this time, or for good
+// stop asking about it. A model picked for a session is asked about this time, or for good
 func (p *picker) guard(row *offer, values map[string]string, hand func(values map[string]string) tea.Cmd) tea.Cmd {
 	if row == nil || row.provider == nil || strings.TrimSpace(row.model) == "" {
 		return hand(values)

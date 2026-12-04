@@ -19,7 +19,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Who wrote a turn, as a chat app tells it; empty where nobody says
+// Who wrote a turn, as a chat app tells it. Empty where nobody says
 type Author struct {
 	ID, Name string
 	Bot      bool
@@ -32,7 +32,7 @@ type Turn struct {
 	Author  Author
 }
 
-// What memory is searched with for a turn: the message the person sent, and the question a helper model made of it with what memory
+// What memory is searched with for a turn: the message the user sent, and the question a helper model made of it with what memory
 // knows to look for, the message itself when none was made
 type Ask struct {
 	Message, Query string
@@ -54,7 +54,7 @@ type Queuer interface {
 }
 
 // Service told of the work of a subagent of a session once the subagent ended. A subagent runs without the memory of the session that
-// delegated, as alpha's do: nothing is recalled for its turns and nothing of them is kept; what it did reaches memory through this alone
+// delegated, as alpha's do: nothing is recalled for its turns and nothing of them is kept. What it did reaches memory through this alone
 type Delegator interface {
 	Delegated(ctx context.Context, session string, delegation Delegation) error
 }
@@ -100,7 +100,7 @@ func masked(text string) string {
 	return redact.File(text, false)
 }
 
-// The service the profile uses and the name of its kind; false when it uses none
+// The service the profile uses and the name of its kind. false when it uses none
 func (m *Memory) serving(cfg *config.Config) (Service, string, bool) {
 	service, ok := m.Service(cfg)
 	if !ok {
@@ -158,7 +158,7 @@ func (m *Memory) bounded(ctx context.Context, cfg *config.Config, service, call 
 		return got.text, true, got.err
 	case <-timer.C:
 		log.Warn().Str("service", service).Str("profile", key.profile).Msgf("The memory service took longer than %s to %s, so the turn "+
-			"goes on without it; the call keeps running, and its answer is let go", bound, call)
+			"continues without it. The call keeps running, and its result is discarded", bound, call)
 		m.tell(call, "late", began)
 		return "", false, nil
 	case <-ctx.Done():
@@ -172,8 +172,8 @@ func (m *Memory) gated(cfg *config.Config, service, call string, run func() erro
 	key, token := gateKey{profile: cfg.Profile(), service: service}, m.tokens.Add(1)
 	if admitted, stuck, skipped := m.calls.enter(key, token, stall); !admitted {
 		if skipped == 1 || skipped%100 == 0 {
-			log.Warn().Str("service", service).Str("profile", key.profile).Msgf("The memory service has %d calls stuck for over %s, so what "+
-				"sessions do is not handed to it until it answers again (%d skipped)", stuck, stall, skipped)
+			log.Warn().Str("service", service).Str("profile", key.profile).Msgf("The memory service has %d calls stuck for over %s, so session "+
+				"events are not sent to it until it responds again (%d skipped)", stuck, stall, skipped)
 		}
 		m.tell(call, "skipped", began)
 		return
@@ -189,13 +189,13 @@ func (m *Memory) gated(cfg *config.Config, service, call string, run func() erro
 	m.tell(call, "ok", began)
 }
 
-// Queues the work on the worker of the profile, which runs its tasks one at a time in order; false once memory closed
+// Queues the work on the worker of the profile, which runs its tasks one at a time in order. false once memory closed
 func (m *Memory) later(cfg *config.Config, kind string, work func(ctx context.Context)) bool {
 	profile := cfg.Profile()
 	m.wmu.Lock()
 	if m.shut {
 		m.wmu.Unlock()
-		log.Debug().Str("profile", profile).Msg("Memory is closing, so work for its service is let go")
+		log.Debug().Str("profile", profile).Msg("Memory is closing, so pending service work is dropped")
 		return false
 	}
 	w := m.workers[profile]
@@ -208,12 +208,12 @@ func (m *Memory) later(cfg *config.Config, kind string, work func(ctx context.Co
 	return ok
 }
 
-// Waits until the work queued for the profile's service before now ran, up to the wait; false when it did not in time
+// Waits until the work queued for the profile's service before now ran, up to the wait. false when it did not in time
 func (m *Memory) Settle(cfg *config.Config, wait time.Duration) bool {
 	return m.settle(cfg.Profile(), wait)
 }
 
-// Waits until the work queued for the service of the profile of the name before now ran, up to the wait; false when it did not in time
+// Waits until the work queued for the service of the profile of the name before now ran, up to the wait. false when it did not in time
 func (m *Memory) settle(profile string, wait time.Duration) bool {
 	m.wmu.Lock()
 	w := m.workers[profile]
@@ -249,12 +249,12 @@ func (m *Memory) Begin(ctx context.Context, cfg *config.Config, session string, 
 	if _, _, err := m.bounded(ctx, cfg, name, "turn", func(ctx context.Context) (string, error) {
 		return "", starter.Started(ctx, session, turn)
 	}); err != nil {
-		log.Debug().Str("service", name).Err(err).Msg("The memory service was not told of the turn")
+		log.Debug().Str("service", name).Err(err).Msg("The memory service was not notified about the turn")
 	}
 }
 
 // What the service of the profile recalls for the turn's message, the one recall of a turn: none for a message that gives nothing to
-// search with; else searched with the question a helper model makes of it, as the session's helper models on the context make it, and
+// search with. Else searched with the question a helper model makes of it, as the session's helper models on the context make it, and
 // waited for up to the profile's bound. A long recall is saved to a file the model reads when the settings say so. The turn's ask is kept
 // for the recall queued once the turn ends
 func (m *Memory) Recall(ctx context.Context, cfg *config.Config, session, message string) string {
@@ -296,7 +296,7 @@ func (m *Memory) remember(session string, ask Ask) {
 const mostAsked = 1024
 
 // Hands the service the exchange a turn of the session ended with, and has it recall in the background for the next turn with the ask of
-// this one, both in order on the profile's worker; a turn whose message gave nothing to search with queues no recall
+// this one, both in order on the profile's worker. A turn whose message gave nothing to search with queues no recall
 func (m *Memory) Keep(cfg *config.Config, session string, turn Exchange) {
 	service, name, ok := m.serving(cfg)
 	if !ok {
@@ -370,15 +370,15 @@ func maskedAll(conversation []Exchange) []Exchange {
 	return out
 }
 
-// What the service of the profile keeps of what a compaction of the session is about to fold away, handed the exchanges of the person and
+// What the service of the profile keeps of what a compaction of the session is about to fold away, handed the exchanges of the user and
 // the agent of those messages alone (alpha's evidence), after what was queued for it ran: what it hands the summary to keep, empty for
 // nothing. With required, as the settings ask for a durable checkpoint before every compaction, a profile whose service keeps none, or
-// one that failed to, is refused in words, which stops the compaction; else a service that fails is let be
+// one that failed to, is refused in words, which stops the compaction. Otherwise a service that fails is let be
 func (m *Memory) PreCompress(ctx context.Context, cfg *config.Config, session string, folded []*sessionsv1.Message, required bool) (string, error) {
 	service, name, ok := m.serving(cfg)
 	if !ok {
 		if required {
-			return "", errors.New("No memory service of this profile saves a checkpoint of the session, so it is not summarized while Require " +
+			return "", errors.New("This profile has no memory service that saves session checkpoints, so the session is not summarized while Require " +
 				"a checkpoint is on. Pick a memory service that saves checkpoints in /memory, or turn Require a checkpoint off in /settings.")
 		}
 		return "", nil
@@ -386,7 +386,7 @@ func (m *Memory) PreCompress(ctx context.Context, cfg *config.Config, session st
 	kind, _ := m.Uses(cfg)
 	checkpointer, has := service.(Checkpointer)
 	if required && (!has || !kind.Checkpoints) {
-		return "", errors.New(kind.Title + " saves no checkpoint of a session, so it is not summarized while Require a checkpoint is on. " +
+		return "", errors.New(kind.Title + " does not save session checkpoints, so the session is not summarized while Require a checkpoint is on. " +
 			"Pick a memory service that saves checkpoints in /memory, or turn Require a checkpoint off in /settings.")
 	}
 	if !has {
@@ -400,7 +400,7 @@ func (m *Memory) PreCompress(ctx context.Context, cfg *config.Config, session st
 	if err != nil {
 		m.tell("checkpoint", "failed", began)
 		if required {
-			return "", fmt.Errorf("The memory service %s did not save a checkpoint of the session, so it was not summarized: %w", kind.Title, err)
+			return "", fmt.Errorf("The memory service %s did not save a session checkpoint, so the session was not summarized: %w", kind.Title, err)
 		}
 		log.Debug().Str("service", name).Err(err).Msg("The memory service kept nothing before the compaction")
 		return "", nil
@@ -473,7 +473,7 @@ func (m *Memory) drain() {
 	m.drained = state
 	m.wmu.Unlock()
 	if state.Status != "drained" {
-		log.Warn().Msgf("Memory closed after %s with work of its services let go: %d writes and %d recalls never ran, %d calls still running",
+		log.Warn().Msgf("Memory closed after %s and dropped pending service work: %d writes and %d recalls never ran, %d calls still running",
 			drainBound, state.Writes, state.Prefetches, state.Running)
 	}
 }

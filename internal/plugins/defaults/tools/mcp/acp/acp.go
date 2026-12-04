@@ -21,7 +21,7 @@ type servers struct {
 	manager *tools.Manager
 }
 
-// The servers bring nothing a person sets on a session
+// The servers bring nothing a user sets on a session
 func (servers) Options(*config.Config, *sessionsv1.Session) []acp.Option { return nil }
 
 // A server an editor hands a session as a server of the settings is set up: one started as a program with its arguments and

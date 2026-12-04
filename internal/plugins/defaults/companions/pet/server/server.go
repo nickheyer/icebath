@@ -203,7 +203,7 @@ func (s *service) Show(ctx context.Context, request *petv1.ShowRequest) (*petv1.
 	return &petv1.ShowResponse{Name: chosen.Name}, nil
 }
 
-// Removes an installed pet; a profile that showed it shows none of it any more, as alpha's put the pet away
+// Removes an installed pet. A profile that showed it shows none of it any more, as alpha's put the pet away
 func (s *service) Remove(ctx context.Context, request *petv1.NameRequest) (*petv1.RemoveResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -222,7 +222,7 @@ func (s *service) Remove(ctx context.Context, request *petv1.NameRequest) (*petv
 	return &petv1.RemoveResponse{Removed: removed}, err
 }
 
-// Gives an installed pet another title, and the name of that title when no other pet has it; profiles that showed it show it by that name
+// Gives an installed pet another title, and the name of that title when no other pet has it. Profiles that showed it show it by that name
 func (s *service) Rename(ctx context.Context, request *petv1.RenameRequest) (*petv1.PetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -331,7 +331,7 @@ func readSheet(p store.Installed) ([]byte, error) {
 	return os.ReadFile(p.Sheet)
 }
 
-// An error as the sentence a person reads, a period ending it
+// An error as the sentence a user reads, a period ending it
 func said(err error) string {
 	text := strings.TrimSpace(err.Error())
 	if text != "" && !strings.ContainsAny(text[len(text)-1:], ".!?") {

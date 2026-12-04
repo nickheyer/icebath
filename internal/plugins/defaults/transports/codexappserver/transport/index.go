@@ -28,7 +28,7 @@ func indexPath(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), codexappconfig.Kept, codexappconfig.IndexName)
 }
 
-// The threads of the profile's index, by session; none when it keeps none or can't be read
+// The threads of the profile's index, by session. None when it keeps none or can't be read
 func (x *threadIndex) read(cfg *config.Config) map[string]Bound {
 	held := map[string]Bound{}
 	data, err := os.ReadFile(indexPath(cfg))
@@ -124,7 +124,7 @@ func (c *Codex) released(ctx context.Context, session string) {
 	}
 }
 
-// Drops the Codex app of a session, so a later request of it starts afresh
+// Drops the Codex app of a session, so a later request of it starts again
 func (c *Codex) drop(t *thread) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

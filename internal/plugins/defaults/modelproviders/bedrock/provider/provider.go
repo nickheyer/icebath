@@ -36,17 +36,16 @@ func (specs) Specs() []provider.Spec {
 		Shape:              guardrail,
 		Settings: []config.Setting{
 			{Key: bedrockconfig.Region, Title: "AWS region", About: "Which AWS region requests are signed for and sent to.",
-				Help: "Pick the region where your account has the models turned on.", Default: "", Options: regions},
+				Help: "Pick the region where your account has the models turned on. Leave empty to follow AWS_REGION, AWS_DEFAULT_REGION, " +
+					"then the AWS profile.", Default: "", Empty: true, Options: regions},
 			{Key: bedrockconfig.FIPS, Title: "FIPS hosts", About: "Whether every call to AWS goes to a host whose TLS is validated against FIPS 140.",
-				Help: "From AWS settings follows AWS_USE_FIPS_ENDPOINT, then use_fips_endpoint of the AWS profile. A region with no FIPS host " +
-					"is refused, never sent to another host.", Default: "", Advanced: true, Options: config.Options(
-					config.Option{Title: "From AWS settings", About: "The AWS variable decides, else the AWS profile"},
+				Help: "Leave empty to follow AWS_USE_FIPS_ENDPOINT, then use_fips_endpoint of the AWS profile. A region with no FIPS host " +
+					"is refused, never sent to another host.", Default: "", Empty: true, Advanced: true, Options: config.Options(
 					config.Option{Value: "true", Title: "On", About: "Every call goes to a FIPS host"},
 					config.Option{Value: "false", Title: "Off", About: "Every call goes to the ordinary hosts"})},
 			{Key: bedrockconfig.DualStack, Title: "Dual-stack hosts", About: "Whether every call to AWS goes to a host that answers over IPv4 and IPv6.",
-				Help: "From AWS settings follows AWS_USE_DUALSTACK_ENDPOINT, then use_dualstack_endpoint of the AWS profile. AWS publishes " +
-					"none for Bedrock itself, so On refuses its calls.", Default: "", Advanced: true, Options: config.Options(
-					config.Option{Title: "From AWS settings", About: "The AWS variable decides, else the AWS profile"},
+				Help: "Leave empty to follow AWS_USE_DUALSTACK_ENDPOINT, then use_dualstack_endpoint of the AWS profile. AWS publishes " +
+					"none for Bedrock itself, so On refuses its calls.", Default: "", Empty: true, Advanced: true, Options: config.Options(
 					config.Option{Value: "true", Title: "On", About: "Every call goes to a dual-stack host"},
 					config.Option{Value: "false", Title: "Off", About: "Every call goes to the ordinary hosts"})},
 			{Key: bedrockconfig.Guardrail, Title: "Guardrail ID", About: "The ID of the Bedrock guardrail that checks replies.",
@@ -55,8 +54,8 @@ func (specs) Specs() []provider.Spec {
 				Default: "", Advanced: true},
 			{Key: bedrockconfig.GuardrailStreaming, Title: "Guardrail streaming", About: "When the guardrail checks a reply that streams in.",
 				Default: "async", Advanced: true, Options: config.Options(
-					config.Option{Value: "async", Title: "Without delay", About: "Check while the reply is shown"},
-					config.Option{Value: "sync", Title: "Before showing", About: "Check text before it is shown"})},
+					config.Option{Value: "async", Title: "Async", About: "Check while the reply is shown"},
+					config.Option{Value: "sync", Title: "Sync", About: "Check text before it is shown"})},
 			{Key: bedrockconfig.GuardrailTrace, Title: "Guardrail trace", About: "Whether Bedrock reports why the guardrail acted.", Default: "disabled",
 				Advanced: true, Options: config.Options(config.Option{Value: "disabled", Title: "Off", About: "No report"},
 					config.Option{Value: "enabled", Title: "On", About: "Report why the guardrail acted"},
@@ -66,6 +65,7 @@ func (specs) Specs() []provider.Spec {
 		Account: []config.Setting{providerconfig.APIKey(),
 			{Key: bedrockconfig.Profile, Title: "AWS profile", About: "Which profile of your AWS settings this account signs in with.",
 				Help: "The profiles are those of the AWS settings files the profile's environment names, ~/.aws/config and ~/.aws/credentials " +
-					"when it names none.", Default: "", Custom: true, OptionsOf: profiles}},
+					"when it names none. Leave empty to follow AWS_PROFILE, then the profile named default.", Default: "", Empty: true,
+				Custom: true, OptionsOf: profiles}},
 	}}
 }

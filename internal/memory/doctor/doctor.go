@@ -43,14 +43,14 @@ func (c checks) checkpoint(_ context.Context, cfg *config.Config) ([]doctor.Find
 		who = kind.Title + " saves"
 	}
 	return []doctor.Finding{{Status: doctor.Fail, Key: "none",
-		Text: who + " no checkpoint of a session while Require a checkpoint is on, so no session is summarized and long ones stop",
+		Text: who + " no session checkpoints while Require a checkpoint is on, so sessions are not summarized and long sessions stop",
 		Fix:  "Pick a memory service that saves checkpoints in /memory, or turn Require a checkpoint off.",
 		Repair: func(context.Context) (string, error) {
 			return "Require a checkpoint is off, so sessions are summarized again", cfg.Set(contextsconfig.CheckpointRequired, false)
 		}}}, nil
 }
 
-// Whether the memory service the profile names is one icebath has, has what it needs and opens; nothing to say of a profile that uses the
+// Whether the memory service the profile names is one icebath has, has what it needs and opens. Nothing to say of a profile that uses the
 // notes alone
 func (c checks) service(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	own := c.memory.Own(cfg)
@@ -60,10 +60,10 @@ func (c checks) service(_ context.Context, cfg *config.Config) ([]doctor.Finding
 	}
 	kind, known := c.memory.KindOf(own, name)
 	if !known {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The memory service " + name + " is none icebath has, so the agent remembers with " +
-			"its notes alone", Key: "unknown", Fix: "Choose a memory service in /memory, or install the extension that brings it.",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The memory service " + name + " is not available, so the agent only uses " +
+			"its notes", Key: "unknown", Fix: "Choose a memory service in /memory, or install the extension that provides it.",
 			Repair: func(context.Context) (string, error) {
-				return "The agent remembers with its notes alone", own.Set(memoryconfig.Service, "")
+				return "The agent only uses its notes", own.Set(memoryconfig.Service, "")
 			}}}, nil
 	}
 	if kind.Lacks != nil {
@@ -74,7 +74,7 @@ func (c checks) service(_ context.Context, cfg *config.Config) ([]doctor.Finding
 	}
 	if _, ok := c.memory.Service(cfg); !ok {
 		return []doctor.Finding{{Status: doctor.Fail, Text: kind.Title + " does not open", Key: "closed",
-			Fix: "Check its settings in /memory; the log says why it did not open."}}, nil
+			Fix: "Check its settings in /memory. The log has the reason."}}, nil
 	}
 	// A service whose calls keep running past their bound is asked no more until it answers again, so messages go without its recall
 	if stuck, skipped := c.memory.Stuck(cfg); stuck > 0 || skipped > 0 {

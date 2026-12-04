@@ -49,69 +49,69 @@ func (r registrant) Tools() []tools.Def {
 		Subject: "action",
 		Schema: tools.Schema("Schedule tasks the agent runs later, once or again and again, and manage them. create schedules a job from a "+
 			"prompt, skills or both. list shows the jobs. update, pause, resume and remove manage one job by job_id, so list first and never "+
-			"guess an id. run starts a job now in the background and returns at once, its result going where the job delivers, and an "+
-			"optional prompt adds context for that run alone. cancel stops a job's run going on and keeps its schedule. note sets a key of "+
-			"the job's notepad that its later runs read, an empty value removing it. suggest offers the user a job to take or dismiss, for "+
-			"when they did not ask to schedule anything.\n\nA job runs in a fresh session that knows nothing of this session, unless "+
+			"guess an id. run starts a job now in the background and returns immediately. Its result goes to the job's delivery target, and an "+
+			"optional prompt adds context for only that run. cancel stops a job's active run and keeps its schedule. note sets a key in "+
+			"the job's notepad for its later runs, and an empty value removes it. suggest offers the user a job to accept or dismiss, for "+
+			"when they did not ask to schedule anything.\n\nA job runs in a fresh session that can't see this session, unless "+
 			"attach keeps one session for it, so its prompt must say everything the job needs. Its final answer is what gets delivered, "+
-			"and it can't ask questions. Jobs run on the main model unless the user names another.",
+			"and it can't ask questions. Jobs run on the main model unless the user asks for another.",
 			[]string{"action"},
 			map[string]any{
 				"action": map[string]any{"type": "string", "enum": actions,
 					"description": "What to do. create needs schedule, and prompt or skills."},
 				"job_id": str("For update, pause, resume, remove, run, cancel and note: the job's id or name."),
-				"prompt": str("For create and update: the whole prompt, saying everything the job needs. For run: context for that run alone, " +
+				"prompt": str("For create and update: the full prompt, saying everything the job needs. For run: context for only that run, " +
 					"never saved."),
 				"schedule": str("Needed by create. A length for every so often, such as 30m, every 2h or every hour. In and a length for " +
 					"once after a while, such as in 30m or in 2h, which is what remind me in N minutes needs, so never work out a time for it. " +
 					"Days and a time, such as every monday 9am, weekdays at 9am or every day at 9am. A cron expression of minute hour day " +
-					"month weekday, such as 0 9 * * *, with seconds as a sixth field and a year as a seventh; it takes names, ranges that " +
+					"month weekday, such as 0 9 * * *, with seconds as a sixth field and a year as a seventh. It takes names, ranges that " +
 					"wrap, steps, L for the last day, fri#2 or L5 for the second or last Friday, 15W for the weekday nearest the 15th, H for " +
 					"a value that stays with the job so many jobs don't fire at once, and R for one drawn each run. Or a time for once, " +
 					"such as 2026-06-01T09:00:00. The result says what the schedule means and its next runs, so check them."),
-				"name":   str("A name for the job a person reads."),
+				"name":   str("A name for the job a user reads."),
 				"repeat": map[string]any{"type": "integer", "description": "How many runs it makes. Left out, once for a one-time schedule and no end for the rest."},
-				"deliver": str("Where the result goes. Left out, where this job was made: this session, as a note read when it is opened and by " +
-					"its next reply. Else local (saved only), notice (a notice in the app), file:<path> (added to a file), session:<id> " +
-					"(a session of this profile), bot-chat (this profile's Bot Session, whose bot reviews the result and acts on it), " +
-					"bot-chat:<bot> (the Bot Session of another bot of this icebath) or github:<owner/repo#number> (a comment on a pull " +
+				"deliver": str("Where the result goes. Default: the session that created this job, where a note is read when the session is opened and by " +
+					"its next reply. Otherwise local (saved only), notice (a notice in the app), file:<path> (added to a file), session:<id> " +
+					"(a session in this profile), bot-chat (this profile's Bot Session, and its bot reviews the result and acts on it), " +
+					"bot-chat:<bot> (another local bot's Bot Session) or github:<owner/repo#number> (a comment on a pull " +
 					"request). Join several with commas, such as origin,notice."),
-				"failure_deliver": str("Where failures alone go, in the forms of deliver. On update, an empty value clears it."),
-				"skills":          list("Skills each run loads, in order. On update, [] clears them."),
-				"model":           str("A model to hold the job to, only when the user names one."),
-				"provider":        str("The provider of that model."),
-				"speed": str("How fast the provider serves the job's runs, only when the user names one: normal, slow (cheaper, for work " +
-					"that can wait), fast or ultrafast. On update, an empty value gives it the speed of the jobs settings again."),
+				"failure_deliver": str("Where only failures go, in the same forms as deliver. On update, an empty value clears it."),
+				"skills":          list("Skills to load in each run, in order. On update, [] clears them."),
+				"model":           str("A model for the job, only when the user asks for one."),
+				"provider":        str("The model's provider."),
+				"speed": str("The provider speed for the job's runs, only when the user asks for one: normal, slow (cheaper, for work " +
+					"that can wait), fast or ultrafast. On update, an empty value resets it to the jobs settings."),
 				"pinned": map[string]any{"type": "boolean",
-					"description": "For create and update. Only when the user asks to pin or unpin the job's model: true holds the job to the " +
-						"main model and its provider as they are now, so a later change of the main model leaves it be, and it never falls " +
-						"back to other models; false lets it follow the main model again. Never set it on your own."},
+					"description": "For create and update. Only when the user asks to pin or unpin the job's model: true locks the job to the " +
+						"current main model and provider, so later main model changes do not affect it, and it never falls " +
+						"back to other models. false lets it follow the main model again. Never set it on your own."},
 				"paused": map[string]any{"type": "boolean",
 					"description": "For create alone: make the job paused, so it runs only once the user resumes it. Set it for a job you " +
 						"propose rather than one the user asked for, so they look at it first."},
 				"paused_reason": str("For create, with paused: why it waits, which the user reads."),
-				"until": str("For pause: a time it resumes by itself, such as 3h, 9am, tomorrow 9am or 2026-12-02T09:00. For resume: a " +
+				"until": str("For pause: when it resumes automatically, such as 3h, 9am, tomorrow 9am or 2026-12-02T09:00. For resume: a " +
 					"time to resume at instead of now, or for a one-time job that ran, when to run it once more."),
 				"catch_up": map[string]any{"type": "boolean",
 					"description": "Runs missed while icebath was off: true runs one on return, false skips them. Left out, the setting decides."},
 				"grace": str("How late a run may still start before it is skipped, such as 10m. Left out, it is worked out from the schedule."),
-				"limit": str("Longest a run may take before it is stopped, such as 30m. An empty value takes the limit away."),
+				"limit": str("Time limit for a run, such as 30m. An empty value removes the limit."),
 				"attach": map[string]any{"type": "boolean",
-					"description": "True keeps one session for the job: each run goes on in it and sees the runs before, and the user can open and answer it."},
+					"description": "True keeps one session for the job: each run continues in it and sees earlier runs, and the user can open and answer it."},
 				"script": str("A script in the profile's scripts folder run before each run, whose output the agent is given. A last line " +
 					"of {\"wakeAgent\": false} skips the run."),
 				"interpreter": str("The program that runs the script when its name does not say, such as node."),
 				"no_agent": map[string]any{"type": "boolean",
-					"description": "True runs no model: the script's output is the result, and empty output sends nothing."},
+					"description": "True skips the model: the script's output is the result, and empty output sends nothing."},
 				"monitor": str("A change detector that wakes the agent, an http or https address or a script. Output the same as the last " +
-					"run's skips the run, and changed output wakes the agent with what changed. On update, an empty value clears it."),
+					"run's skips the run, and changed output wakes the agent with the changes. On update, an empty value clears it."),
 				"context_from": list("Jobs whose last answer each run is given, which chains jobs. On update, [] clears them."),
 				"continuity": map[string]any{"type": "boolean",
-					"description": "True gives each run the job's own last answer, so it leaves out what it reported and goes on where it left off."},
-				"enabled_toolsets": list("The toolsets the job's agent may use, such as [\"web\", \"terminal\"]. [] gives it none."),
+					"description": "True gives each run the job's own last answer, so it skips what it already reported and continues where it left off."},
+				"enabled_toolsets": list("The toolsets for the job's agent, such as [\"web\", \"terminal\"]. [] turns all toolsets off."),
 				"workdir":          str("A full path the job runs in, its project's files and tools taken from there. On update, an empty value clears it."),
-				"timezone":         str("The zone the schedule is read in, such as America/New_York. On update, an empty value clears it."),
-				"key":              str("For note: the key of the note."),
+				"timezone":         str("The schedule's time zone, such as America/New_York. On update, an empty value clears it."),
+				"key":              str("For note: the note's key."),
 				"value":            str("For note: its value, an empty one removing the key."),
 				"title":            str("For suggest: what the suggestion is called."),
 				"description":      str("For suggest: why the user may want it, in one sentence."),
@@ -164,7 +164,7 @@ type input struct {
 	Description     string    `json:"description"`
 }
 
-// The moment the until field means, read in the profile's zone; zero for an empty one
+// The moment the until field means, read in the profile's zone. Zero for an empty one
 func untilOf(cfg *config.Config, text string) (time.Time, error) {
 	if strings.TrimSpace(text) == "" {
 		return time.Time{}, nil
@@ -176,7 +176,7 @@ func untilOf(cfg *config.Config, text string) (time.Time, error) {
 	return server.ParseUntil(text, now)
 }
 
-// Length of time a field of the input gives, none for an empty one; nil when the field is left out
+// Length of time a field of the input gives, none for an empty one. nil when the field is left out
 func length(field string, text *string) (*time.Duration, error) {
 	if text == nil {
 		return nil, nil
@@ -219,7 +219,7 @@ func (in input) spec(call *tools.Call, job *server.Job) (server.Spec, error) {
 		address, script := server.Monitor(*in.Monitor)
 		spec.MonitorURL, spec.MonitorScript = &address, &script
 	}
-	// The jobs it reads and whether it reads its own last answer are kept apart, so changing one keeps the other; self among the jobs named
+	// The jobs it reads and whether it reads its own last answer are kept apart, so changing one keeps the other. Self among the jobs named
 	// turns continuity on
 	if in.ContextFrom != nil || in.Continuity != nil {
 		var from []string
@@ -247,7 +247,7 @@ func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (str
 	cfg := call.Env.Config
 	s := r.scheduler
 	if tools.Scheduled(call.Env.Platform) && in.Action != "list" && in.Action != "note" {
-		return tools.JSON(map[string]any{"error": "The run of a scheduled job can't manage scheduled jobs.",
+		return tools.JSON(map[string]any{"error": "A scheduled job's run can't manage scheduled jobs.",
 			"hint": "Do the job's task and give its result."}), nil
 	}
 	switch in.Action {
@@ -270,7 +270,7 @@ func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (str
 		if err != nil {
 			return "", err
 		}
-		// A person may have every job the agent makes wait for them, made paused with alpha's reason
+		// A user may have every job the agent makes wait for them, made paused with alpha's reason
 		if cfg.GetBool(cronconfig.AgentPaused) {
 			paused := true
 			spec.Paused = &paused
@@ -281,7 +281,7 @@ func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (str
 		}
 		message := fmt.Sprintf("Scheduled %q %s. Its results go to %s.", job.Title(), job.Schedule.Display, job.Deliver)
 		if !job.Enabled {
-			message = fmt.Sprintf("Made %q %s, its results going to %s. %s", job.Title(), job.Schedule.Display, job.Deliver,
+			message = fmt.Sprintf("Created %q %s. Its results go to %s. %s", job.Title(), job.Schedule.Display, job.Deliver,
 				pausing.CreatedNotice)
 		}
 		return tools.JSON(map[string]any{"success": true, "job": summary(cfg, job, false), "message": message}), nil
@@ -410,7 +410,7 @@ func summary(cfg *config.Config, job *server.Job, running bool) map[string]any {
 	if job.Speed != "" {
 		out["speed"] = job.Speed
 	}
-	// Pinned while it names its own model or provider, alpha's rule; and paused until a time
+	// Pinned while it names its own model or provider, alpha's rule. And paused until a time
 	if pausing.Pinned(job.Provider, job.Model) {
 		out["pinned"], out["provider"] = true, job.Provider
 	}

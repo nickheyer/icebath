@@ -20,7 +20,7 @@ func (r *run) halts(cause string) bool {
 }
 
 // Tells the hooks of agent_loop_stopped that a reply of the session was stopped from outside before it ended, once for the reply, in the
-// background so no hook holds up what the person sent meanwhile: the turn the stop ended, empty for a reply stopped before its turn
+// background so no hook holds up what the user sent meanwhile: the turn the stop ended, empty for a reply stopped before its turn
 // began, and why, icebath stopping or what started the reply cancelling it where nothing that stopped it named a cause
 func (a *Agent) loopStopped(r *run, severed hooks.Turn, cause string) {
 	settings := a.ownSettings(r)

@@ -20,7 +20,7 @@ type Target struct {
 	Provider *providerv1.Provider
 	// Account signed in to again, nil for a new one
 	Account *providerv1.Account
-	// Name the person gave a new account, empty for the one the server gives it after who signed in or the way it signs in
+	// Name the user gave a new account, empty for the one the server gives it after who signed in or the way it signs in
 	Title string
 	// Dialog of the page that started the way, and how the way shows its page there: as the next step of the job it is part of, so the
 	// trail goes on and esc goes back a step
@@ -34,7 +34,7 @@ type Target struct {
 	Getenv httpx.Env
 }
 
-// Name the account is shown by, the one the person gave a new one while it is not made yet
+// Name the account is shown by, the one the user gave a new one while it is not made yet
 func (t Target) Label() string {
 	if t.Account != nil {
 		return t.Account.GetTitle()

@@ -30,7 +30,7 @@ func Register(host *doctor.Doctor, pr *profile.Profiles) {
 
 func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
-		{Name: "profile.folder", Title: "Folder of the profile", Area: doctor.AreaStorage, Order: 1, Run: folder},
+		{Name: "profile.folder", Title: "Profile folder", Area: doctor.AreaStorage, Order: 1, Run: folder},
 		{Name: "profile.access", Title: "Access to the icebath folder", Area: doctor.AreaStorage, Order: 2, Limit: accessLimit, Run: access},
 		{Name: "profile.others", Title: "Other profiles", Area: doctor.AreaProfiles, Order: 10, Run: others},
 		{Name: "profile.image", Title: "Start in the container image", Area: doctor.AreaSystem, Order: 30, Run: c.image},
@@ -42,7 +42,7 @@ const foreignMost = 1000
 
 // What the start in the container image made of the container and how this process works there: what went wrong in the start of the
 // process that prepared the container and in this one's, and files of the data volume another user holds where this process is the
-// account; nothing outside the image
+// account. Nothing outside the image
 func (c checks) image(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	own := c.profiles.Boot()
 	if !own.Marked {
@@ -71,13 +71,13 @@ func (c checks) image(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 				count = "At least " + count
 			}
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: strs.Capital(count) + " of the data volume " + verb + " to another user",
-				Detail: first, Key: "foreign", Fix: "Start the container as root, the default, and the image hands them to its account as it " +
-					"starts. Until then icebath can't change them."})
+				Detail: first, Key: "foreign", Fix: "Start the container as root, the default, and the image gives them to its account on " +
+					"start. Until then icebath can't change them."})
 		}
 	}
 	if len(out) == 0 {
 		account := own.Account
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The account of the image holds the data volume and its runtime folder",
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The image account owns the data volume and its runtime folder",
 			Detail: account.Name + ", uid " + strconv.Itoa(account.UID) + ", gid " + strconv.Itoa(account.GID)})
 	}
 	return out, nil
@@ -88,21 +88,21 @@ func worded(key string) (string, string) {
 	kind, _, _ := strings.Cut(key, ":")
 	switch kind {
 	case "uid", "gid":
-		return "An id asked for the account of the image is not one", "Set ICEBATH_UID and ICEBATH_GID, or PUID and PGID, to numbers from 1 " +
-			"to 65534, such as those id -u and id -g print on your computer."
+		return "An id requested for the image account is invalid", "Set ICEBATH_UID and ICEBATH_GID, or PUID and PGID, to numbers from 1 " +
+			"to 65534, such as the output from id -u and id -g on your computer."
 	case "account":
 		return "The image has no account for icebath to work as", "Build the image from icebath's Dockerfile, which makes the account icebath."
 	case "remap":
-		return "The account of the image could not take the ids asked for", "Start the container as root, the default, and without " +
+		return "The image account could not be given the requested ids", "Start the container as root, the default, and without " +
 			"--read-only, so its /etc/passwd and /etc/group can change."
 	case "user":
 		return "This process runs as a user of the image that is not its account", "Run icebath in the container as its account, such as " +
 			"with docker exec -u icebath, or as root, which becomes the account."
 	case "ids":
-		return "The ids asked for were not given, as the container started as the account itself", "Start the container as root, the " +
+		return "The requested ids were not applied because the container started as the account itself", "Start the container as root, the " +
 			"default, so the image gives its account the ids ICEBATH_UID and ICEBATH_GID ask for."
 	case "volume":
-		return "The container user could not take ownership of the data volume", "Mount the volume under root-owned folders without symlinks, then start the container as root."
+		return "The container user could not become the data volume's owner", "Mount the volume under root-owned folders without symlinks, then start the container as root."
 	case "files":
 		return "Some data volume entries still belong to another user", "Change their ownership to the container user, or remove hard-linked files owned by other users. Then restart the container."
 	case "group":
@@ -115,22 +115,22 @@ func worded(key string) (string, string) {
 	return "The start in the image went wrong", ""
 }
 
-// Whether the folder of the profile is there and takes files, as everything the profile keeps is written in it; and what the variables of
+// Whether the folder of the profile is there and takes files, as everything the profile keeps is written in it. And what the variables of
 // the icebath folder ask that is not taken, or not put in force on its folders
 func folder(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	dir := cfg.ProfileDir(cfg.Profile())
 	if !fsx.IsDir(dir) {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The folder of the profile is gone", Detail: dir, Key: "gone",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The profile folder is gone", Detail: dir, Key: "gone",
 			Fix: "Start icebath again, which makes it, or restore it from a backup."}}, nil
 	}
 	probe, err := os.CreateTemp(dir, ".doctor-*")
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The folder of the profile takes no files", Detail: doctor.Said(err), Key: "unwritable",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The profile folder is not writable", Detail: doctor.Said(err), Key: "unwritable",
 			Fix: "Give the user icebath runs as the right to write in " + dir + ", or free some disk space. " + fsx.Remedy(dir)}}, nil
 	}
 	probe.Close()
 	os.Remove(probe.Name())
-	out := []doctor.Finding{{Status: doctor.Good, Text: "The folder of the profile takes files", Detail: dir}}
+	out := []doctor.Finding{{Status: doctor.Good, Text: "The profile folder is writable", Detail: dir}}
 	return append(out, homeFindings(ctx, cfg)...), nil
 }
 
@@ -176,7 +176,7 @@ func access(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 		first := plan.Grants[0].Path
 		fix := "Repair gives them back to your user."
 		if !fsx.Elevated() {
-			fix = "Repair gives them back; as the administrators hold them, it needs icebath run as administrator. Or " +
+			fix = "Repair gives them back, but administrators own them, so it needs icebath run as administrator. Or " +
 				strings.ToLower(fsx.Remedy(dir)[:1]) + fsx.Remedy(dir)[1:]
 		}
 		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Your user may not use " + strs.Count(len(plan.Grants), "entry") + " of the " +
@@ -187,7 +187,7 @@ func access(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 			Detail: plan.Skips[0].Path + ": " + plan.Skips[0].Why, Key: "links"})
 	}
 	if len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Your user may use every entry of the icebath folder",
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Your user has access to every entry in the icebath folder",
 			Detail: strs.Count(len(seen), "entry") + " looked at"})
 	}
 	if ctx.Err() != nil {
@@ -203,11 +203,11 @@ func homeFindings(ctx context.Context, cfg *config.Config) []doctor.Finding {
 	var out []doctor.Finding
 	for i, refused := range settled.Refused {
 		variable, _, _ := strings.Cut(refused, " ")
-		fix := "Set " + variable + " as the detail says, or unset it."
+		fix := "Set " + variable + " to a value described in the detail, or unset it."
 		if !strings.HasPrefix(variable, "ICEBATH_") && variable != "PUID" && variable != "PGID" {
 			fix = refused
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A variable of the icebath folder is not taken", Detail: refused,
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "An icebath folder variable is ignored", Detail: refused,
 			Key: "variable:" + variable + ":" + strconv.Itoa(i), Fix: fix})
 	}
 	repair := func(context.Context) (string, error) {
@@ -218,14 +218,14 @@ func homeFindings(ctx context.Context, cfg *config.Config) []doctor.Finding {
 		return strs.Capital(strs.Count(changed, "entry")) + " took the mode and the owner the icebath folder asks.", nil
 	}
 	if unsettled := profile.Unsettled(cfg, unsettledMost); len(unsettled) > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Folders of icebath are not made as the icebath folder asks",
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Some icebath folders do not have the configured mode",
 			Detail: strings.Join(unsettled, ", ") + " not " + home.Octal(settled.Mode), Key: "modes", Repair: repair,
-			Fix: "Repair gives them the mode " + home.Octal(settled.Mode) + "; icebath does as it starts."})
+			Fix: "Repair sets them to mode " + home.Octal(settled.Mode) + ". icebath also does this on start."})
 	}
 	if settled.Owned() && os.Geteuid() == 0 && settled.UID >= 0 {
 		if found, first := profile.Foreign(ctx, cfg.Dir(), settled.UID, foreignMost); found > 0 {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Entries of the icebath folder are not the owner's " + settled.By +
-				" names", Detail: first, Key: "owner", Repair: repair, Fix: "Repair gives them to " + strconv.Itoa(settled.UID) + "."})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Some entries in the icebath folder do not belong to the owner set by " +
+				settled.By, Detail: first, Key: "owner", Repair: repair, Fix: "Repair gives them to " + strconv.Itoa(settled.UID) + "."})
 		}
 	}
 	return out

@@ -97,7 +97,7 @@ func (s *screen) bundles() tea.Cmd {
 }
 
 // Adds a bundle in two steps: its name, then the skills it loads, ticked from your skills under their categories. Nothing is kept until the
-// last step succeeds; the note then says what was made and the new bundle is in hand on the list
+// last step succeeds. The note then says what was made and the new bundle is in hand on the list
 func (s *screen) addBundle(list *cards.List) tea.Cmd {
 	f := s.kit.Flow(s.hub, "Add a bundle")
 	name := cards.Field{ID: "name", Label: "Name", Check: func(typed string) string { return s.bundleName(typed, nil) },
@@ -140,7 +140,7 @@ func slug(name string) string {
 	return skills.Slug(strings.TrimSpace(name))
 }
 
-// Saves a bundle whole, then runs then and says what was done once the bundles are read again and show it; after then puts what was made
+// Saves a bundle whole, then runs then and says what was done once the bundles are read again and show it. After then puts what was made
 // in hand
 func (s *screen) saveBundle(request *skillsv1.SaveBundleRequest, told string, then func() tea.Cmd, after func()) tea.Cmd {
 	request.Scope = s.scope()
@@ -158,11 +158,11 @@ func (s *screen) saveBundle(request *skillsv1.SaveBundleRequest, told string, th
 }
 
 // A list that ticks skills under their categories, enter ticking the one in hand, its last row doing the act on what is ticked, as alt+n does
-// from any row; on a page each tick may be kept at once instead, with no last row
+// from any row. On a page each tick may be kept at once instead, with no last row
 func (s *screen) skillTicks(title, intro, act string, ticked map[string]bool, done func(names []string) tea.Cmd) *cards.List {
 	t := s.kit.Env.Theme
 	// Every skill under its category with its description as a sentence, and the cells as last made, for the reading of the skills and
-	// the theme they were made for; a tick makes its own row and the last row again, the others kept
+	// the theme they were made for. A tick makes its own row and the last row again, the others kept
 	var shown []*skillsv1.Skill
 	var abouts []string
 	var made cached
@@ -248,7 +248,7 @@ func (s *screen) skillTicks(title, intro, act string, ticked map[string]bool, do
 					return done(chosen())
 				}
 				ticked[shown[i].GetName()] = !ticked[shown[i].GetName()]
-				// The rows are handed on anew with the row ticked and the count of the last row made again, every other row as it was
+				// The rows are handed on again with the row ticked and the count of the last row made again, every other row as it was
 				if made.ok {
 					rows := slices.Clone(made.cells)
 					rows[i] = box(shown[i])
@@ -380,7 +380,7 @@ func (s *screen) bundleCells(b *skillsv1.Bundle, field string) []string {
 	return []string{"Instruction", "", strs.Line(b.GetInstruction())}
 }
 
-// Changes a field of a bundle: its skills ticked, each tick kept at once; its description or instruction typed
+// Changes a field of a bundle: its skills ticked, each tick kept at once. Its description or instruction typed
 func (s *screen) changeBundle(name, field string) tea.Cmd {
 	b := s.bundle(name)
 	if b == nil {

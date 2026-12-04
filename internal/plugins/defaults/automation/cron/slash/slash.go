@@ -28,12 +28,12 @@ func Register(registry *slash.Registry, cfg *config.Config, scheduler *server.Sc
 }
 
 // Words /cron takes
-const usage = "[list|incidents [<job>]|ack <incident>|pause <job> [until <time>]|resume <job> [at <time>]|holds|lift <provider>|" +
+const usage = "[list|incidents [<job>]|ack <incident>|pause <job> [until <time>]|resume <job> [at <time>]|delays|lift <provider>|" +
 	"explain <schedule>]"
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "cron", Usage: usage,
-		Help: "List the jobs with their incidents and holds, explain a schedule, acknowledge an incident, lift a hold, or pause or resume a job",
+		Help: "List jobs, incidents and limit delays, explain a schedule, acknowledge an incident, lift a delay, or pause or resume a job",
 		Run:  c.run}}
 }
 
@@ -57,8 +57,8 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return "Acknowledged incident " + i.ID + ". Failures of its kind are no longer told; a failure with another error opens a new incident.", nil
-	case "holds":
+		return "Acknowledged incident " + i.ID + ". Failures with the same error are no longer reported. A failure with another error opens a new incident.", nil
+	case "delays":
 		return c.holds(cfg), nil
 	case "explain":
 		if rest == "" {
@@ -67,13 +67,13 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return explain(cfg, rest)
 	case "lift":
 		if rest == "" {
-			return "", fmt.Errorf("Usage: /cron lift <provider>. /cron holds lists the holds there are.")
+			return "", fmt.Errorf("Usage: /cron lift <provider>. /cron delays lists the active delays.")
 		}
 		h, err := c.scheduler.Lift(ctx, cfg, rest)
 		if err != nil {
 			return "", err
 		}
-		return "Lifted the hold on " + h.Provider + ". Its jobs run again at the next look, each missed run as its catch-up says.", nil
+		return "Lifted the delay on " + h.Provider + ". Its jobs run again at the next check, and each missed run follows its catch-up setting.", nil
 	case "pause", "resume":
 		if rest == "" {
 			return "", fmt.Errorf("Usage: /cron pause <job> [until <time>], or /cron resume <job> [at <time>].")
@@ -104,7 +104,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 				return "", err
 			}
 			if !at.IsZero() {
-				return "Paused " + job.Title() + " until " + at.Format("Mon 2 Jan 15:04") + ", when it resumes by itself.", nil
+				return "Paused " + job.Title() + " until " + at.Format("Mon 2 Jan 15:04") + ", then it resumes automatically.", nil
 			}
 			return "Paused " + job.Title() + ". It runs again once resumed.", nil
 		}
@@ -115,7 +115,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		if !job.ResumeAt.IsZero() {
 			return job.Title() + " resumes " + job.ResumeAt.Local().Format("Mon 2 Jan 15:04") + ".", nil
 		}
-		return "Resumed " + job.Title() + ". A run it missed while paused goes as its catch-up says.", nil
+		return "Resumed " + job.Title() + ". A run missed while paused follows its catch-up setting.", nil
 	}
 	return "", fmt.Errorf("Usage: /cron %s", usage)
 }
@@ -141,11 +141,14 @@ func (c commands) list(cfg *config.Config) (string, error) {
 		}
 		lines = append(lines, line, "  "+server.ExplainJob(cfg, job).Meaning)
 		if job.State == server.Paused && !job.ResumeAt.IsZero() {
-			lines = append(lines, "  ⏸ Paused until "+job.ResumeAt.Local().Format("Mon 2 Jan 15:04")+", when it resumes by itself.")
+			lines = append(lines, "  ⏸ Paused until "+job.ResumeAt.Local().Format("Mon 2 Jan 15:04")+", then it resumes automatically.")
 		}
 		if pausing.Pinned(job.Provider, job.Model) {
-			lines = append(lines, "  📌 Pinned to "+strs.Filled(job.Model, "the default model")+" on "+
-				strs.Filled(job.Provider, "the main provider")+", with no fallback models.")
+			pinned := strs.Filled(job.Model, job.Provider)
+			if job.Model != "" && job.Provider != "" {
+				pinned = job.Model + " on " + job.Provider
+			}
+			lines = append(lines, "  📌 Pinned to "+pinned+", with no fallback models.")
 		}
 		if open := book.Of(job.ID, true); len(open) > 0 {
 			lines = append(lines, "  ⚠ "+incidentLine(open[0]))
@@ -165,9 +168,9 @@ func (c commands) holds(cfg *config.Config) string {
 	jobs, _ := c.scheduler.List(cfg)
 	active := c.scheduler.Holds(cfg).Active(time.Now())
 	if len(active) == 0 {
-		return "No provider's limit holds a job."
+		return "No provider limit is delaying jobs."
 	}
-	lines := []string{strs.Count(len(active), "hold") + ", the soonest to lift first:", ""}
+	lines := []string{strs.Count(len(active), "delay") + ", soonest to lift first:", ""}
 	for _, h := range active {
 		var held []string
 		for _, job := range jobs {
@@ -202,13 +205,13 @@ func (c commands) incidents(cfg *config.Config, ref string) (string, error) {
 	book := c.scheduler.Incidents(cfg)
 	listed := append(book.Of(job, true), closedOf(book, job)...)
 	if len(listed) == 0 {
-		return "No incidents: no job failed in a way that was told.", nil
+		return "No incidents.", nil
 	}
 	lines := []string{strs.Count(len(listed), "incident") + ", the open ones first:", ""}
 	for _, i := range listed {
 		lines = append(lines, incidentLine(i))
 	}
-	return strings.Join(append(lines, "", "/cron ack <incident> stops telling the failures of one."), "\n"), nil
+	return strings.Join(append(lines, "", "/cron ack <incident> stops the failure reports for an incident."), "\n"), nil
 }
 
 // What a schedule means in plain English and its next three runs in the profile's zone, or what is wrong with it in words that name the

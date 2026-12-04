@@ -8,12 +8,12 @@ import (
 	"strings"
 )
 
-// How a write a person asks for is kept: planned against what the listing of the settings shows a person, the values as written with their
+// How a write a user asks for is kept: planned against what the listing of the settings shows a person, the values as written with their
 // secrets masked, and what the settings file holds, so that every part sent back as it is listed stays exactly as the file holds it and
-// only what the person changed is written, each part by its own key
+// only what the user changed is written, each part by its own key
 
 // Value of a setting as it is listed for a person: every part the setting declares a secret that holds anything is the mask, unless it is
-// one reference to a variable, which shows no secret and is listed as it is written; the rest as it is. Entries of a table and records of a
+// one reference to a variable, which shows no secret and is listed as it is written. The rest as it is. Entries of a table and records of a
 // list are masked by the fields their setting declares, at any depth, groups of fields among them
 func Masked(setting Setting, value any) any {
 	return masked(setting, value, false)
@@ -48,7 +48,7 @@ func masked(setting Setting, value any, secret bool) any {
 }
 
 // One entry of a table, or one record of a list, masked by what its fields declare: the one value it is, or each field and group of fields
-// it holds; a part nothing declares as it is
+// it holds. A part nothing declares as it is
 func maskedEntry(entry *Entry, value any) any {
 	if field, one := entry.single(); one {
 		return masked(field, value, false)
@@ -150,7 +150,7 @@ func (c *Config) Restored(setting Setting, path string, sent any) (any, bool) {
 }
 
 // A place inside the value of a setting as the setting declares it, with what the listing of the settings shows there and what the settings
-// file holds there: the value of a setting, which may be a field of an entry; one entry of a table or a group of an entry's fields; or a
+// file holds there: the value of a setting, which may be a field of an entry. One entry of a table or a group of an entry's fields. Or a
 // part inside a value the setting declares a secret, all of which is the secret
 type restore struct {
 	setting       Setting
@@ -164,7 +164,7 @@ func (p restore) secret() bool {
 }
 
 // Place one name further in: the field or the group of fields of an entry the name answers to as a declared key does, the entry of a table
-// under the name, or the part of a secret under it; false for a part the setting declares nothing of
+// under the name, or the part of a secret under it. false for a part the setting declares nothing of
 func (p restore) step(name string) (restore, bool) {
 	switch {
 	case p.secret():
@@ -193,7 +193,7 @@ func (p restore) step(name string) (restore, bool) {
 }
 
 // Value sent for a setting with its secrets sent as the mask put back from what the settings file holds, shown being what the listing
-// shows of it and held what the file holds; false for a secret sent as the mask where the file holds none, which is dropped
+// shows of it and held what the file holds. false for a secret sent as the mask where the file holds none, which is dropped
 func valueRestored(setting Setting, sent, shown, held any) (any, bool) {
 	if setting.Secret {
 		if sent != Hidden {
@@ -218,7 +218,7 @@ func valueRestored(setting Setting, sent, shown, held any) (any, bool) {
 }
 
 // Entries sent for a table, each with its secrets put back from the entry of the settings file it answers to: the one of the same name, in
-// any case where the table's names ignore case; and where the entries sent add one name the listing does not show and leave out one other
+// any case where the table's names ignore case. And where the entries sent add one name the listing does not show and leave out one other
 // the file holds, the entry renamed, which answers to the one left out
 func tableRestored(table Setting, sent map[string]any, shown, held any) map[string]any {
 	shownEntries, _ := shown.(map[string]any)
@@ -239,7 +239,7 @@ func tableRestored(table Setting, sent map[string]any, shown, held any) map[stri
 }
 
 // Name of the entry of the settings file that each entry sent for a table answers to: the one of the same name, in any case where the
-// table's names ignore case; and where the entries sent add one name the listing does not show and leave out one other the file holds, the
+// table's names ignore case. And where the entries sent add one name the listing does not show and leave out one other the file holds, the
 // entry renamed, which answers to the one left out
 func pairs(sent, shown, held map[string]any, caseless bool) map[string]string {
 	from := make(map[string]string, len(sent))
@@ -327,7 +327,7 @@ func recordPlaces(sent, shown []any, held int) []int {
 }
 
 // One entry of a table, one record of a list or one group of an entry's fields, sent with its secrets put back from the one the settings
-// file holds for it: the one value it is, or each of its declared fields and groups; false for an entry that is one secret sent as the mask
+// file holds for it: the one value it is, or each of its declared fields and groups. false for an entry that is one secret sent as the mask
 // where the file holds none
 func entryRestored(table Setting, sent, shown, held any) (any, bool) {
 	if field, one := table.Entry.single(); one {
@@ -360,7 +360,7 @@ func entryRestored(table Setting, sent, shown, held any) (any, bool) {
 }
 
 // Name of the entries of a table that a name answers to: the same name, or where the table's names ignore case the first in order of those
-// that differ from it only in case; false when none does
+// that differ from it only in case. false when none does
 func entryNamed(entries map[string]any, name string, caseless bool) (string, bool) {
 	if _, ok := entries[name]; ok {
 		return name, true
@@ -384,7 +384,7 @@ func entryIn(value any, name string, caseless bool) any {
 	return nil
 }
 
-// Value an entry holds for the declared field or group of the key, found in any case as a declared key answers; false when it holds none
+// Value an entry holds for the declared field or group of the key, found in any case as a declared key answers. false when it holds none
 func fieldIn(entry any, key string) (any, bool) {
 	group, _ := entry.(map[string]any)
 	if value, ok := group[key]; ok {
@@ -445,7 +445,7 @@ func Equal(a, b any) bool {
 	return equal(a, b)
 }
 
-// Number a value holds, exactly; false for any other value and for a number with a point that is no number
+// Number a value holds, exactly. false for any other value and for a number with a point that is no number
 func numberOf(value any) (*big.Float, bool) {
 	switch v := value.(type) {
 	case int:
@@ -508,8 +508,8 @@ type reach struct {
 	listed, filed bool
 }
 
-// Place one name further in: the entry of a table under the name, found as the table's names answer; the declared field or group of fields
-// of an entry the name answers to as a declared key does; any other part of a value of tables under the name as written
+// Place one name further in: the entry of a table under the name, found as the table's names answer. The declared field or group of fields
+// of an entry the name answers to as a declared key does. Any other part of a value of tables under the name as written
 func (r reach) step(name string) reach {
 	switch {
 	case r.free:
@@ -546,7 +546,7 @@ func (r reach) step(name string) reach {
 	return next
 }
 
-// The entry as the value of its one field, for a table or a list whose entries are one value each; any other place as it is
+// The entry as the value of its one field, for a table or a list whose entries are one value each. Any other place as it is
 func (r reach) single() reach {
 	if field, one := r.setting.Entry.single(); r.entry && one {
 		r.setting, r.entry = field, false
@@ -556,7 +556,7 @@ func (r reach) single() reach {
 
 // Value kept for a part of a setting that a write sends. A part sent as the listing answers it is kept as the settings file holds it,
 // references, spelling and all, and kept nowhere where the file holds nothing there, as another layer gives it. Any other part is kept as
-// sent: a secret sent as the mask put back as the file holds it, kept nowhere where it holds none; a table, a list, an entry or a group of
+// sent: a secret sent as the mask put back as the file holds it, kept nowhere where it holds none. A table, a list, an entry or a group of
 // fields made of its own parts, each kept so in turn as far as the setting declares them. False for a part kept nowhere
 func composed(r reach, sent any) (any, bool) {
 	if r.listed && equal(sent, r.shown) {
@@ -587,7 +587,7 @@ func composed(r reach, sent any) (any, bool) {
 }
 
 // One entry of a table, one record of a list or one group of fields, of several fields or of free parts, each part kept as composed keeps
-// it; false for an entry the file holds nothing of that comes out empty only because every part of it is kept nowhere
+// it. false for an entry the file holds nothing of that comes out empty only because every part of it is kept nowhere
 func composedEntry(r reach, sent any) (any, bool) {
 	group, ok := sent.(map[string]any)
 	if !ok {
@@ -664,9 +664,9 @@ func textsKept(r reach, texts, located []string) []any {
 	return out
 }
 
-// Writes that keep a part sent for a place, each by its own key, so that no part the person did not change is written: nothing for a part
-// sent as the listing answers it; where the file holds a table or a group of values nothing declares there, each entry changed, added,
-// renamed or taken out on its own; where the file holds an entry or a group of fields there, each field and free part the same way;
+// Writes that keep a part sent for a place, each by its own key, so that no part the user did not change is written: nothing for a part
+// sent as the listing answers it. Where the file holds a table or a group of values nothing declares there, each entry changed, added,
+// renamed or taken out on its own. Where the file holds an entry or a group of fields there, each field and free part the same way;
 // anything else, and a level where a name to write can't be one part of a key, written whole as composed keeps it. An entry the file
 // spells otherwise where names ignore case is given the spelling sent in place first, then changed as any other
 func edits(r reach, key string, sent any) []change {
@@ -702,7 +702,7 @@ func edits(r reach, key string, sent any) []change {
 }
 
 // Writes of the entries of a table the file holds, as edits makes them, an entry renamed given its new name in place and then changed as
-// any other; false when a name to write can't be one part of a key
+// any other. false when a name to write can't be one part of a key
 func tableEdits(r reach, key string, sent, held map[string]any) ([]change, bool) {
 	shown, _ := r.shown.(map[string]any)
 	caseless := r.setting.Entry != nil && r.setting.Entry.IgnoreCase
@@ -717,7 +717,8 @@ func tableEdits(r reach, key string, sent, held map[string]any) ([]change, bool)
 		}
 		at := r.step(name)
 		if paired && have != name {
-			// The entry renamed, or spelled anew where names ignore case: the one the file holds given the name sent in place, then changed
+			// The entry renamed, or spelled again where names ignore case: the one the file holds given the name sent in place, then
+			// changed
 			at = r.step(have)
 			at.respelled = have
 			names = append(names, have)
@@ -740,7 +741,7 @@ func tableEdits(r reach, key string, sent, held map[string]any) ([]change, bool)
 	return out, keyed(names)
 }
 
-// Writes of the fields, groups of fields and free parts of an entry the file holds, as edits makes them; false when a name to write can't
+// Writes of the fields, groups of fields and free parts of an entry the file holds, as edits makes them. false when a name to write can't
 // be one part of a key
 func entryEdits(r reach, key string, sent, held map[string]any) ([]change, bool) {
 	answered := make(map[string]bool, len(sent))
@@ -820,11 +821,11 @@ type Plan struct {
 
 // What a write of a value sent for the key comes to, the key naming the setting whole or a part of it under the path inside it. Sent is the
 // value as it came, checked the value with its secrets put back and as the setting's check made it, and kept that value with the paths it
-// names written out. A table, a list and a part of a table come to the writes that change in the settings file exactly the parts the person
-// changed: nothing at all for a value sent as the listing answers it; a part sent as the listing answers it kept as the file holds it, and
-// nothing the file does not hold written into it; each part changed kept as sent, an entry renamed given its new name in place, and the
+// names written out. A table, a list and a part of a table come to the writes that change in the settings file exactly the parts the user
+// changed: nothing at all for a value sent as the listing answers it. A part sent as the listing answers it kept as the file holds it, and
+// nothing the file does not hold written into it. Each part changed kept as sent, an entry renamed given its new name in place, and the
 // place the key names, a list of text item by item, as checked. Where the file holds the table, each change is written by its own key, so
-// the rest of the file is never written; where it holds none, the value is written whole in the default's place. Anything else comes to
+// the rest of the file is never written. Where it holds none, the value is written whole in the default's place. Anything else comes to
 // the value checked, under the key
 func (c *Config) Plan(whole Setting, inside, key string, sent, checked, kept any) *Plan {
 	return &Plan{config: c, key: key, kept: kept, changes: c.planned(whole, inside, key, sent, checked, kept)}
@@ -900,8 +901,8 @@ func (p *Plan) Empty() bool {
 	return len(p.changes) == 0
 }
 
-// Makes the writes of the plan as a person asks for them: one write of the value as checked where that is all it comes to, through Change;
-// else the value as checked handed first to the owner of the key, which checks it as it was sent, then every write checked and found
+// Makes the writes of the plan as a user asks for them: one write of the value as checked where that is all it comes to, through Change;
+// otherwise the value as checked handed first to the owner of the key, which checks it as it was sent, then every write checked and found
 // unlocked, a write inside an entry renamed checked under the name the entry has until it is renamed, and only then made through the owner
 // of its key, entries renamed first, then what is kept, then what is taken out, so that a refusal leaves the settings as they were and an
 // entry renamed is never lost on the way. A rename only read into a whole table that its owner refuses gives way to the write as it was

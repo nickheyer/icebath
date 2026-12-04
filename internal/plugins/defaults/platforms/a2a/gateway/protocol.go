@@ -365,7 +365,7 @@ func (s *tasks) complete(id, state, reply string) (task, bool) {
 	return out, true
 }
 
-// A channel closed once the task ended, nil for a task that is not known; closed at once for one that ended already
+// A channel closed once the task ended, nil for a task that is not known. Closed at once for one that ended already
 func (s *tasks) watch(id string) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -492,7 +492,7 @@ func (s *tasks) orphans(limit time.Duration, active func(id string) bool) ([]str
 	s.mu.Unlock()
 	var out []string
 	for _, id := range stale {
-		if _, ok := s.complete(id, failed, "[task orphaned — no reply produced]"); ok {
+		if _, ok := s.complete(id, failed, "[task orphaned, no reply produced]"); ok {
 			out = append(out, id)
 		}
 	}

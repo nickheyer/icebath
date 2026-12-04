@@ -174,8 +174,8 @@ func park(path string, w *lockWait) {
 	}()
 }
 
-// Opens the file at path, made with its folder when missing, holding its advisory lock until the file is closed: waiting for the lock
-// when wait is true, else false while another process or handle holds it. For a lock file that keeps data of its own, which TryLock and
+// Opens the file at path, made with its folder when missing, holding its advisory lock until the file is closed: waiting for the lock when
+// wait is true, otherwise false while another process or handle holds it. For a lock file that keeps data of its own, which TryLock and
 // Lock would overwrite
 func OpenLocked(path string, wait bool) (*os.File, bool, error) {
 	f, err := openLock(path)
@@ -242,7 +242,7 @@ func hold(f *os.File) func() {
 	}
 }
 
-// Pid another live process stamped in a lock file, zero when there is none; reading from offset one keeps clear of the byte a Windows
+// Pid another live process stamped in a lock file, zero when there is none. Reading from offset one keeps clear of the byte a Windows
 // holder has locked
 func holder(path string) int {
 	f, err := os.Open(path)
@@ -273,7 +273,7 @@ type TimeoutError struct {
 func (e *TimeoutError) Error() string {
 	msg := fmt.Sprintf("timed out after %s waiting for lock file %s", e.Timeout, e.Path)
 	if e.Holder > 0 {
-		msg += fmt.Sprintf(", which process %d probably holds", e.Holder)
+		msg += fmt.Sprintf(", probably locked by process %d", e.Holder)
 	}
 	return msg
 }

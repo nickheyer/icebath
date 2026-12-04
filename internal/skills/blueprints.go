@@ -29,7 +29,7 @@ type Blueprint struct {
 	Toolsets []string
 }
 
-// Blueprint of a SKILL.md text, nil when it has none; an error when its block is malformed
+// Blueprint of a SKILL.md text, nil when it has none. An error when its block is malformed
 func parseBlueprint(content string) (*Blueprint, error) {
 	stripped := strings.TrimLeftFunc(strings.TrimLeft(content, "\uFEFF"), unicode.IsSpace)
 	if !strings.HasPrefix(stripped, "---") {

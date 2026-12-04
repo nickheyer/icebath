@@ -20,13 +20,13 @@ import (
 // Word of the slash command the verbs are typed after
 const Command = "disk-cleanup"
 
-// The words of /disk-cleanup as sessions, the screen and the Connect service run them, answered in text a person reads
+// The words of /disk-cleanup as sessions, the screen and the Connect service run them, answered in text a user reads
 type Verbs struct {
 	config  *config.Config
 	cleanup *cleanup.Cleanup
 }
 
-// Who runs words of /disk-cleanup: the profile they act on, whether a chat app limits the person to some of its commands, who then runs
+// Who runs words of /disk-cleanup: the profile they act on, whether a chat app limits the user to some of its commands, who then runs
 // only the verbs that read, and the folder the session works in, which a path typed without its folder is read from
 type From struct {
 	Profile string
@@ -81,7 +81,7 @@ func (v *Verbs) verbs() []verb {
 	}
 }
 
-// Runs the line for who typed it, help when it is empty; what it answered, or an error the person reads
+// Runs the line for who typed it, help when it is empty. What it answered, or an error the user reads
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
 	cfg, err := v.config.Of(from.Profile)
 	if err != nil {

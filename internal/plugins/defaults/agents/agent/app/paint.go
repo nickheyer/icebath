@@ -35,7 +35,7 @@ const (
 	partRun
 )
 
-// One part of the transcript as the window draws it: an entry, an aside or a line the person ran, by its place among those of its kind
+// One part of the transcript as the window draws it: an entry, an aside or a line the user ran, by its place among those of its kind
 type part struct {
 	kind, index int
 }
@@ -78,7 +78,7 @@ type painting struct {
 	runs                    map[*lineRun]drawing
 	// First row of each part among the rows, where the blank row apart from the part before goes
 	starts []int
-	// Rows of the settled parts, then those of the live tail; the first row of each turn the person started among them, which the scrollbar
+	// Rows of the settled parts, then those of the live tail. The first row of each turn the user started among them, which the scrollbar
 	// ticks, and a count that moves each time the rows are laid out again
 	rows    []row
 	settled int
@@ -93,8 +93,8 @@ type painting struct {
 	runsMoved bool
 	// Key that stops a line still running, as the lines name it
 	stop string
-	// Whether the painting started over and is not laid out whole yet, and since when; what the window shows of the transcript, which stays
-	// what it showed before the painting started over until it is laid out whole; and whether the markdown that messages took away goes
+	// Whether the painting started over and is not laid out whole yet, and since when. What the window shows of the transcript, which stays
+	// what it showed before the painting started over until it is laid out whole. And whether the markdown that messages took away goes
 	// once it is
 	fresh   bool
 	began   time.Time
@@ -226,7 +226,7 @@ func (c *chat) paint(w int) []row {
 	}
 	if len(p.starts) < len(p.parts) {
 		// A painting that started over shows what the window showed before until it is laid out whole, or that the session opens when that was
-		// nothing; one that only grew shows the parts laid out so far, those after them coming over the frames to come
+		// nothing. One that only grew shows the parts laid out so far, those after them coming over the frames to come
 		switch {
 		case !p.fresh:
 			p.view = laidOut{rows: p.rows, settled: p.settled, turns: p.turns}
@@ -282,7 +282,7 @@ func (c *chat) restyle(id string) {
 	}
 }
 
-// Lays out the order of the parts from the mark on, all of it from a zero mark: the asides noted before each entry and the lines the person
+// Lays out the order of the parts from the mark on, all of it from a zero mark: the asides noted before each entry and the lines the user
 // ran before it come ahead of it, those after the last entry after it. Answers the first place whose part is not the one there before
 func (c *chat) order(mark orderMark) int {
 	p, t := &c.painted, &c.log
@@ -343,7 +343,7 @@ func placed(places []int, index, at int) []int {
 	return places
 }
 
-// Lays the rows out again from the part at the place given on, each part drawn again only when its rows were not kept; it stops once it
+// Lays the rows out again from the part at the place given on, each part drawn again only when its rows were not kept. It stops once it
 // spent its share of the frame, the next drawing going on from there
 func (c *chat) layout(from, w int) {
 	p := &c.painted
@@ -375,7 +375,7 @@ func (c *chat) layout(from, w int) {
 	p.rows, p.starts, p.turns, p.settled, p.laid = rows, starts, turns, len(rows), p.laid+1
 }
 
-// Whether the part starts a turn: a message the person sent that the transcript shows
+// Whether the part starts a turn: a message the user sent that the transcript shows
 func (c *chat) turn(pt part) bool {
 	if pt.kind != partEntry {
 		return false
@@ -468,7 +468,7 @@ type pacing struct {
 const paceFactor = 4
 
 // Lines of the text from its stream: those drawn last while the text only grew since and the wait the last drawing earned is not over,
-// the window drawn again once it is; else drawn now, at once for a text that started over or another width or look
+// the window drawn again once it is. Else drawn now, at once for a text that started over or another width or look
 func (c *chat) paced(p *pacing, s *render.Stream, text string, w int, look theme.Theme) []string {
 	if p.lines != nil && p.width == w && p.look == look.ID() && len(text) > len(p.text) && strings.HasPrefix(text, p.text) {
 		if due := p.at.Add(paceFactor * p.took); time.Now().Before(due) {
@@ -490,7 +490,7 @@ type drawer struct {
 	w    int
 	look theme.Theme
 	rows []row
-	// Part the rows are of, whose folds they own; nil for the live tail
+	// Part the rows are of, whose folds they own. nil for the live tail
 	part *part
 }
 
@@ -609,7 +609,7 @@ func (d *drawer) result(id string, message *sessionsv1.Message) {
 	d.fold(render.Dim(fmt.Sprintf("%s %d more lines", d.mark(false), len(lines)-preview), look), id, false)
 }
 
-// Rows of the entry: a notice, a message the person sent, a result no call took, or a reply with its reasoning and its calls
+// Rows of the entry: a notice, a message the user sent, a result no call took, or a reply with its reasoning and its calls
 func (d *drawer) entry(i int) {
 	c, t := d.c, &d.c.log
 	e := &t.entries[i]
@@ -761,8 +761,8 @@ func (c *chat) open(id string, otherwise bool) bool {
 	return otherwise
 }
 
-// What the person reads of a tool's result: what the tool said they are shown in its place, unless that is data for a view rather than
-// words, else the error of a failure as a sentence, else its text
+// What the user reads of a tool's result: what the tool said they are shown in its place, unless that is data for a view rather than
+// words, otherwise the error of a failure as a sentence, otherwise its text
 func outcome(message *sessionsv1.Message) string {
 	if shown := strings.TrimSpace(message.GetShown()); shown != "" && !strings.HasPrefix(shown, "{") && !strings.HasPrefix(shown, "[") &&
 		!strings.HasPrefix(shown, "data:") {
@@ -843,8 +843,8 @@ var (
 	argumentsRead readings[argumentSum]
 )
 
-// Line that sums up the arguments of a call, the subject argument when the tool names one and else the first text argument, and the
-// arguments in full when there is more to them than that line, laid out at a width only when they are shown; nil when the line is all of
+// Line that sums up the arguments of a call, the subject argument when the tool names one and otherwise the first text argument, and the
+// arguments in full when there is more to them than that line, laid out at a width only when they are shown. nil when the line is all of
 // them
 func arguments(raw, subject string) (string, func(width int, look theme.Theme) []string) {
 	whole := func(width int, look theme.Theme) []string { return toolsapp.Arguments(raw, width, look) }

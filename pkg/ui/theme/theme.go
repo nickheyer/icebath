@@ -43,10 +43,10 @@ type Theme struct {
 
 // The words a style greets and parts with and its banner art, as alpha's skins have them
 type Brand struct {
-	// Line over the banner of a new session, and line the app writes as it quits; empty for none
+	// Line over the banner of a new session, and line the app writes as it quits. Empty for none
 	Welcome, Goodbye string
-	// Banner art written in text, drawn in place of icebath's backdrop: the wide art where a window has room across for it, else the
-	// stacked art; empty for none. A color is marked as [#rrggbb], [on #rrggbb] for the ground or a part of the style such as [accent],
+	// Banner art written in text, drawn in place of icebath's backdrop: the wide art where a window has room across for it, otherwise the
+	// stacked art. Empty for none. A color is marked as [#rrggbb], [on #rrggbb] for the ground or a part of the style such as [accent],
 	// [#rrggbb on surface] for both, and [/] ends it
 	Logo, Hero string
 }
@@ -243,7 +243,7 @@ func Dracula() Theme {
 // DefaultName is the theme a session starts in, Light standing in for it on a light terminal
 const DefaultName = "blackwall"
 
-// Styles of the kit by name, made once and never changed, so no style an application adds can take the place of one of them
+// Styles of the kit by name, made once and never changed, so no style an application adds can replace one of them
 var builtin = func() map[string]func() Theme {
 	out := map[string]func() Theme{}
 	for _, style := range []func() Theme{Blackwall, Taro, Light, Contrast, Plain, Cyberpunk, Dracula} {
@@ -314,7 +314,7 @@ func (s *Set) Replace(source string, styles []Theme) {
 	s.sources[source] = added
 }
 
-// Style by name, one of the kit first, then that of the first source that handed one of the name; false for an unknown name
+// Style by name, one of the kit first, then that of the first source that handed one of the name. false for an unknown name
 func (s *Set) Named(name string) (Theme, bool) {
 	if look, ok := Named(name); ok {
 		return look, true
@@ -377,7 +377,7 @@ func (t Theme) On(bg color.Color) color.Color {
 	return t.Bg
 }
 
-// The wanted color where it reads on the background, else the text color that does
+// The wanted color where it reads on the background, otherwise the text color that does
 func (t Theme) Over(bg, want color.Color) color.Color {
 	if Ratio(want, bg) >= legible {
 		return want

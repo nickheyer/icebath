@@ -61,7 +61,7 @@ func internalSecret(name string) bool {
 }
 
 // Names of variables that hold credentials for the profile: the fixed list, the variables of every secret setting, every backend's own
-// credentials, and any name ending in _API_KEY or _AUTH_TOKEN; and the variables every provider reads its key or endpoint from, which a
+// credentials, and any name ending in _API_KEY or _AUTH_TOKEN. And the variables every provider reads its key or endpoint from, which a
 // command sees once the profile passes it through
 type secrets struct {
 	names map[string]bool
@@ -98,7 +98,7 @@ func (t *Terminal) secrets(cfg *config.Config) secrets {
 }
 
 // Keeps from commands the variables the function names, those every provider reads its key or endpoint from, read again as each command
-// starts; one the profile passes through is handed on, such as HF_TOKEN to a command that downloads from Hugging Face
+// starts. One the profile passes through is handed on, such as HF_TOKEN to a command that downloads from Hugging Face
 func (t *Terminal) Managing(names func() []string) {
 	t.managing = names
 }
@@ -154,7 +154,7 @@ func (t *Terminal) skillValues(cfg *config.Config, values map[string]string) map
 
 // Environment of a command run on this machine for the profile: the profile's own, its .env and what its secret stores supply over this
 // process's, without the credentials commands may not see, HOME by the home mode, temp files in the profile's scratch folder and a
-// complete PATH, extra on top; a name in extra prefixed _ICEBATH_FORCE_ is set even when it is a credential
+// complete PATH, extra on top. A name in extra prefixed _ICEBATH_FORCE_ is set even when it is a credential
 func (t *Terminal) ChildEnv(cfg *config.Config, extra map[string]string) map[string]string {
 	return t.childEnv(cfg, cfg.Environ(), extra, nil)
 }
@@ -255,7 +255,7 @@ var machineWide = map[string]bool{"ICEBATH_HOME": true, "ICEBATH_PROFILE": true,
 
 // Variables a remote backend hands each command of its sandbox: the values here of the names given and of those the profile passes
 // through, extra over them, and, sorted, the names among them with no value here, unset in the sandbox so a value set there before, by
-// an earlier command or another profile's, never stands in; variables every profile shares, such as PATH, are never unset
+// an earlier command or another profile's, never stands in. Variables every profile shares, such as PATH, are never unset
 func (t *Terminal) Forward(cfg *config.Config, extra map[string]string, names ...string) (map[string]string, []string) {
 	known := t.secrets(cfg)
 	passed, supplied := t.passthrough(cfg, known), t.Supplies(cfg)

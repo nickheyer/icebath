@@ -132,7 +132,7 @@ func read(cfg *config.Config, text string) (query, *url.URL, error) {
 	return q, proxy, err
 }
 
-// Proxy the setting names, none when it is empty; tb is the Tor Browser's
+// Proxy the setting names, none when it is empty. Tb is the Tor Browser's
 func proxyURL(setting string) (*url.URL, error) {
 	setting = strings.TrimSpace(setting)
 	switch setting {
@@ -148,7 +148,8 @@ func proxyURL(setting string) (*url.URL, error) {
 	return address, nil
 }
 
-// Connections of one search for the profile of the settings, through the proxy of the setting when there is one, else the profile's own
+// Connections of one search for the profile of the settings, through the proxy of the setting when there is one, otherwise the profile's
+// own
 func transport(cfg *config.Config, proxy *url.URL) *http.Transport {
 	connections := httpx.Transport(cfg.Getenv).Clone()
 	if proxy != nil {

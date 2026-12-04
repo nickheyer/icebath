@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/transport"
 )
 
-// NeMo Relay: plugins of the person's that see every prompt, reply, model request and tool call of a profile's sessions and may change them,
+// NeMo Relay: plugins of the user's that see every prompt, reply, model request and tool call of a profile's sessions and may change them,
 // run by the interpreter of the Python set the package manager installs on a bridge icebath carries, one runtime a profile, following the
 // hook points, with a pipeline around every tool call and one around every model request on the wire
 func Register(registries *plugins.Registries) {

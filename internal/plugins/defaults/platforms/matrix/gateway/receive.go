@@ -25,7 +25,7 @@ import (
 )
 
 // Hands a message people wrote to the host: the account's own, the notices of other bots and the rooms' history are left out. One its
-// writer changed is handed over as it stands now, under the id of the message it takes the place of; a change of a message written by
+// writer changed is handed over as it stands now, under the id of the message it replaces. A change of a message written by
 // someone else is no change of it. A message the account is called on in, or one of a thread it takes part in, is marked read
 func (a *account) arrived(ctx context.Context, evt *event.Event) {
 	content, ok := evt.Content.Parsed.(*event.MessageEventContent)
@@ -67,7 +67,7 @@ func (a *account) arrived(ctx context.Context, evt *event.Event) {
 	from := gateway.Person{ID: string(evt.Sender), Name: a.named(ctx, evt.RoomID, evt.Sender), Aliases: []string{evt.Sender.Localpart()},
 		Bot: notice}
 	out := gateway.Message{ID: string(shown), Chat: place, From: from, Time: time.UnixMilli(evt.Timestamp), Edited: edited}
-	// The lines a reply quotes the message it answers with are no part of what the person wrote, in the HTML or in the plain text alone
+	// The lines a reply quotes the message it answers with are no part of what the user wrote, in the HTML or in the plain text alone
 	content.RemoveReplyFallback()
 	if relates.GetReplyTo() != "" {
 		content.Body = event.TrimReplyFallbackText(content.Body)
@@ -95,7 +95,7 @@ func (a *account) arrived(ctx context.Context, evt *event.Event) {
 		if at == "" {
 			return
 		}
-		out.Text = fmt.Sprintf("[The person shared %s at %s: https://maps.google.com/?q=%s]", strs.Filled(strings.TrimSpace(content.Body),
+		out.Text = fmt.Sprintf("[The user shared %s at %s: https://maps.google.com/?q=%s]", strs.Filled(strings.TrimSpace(content.Body),
 			"a place"), at, url.QueryEscape(at))
 	case event.MsgText, event.MsgNotice:
 		out.Text = a.banged(text)
@@ -193,7 +193,7 @@ func (a *account) reacted(ctx context.Context, evt *event.Event) {
 	a.link.Receive(mark)
 }
 
-// Takes the commands a person may run in the chats, so one written after an exclamation mark is read as the command it names, as the
+// Takes the commands a user may run in the chats, so one written after an exclamation mark is read as the command it names, as the
 // apps of Matrix keep the slash for commands of their own
 func (a *account) Menu(_ context.Context, commands []gateway.Command) error {
 	known := map[string]bool{}
@@ -211,7 +211,7 @@ func (a *account) Menu(_ context.Context, commands []gateway.Command) error {
 }
 
 // The text as the command it names, where it opens with an exclamation mark before the name of a command the chats know, its
-// underscores read as dashes where only that names one; the text as it is otherwise
+// underscores read as dashes where only that names one. The text as it is otherwise
 func (a *account) banged(text string) string {
 	if !strings.HasPrefix(text, "!") {
 		return text
@@ -267,7 +267,7 @@ func (a *account) words(ctx context.Context, room id.RoomID, content *event.Mess
 	return strings.TrimSpace(text), called
 }
 
-// What reads the HTML of a message as Markdown: links keep their addresses, a link to a person reads as their name and their id, and
+// What reads the HTML of a message as Markdown: links keep their addresses, a link to a user reads as their name and their id, and
 // one to the account as its @name, which is then cut as a name that calls it
 func (a *account) reading() *format.HTMLParser {
 	reader := *format.MarkdownHTMLParser
@@ -342,7 +342,7 @@ func opens(text, name string) (string, bool) {
 	return strings.TrimLeft(rest, ":, "), true
 }
 
-// An event of a room as the homeserver hands it out, its content read and decrypted where the room is encrypted; nil when the
+// An event of a room as the homeserver hands it out, its content read and decrypted where the room is encrypted. nil when the
 // homeserver hands out none
 func (a *account) find(ctx context.Context, room id.RoomID, message id.EventID) *event.Event {
 	asking, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -364,7 +364,7 @@ func (a *account) find(ctx context.Context, room id.RoomID, message id.EventID) 
 }
 
 // What an event hangs under, the thread it was written in and the message it answers, read beside its content, which an encrypted room
-// leaves readable too; nil for none
+// leaves readable too. nil for none
 func relation(evt *event.Event) *event.RelatesTo {
 	if evt == nil {
 		return nil
@@ -426,7 +426,7 @@ func said(content *event.MessageEventContent) string {
 
 // Tells the host that a message was taken out of a room, by whoever wrote it or by someone who looks after the room, or that a mark a
 // person set was taken off, as Matrix takes either back by redacting the event. What the account takes back itself, and a message of
-// its own someone took out, is no person's withdrawal
+// its own someone took out, is no user's withdrawal
 func (a *account) redacted(ctx context.Context, evt *event.Event) {
 	gone := evt.Redacts
 	if gone == "" {
@@ -466,7 +466,7 @@ func (a *account) read(room id.RoomID, message id.EventID) {
 	})
 }
 
-// Whether the profile has the messages of the person never read, their id matching a pattern it names. A pattern that is no regular
+// Whether the profile has the messages of the user never read, their id matching a pattern it names. A pattern that is no regular
 // expression is said in the log and matches nobody
 func (a *account) ignored(sender id.UserID) bool {
 	for _, pattern := range a.link.Config.GetStringSlice(matrixconfig.IgnorePatterns) {
@@ -475,7 +475,7 @@ func (a *account) ignored(sender id.UserID) bool {
 		}
 		matcher, err := regexp.Compile(pattern)
 		if err != nil {
-			a.link.Log().Warn().Str("pattern", pattern).Err(err).Msg("A pattern of ignored senders of Matrix is no regular expression")
+			a.link.Log().Warn().Str("pattern", pattern).Err(err).Msg("A Matrix ignored-sender pattern is not a valid regular expression")
 			continue
 		}
 		if matcher.MatchString(string(sender)) {
@@ -519,7 +519,7 @@ func (a *account) keep(id string, content *event.MessageEventContent) {
 	})
 }
 
-// Reads the bytes of a file a person sent, decrypted when the room is
+// Reads the bytes of a file a user sent, decrypted when the room is
 func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	a.mu.Lock()
 	content := a.files[file.ID]
@@ -533,7 +533,7 @@ func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, 
 	}
 	uri, err := address.Parse()
 	if err != nil || !uri.IsValid() {
-		return nil, gateway.Refuse(errors.New("The file's message names no file the homeserver keeps."))
+		return nil, gateway.Refuse(errors.New("The file message has no homeserver file reference."))
 	}
 	// A file of a room that is not encrypted comes as the homeserver sends it. An encrypted one is read whole, as its bytes can be
 	// trusted only once all of them matched what the sender wrote down

@@ -93,7 +93,7 @@ func (c checks) program(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	return []doctor.Finding{finding}, nil
 }
 
-// Whether Codex can sign in for every provider set to the Codex app: with Codex's own sign-in, that it is signed in; with the provider's
+// Whether Codex can sign in for every provider set to the Codex app: with Codex's own sign-in, that it is signed in. With the provider's
 // account, that each provider has one Codex can use
 func (c checks) signIn(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	names := c.codex.Providers(cfg)

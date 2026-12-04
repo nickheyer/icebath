@@ -11,7 +11,7 @@ import (
 
 // State of a provider in one to three words and as the sentence its page starts with, by the one function every page, command and message
 // uses: what it needs while it can't be used, Not signed in or Not connected while no credential works, the earliest an account frees up
-// while each reached its limit; Signed in, Connected or Ready once it is ready. While it is not ready the sentence is the one thing wrong
+// while each reached its limit. Signed in, Connected or Ready once it is ready. While it is not ready the sentence is the one thing wrong
 // and the one thing to do, short enough for the line under the page's first
 func providerState(instance provider.Instance, message *providerv1.Provider, credential credentials.Credential, unready error) (string, string) {
 	label := instance.Label()
@@ -24,9 +24,9 @@ func providerState(instance provider.Instance, message *providerv1.Provider, cre
 	}
 	switch {
 	case !instance.Known:
-		return "Needs its plugin", label + " is a kind of provider, " + instance.Spec.Name + ", that no plugin of icebath knows."
+		return "Needs its plugin", label + " has the provider kind " + instance.Spec.Name + ", which no icebath plugin supports."
 	case !message.GetUsable() && instance.Own && credential.BaseURL == "" && instance.Spec.BaseURL == "":
-		return "Needs an address", label + " needs the address of its server."
+		return "Needs an address", label + " needs its server address."
 	case !message.GetUsable():
 		return "Needs a newer icebath", standing
 	case unready != nil:

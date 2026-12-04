@@ -51,7 +51,7 @@ var ultrafast = map[string]provider.Price{
 }
 
 // Prices of the requests the flex tier served, the standard ones halved, as the page lists them for each model in "Flex pricing data",
-// long context over 272K tokens of input included (published8, fetched Dec 1, 2026); a model it does not list costs what is not known
+// long context over 272K tokens of input included (published8, fetched Dec 1, 2026). A model it does not list costs what is not known
 var flex = map[string]provider.Price{
 	"gpt-6-astra": {Input: "5.00", Output: "25.00", CacheRead: "0.50", Threshold: 272000, Above: &provider.Price{Input: "10.00", Output: "37.50", CacheRead: "1.00"}, URL: published8, Version: "openai-flex-2026-12"},
 	"gpt-6-sol":   {Input: "1.00", Output: "5.00", CacheRead: "0.10", Threshold: 272000, Above: &provider.Price{Input: "2.00", Output: "7.50", CacheRead: "0.20"}, URL: published8, Version: "openai-flex-2026-12"},
@@ -61,7 +61,7 @@ var flex = map[string]provider.Price{
 }
 
 // Prices of the requests fast mode served, which the page names priority processing until July 30, 2026, twice the standard ones as it
-// lists them for each model, long context included (published8, fetched Dec 1, 2026); a model it does not list costs what is not known
+// lists them for each model, long context included (published8, fetched Dec 1, 2026). A model it does not list costs what is not known
 var priority = map[string]provider.Price{
 	"gpt-6-astra": {Input: "20.00", Output: "100.00", CacheRead: "2.00", Threshold: 272000, Above: &provider.Price{Input: "40.00", Output: "150.00", CacheRead: "4.00"}, URL: published8, Version: "openai-fast-2026-12"},
 	"gpt-6-sol":   {Input: "4.00", Output: "20.00", CacheRead: "0.40", Threshold: 272000, Above: &provider.Price{Input: "8.00", Output: "30.00", CacheRead: "0.80"}, URL: published8, Version: "openai-fast-2026-12"},

@@ -72,7 +72,7 @@ var tuple = []struct{ key, env, title string }{
 // Where the Vercel settings are, as a sentence names them
 const where = "on the Vercel Sandbox page of /sandbox"
 
-// Credentials from the OIDC token's claims, else the access token with its project and team
+// Credentials from the OIDC token's claims, otherwise the access token with its project and team
 func credentialsOf(cfg *config.Config) (credentials, error) {
 	if oidc := setting(cfg, vercelconfig.OIDCToken); oidc != "" {
 		parts := strings.Split(oidc, ".")
@@ -183,7 +183,7 @@ func describeLinked(linked map[string]string) string {
 	return strs.And(parts)
 }
 
-// The image or runtime, the disk, how Vercel is signed in to, the link file of the folder and whether sandbox files are kept; and why
+// The image or runtime, the disk, how Vercel is signed in to, the link file of the folder and whether sandbox files are kept. And why
 // Vercel Sandbox can't run as check says it, from the same reads of the settings
 func doctor(cfg *config.Config, dir string, _ bool) ([]terminal.Check, error) {
 	var checks []terminal.Check
@@ -243,7 +243,7 @@ func prepare(ctx context.Context, cfg *config.Config, dir string, say func(strin
 	c := &client{credentials: creds, http: newHTTP(cfg)}
 	params := paramsOf(cfg, 0)
 	params.timeout = testLifetime
-	say("Starting a test sandbox…")
+	say("Starting a test sandbox...")
 	s, err := retry("sandbox create", createAttempts, func() (session, error) { return c.create(ctx, params, "") })
 	if err != nil {
 		return fmt.Errorf("Vercel did not start a test sandbox: %w", err)

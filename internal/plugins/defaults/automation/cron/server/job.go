@@ -18,7 +18,7 @@ type Schedule struct {
 	Expr  string        `json:"expr,omitempty"`
 	Every time.Duration `json:"every,omitempty"`
 	RunAt time.Time     `json:"run_at,omitzero"`
-	// The schedule as the person reads it
+	// The schedule as the user reads it
 	Display string `json:"display"`
 	// Id H takes its value from, the job's: filled as the job is read and made, never written
 	Hash string `json:"-"`
@@ -70,7 +70,7 @@ type Job struct {
 	Enabled     bool      `json:"enabled"`
 	State       string    `json:"state"`
 	PausedAt    time.Time `json:"paused_at,omitzero"`
-	// Why it was paused, as the person reads it; and when it resumes by itself, zero for a pause with no end (pauses.go)
+	// Why it was paused, as the user reads it. And when it resumes by itself, zero for a pause with no end (pauses.go)
 	PausedReason string    `json:"paused_reason,omitempty"`
 	ResumeAt     time.Time `json:"resume_at,omitzero"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -81,7 +81,7 @@ type Job struct {
 	// Why the last result was not delivered, empty when it was
 	LastDeliveryError string `json:"last_delivery_error,omitempty"`
 	FailureStreak     int    `json:"failure_streak,omitempty"`
-	// When the person was last told the job keeps failing
+	// When the user was last told the job keeps failing
 	LastAlertAt time.Time `json:"last_alert_at,omitzero"`
 	// Where results go, and failures when they go elsewhere
 	Deliver        string         `json:"deliver"`
@@ -91,17 +91,17 @@ type Job struct {
 	EnabledToolsets *[]string `json:"enabled_toolsets,omitempty"`
 	Workdir         string    `json:"workdir,omitempty"`
 	ReasoningEffort string    `json:"reasoning_effort,omitempty"`
-	// How fast its provider serves its runs: normal, slow, fast or ultrafast; Speed of the jobs settings when empty
+	// How fast its provider serves its runs: normal, slow, fast or ultrafast. Speed of the jobs settings when empty
 	Speed string `json:"speed,omitempty"`
 	// Writable lists the folders its runs change without asking, besides the session's folder.
 	Writable []string `json:"writable,omitempty"`
 	// Zone its cron expression is read in, the profile's when empty
 	Timezone string `json:"timezone,omitempty"`
-	// How late a run may still start, the profile's or worked out from its cadence when zero; and whether runs missed while icebath was
+	// How late a run may still start, the profile's or worked out from its cadence when zero. And whether runs missed while icebath was
 	// off run once on its return, the profile's setting when nil
 	Grace   time.Duration `json:"grace,omitempty"`
 	CatchUp *bool         `json:"catch_up,omitempty"`
-	// Every run goes on in the one session of the job, which the person can open and answer and whose messages each run sees; and
+	// Every run goes on in the one session of the job, which the user can open and answer and whose messages each run sees; and
 	// that session, once a run made it
 	Attach  bool   `json:"attach,omitempty"`
 	Session string `json:"session,omitempty"`
@@ -115,7 +115,7 @@ type Job struct {
 	// fire of it arriving again is refused for
 	Claim *FireClaim `json:"claim,omitempty"`
 	Fired time.Time  `json:"fired,omitzero"`
-	// The run again its ladder waits for after its model could not be reached, nil for none; and the run made up once a provider's limit
+	// The run again its ladder waits for after its model could not be reached, nil for none. And the run made up once a provider's limit
 	// that held it lifts, with the schedule it was set for, zero for none. Each is its next run while it waits (outages.go)
 	Retry          *outages.Retry `json:"unreachable_retry,omitempty"`
 	QuotaHoldUntil time.Time      `json:"quota_hold_until,omitzero"`
@@ -132,7 +132,7 @@ const (
 	Completed = "completed"
 )
 
-// Words of the catch up of a job: runs missed are run once, or skipped; neither for the profile's setting
+// Words of the catch up of a job: runs missed are run once, or skipped. Neither for the profile's setting
 const (
 	CatchUpRun  = "run"
 	CatchUpSkip = "skip"
@@ -173,7 +173,7 @@ func (j *Job) clone() *Job {
 	return &out
 }
 
-// What a person calls the job: its name, else the start of its prompt, its first skill or its id
+// What a user calls the job: its name, otherwise the start of its prompt, its first skill or its id
 func (j *Job) Title() string {
 	return cmp.Or(j.Name, strs.Clip(strs.Line(j.Prompt), 50), strs.First(j.Skills), j.ID)
 }
@@ -183,7 +183,7 @@ func (j *Job) Runnable() bool {
 	return j.Enabled && j.State != Completed
 }
 
-// State as a person reads it
+// State as a user reads it
 func (j *Job) Effective() string {
 	switch {
 	case j.State == Completed:

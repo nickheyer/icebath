@@ -329,7 +329,7 @@ func place(outside map[string]*part, at string, kept Kept) {
 }
 
 // Name of a part outside icebath's folder: below the user's home by where it lies there, so it is restored under the home of whoever
-// restores it, else by its whole path
+// restores it, otherwise by its whole path
 func outsideName(at string) string {
 	if home, err := os.UserHomeDir(); err == nil && fsx.Below(at, fsx.Resolved(home)) {
 		rel, _ := filepath.Rel(fsx.Resolved(home), at)

@@ -103,7 +103,7 @@ func (r *Runner) unscope(profile string) {
 	select {
 	case <-done:
 	case <-time.After(scopeWait):
-		log.Warn().Str("profile", profile).Msg("Work of a profile did not end in time as its folder moved or went")
+		log.Warn().Str("profile", profile).Msg("A profile's work did not finish in time when its folder was moved or removed")
 	}
 }
 
@@ -114,14 +114,14 @@ func (r *Runner) Serve() {
 	r.mu.Unlock()
 }
 
-// Sets how to tell whether this process works on a profile; a terminal claims schedules of those profiles only
+// Sets how to tell whether this process works on a profile. A terminal claims schedules of those profiles only
 func (r *Runner) Using(using func(profile string) bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.using = using
 }
 
-// Whether this process works on the profile; before Using is called, only the profile it started on
+// Whether this process works on the profile. Before Using is called, only the profile it started on
 func (r *Runner) Uses(profile string) bool {
 	r.mu.Lock()
 	using := r.using
@@ -132,7 +132,7 @@ func (r *Runner) Uses(profile string) bool {
 	return using(profile)
 }
 
-// Turns schedule claims off or on; a terminal whose server did not answer turns them off and leaves schedules and chat apps to that server
+// Turns schedule claims off or on. A terminal whose server did not answer turns them off and leaves schedules and chat apps to that server
 func (r *Runner) Schedules(on bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -159,7 +159,7 @@ func (r *Runner) wantPath(profile string) string {
 
 // Whether this process runs the profile's schedules (job timers, loops, webhooks) and chat apps. One process holds the claim in the
 // profile's folder: a terminal claims the profiles it works on, the server claims the rest. The server gives a claim up when a terminal asks
-// for it; a terminal takes one over when the terminal holding it ends
+// for it. A terminal takes one over when the terminal holding it ends
 func (r *Runner) Scheduling(profile string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -301,24 +301,24 @@ func (r *Runner) unclaim(profile string) {
 	r.waived[profile] = time.Now().Add(waive)
 }
 
-// Why the profile can't be renamed or deleted now because of runs or background work in this process; Elsewhere covers other processes
+// Why the profile can't be renamed or deleted now because of runs or background work in this process. Elsewhere covers other processes
 func (r *Runner) Holds(profile string) string {
 	r.mu.Lock()
 	running := r.busy[profile] > 0
 	for _, run := range r.live {
 		if run.Profile == profile {
 			r.mu.Unlock()
-			return "Runs of the profile are going on. Stop them in Runs, or wait for them to end."
+			return "The profile has active runs. Stop them in Runs, or wait for them to finish."
 		}
 	}
 	r.mu.Unlock()
 	if running {
-		return "Background work of the profile, such as a scheduled job's script, is going on. Wait for it to end."
+		return "The profile has background work running, such as a scheduled job's script. Wait for it to finish."
 	}
 	return ""
 }
 
-// Why the profile can't be renamed or deleted now because another process runs jobs of it; empty when none does
+// Why the profile can't be renamed or deleted now because another process runs jobs of it. Empty when none does
 func (r *Runner) Elsewhere(profile string) string {
 	if r.runsElsewhere(profile) {
 		return "Another terminal or the server is running jobs of " + profile + ". Stop them in Runs there, or wait for them to finish."
@@ -359,7 +359,7 @@ func (r *Runner) halt(profile, why string) error {
 		case <-run.over:
 			continue
 		case <-wait.C:
-			log.Warn().Str("profile", profile).Msg("Runs of a profile did not end in time as its folder moved or went")
+			log.Warn().Str("profile", profile).Msg("A profile's runs did not finish in time when its folder was moved or removed")
 		}
 		break
 	}
@@ -369,7 +369,7 @@ func (r *Runner) halt(profile, why string) error {
 	return r.stopProfile(profile)
 }
 
-// Stops the runs going on in a session that was deleted; a session closed keeps its runs
+// Stops the runs going on in a session that was deleted. A session closed keeps its runs
 func (r *Runner) release(ctx context.Context, session string) {
 	r.mu.Lock()
 	var runs []*Run
@@ -386,7 +386,7 @@ func (r *Runner) release(ctx context.Context, session string) {
 			continue
 		}
 		if _, err := store.Get(ctx, session); errors.Is(err, sessions.ErrNotFound) {
-			run.stop(HaltSession, "The session of the run was deleted, so the run was stopped.")
+			run.stop(HaltSession, "The run's session was deleted, so the run was stopped.")
 		}
 	}
 }

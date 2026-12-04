@@ -19,7 +19,7 @@ const blackHole = "BlackHole 2ch"
 const bridgeLimit = 10 * time.Second
 
 // A virtual microphone of this computer the bot's voice goes into: on Linux a PulseAudio null sink and a virtual source on its monitor,
-// loaded for the call and unloaded after it; on macOS BlackHole, which a person installs
+// loaded for the call and unloaded after it. On macOS BlackHole, which a user installs
 type bridge struct {
 	// Sink the voice is played into, and the source Chrome takes as its microphone
 	sink, source string
@@ -54,7 +54,7 @@ func audioCommand(ctx context.Context, name string, args ...string) (string, err
 	return text, nil
 }
 
-// First line of the text, else the fallback
+// First line of the text, otherwise the fallback
 func firstLine(text, fallback string) string {
 	if line, _, _ := strings.Cut(strings.TrimSpace(text), "\n"); line != "" {
 		return line
@@ -78,7 +78,7 @@ func DeviceMissing(ctx context.Context) string {
 	case "darwin":
 		out, err := audioCommand(ctx, "system_profiler", "SPAudioDataType")
 		if err != nil {
-			return "The audio devices of this Mac can't be read: " + err.Error()
+			return "This Mac's audio devices can't be read: " + err.Error()
 		}
 		if !strings.Contains(out, "BlackHole") {
 			return "BlackHole is not installed. Install it with brew install blackhole-2ch, then choose BlackHole 2ch as the input in System " +
@@ -86,7 +86,7 @@ func DeviceMissing(ctx context.Context) string {
 		}
 		return ""
 	}
-	return "icebath drives a virtual microphone on Linux and macOS alone, so the bot speaks through the page of the call here."
+	return "icebath only supports a virtual microphone on Linux and macOS, so the bot speaks through the call page here."
 }
 
 // Sets the virtual microphone up for a call of the profile
@@ -127,11 +127,11 @@ func setUp(ctx context.Context, profile string) (*bridge, error) {
 func moduleID(out string) (int, error) {
 	fields := strings.Fields(firstLine(out, ""))
 	if len(fields) == 0 {
-		return 0, errors.New("pactl load-module said no module.")
+		return 0, errors.New("pactl load-module did not return a module.")
 	}
 	id, err := strconv.Atoi(fields[len(fields)-1])
 	if err != nil {
-		return 0, fmt.Errorf("pactl load-module said %q, which names no module.", strings.TrimSpace(out))
+		return 0, fmt.Errorf("pactl load-module returned %q, which is not a module id.", strings.TrimSpace(out))
 	}
 	return id, nil
 }

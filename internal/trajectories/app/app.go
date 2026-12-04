@@ -1,5 +1,5 @@
 // The screen of Trajectories: the files of trajectories the profile keeps with their size, saving every session as one on and off, sending
-// a file to the person's Hugging Face dataset, and compressing a file or a folder to the token budget, each compression followed with its
+// a file to the user's Hugging Face dataset, and compressing a file or a folder to the token budget, each compression followed with its
 // metrics, stopped, continued and forgotten
 package app
 
@@ -46,7 +46,7 @@ var trajectoryKeys = []keys.Action{
 		Default: []string{"s"}},
 	{ID: "trajectories.upload", Context: trajectoriesContext, Label: "upload",
 		Doc: "Send the selected file to your Hugging Face dataset of trajectories", Default: []string{"u"}},
-	{ID: "trajectories.stop", Context: trajectoriesContext, Label: "stop", Doc: "Stop the selected compression, or go on with it",
+	{ID: "trajectories.stop", Context: trajectoriesContext, Label: "stop", Doc: "Stop or resume the selected compression",
 		Default: []string{"x"}},
 }
 
@@ -226,7 +226,7 @@ func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	return stamp.AsTime()
 }
 
-// What a person calls the state of a compression, in the colour of what it means
+// What a user calls the state of a compression, in the colour of what it means
 func stateWords(state string, t theme.Theme) string {
 	switch state {
 	case "running":
@@ -284,7 +284,7 @@ func (p *page) detail(it item) []string {
 	return lines
 }
 
-// Reads the files and the compressions again, then runs then; a read that answers after one asked later is dropped
+// Reads the files and the compressions again, then runs then. A read that answers after one asked later is dropped
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -364,7 +364,7 @@ func (p *page) save() tea.Cmd {
 	})
 }
 
-// Sends the file to the person's Hugging Face dataset of trajectories, asking whether a dataset made for it is public and for a token when
+// Sends the file to the user's Hugging Face dataset of trajectories, asking whether a dataset made for it is public and for a token when
 // the profile keeps none
 func (p *page) upload(file *trajectoriesv1.File) tea.Cmd {
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
@@ -421,10 +421,10 @@ func (p *page) compress(input string) tea.Cmd {
 	defaults := p.files.GetDefaults()
 	fields := []cards.Field{
 		{ID: "input", Label: "Trajectories", Value: input, Required: true, Path: cards.PathFile,
-			Help: "A JSONL file of trajectories, or a folder of them."},
+			Help: "A trajectory JSONL file, or a folder with such files."},
 		{ID: "target", Label: "Token budget", Kind: cards.FieldNumber, Value: number(int64(defaults.GetTarget())),
-			Help: "The most tokens a trajectory may hold once compressed."},
-		{ID: "tokenizer", Label: "Tokenizer", Value: defaults.GetTokenizer(),
+			Help: "Token limit for a compressed trajectory."},
+		{ID: "tokenizer", Label: "Tokenizer", Value: defaults.GetTokenizer(), Required: true,
 			Help: "Training model tokenizer: a Hugging Face repository or local folder."},
 		{ID: "model", Label: "Helper model", Kind: cards.FieldChoice, Picked: true, Help: "Model for generating summaries."},
 		{ID: "dry", Label: "Plan only", Kind: cards.FieldBool, Value: "false",
@@ -452,7 +452,7 @@ func (p *page) compress(input string) tea.Cmd {
 				Done:   func(values map[string]string) tea.Cmd { return f.Commit(field.ID, fromYAML(values[field.ID])) }}
 			cmd, ok := p.kit.Choose(p.hub, providerconfig.PickModel, ask)
 			if !ok {
-				return p.hub.Fail("No screen here picks models. Name one as provider:model with /trajectory compress --model.")
+				return p.hub.Fail("No model picker is available here. Set one as provider:model with /trajectory compress --model.")
 			}
 			return cmd
 		},
@@ -466,7 +466,7 @@ func (p *page) compress(input string) tea.Cmd {
 				if text := strings.TrimSpace(values[field.id]); text != "" {
 					n, err := strconv.Atoi(text)
 					if err != nil || n < 0 {
-						return p.hub.Fail("The budget and the size of a summary are whole numbers of tokens.")
+						return p.hub.Fail("The budget and the summary size must be whole token counts.")
 					}
 					*field.into = int32(n)
 				}
@@ -541,7 +541,7 @@ func metrics(j *trajectoriesv1.Job, t theme.Theme) []string {
 	o := j.GetOptions()
 	lines := []string{render.Group("Compression "+j.GetId(), t), stateWords(j.GetState(), t), "From " + o.GetInput()}
 	if !o.GetDry() {
-		lines = append(lines, "Into "+j.GetOutput(), "Summaries by "+cmp.Or(o.GetModel(), "the helper model of Trajectory summaries")+".")
+		lines = append(lines, "Into "+j.GetOutput(), "Summaries by "+cmp.Or(o.GetModel(), "the Trajectory summaries helper model")+".")
 	}
 	lines = append(lines, fmt.Sprintf("%d of %d done: %d compressed, %d under the budget, %d failed, %d took too long; %d going now, %d "+
 		"summaries asked.", j.GetDone(), j.GetTotal(), j.GetCompressed(), j.GetSkipped(), j.GetFailed(), j.GetTimeouts(), j.GetInFlight(),
@@ -564,10 +564,10 @@ func metrics(j *trajectoriesv1.Job, t theme.Theme) []string {
 		fmt.Sprintf("%d in all: %d compressed, %d under the budget, %d still over it, %d failed.", m.GetTotal(), m.GetCompressed(),
 			m.GetSkipped(), m.GetOverLimit(), m.GetFailed()))
 	if m.GetCompressed() > 0 {
-		lines = append(lines, "", render.Group("Of those compressed", t),
-			fmt.Sprintf("On average %s of their tokens kept, %s tokens saved and %s turns removed.", percent(m.GetAverageRatio()),
+		lines = append(lines, "", render.Group("Compressed", t),
+			fmt.Sprintf("Average: %s tokens kept, %s tokens saved and %s turns removed.", percent(m.GetAverageRatio()),
 				strs.Number(m.GetAverageSaved()), strs.Number(m.GetAverageRemoved())),
-			fmt.Sprintf("Ratios from %s to %s, the middle %s; tokens saved from %s to %s, the middle %s.", percent(m.GetRatioMin()),
+			fmt.Sprintf("Ratios from %s to %s, median %s. Tokens saved from %s to %s, median %s.", percent(m.GetRatioMin()),
 				percent(m.GetRatioMax()), percent(m.GetRatioMedian()), strs.Thousands(m.GetSavedMin()), strs.Thousands(m.GetSavedMax()),
 				strs.Thousands(m.GetSavedMedian())))
 	}

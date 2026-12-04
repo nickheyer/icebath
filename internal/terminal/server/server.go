@@ -28,7 +28,7 @@ func (s *service) Mount(services *connect.Server) {
 	terminalv1connect.RegisterSudoServiceHandler(services, s)
 }
 
-// Lists the processes of the profile the request names, its window's for a request that names none, else the one in use. A session's
+// Lists the processes of the profile the request names, its window's for a request that names none, otherwise the one in use. A session's
 // process of another profile, such as one started before its session moved there, is not listed, so processes run for one profile stay out
 // of reach of a window of another on a shared server
 func (s *service) List(ctx context.Context, request *terminalv1.ListRequest) (*terminalv1.ListResponse, error) {
@@ -90,7 +90,7 @@ func (s *service) Kill(ctx context.Context, request *terminalv1.KillRequest) (*t
 }
 
 // Stops the running processes of the session that run for the profile the request names, its window's for a request that names none,
-// else the one in use, as the processes screen stops those of one session
+// otherwise the one in use, as the processes screen stops those of one session
 func (s *service) Stop(ctx context.Context, request *terminalv1.StopRequest) (*terminalv1.StopResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

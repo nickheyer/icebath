@@ -1,5 +1,5 @@
-// Package shellpath is what a person types in the shells of this computer: the command icebath and the shell commands of the profiles on
-// the PATH of every shell they use, with the completions of icebath, looked at and put right from inside the program; and what an install
+// Package shellpath is what a user types in the shells of this computer: the command icebath and the shell commands of the profiles on
+// the PATH of every shell they use, with the completions of icebath, looked at and put right from inside the program. And what an install
 // script leaves the program to finish the first time it starts
 package shellpath
 
@@ -21,19 +21,19 @@ import (
 
 // Parts of icebath that settle what an install owes at the first start after it, as the record of the settings folder names them
 const (
-	// The completions of the person's shells
+	// The completions of the user's shells
 	partCommands = "commands"
 	// partPrograms drops the programs left out at the install from the profile.
 	partPrograms = "programs"
 )
 
-// The shells of the person as icebath sets them up, and what the first start after an install finishes
+// The shells of the user as icebath sets them up, and what the first start after an install finishes
 type ShellPath struct {
 	config   *config.Config
 	packages *packages.Packages
 
 	mu sync.Mutex
-	// Tells the person on a profile something once, nil until Telling names how
+	// Tells the user on a profile something once, nil until Telling names how
 	tell func(profile, text string)
 	// What the first start after an install does now, empty when nothing
 	settling string
@@ -52,7 +52,7 @@ func New(cfg *config.Config, pk *packages.Packages) *ShellPath {
 	return s
 }
 
-// Names how the person is told what the first start after an install did, in the sessions of the profile in use
+// Names how the user is told what the first start after an install did, in the sessions of the profile in use
 func (s *ShellPath) Telling(tell func(profile, text string)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -73,7 +73,7 @@ func (s *ShellPath) Start() {
 	s.group.Go(func() { s.settle(s.ctx, in, commands, programs) })
 }
 
-// Stops what the first start does, waiting for it; what it did not finish is owed again at the next start
+// Stops what the first start does, waiting for it. What it did not finish is owed again at the next start
 func (s *ShellPath) Close() error {
 	s.cancel()
 	s.group.Wait()
@@ -105,19 +105,19 @@ func (s *ShellPath) settle(ctx context.Context, in install.Install, commands, pr
 	cfg := s.config
 	var said []string
 	if commands {
-		s.doing("Writing the completions of your shells")
+		s.doing("Writing shell completions")
 		written, err := s.complete(ctx, in)
 		switch {
 		case err != nil:
-			log.Warn().Err(err).Msg("The completions of the shells could not be written at the first start after the install")
-			said = append(said, "The completions of your shells could not be written: "+strs.Lower(strings.TrimSuffix(err.Error(), "."))+
+			log.Warn().Err(err).Msg("Shell completions could not be written on the first start after the install")
+			said = append(said, "Shell completions could not be written: "+strs.Lower(strings.TrimSuffix(err.Error(), "."))+
 				". /path writes them again.")
 		case len(written) > 0:
 			said = append(said, "icebath wrote its completions for "+strs.And(written)+": a new shell completes it as you press tab.")
 		}
 		if err == nil && ctx.Err() == nil {
 			if err := in.Settle(ctx, cfg.Dir(), partCommands); err != nil {
-				log.Warn().Err(err).Msg("The record of what the first start settled could not be written")
+				log.Warn().Err(err).Msg("The first-start record could not be written")
 			}
 		}
 	}
@@ -126,7 +126,7 @@ func (s *ShellPath) settle(ctx context.Context, in install.Install, commands, pr
 		if err := s.leaveOut(ctx, in); err != nil {
 			log.Warn().Err(err).Msg("The programs left out at the install could not be removed from the profile")
 		} else if err := in.Settle(ctx, cfg.Dir(), partPrograms); err != nil {
-			log.Warn().Err(err).Msg("The record of what the first start settled could not be written")
+			log.Warn().Err(err).Msg("The first-start record could not be written")
 		}
 	}
 	if ctx.Err() == nil {

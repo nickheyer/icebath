@@ -203,7 +203,7 @@ func (s *Scope) render(byCategory map[string][]row, opts IndexOptions, unloadabl
 	return "## Skills\n" +
 		"Before replying, scan the skills below. If a skill matches or is even partially relevant to your " +
 		"task, you MUST load it with skill_view(name) and follow its instructions. Err on the side of " +
-		"loading: it is always better to have context you don't need than to miss critical steps, pitfalls, " +
+		"loading: extra context is always better than missing critical steps, pitfalls, " +
 		"or established workflows. Skills contain specialized knowledge (API endpoints, tool-specific " +
 		"commands, and proven workflows) that outperforms general-purpose approaches. Load the skill " +
 		"even if you think you could handle the task with basic tools like " + basic + ". " +
@@ -229,7 +229,7 @@ const (
 	notePrefix  = "[System: The skills available in this conversation changed after its system prompt was built."
 	addedHead   = "Now available (load with skill_view(name) when relevant, like the skills listed in the system prompt):"
 	removedHead = "No longer available:"
-	accurate    = " The skills listed in the system prompt are accurate again; earlier skill-change notes are superseded."
+	accurate    = " The skills listed in the system prompt are accurate again. Earlier skill-change notes are superseded."
 	addedIndent = "    - "
 )
 
@@ -248,7 +248,7 @@ func rowName(line string) string {
 	return strings.TrimSpace(name)
 }
 
-// Row of every skill the index in a prompt lists, by name; one listed by name only maps to nothing
+// Row of every skill the index in a prompt lists, by name. One listed by name only maps to nothing
 func listing(prompt string) map[string]string {
 	out := map[string]string{}
 	m := indexBlock.FindStringSubmatch(prompt)
@@ -336,7 +336,7 @@ func Unnoted(text string) string {
 }
 
 // A note for the next turn when the skills the scope can load differ from those the session's prompt lists by something the model
-// was not told yet, in the newest note of its user messages; none when there is nothing new to tell. The prompt keeps the index it was
+// was not told yet, in the newest note of its user messages. None when there is nothing new to tell. The prompt keeps the index it was
 // built with, so its cache holds
 func (s *Scope) Changes(ctx context.Context, prompt string, opts IndexOptions, history []string) string {
 	stored := listing(prompt)

@@ -25,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Mark before what the owner of an account kept for the agent typed on its phone, so the agent tells it from what the person wrote
+// Mark before what the owner of an account kept for the agent typed on its phone, so the agent tells it from what the user wrote
 const ownerMark = "[The owner of the account wrote this] "
 
 // Words for the file a message answered holds, by its kind, where it says nothing itself
@@ -34,7 +34,7 @@ var sentKinds = map[string]string{gateway.Image: "sent an image", gateway.Video:
 	gateway.Sticker: "sent a sticker"}
 
 // Hands a message to the host. On an account of the agent's own what anyone else writes is taken, with what its owner types on its
-// phone where the profile asks for that, and on the person's own account what they write in the chat with themselves. What the device
+// phone where the profile asks for that, and on the user's own account what they write in the chat with themselves. What the device
 // sent itself never comes back
 func (d *device) arrived(e *events.Message) {
 	info, m := e.Info, unwrapped(e.Message)
@@ -48,11 +48,11 @@ func (d *device) arrived(e *events.Message) {
 	if echo || !owner && !d.answered(info) {
 		return
 	}
-	// Who wrote the message, which names it with its own id, and the person it is handed under
+	// Who wrote the message, which names it with its own id, and the user it is handed under
 	writer := info.Sender.ToNonAD()
 	sender, alternate := writer, info.SenderAlt.ToNonAD()
 	if owner {
-		// What the owner types goes to the session of the person they write to, whose chat it is
+		// What the owner types goes to the session of the user they write to, whose chat it is
 		sender, alternate = info.Chat.ToNonAD(), info.RecipientAlt.ToNonAD()
 	}
 	// A person WhatsApp names by an id of its own is known by their phone number where WhatsApp told it, with the message or before, so
@@ -124,7 +124,7 @@ func (d *device) arrived(e *events.Message) {
 	for _, name := range names {
 		out.Mentioned = out.Mentioned || writes(out.Text, name)
 	}
-	// In the chat with themselves, a message under the heading of answers is one of the agent's that came back, not the person's
+	// In the chat with themselves, a message under the heading of answers is one of the agent's that came back, not the user's
 	if above := heading(d.link.Config); above != "" && strings.HasPrefix(strings.TrimSpace(out.Text), above) {
 		return
 	}
@@ -144,7 +144,7 @@ func (d *device) arrived(e *events.Message) {
 	}
 	d.mu.Lock()
 	kept := d.store(key, info, m)
-	// What the person wrote is marked as read once an answer is written in the chat, where the profile asks for that
+	// What the user wrote is marked as read once an answer is written in the chat, where the profile asks for that
 	if !edited && !info.IsFromMe && d.link.Config.GetBool(whatsappconfig.ReadReceipts) {
 		unread := append(d.unread[place.ID], kept)
 		d.unread[place.ID] = unread[max(0, len(unread)-unreadKept):]
@@ -180,7 +180,7 @@ func unwrapped(m *waE2E.Message) *waE2E.Message {
 	return m
 }
 
-// A person as the host knows them: by their phone number where it is known, else by the id WhatsApp gave them, with every other id they
+// A user as the host knows them: by their phone number where it is known, otherwise by the id WhatsApp gave them, with every other id they
 // go by among their aliases
 func person(sender, number types.JID, name string) gateway.Person {
 	from := gateway.Person{ID: strs.Filled(number.User, sender.User), Name: strs.Filled(name, number.User, sender.User),
@@ -195,7 +195,7 @@ func person(sender, number types.JID, name string) gateway.Person {
 }
 
 // What a message says as the agent reads it: its text or the caption of its file, a line for what holds no text of its own, such as a
-// place, a contact or a poll, and for what a business sent, its text with the choices it offers; empty for a message that says nothing
+// place, a contact or a poll, and for what a business sent, its text with the choices it offers. Empty for a message that says nothing
 func said(m *waE2E.Message) string {
 	switch {
 	case m.GetConversation() != "":
@@ -236,7 +236,7 @@ func said(m *waE2E.Message) string {
 		return listed(m.GetListMessage())
 	case m.GetInteractiveMessage() != nil:
 		return interactive(m.GetInteractiveMessage())
-	// A choice a person picked under what a business sent says what they picked
+	// A choice a user picked under what a business sent says what they picked
 	case m.GetButtonsResponseMessage() != nil:
 		return strs.Filled(m.GetButtonsResponseMessage().GetSelectedDisplayText(), m.GetButtonsResponseMessage().GetSelectedButtonID())
 	case m.GetListResponseMessage() != nil:
@@ -264,7 +264,7 @@ func pollOf(m *waE2E.Message) *waE2E.PollCreationMessage {
 	return nil
 }
 
-// A poll a person started, as a line the agent reads with its question and its choices
+// A poll a user started, as a line the agent reads with its question and its choices
 func polled(poll *waE2E.PollCreationMessage) string {
 	var choices []string
 	for _, option := range poll.GetOptions() {
@@ -272,7 +272,7 @@ func polled(poll *waE2E.PollCreationMessage) string {
 			choices = append(choices, name)
 		}
 	}
-	line := fmt.Sprintf("[The person started the poll %q", strs.Filled(poll.GetName(), "with no question"))
+	line := fmt.Sprintf("[The user started the poll %q", strs.Filled(poll.GetName(), "with no question"))
 	if len(choices) > 0 {
 		line += " with the choices " + strs.And(choices)
 	}
@@ -377,7 +377,7 @@ func interactive(message *waE2E.InteractiveMessage) string {
 	return offered([]string{head.GetTitle(), head.GetSubtitle(), message.GetBody().GetText(), message.GetFooter().GetText()}, choices)
 }
 
-// The part of a message that holds its file, with the kind of file it is, nil for a message that carries none: what a person sent, or
+// The part of a message that holds its file, with the kind of file it is, nil for a message that carries none: what a user sent, or
 // the image, video or document at the head of what a business sent
 func media(m *waE2E.Message) (whatsmeow.DownloadableMessage, string) {
 	switch {
@@ -423,7 +423,7 @@ func media(m *waE2E.Message) (whatsmeow.DownloadableMessage, string) {
 	return nil, ""
 }
 
-// The file a message carries as the host takes it, by the id the host fetches its bytes with; nil for a message that carries none
+// The file a message carries as the host takes it, by the id the host fetches its bytes with. nil for a message that carries none
 func fileOf(m *waE2E.Message, id string) *gateway.File {
 	part, kind := media(m)
 	if part == nil {
@@ -452,7 +452,7 @@ func fileOf(m *waE2E.Message, id string) *gateway.File {
 	return file
 }
 
-// What a message says of its place in the chat, whatever kind of message it is: whom it names and the message it answers; nil for none
+// What a message says of its place in the chat, whatever kind of message it is: whom it names and the message it answers. nil for none
 func contextOf(m *waE2E.Message) *waE2E.ContextInfo {
 	if m == nil {
 		return nil
@@ -480,7 +480,7 @@ func contextField(part protoreflect.Message) protoreflect.FieldDescriptor {
 	return about
 }
 
-// Whether the text holds the number, not as part of a longer one, as a person writes a number to call whoever has it
+// Whether the text holds the number, not as part of a longer one, as a user writes a number to call whoever has it
 func writes(text, number string) bool {
 	return number != "" && regexp.MustCompile(`(^|\D)`+regexp.QuoteMeta(number)+`(\D|$)`).MatchString(text)
 }
@@ -499,7 +499,7 @@ func uncalled(text string, names []string) string {
 }
 
 // The message one answers, as far as WhatsApp sent it along: who wrote it, what it says or what kind of file it holds, and whether the
-// agent wrote it; with the file it holds, which the device keeps for the host to fetch, nil for none
+// agent wrote it. With the file it holds, which the device keeps for the host to fetch, nil for none
 func (d *device) quoted(info types.MessageInfo, about *waE2E.ContextInfo) (*gateway.Quote, *gateway.File) {
 	stanza := types.MessageID(about.GetStanzaID())
 	author, _ := types.ParseJID(about.GetParticipant())
@@ -520,7 +520,7 @@ func (d *device) quoted(info types.MessageInfo, about *waE2E.ContextInfo) (*gate
 			message = remembered
 		}
 	}
-	// On the person's own account their notes are the account's as much as the agent's answers, so only what the device sent, or what
+	// On the user's own account their notes are the account's as much as the agent's answers, so only what the device sent, or what
 	// stands under the heading of answers, is the agent's
 	own := kept != nil && kept.posted
 	if !own && d.mine(author) {
@@ -541,7 +541,7 @@ func (d *device) quoted(info types.MessageInfo, about *waE2E.ContextInfo) (*gate
 		return quote, nil
 	}
 	// The file is fetched from the copy in the answer where the device holds nothing of the message itself, such as one it only saw
-	// marked with an emoji. A message of another chat, as a person answers in private what was said in a group, is that chat's
+	// marked with an emoji. A message of another chat, as a user answers in private what was said in a group, is that chat's
 	chat := info.Chat
 	if remote, err := types.ParseJID(about.GetRemoteJID()); err == nil && !remote.IsEmpty() {
 		chat = remote.ToNonAD()
@@ -559,8 +559,8 @@ func (d *device) quoted(info types.MessageInfo, about *waE2E.ContextInfo) (*gate
 	return quote, file
 }
 
-// What a message one answers says as the agent reads it: what it says, else the name of the document it holds, else what kind of file
-// it holds; empty for none of these
+// What a message one answers says as the agent reads it: what it says, otherwise the name of the document it holds, otherwise what kind of
+// file it holds. Empty for none of these
 func quotedText(m *waE2E.Message) string {
 	if text := said(m); text != "" {
 		return text
@@ -572,15 +572,15 @@ func quotedText(m *waE2E.Message) string {
 	return sentKinds[kind]
 }
 
-// A place a person shared, as a line the agent reads with a link to the map
+// A place a user shared, as a line the agent reads with a link to the map
 func located(name, address string, latitude, longitude float64) string {
 	at := fmt.Sprintf("%g, %g", latitude, longitude)
 	place := strings.Trim(strings.Join([]string{strings.TrimSpace(name), strings.TrimSpace(address)}, ", "), ", ")
-	return fmt.Sprintf("[The person shared %s at %s: https://maps.google.com/?q=%s]", strs.Filled(place, "a place"), at,
+	return fmt.Sprintf("[The user shared %s at %s: https://maps.google.com/?q=%s]", strs.Filled(place, "a place"), at,
 		url.QueryEscape(at))
 }
 
-// A contact card a person shared, as a line the agent reads with the name and the numbers the card holds
+// A contact card a user shared, as a line the agent reads with the name and the numbers the card holds
 func contact(name, card string) string {
 	var numbers []string
 	for _, line := range strings.Split(strings.ReplaceAll(card, "\r\n", "\n"), "\n") {
@@ -592,15 +592,15 @@ func contact(name, card string) string {
 			name = strings.TrimSpace(value)
 		}
 	}
-	shared := "[The person shared the contact " + strs.Filled(strings.TrimSpace(name), "without a name")
+	shared := "[The user shared the contact " + strs.Filled(strings.TrimSpace(name), "without a name")
 	if len(numbers) > 0 {
 		shared += ", " + strs.And(numbers)
 	}
 	return shared + "]"
 }
 
-// The phone number of a person: the id itself when it is one, the other id WhatsApp sent with it when that is, else the number the
-// device's store has kept for WhatsApp's own id; empty when none is known
+// The phone number of a person: the id itself when it is one, the other id WhatsApp sent with it when that is, otherwise the number the
+// device's store has kept for WhatsApp's own id. Empty when none is known
 func (d *device) number(sender, alternate types.JID) types.JID {
 	for _, jid := range []types.JID{sender, alternate} {
 		if jid.Server == types.DefaultUserServer && jid.User != "" {
@@ -617,7 +617,7 @@ func (d *device) number(sender, alternate types.JID) types.JID {
 	return found.ToNonAD()
 }
 
-// Whether a message is one the profile answers: on an account of the agent's own, what anyone else wrote, and on the person's own
+// Whether a message is one the profile answers: on an account of the agent's own, what anyone else wrote, and on the user's own
 // account, only what they wrote in the chat with themselves
 func (d *device) answered(info types.MessageInfo) bool {
 	if d.link.Config.GetString(whatsappconfig.Mode) != whatsappconfig.ModeSelf {
@@ -671,7 +671,7 @@ func (d *device) voted(e *events.Message, place gateway.Chat, from gateway.Perso
 }
 
 // Hands the host an emoji a person set on a message, or took off it. WhatsApp keeps one emoji of a person on a message, so a new one
-// takes the place of the one before, which the host hears was taken off, and it tells of one taken off without naming it, which the
+// replaces the one before, which the host hears was taken off, and it tells of one taken off without naming it, which the
 // device remembers
 func (d *device) reacted(e *events.Message, place gateway.Chat, from gateway.Person) {
 	reaction := e.Message.GetReactionMessage()
@@ -688,7 +688,7 @@ func (d *device) reacted(e *events.Message, place gateway.Chat, from gateway.Per
 	if target == "" {
 		return
 	}
-	// The message marked was written by whoever marked it where the key says so, else by whom the key names in a group, and by the
+	// The message marked was written by whoever marked it where the key says so, otherwise by whom the key names in a group, and by the
 	// account in a chat of two
 	writer := e.Info.Sender.ToNonAD()
 	if !key.GetFromMe() {
@@ -722,7 +722,7 @@ func (d *device) reacted(e *events.Message, place gateway.Chat, from gateway.Per
 	}
 }
 
-// Reads the bytes of a file a person sent. WhatsApp keeps a file a while only, so one it no longer holds is asked of the phone it came
+// Reads the bytes of a file a user sent. WhatsApp keeps a file a while only, so one it no longer holds is asked of the phone it came
 // from, which uploads it again
 func (d *device) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	id, _ := parseID(file.ID)
@@ -742,7 +742,7 @@ func (d *device) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, e
 		data, err = d.reupload(ctx, kept.info, part)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("WhatsApp would not hand the file out: %w", err)
+		return nil, fmt.Errorf("WhatsApp refused the file download: %w", err)
 	}
 	return io.NopCloser(bytes.NewReader(data)), nil
 }

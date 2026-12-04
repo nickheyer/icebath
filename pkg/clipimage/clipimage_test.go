@@ -303,7 +303,7 @@ func TestBounds(t *testing.T) {
 		t.Fatalf("too many pixels: %v", err)
 	}
 	big := append(header(10, 10), make([]byte, MaxBytes)...)
-	if _, err := Made(context.Background(), nil, big); err == nil || !strings.Contains(err.Error(), "more than the") {
+	if _, err := Made(context.Background(), nil, big); err == nil || !strings.Contains(err.Error(), "image limit") {
 		t.Fatalf("too large: %v", err)
 	}
 	// The header of a GIF of 20000 by 20000 pixels and nothing of its picture: refused for its size before anything decodes it

@@ -35,7 +35,7 @@ const (
 // How room.activity says a discussion came to rest when it paused at the most it may take, rather than with every member having had its say
 const restBounded = "bounded"
 
-// Id of the actor of a message the person at this computer sent
+// Id of the actor of a message the user at this computer sent
 const localActor = "local"
 
 // A handle named after an @ in a text, as the rooms read who a message asks
@@ -43,8 +43,8 @@ var mentionShape = regexp.MustCompile(`(?i)@([A-Za-z0-9][A-Za-z0-9._:-]*)`)
 
 // Words the service gives for why something happened that the screen says in plain words
 var reasons = map[string]string{
-	"max_messages":                   "it took the most replies it may",
-	"max_rounds":                     "it took the most rounds it may",
+	"max_messages":                   "it reached its reply limit",
+	"max_rounds":                     "it reached its round limit",
 	"silent_round":                   "a round went by with no reply",
 	"superseded_by_newer_user_event": "a newer message took its place",
 	"outcome_unknown":                "it is not known whether it answered",
@@ -69,12 +69,12 @@ func (r *room) member(id string) *roomsv1.Member {
 	return nil
 }
 
-// What a person reads for the member of the id: its name, else its handle, else the id for one the room does not seat
+// What a user reads for the member of the id: its name, otherwise its handle, otherwise the id for one the room does not seat
 func (r *room) who(id string) string {
 	return cmp.Or(label(r.member(id)), id)
 }
 
-// What a person reads for who wrote a message: the name the message came with, empty for the person at this computer, whom the screen
+// What a user reads for who wrote a message: the name the message came with, empty for the user at this computer, whom the screen
 // addresses as such
 func sender(actor *roomsv1.Actor) string {
 	if actor.GetId() == localActor || actor.GetId() == "" {
@@ -83,7 +83,7 @@ func sender(actor *roomsv1.Actor) string {
 	return cmp.Or(strings.TrimSpace(actor.GetName()), actor.GetId())
 }
 
-// What the member of a reply not over does now, in the words of the room; empty for a standing that is no reply not over
+// What the member of a reply not over does now, in the words of the room. Empty for a standing that is no reply not over
 func doing(status, who string) string {
 	switch status {
 	case queued:
@@ -100,7 +100,7 @@ func doing(status, who string) string {
 	return ""
 }
 
-// What an approval a member asks for says: the command it would run, else the heading of the prompt, else what it was flagged as
+// What an approval a member asks for says: the command it would run, otherwise the heading of the prompt, otherwise what it was flagged as
 func asked(who string, ask *roomsv1.Approval) string {
 	switch {
 	case strings.TrimSpace(ask.GetCommand()) != "":
@@ -111,7 +111,7 @@ func asked(who string, ask *roomsv1.Approval) string {
 	return who + " asks for your approval: " + strs.Line(ask.GetReason())
 }
 
-// What a reply or the preparation of the room that waits on the person says
+// What a reply or the preparation of the room that waits on the user says
 func waited(who string, wait *roomsv1.Pending, why string) string {
 	switch wait.GetStatus() {
 	case stalled:
@@ -205,7 +205,7 @@ func (r *room) said(e *roomsv1.Event, w int) []string {
 		}
 		return nil
 	case kindContinuation:
-		text := "You let the discussion go on"
+		text := "You continued the discussion"
 		if grant := int(e.GetContinuation().GetGrant()); grant > 0 {
 			text += ", the " + strs.Place(grant) + " time"
 			if most := r.most(); most > 0 {
@@ -222,7 +222,7 @@ func (r *room) said(e *roomsv1.Event, w int) []string {
 		return note(text, render.Bad)
 	case kindClaim:
 		claim := e.GetClaim()
-		text := "The room is hosted by " + claim.GetAuthority() + " from here on, taken over from " + claim.GetPrevious()
+		text := "The room is hosted by " + claim.GetAuthority() + " from this point, taken over from " + claim.GetPrevious()
 		if claim.GetPromoted() {
 			text = "The room was continued at " + claim.GetAuthority() + " from the copy it kept, as " + claim.GetPrevious() +
 				" hosted it no more"
@@ -270,8 +270,8 @@ func (r *room) message(head string, e *roomsv1.Event, text string, files []*room
 }
 
 // Members a text addresses by @ and their handles, in the order it names them, each once, as the rooms read who is asked: whether it
-// addresses every member through @all or @everyone, and else the names of the members whose handles it names. A handle a sentence ends is
-// read without the marks after it
+// addresses every member through @all or @everyone, and otherwise the names of the members whose handles it names. A handle a sentence ends
+// is read without the marks after it
 func (r *room) addressed(text string) ([]string, bool) {
 	var names []string
 	seen := map[string]bool{}
@@ -307,7 +307,7 @@ func (r *room) addressee(handle string) *roomsv1.Member {
 	return nil
 }
 
-// Most times a discussion is let go on after it paused, as the room or the limits of the rooms say; zero while neither is known
+// Most times a discussion is let go on after it paused, as the room or the limits of the rooms say. Zero while neither is known
 func (r *room) most() int {
 	return cmp.Or(int(r.found.GetStatus().GetPause().GetMost()), int(r.d.caps.GetMaxContinues()))
 }

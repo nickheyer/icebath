@@ -118,7 +118,7 @@ func (w *watch) report(status *wm.Status) {
 	status.Dials = append(status.Dials, wm.Segment{Text: "⏸ Paused", Style: wm.Hot, Action: "open." + Screen})
 }
 
-// Row of the screen: a stop in force, which enter lifts; a way to put one in force; or a kind of work held, which only tells
+// Row of the screen: a stop in force, which enter lifts. A way to put one in force. Or a kind of work held, which only tells
 type row struct {
 	stop     *pausev1.Stop
 	pause    string
@@ -152,8 +152,8 @@ func (w *watch) open(kit *tui.Kit, _ string) tea.Cmd {
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {Flex: 1}},
 		Intro: func() []string {
-			return []string{"While icebath is paused nothing starts on its own: jobs, webhooks, loops and the board wait, and no message of a " +
-				"chat app is passed on. /pause and /unpause do the same from any session."}
+			return []string{"While icebath is paused, nothing starts automatically: jobs, webhooks, loops and the board wait, and chat app " +
+				"messages are dropped. /pause and /unpause do the same from any session."}
 		},
 		Rows: func() [][]string {
 			shown = rows()
@@ -187,9 +187,9 @@ func (w *watch) open(kit *tui.Kit, _ string) tea.Cmd {
 				}
 				return []string{r.held.GetResume()}
 			case r.everyone:
-				return []string{"Every profile of this computer, in every icebath of it, until the stop is lifted."}
+				return []string{"Every profile and every icebath on this computer, until the stop is lifted."}
 			}
-			return []string{"The profile of this window alone, until the stop is lifted."}
+			return []string{"Only this window's profile, until the stop is lifted."}
 		},
 		Empty: func() string { return tui.Waiting(w.state != nil, nil, "Nothing to show.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -231,7 +231,7 @@ func (w *watch) read() tea.Cmd {
 		response, err := w.service.Get(ctx, &pausev1.GetRequest{})
 		return func() tea.Cmd {
 			if err != nil {
-				return w.hub.Fail("How the emergency stop stands could not be read. " + tui.Reason(err))
+				return w.hub.Fail("The emergency stop status could not be read. " + tui.Reason(err))
 			}
 			w.take(response)
 			w.list.Refresh()

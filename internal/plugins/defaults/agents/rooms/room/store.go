@@ -38,7 +38,7 @@ var ErrBusy = errors.New("The rooms are busy with another writer. Try again in a
 type Store struct {
 	// Settings every profile shares, whose folder holds the rooms
 	config *config.Config
-	// Host that tells the person when the file was set aside
+	// Host that tells the user when the file was set aside
 	host *runner.Runner
 	// Held while the file is opened or closed, and over the fields below
 	mu sync.Mutex
@@ -87,7 +87,7 @@ func (s *Store) Close() error {
 	db := s.db
 	s.db = nil
 	if _, err := db.Exec("PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
-		log.Debug().Err(err).Msg("The write-ahead log of the rooms was not passed into their file as it closed")
+		log.Debug().Err(err).Msg("The rooms store's write-ahead log was not checkpointed on close")
 	}
 	return db.Close()
 }
@@ -104,7 +104,7 @@ func (t *tx) stamp() int64 {
 }
 
 // Runs the change in one IMMEDIATE transaction, tried again while another writer holds the lock up to the lock wait. The change may run
-// more than once, so it sets what it gives back anew each time
+// more than once, so it sets what it gives back again each time
 func (s *Store) write(ctx context.Context, change func(t *tx) error) error {
 	db, err := s.open(ctx)
 	if err != nil {
@@ -132,7 +132,7 @@ func (s *Store) write(ctx context.Context, change func(t *tx) error) error {
 			return plainly(s.path(), err)
 		}
 		if time.Since(start) >= lockWait {
-			log.Warn().Dur("wait", lockWait).Msg("The file of the rooms stayed locked by another writer for the whole lock wait")
+			log.Warn().Dur("wait", lockWait).Msg("The rooms file stayed locked by another writer for the whole lock wait")
 			return ErrBusy
 		}
 		if err := pause(ctx); err != nil {
@@ -183,7 +183,7 @@ func contended(err error) bool {
 	return strings.Contains(text, "database is locked") || strings.Contains(text, "database is busy")
 }
 
-// Failure of SQLite on the file of the rooms said so a person can act on it, by what SQLite reported; any other failure as it is
+// Failure of SQLite on the file of the rooms said so a user can act on it, by what SQLite reported. Any other failure as it is
 func plainly(path string, err error) error {
 	var problem *sqlite.Error
 	if !errors.As(err, &problem) {
@@ -199,11 +199,11 @@ func plainly(path string, err error) error {
 		return fmt.Errorf("The disk that holds the rooms reported an error as their file %s was read or written. Check the disk, then try "+
 			"again.", path)
 	case 11, 26:
-		return fmt.Errorf("The file %s of the rooms is damaged. Move it aside, then open the rooms again: they start empty.", path)
+		return fmt.Errorf("The rooms file %s is damaged. Move it away, then open the rooms again. The rooms start empty.", path)
 	case 13:
 		return fmt.Errorf("The disk that holds the rooms is full. Free some space in %s, then try again.", filepath.Dir(path))
 	case 14:
-		return fmt.Errorf("icebath can't open the file %s of the rooms. Check that the folder %s is there and that your user may write to it.",
+		return fmt.Errorf("icebath can't open the rooms file %s. Check that the folder %s exists and that your user can write to it.",
 			path, filepath.Dir(path))
 	}
 	return err
@@ -215,7 +215,7 @@ func (s *Store) path() string {
 }
 
 // Connections to the file of the rooms, opened the first time they are needed: the folder made owner only, a damaged file or one of
-// another layout moved aside with the person told, and the file brought into the shape of the schema, one icebath of this computer at a
+// another layout moved aside with the user told, and the file brought into the shape of the schema, one icebath of this computer at a
 // time
 func (s *Store) open(ctx context.Context) (*sql.DB, error) {
 	s.mu.Lock()
@@ -228,25 +228,25 @@ func (s *Store) open(ctx context.Context) (*sql.DB, error) {
 	}
 	folder, path := s.Folder(), s.path()
 	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return nil, fmt.Errorf("The folder %s of the rooms can't be made: %s Check that your user may write there.", folder,
+		return nil, fmt.Errorf("The rooms folder %s can't be created: %s Check that your user can write there.", folder,
 			strs.Sentence(err.Error()))
 	}
 	var db *sql.DB
 	err := sqlitex.FirstOpen(path, 5*time.Second, func(locked bool) error {
 		if !locked {
-			log.Warn().Str("path", path).Msg("The lock of the first open of the rooms was not taken within 5s; opening without it, and a " +
-				"damaged file or one of another version is left in place")
+			log.Warn().Str("path", path).Msg("The rooms store's first-open lock was not acquired within 5s. Opening without it, and a " +
+				"damaged or incompatible file is left in place")
 		} else if kind, size, err := sqlitex.Damaged(path); err != nil {
 			return err
 		} else if kind != "" {
 			backup, err := sqlitex.Aside(path, kind)
 			if err != nil {
-				return fmt.Errorf("The file of the rooms is damaged, and it could not be moved aside: %s Move %s somewhere else, then open "+
+				return fmt.Errorf("The rooms file is damaged, and it could not be moved away: %s Move %s somewhere else, then open "+
 					"the rooms again.", strs.Sentence(err.Error()), path)
 			}
-			log.Error().Int64("bytes", size).Str("backup", backup).Msg("The file of the rooms was damaged, so it was moved aside and the " +
+			log.Error().Int64("bytes", size).Str("backup", backup).Msg("The rooms file was damaged, so it was moved away and the " +
 				"rooms start empty")
-			s.host.Tell(s.config, fmt.Sprintf("The file of the rooms was damaged, so it was moved aside to %s. The rooms start empty.", backup))
+			s.host.Tell(s.config, fmt.Sprintf("The rooms file was damaged, so it was moved to %s. The rooms start empty.", backup))
 		}
 		var err error
 		db, err = s.connect(ctx, path)
@@ -262,7 +262,7 @@ func (s *Store) open(ctx context.Context) (*sql.DB, error) {
 			return fmt.Errorf("The rooms were made by another version of icebath, and their file could not be moved aside: %s Move %s "+
 				"somewhere else, then open the rooms again.", strs.Sentence(err.Error()), path)
 		}
-		log.Warn().Str("backup", backup).Msg("The file of the rooms has another layout, so it was moved aside and the rooms start empty")
+		log.Warn().Str("backup", backup).Msg("The rooms file has another layout, so it was moved away and the rooms start empty")
 		s.host.Tell(s.config, fmt.Sprintf("The rooms were made by another version of icebath, so their file was moved aside to %s. The "+
 			"rooms start empty.", backup))
 		db, err = s.connect(ctx, path)
@@ -314,7 +314,7 @@ func (s *Store) prepare(ctx context.Context, db *sql.DB, path string) error {
 		return err
 	}
 	if id != 0 && id != application {
-		return fmt.Errorf("The file %s is not the file of icebath's rooms. Move it aside, then open the rooms again.", path)
+		return fmt.Errorf("The file %s is not icebath's rooms file. Move it away, then open the rooms again.", path)
 	}
 	want, err := sqlitex.Declare(ctx, schema)
 	if err != nil {
@@ -341,7 +341,7 @@ func (s *Store) prepare(ctx context.Context, db *sql.DB, path string) error {
 			remade[i] = o.Name
 		}
 		log.Info().Str("path", path).Strs("added", plan.Added).Strs("remade", remade).
-			Msg("Brought the file of the rooms into the current layout")
+			Msg("Migrated the rooms file to the current layout")
 	}
 	if _, err := begun.ExecContext(ctx, schema); err != nil {
 		return err
@@ -360,8 +360,8 @@ func walMode(ctx context.Context, db *sql.DB) bool {
 	return db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode) == nil && strings.EqualFold(mode, "wal")
 }
 
-// Puts the file in write-ahead log mode, else, where its file system can't keep one, in delete mode with a warning once. A file that keeps
-// a log stays as it is, and one another icebath holds open in delete mode stays in it, as SQLite changes the mode only while no other
+// Puts the file in write-ahead log mode, otherwise, where its file system can't keep one, in delete mode with a warning once. A file that
+// keeps a log stays as it is, and one another icebath holds open in delete mode stays in it, as SQLite changes the mode only while no other
 // connection uses the file. Called holding the lock of the store
 func (s *Store) journal(ctx context.Context, db *sql.DB, path string) error {
 	if walMode(ctx, db) {
@@ -373,13 +373,13 @@ func (s *Store) journal(ctx context.Context, db *sql.DB, path string) error {
 	case err == nil && strings.EqualFold(mode, "wal"):
 		return nil
 	case err != nil && contended(err):
-		log.Debug().Str("path", path).Msg("The file of the rooms is held open in delete mode by another icebath, so it stays in that mode")
+		log.Debug().Str("path", path).Msg("Another icebath has the rooms file open in delete mode, so it stays in that mode")
 		return nil
 	}
 	if !s.warned {
 		s.warned = true
 		log.Warn().Str("path", path).Str("mode", mode).Err(err).
-			Msg("The file of the rooms can't keep a write-ahead log where it is, so it uses a delete journal, slower but working")
+			Msg("The rooms file's location does not support a write-ahead log, so it uses a slower delete journal")
 	}
 	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=DELETE"); err != nil && !contended(err) {
 		return err

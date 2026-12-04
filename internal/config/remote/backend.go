@@ -91,7 +91,7 @@ type Backend struct {
 	polling  bool
 	stop     chan struct{}
 	closed   bool
-	// Called with the name of a profile each time it takes new settings, before any reader sees them; nil for none
+	// Called with the name of a profile each time it takes new settings, before any reader sees them. nil for none
 	installed atomic.Pointer[func(profile string)]
 }
 
@@ -201,7 +201,7 @@ func (b *Backend) boot(ctx context.Context, name string, env Env, lock *sync.Mut
 				wait = failed.retryAfter
 			}
 			wait, delays = min(wait, retryCap), delays[1:]
-			log.Warn().Msgf("Remote Config: fetch for profile %s failed (%s); retrying in %.0fs", strconv.Quote(name), failed,
+			log.Warn().Msgf("Remote Config: fetch for profile %s failed (%s), retrying in %.0fs", strconv.Quote(name), failed,
 				wait.Seconds())
 			select {
 			case <-ctx.Done():
@@ -210,7 +210,7 @@ func (b *Backend) boot(ctx context.Context, name string, env Env, lock *sync.Mut
 			}
 			continue
 		}
-		return nil, &UnavailableError{Message: fmt.Sprintf("The remote settings of the profile %s could not be loaded from %s: %s. icebath does not "+
+		return nil, &UnavailableError{Message: fmt.Sprintf("Remote settings for the profile %s could not be loaded from %s: %s. icebath does not "+
 			"start without them while ICEBATH_CONFIG_BACKEND is remote.", strconv.Quote(name), shownURL(env), failed)}
 	}
 }
@@ -353,7 +353,7 @@ func (p *Profile) install(body map[string]any, etag string) {
 	p.next = time.Now().Add(time.Duration(float64(max(pollEvery, pollFloor)) * (0.9 + 0.2*rand.Float64())))
 }
 
-// Lock one entry of the plane's list names, false without a text path or a level; a null level reads as the upper level
+// Lock one entry of the plane's list names, false without a text path or a level. A null level reads as the upper level
 func decodeLock(entry any) (Lock, bool) {
 	m, ok := entry.(map[string]any)
 	if !ok {
@@ -430,14 +430,14 @@ func (p *Profile) Set(ctx context.Context, key string, value any) error {
 }
 
 // Moves what the profile's level holds under the dotted key from to the dotted key to, in one change against the version read that sets
-// the new key and unsets the old one, so no reader ever finds it under both or under neither; read again and sent once more when another
+// the new key and unsets the old one, so no reader ever finds it under both or under neither. Read again and sent once more when another
 // write came first. Nothing for a key the settings hold nothing under
 func (p *Profile) Move(ctx context.Context, from, to string) error {
 	source, target := FromDotted(from), FromDotted(to)
 	return p.send(ctx, func() (map[string]any, []Path, error) { return p.moved(source, target) })
 }
 
-// Body of the change that moves what the settings as read hold under the source to the target, nil when it moves nothing; under p.mu
+// Body of the change that moves what the settings as read hold under the source to the target, nil when it moves nothing. Under p.mu
 func (p *Profile) moved(source, target Path) (map[string]any, []Path, error) {
 	base := cloneDoc(p.doc)
 	value, held := lookup(base, source)
@@ -486,7 +486,7 @@ func (p *Profile) send(ctx context.Context, build func() (map[string]any, []Path
 			p.install(resp.body, resp.etag)
 			for _, u := range unsets {
 				if _, still := lookup(p.doc, u); still {
-					log.Warn().Msg("Remote Config: " + Encode(u) + " is still set by an upper level; removing it from this profile " +
+					log.Warn().Msg("Remote Config: " + Encode(u) + " is still set by an upper level. Removing it from this profile " +
 						"cannot remove an inherited value (set it to null for 'no value')")
 				}
 			}
@@ -510,7 +510,7 @@ func (p *Profile) send(ctx context.Context, build func() (map[string]any, []Path
 	return nil
 }
 
-// Body of the change that applies the keyed write to the settings as read, nil when it changes nothing; under p.mu
+// Body of the change that applies the keyed write to the settings as read, nil when it changes nothing. Under p.mu
 func (p *Profile) change(keyed *pathMap, path Path, unset bool) (map[string]any, []Path, error) {
 	base := cloneDoc(p.doc)
 	next := cloneDoc(base)
@@ -540,7 +540,7 @@ func (p *Profile) change(keyed *pathMap, path Path, unset bool) (map[string]any,
 }
 
 // Body of a change of the sets and unsets against the version read, nil when it changes nothing: refused for a lock that covers one of them
-// and for a secret written as itself rather than by reference; under p.mu
+// and for a secret written as itself rather than by reference. Under p.mu
 func (p *Profile) body(sets *pathMap, removed []Path) (map[string]any, []Path, error) {
 	if lock, refused := writeCheck(sets, removed, p.locks); refused {
 		return nil, nil, lockedError(lock)
@@ -592,9 +592,9 @@ func writeError(resp response) error {
 	return &WriteError{Message: fmt.Sprintf("The remote settings refused the change with HTTP %d %s: %s", resp.status, resp.code(), resp.message()), Code: resp.code()}
 }
 
-// Where the profile's writes go, as a person reads it
+// Where the profile's writes go, as a user reads it
 func (p *Profile) Destination() string {
-	return "the remote settings of the profile " + p.name
+	return "remote settings for the profile " + p.name
 }
 
 // The plane, this agent and how the profile stands with it
@@ -674,7 +674,7 @@ func (p *Profile) pollOnce() {
 		p.mu.Lock()
 		p.failure = err.Error()
 		p.mu.Unlock()
-		msg := fmt.Sprintf("Remote Config: poll for profile %s failed (%s); keeping the loaded config", strconv.Quote(p.name), err)
+		msg := fmt.Sprintf("Remote Config: poll for profile %s failed (%s), keeping the loaded config", strconv.Quote(p.name), err)
 		if failed, ok := errors.AsType[*fetchFailure](err); ok && (failed.status == 401 || failed.status == 403) {
 			log.Error().Msg(msg)
 		} else {

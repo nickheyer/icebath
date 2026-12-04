@@ -47,7 +47,7 @@ const backgroundPurpose = "terminal-background"
 // Most start-up output held while the start line is awaited
 const startupHeadMax = 256 * 1024
 
-// Where a job's completion and other notices go: text the model reads, a short title the user sees; an error when they can't be taken
+// Where a job's completion and other notices go: text the model reads, a short title the user sees. An error when they can't be taken
 type Deliver func(text, title string) error
 
 // A command running in the background, what process_manage reads, waits on, writes to and kills
@@ -358,12 +358,12 @@ func (r *Jobs) owns(persist bool) bool {
 }
 
 // Script printing the job's start line, then running the command in a subshell so its own exit prints nothing, the outer shell silenced
-// before it exits; the line goes out in two pieces so traced start-up output never prints it whole
+// before it exits. The line goes out in two pieces so traced start-up output never prints it whole
 func backgroundScript(id, command string) string {
 	return "set +m; printf '%s%s\\n' " + strs.Quote(startPrefix) + " " + strs.Quote(id+"__") + "; ( :\n" + command + "\n)\n__icebath_rc=$?; exec >/dev/null 2>&1; (exit $__icebath_rc)"
 }
 
-// Starts a background job: a process of this machine when the environment is a Spawner, pipe or pseudo terminal, else a nohup inside
+// Starts a background job: a process of this machine when the environment is a Spawner, pipe or pseudo terminal, otherwise a nohup inside
 // the sandbox whose log is polled
 func (r *Jobs) Spawn(ctx context.Context, s Launch) (*Job, error) {
 	spawner, local := s.Env.(Spawner)
@@ -788,7 +788,7 @@ func (r *Jobs) finish(j *Job, code *int, reason, source string, fromReader bool)
 	r.moveToFinished(j, fromReader)
 }
 
-// Moves a job from running to finished; only the first move publishes its completion
+// Moves a job from running to finished. Only the first move publishes its completion
 func (r *Jobs) moveToFinished(j *Job, fromReader bool) bool {
 	r.mu.Lock()
 	_, wasRunning := r.running[j.ID]
@@ -985,7 +985,7 @@ func ofProfile(cfg *config.Config, j *Job) bool {
 	return cfg == nil || j.Config != nil && j.Config.Profile() == cfg.Profile()
 }
 
-// Checks a job recovered after a restart against its pid: still running, its pid recycled, or gone; nil once it was dropped, a job with
+// Checks a job recovered after a restart against its pid: still running, its pid recycled, or gone. nil once it was dropped, a job with
 // a systemd scope kept among the finished so a kill can still stop what is left in it
 func (r *Jobs) refresh(j *Job) *Job {
 	if j == nil || j.Exited() || !j.Detached || !j.hostPid {

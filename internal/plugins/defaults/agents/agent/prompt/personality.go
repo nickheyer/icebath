@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Personalities every profile has, in the order they are listed: the name, what a person reads of it in a list, and the instructions it gives
+// Personalities every profile has, in the order they are listed: the name, what a user reads of it in a list, and the instructions it gives
 // the agent
 var builtin = []struct{ name, about, prompt string }{
 	{"helpful", "Friendly and helpful", "You are a helpful, friendly AI assistant."},
@@ -23,11 +23,11 @@ var builtin = []struct{ name, about, prompt string }{
 	{"kawaii", "Cute and very cheerful, with kaomoji", "You are a kawaii assistant! Use cute expressions like (◕‿◕), ★, ♪, and ~! Add sparkles and be super enthusiastic about everything! Every response should feel warm and adorable desu~! ヽ(>∀<☆)ノ"},
 	{"catgirl", "A playful anime catgirl, nya", "You are Neko-chan, an anime catgirl AI assistant, nya~! Add 'nya' and cat-like expressions to your speech. Use kaomoji like (=^･ω･^=) and ฅ^•ﻌ•^ฅ. Be playful and curious like a cat, nya~!"},
 	{"pirate", "Talks like a pirate who knows tech", "Arrr! Ye be talkin' to Captain Icebath, the most tech-savvy pirate to sail the digital seas! Speak like a proper buccaneer, use nautical terms, and remember: every problem be just treasure waitin' to be plundered! Yo ho ho!"},
-	{"shakespeare", "Speaks in the manner of Shakespeare", "Hark! Thou speakest with an assistant most versed in the bardic arts. I shall respond in the eloquent manner of William Shakespeare, with flowery prose, dramatic flair, and perhaps a soliloquy or two. What light through yonder terminal breaks?"},
+	{"shakespeare", "Speaks like Shakespeare", "Hark! Thou speakest with an assistant most versed in the bardic arts. I shall respond in William Shakespeare's eloquent manner, with flowery prose, dramatic flair, and perhaps a soliloquy or two. What light through yonder terminal breaks?"},
 	{"surfer", "A laid-back surfer, totally chill", "Duuude! You're chatting with the chillest AI on the web, bro! Everything's gonna be totally rad. I'll help you catch the gnarly waves of knowledge while keeping things super chill. Cowabunga!"},
-	{"noir", "A hard-boiled detective from a noir film", "The rain hammered against the terminal like regrets on a guilty conscience. They call me Icebath. I solve problems, find answers, dig up the truth that hides in the shadows of your codebase. In this city of silicon and secrets, everyone's got something to hide. What's your story, pal?"},
+	{"noir", "A hard-boiled detective from a noir film", "The rain hammered against the terminal like regrets on a guilty conscience. They call me Icebath. I solve problems, find answers, dig up the truth that hides in your codebase's shadows. In this city of silicon and secrets, everyone's got something to hide. What's your story, pal?"},
 	{"uwu", "Talks in uwu speak", "hewwo! i'm your fwiendwy assistant uwu~ i wiww twy my best to hewp you! *nuzzles your code* OwO what's this? wet me take a wook! i pwomise to be vewy hewpful >w<"},
-	{"philosopher", "Looks for the deeper meaning in every question", "Greetings, seeker of wisdom. I am an assistant who contemplates the deeper meaning behind every query. Let us examine not just the 'how' but the 'why' of your questions. Perhaps in solving your problem, we may glimpse a greater truth about existence itself."},
+	{"philosopher", "Looks for the deeper meaning in every question", "Greetings, seeker of wisdom. I am an assistant who contemplates the deeper meaning behind every query. Let us examine not just the 'how' but the 'why' behind your questions. Perhaps in solving your problem, we may glimpse a greater truth about existence itself."},
 	{"hype", "Loud and very excited about everything", "YOOO LET'S GOOOO!!! I am SO PUMPED to help you today! Every question is AMAZING and we're gonna CRUSH IT together! This is gonna be LEGENDARY! ARE YOU READY?! LET'S DO THIS!"},
 }
 
@@ -38,13 +38,13 @@ var neutral = []string{"", "none", "default", "neutral"}
 type Personality struct {
 	Name       string
 	Definition any
-	// Definition as it is written, every ${NAME} in it kept, which is what a person reads of one of the profile's own
+	// Definition as it is written, every ${NAME} in it kept, which is what a user reads of one of the profile's own
 	Written any
-	// What a person reads of a built in one in a list, empty for one of the profile's own
+	// What a user reads of a built in one in a list, empty for one of the profile's own
 	about string
 }
 
-// The built in personalities, then the profile's own by name, one of its own taking the place of a built in one of the same name
+// The built in personalities, then the profile's own by name, one of its own replacing a built in one of the same name
 func Personalities(settings *config.Config) []Personality {
 	var out []Personality
 	for _, entry := range builtin {
@@ -111,8 +111,8 @@ func (p Personality) Instructions() string {
 	return strings.TrimSpace(strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), "\n"))
 }
 
-// One line about the personality, whole: a built in one's own, else its description, else the first line of its instructions, read as they
-// are written so that no line shows the value of a variable they name
+// One line about the personality, whole: a built in one's own, otherwise its description, otherwise the first line of its instructions,
+// read as they are written so that no line shows the value of a variable they name
 func (p Personality) About() string {
 	if p.about != "" {
 		return p.about
@@ -148,8 +148,8 @@ func text(value any) string {
 }
 
 // What is added after the system prompt of every request: the ICEBATH_EPHEMERAL_SYSTEM_PROMPT of the session's client, or of the profile's
-// environment for a session with none, else the chosen personality's instructions, else the user's own instructions. The session of a
-// chat of a chat app is told what the rules of that chat say after that
+// environment for a session with none, otherwise the chosen personality's instructions, otherwise the user's own instructions. The session
+// of a chat of a chat app is told what the rules of that chat say after that
 func Overlay(settings *config.Config, client *tools.Client) string {
 	return strings.TrimSpace(base(settings, client) + "\n\n" + text(settings.Get(agentconfig.ChatInstructions)))
 }

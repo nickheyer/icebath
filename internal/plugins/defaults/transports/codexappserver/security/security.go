@@ -14,8 +14,8 @@ type checks struct {
 	codex *codexapptransport.Codex
 }
 
-// What lets the Codex program do more than the person sees: commands it runs with no sandbox or without asking, commands that reach the
-// network unasked, and a program of it others may swap; and the release of it the audit looks up flaws of
+// What lets the Codex program do more than the user sees: commands it runs with no sandbox or without asking, commands that reach the
+// network unasked, and a program of it others may swap. And the release of it the audit looks up flaws of
 func Register(registry *security.Registry, codex *codexapptransport.Codex) {
 	registry.Register(checks{codex: codex})
 }
@@ -72,7 +72,7 @@ func (c checks) sandbox(_ context.Context, cfg *config.Config) ([]security.Findi
 	return out, nil
 }
 
-// Whether others can swap the Codex program the providers on the Codex app run, as it runs as the person
+// Whether others can swap the Codex program the providers on the Codex app run, as it runs as the user
 func (c checks) program(ctx context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if len(c.codex.Providers(cfg)) == 0 {
 		return nil, nil

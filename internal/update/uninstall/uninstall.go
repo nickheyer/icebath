@@ -22,7 +22,7 @@ func Register(host *uninstall.Uninstall) {
 func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	if shared := update.Shared(); fsx.Lexists(shared) {
-		out = append(out, uninstall.Leftover{Title: "What updates of this icebath share", Where: shared, Part: uninstall.Program,
+		out = append(out, uninstall.Leftover{Title: "Shared update data", Where: shared, Part: uninstall.Program,
 			Paths: []string{shared}})
 	}
 	program := install.Current().Program

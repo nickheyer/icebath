@@ -6,7 +6,7 @@ import (
 	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
 )
 
-// The helper model that turns the person's message into the question memory is searched with
+// The helper model that turns the user's message into the question memory is searched with
 type tasks struct{}
 
 func Register(host *auxiliary.Auxiliary) {

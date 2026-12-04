@@ -24,7 +24,7 @@ import (
 type checks struct{}
 
 // What lets the Docker sandbox of a profile out of its box: folders of keys or the whole computer mounted in, the Docker socket, flags
-// that give it the rights of the computer, and keys passed in; and the Docker socket of the computer within reach of icebath's container
+// that give it the rights of the computer, and keys passed in. And the Docker socket of the computer within reach of icebath's container
 func Register(registry *security.Registry) {
 	registry.Register(checks{})
 }

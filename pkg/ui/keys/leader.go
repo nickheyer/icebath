@@ -61,7 +61,7 @@ type Second struct {
 func (s Second) Unknown() bool { return !s.Again && !s.Cancel && len(s.Targets) == 0 }
 
 // What a key pressed after the leader asks for: the leader again, a key that only closes the keys after the leader, or the actions and
-// commands its keys after the leader fire; nothing for a key none of them holds
+// commands its keys after the leader fire. Nothing for a key none of them holds
 func (m *Map) After(msg tea.KeyPressMsg) Second {
 	if slices.Contains(m.Lookup([]string{Global}, msg), LeaderID) {
 		return Second{Again: true}
@@ -90,7 +90,7 @@ func (m *Map) Leads(msg tea.KeyPressMsg) bool {
 }
 
 // Keys to press for the action as text names them: the leader's key and then the key after it for a key after the leader, the leader's
-// key alone for the leader pressed twice, the action's own key for any other; empty while one of them is unbound
+// key alone for the leader pressed twice, the action's own key for any other. Empty while one of them is unbound
 func (m *Map) Sequence(id string) string {
 	a, ok := m.Action(id)
 	if !ok || a.Context != Leader {
@@ -108,7 +108,7 @@ func (m *Map) Sequence(id string) string {
 }
 
 // Every way to press the action as text names it: the keys of an action space separated as DisplayAll spells them, and the sequences of a
-// key after the leader comma separated, each led by the leader's key; empty while it is unbound
+// key after the leader comma separated, each led by the leader's key. Empty while it is unbound
 func (m *Map) Sequences(id string) string {
 	a, ok := m.Action(id)
 	if !ok || a.Context != Leader {
@@ -201,8 +201,8 @@ func leaders() []Action {
 		Leading("layout", "layout.main.more", "more main", "Add a window to the main column", ">"),
 		Leading("layout", "layout.main.fewer", "fewer main", "Remove a window from the main column", "<"),
 		Leading("layout", "layout.split", "flip split", "Flip this window's split direction", "S"),
-		Leading("layout", "tabs.cycle", "next tab", "Show the next tab of this window", "tab"),
-		Leading("layout", "tabs.cycle.back", "previous tab", "Show the previous tab of this window", "shift+tab"),
+		Leading("layout", "tabs.cycle", "next tab", "Show this window's next tab", "tab"),
+		Leading("layout", "tabs.cycle.back", "previous tab", "Show this window's previous tab", "shift+tab"),
 		Leading("layout", "tabs.join", "tab in", "Put this window into the one beside it as a tab", "I"),
 		Leading("layout", "tabs.split", "tab out", "Move this tab to its own window", "O"),
 		Leading("space", "workspace.new", "new space", "Open a new space", "c"),
@@ -237,7 +237,7 @@ func leaders() []Action {
 	)
 }
 
-// Key after the leader that suspends icebath to the shell: ctrl+z, as Emacs has it after its own ctrl+x; none on Windows, which has no job
+// Key after the leader that suspends icebath to the shell: ctrl+z, as Emacs has it after its own ctrl+x. None on Windows, which has no job
 // control to take a program to the shell
 func suspendKeys() []string {
 	if runtime.GOOS == "windows" {

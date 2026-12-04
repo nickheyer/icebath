@@ -1,5 +1,5 @@
 // Memory services the code of the extensions of a profile registers, each picked as the profile's memory service as one of icebath's own
-// is. They are listed from the extensions the host made for the profile, so listing starts nothing; a call of one starts its extension
+// is. They are listed from the extensions the host made for the profile, so listing starts nothing. A call of one starts its extension
 // again when it stopped, and a new process of the extension takes the service up as it is first asked
 package memory
 
@@ -151,7 +151,7 @@ func (s services) kind(e *extensions.Extension, profile string, item extensions.
 			defer cancel()
 			opened.call(ctx, "open", &protocolv1.MemoryOpen{}, nil, openLimit)
 		})
-		// A service handed what a compaction folds away, durably or as best it can, is a Checkpointer; the kind's Checkpoints says durably
+		// A service handed what a compaction folds away, durably or as best it can, is a Checkpointer. The kind's Checkpoints says durably
 		if spec.GetCheckpoints() || spec.GetPreCompress() {
 			return checkpointing{opened}, nil
 		}
@@ -266,7 +266,7 @@ func (s *service) Handle(ctx context.Context, call *tools.Call) string {
 	return text.GetText()
 }
 
-// Lets the extension close what it holds while its code runs; code that stopped holds nothing, so it is not started for this
+// Lets the extension close what it holds while its code runs. Code that stopped holds nothing, so it is not started for this
 func (s *service) Close() error {
 	guest, ok := s.of.host.Runs(s.config.Profile(), s.extension)
 	if !ok {

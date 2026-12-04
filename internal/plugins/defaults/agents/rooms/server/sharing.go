@@ -24,7 +24,7 @@ func (v *Verbs) peered(c *call) (string, error) {
 	}
 	var lines []string
 	if len(listed) == 0 {
-		lines = append(lines, "No peers yet. /peers add names one.")
+		lines = append(lines, "No peers yet. Add one with /peers add.")
 	} else {
 		lines = append(lines, "**Peers**")
 		for _, peer := range listed {
@@ -74,7 +74,7 @@ func shared(share room.Share) string {
 // The room and the peer the words name, in that order
 func (v *Verbs) roomAndPeer(c *call) (room.Room, string, error) {
 	if len(c.Words) < 2 {
-		return room.Room{}, "", c.Wrong("Name the room, then the peer.")
+		return room.Room{}, "", c.Wrong("Give the room, then the peer.")
 	}
 	found, err := v.pick(c.ctx, strings.Join(c.Words[:len(c.Words)-1], " "), false)
 	return found, c.Words[len(c.Words)-1], err
@@ -138,7 +138,7 @@ func (v *Verbs) copied(c *call) (string, error) {
 		lines = append(lines, refused...)
 	}
 	if copied.Work != nil && len(copied.Work.Tasks) > 0 {
-		lines = append(lines, fmt.Sprintf("Its home was working on %s as it last told.", strs.Count(len(copied.Work.Tasks), "reply")))
+		lines = append(lines, fmt.Sprintf("Its host last reported working on %s.", strs.Count(len(copied.Work.Tasks), "reply")))
 	}
 	return strings.Join(lines, "\n"), nil
 }
@@ -146,7 +146,7 @@ func (v *Verbs) copied(c *call) (string, error) {
 // Continues the copy of the room named here, as its host
 func (v *Verbs) promoted(c *call) (string, error) {
 	if len(c.Words) == 0 {
-		return "", c.Wrong("Name the room another icebath shares with you, then why it goes on here if you like.")
+		return "", c.Wrong("Give the shared room, then an optional reason for continuing it here.")
 	}
 	found, err := v.pick(c.ctx, c.Words[0], false)
 	if err != nil {
@@ -156,7 +156,7 @@ func (v *Verbs) promoted(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	said := fmt.Sprintf("%s goes on here now, at epoch %d. Its home gives it up as it learns of it.", promoted.Room.Name, promoted.Room.Epoch)
+	said := fmt.Sprintf("%s continues here now, at epoch %d. Its old host stops hosting when it finds out.", promoted.Room.Name, promoted.Room.Epoch)
 	if promoted.Applied > 0 {
 		said += " " + strs.Count(promoted.Applied, "change") + " queued for the home were made here."
 	}
@@ -184,7 +184,7 @@ func (v *Verbs) worked(c *call) (string, error) {
 		lines = append(lines, "", fmt.Sprintf("**Work of %s at epoch %d**, as of event %d %s", record.Authority, record.Epoch, record.Through,
 			when(record.Captured)))
 		if record.Partial != "" {
-			lines = append(lines, "Too much was going on to tell it whole.")
+			lines = append(lines, "The work list was too long and is truncated.")
 		}
 		for _, task := range record.Tasks {
 			lines = append(lines, fmt.Sprintf("• %s: %s, try %d", task.Answers, task.Status, task.Generation))

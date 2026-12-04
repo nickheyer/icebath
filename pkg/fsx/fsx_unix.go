@@ -78,7 +78,7 @@ func Held(err error) bool {
 // Whether the path is a regular file this process may run, through links
 func Executable(path string) bool { return IsFile(path) && unix.Access(path, unix.X_OK) == nil }
 
-// Bytes this user may still store on the volume of the path and the size of the volume; false when the volume tells nothing
+// Bytes this user may still store on the volume of the path and the size of the volume. false when the volume tells nothing
 func Disk(path string) (free, total int64, ok bool) {
 	var stat unix.Statfs_t
 	if unix.Statfs(path, &stat) != nil || stat.Blocks == 0 {
@@ -98,7 +98,7 @@ func syncDir(dir string) {
 }
 
 // Version of the file at path from one stat, empty when it is missing: its modification time and size, its device and inode, which a file
-// put in its place does not share, and its change time, which moves with every write and change of its entry; and the later of the two
+// put in its place does not share, and its change time, which moves with every write and change of its entry. And the later of the two
 // times
 func version(path string) (string, time.Time) {
 	var st unix.Stat_t

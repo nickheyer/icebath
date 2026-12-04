@@ -73,8 +73,8 @@ func overLimit(cfg *config.Config) string {
 		terminal.Written(cfg, terminalconfig.ContainerDisk), diskLimit, diskLimit)
 }
 
-// Starts the stopped sandbox of the key when sandbox files are kept, else makes one, finds its home, puts the profile's files there and
-// takes the session's snapshot
+// Starts the stopped sandbox of the key when sandbox files are kept, otherwise makes one, finds its home, puts the profile's files there
+// and takes the session's snapshot
 func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry) (terminal.Environment, error) {
 	cfg := spec.Config
 	if !accountOf(cfg).signed() {
@@ -252,7 +252,7 @@ func (r *runner) forwarded() []string {
 	return append(slices.Collect(maps.Keys(values)), unset...)
 }
 
-// Starts the sandbox again when an interrupt or Daytona stopped it, makes it anew when it is gone, then pushes changed host files
+// Starts the sandbox again when an interrupt or Daytona stopped it, makes it again when it is gone, then pushes changed host files
 func (r *runner) Prepare(ctx context.Context) error {
 	r.ready.Lock()
 	defer r.ready.Unlock()
@@ -284,7 +284,7 @@ func (r *runner) Prepare(ctx context.Context) error {
 }
 
 // Runs bash in the sandbox on a goroutine, stdin staged as a sandbox file the shell removes before running, the variables handed through
-// the exec and the scoped ones unset first; stopping it stops the sandbox, which the next command starts again
+// the exec and the scoped ones unset first. Stopping it stops the sandbox, which the next command starts again
 func (r *runner) Run(_ context.Context, script string, login bool, timeout time.Duration, stdin *string) (terminal.Proc, error) {
 	sandbox, _, _ := r.current()
 	if sandbox == nil {

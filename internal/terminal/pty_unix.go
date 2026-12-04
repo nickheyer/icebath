@@ -117,7 +117,7 @@ func (p *ptyProc) signal(sig syscall.Signal) {
 	}
 }
 
-// HUP, CONT and INT, then TERM, then KILL when forced; true once the program is gone
+// HUP, CONT and INT, then TERM, then KILL when forced. true once the program is gone
 func (p *ptyProc) Terminate(force bool) bool {
 	for _, step := range [][]syscall.Signal{{syscall.SIGHUP, syscall.SIGCONT, syscall.SIGINT}, {syscall.SIGTERM}} {
 		if !p.Alive() {

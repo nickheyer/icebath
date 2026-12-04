@@ -10,9 +10,9 @@ const (
 	Key = gatewayconfig.Key + "." + Name
 	// Phone number of the account, which the code that links the device is asked for
 	PhoneNumber = Key + ".phone_number"
-	// Whose messages are answered: everyone's who writes to an account kept for the agent, or the person's own notes to themselves
+	// Whose messages are answered: everyone's who writes to an account kept for the agent, or the user's own notes to themselves
 	Mode = Key + ".mode"
-	// Line put before each answer in the chat with oneself, so the agent's words tell apart from the person's own; \n in it breaks the
+	// Line put before each answer in the chat with oneself, so the agent's words tell apart from the user's own; \n in it breaks the
 	// line
 	ReplyPrefix = Key + ".reply_prefix"
 	// On an account kept for the agent, what its owner types on its phone in a chat with someone let in goes to the agent too
@@ -31,7 +31,7 @@ const (
 const (
 	// The account is the agent's own: whoever writes to it is answered, as far as the profile lets them in
 	ModeBot = "bot"
-	// The account is the person's own: only what they write in the chat with themselves is answered
+	// The account is the user's own: only what they write in the chat with themselves is answered
 	ModeSelf = "self-chat"
 )
 

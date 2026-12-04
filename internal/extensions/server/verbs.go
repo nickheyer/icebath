@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The words of /extensions as a session or a chat app runs them, answered in text a person reads. What is fetched for the person's word
+// The words of /extensions as a session or a chat app runs them, answered in text a user reads. What is fetched for the user's word
 // waits under its token until they give it with yes, as the screen's review waits
 type Verbs struct {
 	service *service
@@ -43,7 +43,7 @@ const waitLife = 30 * time.Minute
 
 // What /extensions takes
 const Usage = "[list] | show <extension> | catalog | install <source> [yes] | updates | update <extension> [yes] | on|off <extension> | " +
-	"remove <extension> [--purge] | verify|restart <extension> | pack show|install|export|list|remove … | validate <folder or pack> | " +
+	"remove <extension> [--purge] | verify|restart <extension> | pack show|install|export|list|remove ... | validate <folder or pack> | " +
 	"doctor [fix] [live] | project [show|allow|on|off|forget <name> | set <name> <setting> [value]] | help"
 
 // What /extensions help answers
@@ -52,26 +52,26 @@ const guide = "**/extensions** — find, install and manage this profile's exten
 	"  `/extensions`                     List extensions and their status\n" +
 	"  `/extensions show <extension>`    Show features and permissions\n" +
 	"  `/extensions catalog`             Browse available extensions\n" +
-	"  `/extensions install <source>`    Preview an install; append yes to install or --anyway to override scan findings\n" +
+	"  `/extensions install <source>`    Preview an install (append yes to install, or --anyway to override scan findings)\n" +
 	"  `/extensions updates`             Check for updates\n" +
-	"  `/extensions update <extension>`  Preview an update; append yes to apply it\n" +
+	"  `/extensions update <extension>`  Preview an update (append yes to apply it)\n" +
 	"  `/extensions on|off <extension>`  Enable or disable an extension\n" +
-	"  `/extensions remove <extension>`  Remove an extension; --purge also deletes its data and settings\n" +
+	"  `/extensions remove <extension>`  Remove an extension (--purge also deletes its data and settings)\n" +
 	"  `/extensions verify <extension>`  Compare files with the installed version\n" +
 	"  `/extensions restart <extension>` Restart extension code\n" +
 	"  `/extensions pack show <file or HTTPS URL>`     Preview a pack's extensions and changes\n" +
 	"  `/extensions pack install <file or HTTPS URL>`  Preview, then append yes to install; --with <name> confirms an extension, --anyway <name> overrides its scan findings\n" +
 	"  `/extensions pack export [name] [--on] [--to <file>]`  Export extensions, settings and skills as a pack\n" +
 	"  `/extensions pack list`           List installed packs and missing components\n" +
-	"  `/extensions pack remove <name>`  Preview removal; append yes to confirm, --take to also remove components used only by this pack\n" +
+	"  `/extensions pack remove <name>`  Preview removal (append yes to confirm, --take to also remove components used only by this pack)\n" +
 	"  `/extensions validate <folder or pack>`  Check for installation errors and warnings\n" +
 	"  `/extensions doctor [fix] [live]`  Diagnose installed extensions and apply available repairs\n" +
 	"  `/extensions project`             List this project's extensions and their status\n" +
 	"  `/extensions project show|allow|on|off|forget <name>`  View permissions, approve the current files, enable, disable or revoke approval\n" +
-	"  `/extensions project set <name> <setting> [value]`     Set a project extension setting; omit the value to restore its default"
+	"  `/extensions project set <name> <setting> [value]`     Set a project extension setting (omit the value to restore its default)"
 
 // Runs the words after /extensions on the profile of the settings, those about projects on the folder a session works in, empty where none
-// does; what they answered, or an error the person reads
+// does. What they answered, or an error the user reads
 func (v *Verbs) Run(ctx context.Context, cfg *config.Config, folder, line string) (string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -117,7 +117,7 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, folder, line string
 	case "update":
 		return v.update(ctx, cfg, given)
 	case "show", "on", "off", "remove", "verify", "restart":
-		name, err := given.One("Name one extension, as /extensions lists it.")
+		name, err := given.One("Give one extension from the /extensions list.")
 		if err != nil {
 			return "", err
 		}
@@ -173,7 +173,7 @@ func (v *Verbs) keep(cfg *config.Config, verb, named, token string) {
 	v.waiting[waitKey(cfg, verb, named)] = waiting{token: token, expires: time.Now().Add(waitLife)}
 }
 
-// Token of the review shown for the verb and what was named, taken out of those waiting; empty when none waits
+// Token of the review shown for the verb and what was named, taken out of those waiting. Empty when none waits
 func (v *Verbs) taken(cfg *config.Config, verb, named string) string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -323,7 +323,7 @@ func (v *Verbs) catalog(ctx context.Context, cfg *config.Config) (string, error)
 	return text, nil
 }
 
-// What a review of a source or an update fetched, as a person reads it before they agree
+// What a review of a source or an update fetched, as a user reads it before they agree
 func reviewed(r *extensions.Review) string {
 	m := r.Manifest
 	var out strings.Builder
@@ -371,7 +371,7 @@ func reviewed(r *extensions.Review) string {
 	return out.String()
 }
 
-// Fetches a source and shows what it may do; with yes after the review shown, installs it
+// Fetches a source and shows what it may do. With yes after the review shown, installs it
 func (v *Verbs) install(ctx context.Context, cfg *config.Config, given slash.Given) (string, error) {
 	yes := given.Has("yes") || len(given.Words) > 1 && strings.EqualFold(given.Words[len(given.Words)-1], "yes")
 	words := given.Words
@@ -379,7 +379,7 @@ func (v *Verbs) install(ctx context.Context, cfg *config.Config, given slash.Giv
 		words = words[:len(words)-1]
 	}
 	if len(words) != 1 {
-		return "", given.Wrong("Name one source: a name of the catalog, owner/repo, a git address or a folder.")
+		return "", given.Wrong("Give one source: a catalog name, owner/repo, a git address or a folder.")
 	}
 	source, ref := words[0], given.Value("ref")
 	named := source + "@" + ref
@@ -401,7 +401,7 @@ func (v *Verbs) install(ctx context.Context, cfg *config.Config, given slash.Giv
 	return reviewed(r) + "\n" + agree("/extensions install "+source, ref, r), nil
 }
 
-// How the person agrees to install what a review fetched, in words
+// How the user agrees to install what a review fetched, in words
 func agree(command, ref string, r *extensions.Review) string {
 	if ref != "" {
 		command += " --ref " + ref
@@ -425,7 +425,7 @@ func installed(e *extensions.Extension, update bool) string {
 	case update:
 		return title + " is updated."
 	case !e.On:
-		return strings.TrimSpace(title+" "+version) + " is installed. It stays off, as it was."
+		return strings.TrimSpace(title+" "+version) + " is installed. It is still off."
 	}
 	return strings.TrimSpace(title+" "+version) + " is installed and on."
 }
@@ -448,7 +448,7 @@ func (v *Verbs) updates(ctx context.Context, cfg *config.Config) (string, error)
 	return text, nil
 }
 
-// Fetches an extension again from its source and shows what changed; with yes after the review shown, puts the new files in
+// Fetches an extension again from its source and shows what changed. With yes after the review shown, puts the new files in
 func (v *Verbs) update(ctx context.Context, cfg *config.Config, given slash.Given) (string, error) {
 	words := given.Words
 	yes := given.Has("yes")
@@ -456,7 +456,7 @@ func (v *Verbs) update(ctx context.Context, cfg *config.Config, given slash.Give
 		words, yes = words[:len(words)-1], true
 	}
 	if len(words) != 1 {
-		return "", given.Wrong("Name one extension, as /extensions lists it.")
+		return "", given.Wrong("Give one extension from the /extensions list.")
 	}
 	name := words[0]
 	host := v.service.host
@@ -482,7 +482,7 @@ func (v *Verbs) one(_ context.Context, cfg *config.Config, verb, name string, gi
 	host := v.service.host
 	e, ok := host.Extension(cfg, name)
 	if !ok {
-		return "", errors.New("No extension is called " + name + ". /extensions lists those of the profile.")
+		return "", errors.New("No extension is called " + name + ". /extensions lists the profile's extensions.")
 	}
 	title := e.Title()
 	switch verb {
@@ -503,7 +503,7 @@ func (v *Verbs) one(_ context.Context, cfg *config.Config, verb, name string, gi
 		if given.Has("purge") {
 			return "Removed " + title + " with its data and settings.", nil
 		}
-		return "Removed " + title + ". Installing it again finds its settings and files as they were.", nil
+		return "Removed " + title + ". Its settings and files stay for a later reinstall.", nil
 	case "verify":
 		same, why, err := host.Check(cfg, name)
 		if err != nil {
@@ -512,7 +512,7 @@ func (v *Verbs) one(_ context.Context, cfg *config.Config, verb, name string, gi
 		if !same {
 			return title + ": " + strs.Full(why) + " Update it to install its files again.", nil
 		}
-		return title + " has the files it was installed with.", nil
+		return title + " matches its installed files.", nil
 	}
 	if err := host.Restart(cfg, name); err != nil {
 		return "", err
@@ -566,7 +566,7 @@ func (v *Verbs) pack(ctx context.Context, cfg *config.Config, line string, words
 		named, yes = named[:len(named)-1], true
 	}
 	if len(named) != 1 {
-		return "", given.Wrong("Name one pack: the whole path of its file or its https address.")
+		return "", given.Wrong("Give one pack: its absolute file path or its https URL.")
 	}
 	source := named[0]
 	if verb == "install" && yes {
@@ -586,7 +586,7 @@ func (v *Verbs) pack(ctx context.Context, cfg *config.Config, line string, words
 	return packed(r) + "\n" + packAgree(source, r), nil
 }
 
-// A pack read, as a person reads it before they agree: every extension with its pin, tier and what it may do, what needs their own word,
+// A pack read, as a user reads it before they agree: every extension with its pin, tier and what it may do, what needs their own word,
 // every setting from what to what and every skill
 func packed(r *extensions.PackReview) string {
 	var out strings.Builder
@@ -655,7 +655,7 @@ func packed(r *extensions.PackReview) string {
 	return out.String()
 }
 
-// How the person agrees to a pack in words, naming the extensions that need their own word
+// How the user agrees to a pack in words, naming the extensions that need their own word
 func packAgree(source string, r *extensions.PackReview) string {
 	command := "/extensions pack install " + source + " yes"
 	var with, anyway []string
@@ -714,7 +714,7 @@ func (v *Verbs) packs(cfg *config.Config) string {
 	return strings.TrimSpace(out.String())
 }
 
-// Forgets a pack, with --take removing what only it brought; without yes, says what it would do
+// Forgets a pack, with --take removing what only it brought. Without yes, says what it would do
 func (v *Verbs) removePack(ctx context.Context, cfg *config.Config, given slash.Given) (string, error) {
 	words := given.Words
 	yes := given.Has("yes")
@@ -722,7 +722,7 @@ func (v *Verbs) removePack(ctx context.Context, cfg *config.Config, given slash.
 		words, yes = words[:len(words)-1], true
 	}
 	if len(words) == 0 {
-		return "", given.Wrong("Name the pack, as /extensions pack list names it.")
+		return "", given.Wrong("Give a pack name from /extensions pack list.")
 	}
 	name := strings.Join(words, " ")
 	host := v.service.host

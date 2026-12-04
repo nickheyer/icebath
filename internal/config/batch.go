@@ -36,7 +36,7 @@ func (b *batch) end() {
 	clear(b.held)
 }
 
-// Settings whose writes form one group until the returned end is called; used by plans of several writes
+// Settings whose writes form one group until the returned end is called. Used by plans of several writes
 func (c *Config) together() (*Config, func()) {
 	if c.batch != nil {
 		return c, func() {}
@@ -81,7 +81,7 @@ func (c *Config) holdAll(keys []string) error {
 	return nil
 }
 
-// Locks the scope's file for a write and returns the release; it does nothing for Remote Config or a file the group already holds
+// Locks the scope's file for a write and returns the release. It does nothing for Remote Config or a file the group already holds
 func (c *Config) holding(store layer) (func(), error) {
 	f := fileOf(store)
 	if f == nil {
@@ -90,7 +90,7 @@ func (c *Config) holding(store layer) (func(), error) {
 	return f.hold(c.batch)
 }
 
-// Locks the file in this process, then against other processes, waiting up to writeWait for each; a group locks it once and keeps it. A
+// Locks the file in this process, then against other processes, waiting up to writeWait for each. A group locks it once and keeps it. A
 // write made while the same goroutine already holds the file, such as a guard's write inside a plan, joins that hold instead of waiting
 // on it
 func (f *fileLayer) hold(b *batch) (func(), error) {
@@ -113,7 +113,7 @@ func (f *fileLayer) hold(b *batch) (func(), error) {
 }
 
 // Takes the file for the calling goroutine and returns the release, which runs once: a goroutine that holds it already only counts one
-// more hold; the first hold takes the in-process lock and then the lock beside the file, and the last release lets both go
+// more hold. The first hold takes the in-process lock and then the lock beside the file, and the last release lets both go
 func (f *fileLayer) take() (func(), error) {
 	// An id that could not be read is 0, which never joins: two such goroutines can't be told apart
 	me := goroutine()
@@ -127,7 +127,7 @@ func (f *fileLayer) take() (func(), error) {
 	deadline := time.Now().Add(writeWait)
 	for !f.writing.TryLock() {
 		if time.Now().After(deadline) {
-			return nil, errors.New(f.path + " is being written by another change of these settings, which did not finish in time.")
+			return nil, errors.New(f.path + " is locked by another settings change that did not finish in time.")
 		}
 		time.Sleep(writePoll)
 	}
@@ -142,7 +142,7 @@ func (f *fileLayer) take() (func(), error) {
 	return f.releaser(), nil
 }
 
-// Release of one hold of the file, which does nothing when called again; the last hold lets go of both locks
+// Release of one hold of the file, which does nothing when called again. The last hold lets go of both locks
 func (f *fileLayer) releaser() func() {
 	var once sync.Once
 	return func() {

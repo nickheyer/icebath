@@ -57,7 +57,7 @@ func receipt(result ran, hide string) (string, error) {
 	return strings.TrimSpace(told.Event), nil
 }
 
-// Where an answer goes: into the thread the chat is in, under the first message of that thread; nowhere for a chat answered in place
+// Where an answer goes: into the thread the chat is in, under the first message of that thread. Nowhere for a chat answered in place
 func (a *account) anchor(chat gateway.Chat) []string {
 	if chat.Thread == "" {
 		return nil
@@ -81,7 +81,7 @@ func (a *account) Thread(_ context.Context, chat gateway.Chat, under, _ string) 
 }
 
 // The people of a channel by their keys: its members as the relay last listed them, or where it lists none, those who wrote there lately
-// and those their messages named; and whoever wrote there since the account heard there
+// and those their messages named. And whoever wrote there since the account heard there
 func (a *account) members(ctx context.Context, id string) []string {
 	a.mu.Lock()
 	self, held := a.self, a.rosters[id]
@@ -341,7 +341,7 @@ func (a *account) change(ctx context.Context, chat gateway.Chat, args ...string)
 // Changes the text of a message the account posted
 func (a *account) Edit(ctx context.Context, chat gateway.Chat, id string, out gateway.Outgoing) error {
 	if strings.TrimSpace(out.Text) == "" {
-		return gateway.Refuse(errors.New("a message of Buzz can't be changed into one with no text"))
+		return gateway.Refuse(errors.New("a Buzz message can't be edited to have no text"))
 	}
 	if err := a.change(ctx, chat, "messages", "edit", "--event", id, "--content="+out.Text); err != nil {
 		return err

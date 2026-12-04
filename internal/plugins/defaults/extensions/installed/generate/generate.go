@@ -129,13 +129,13 @@ func (o offer) model() string {
 	return o.section() + "." + modelSetting
 }
 
-// Setting of one argument of the service's own a person sets on its page
+// Setting of one argument of the service's own a user sets on its page
 func (o offer) argument(name string) string {
 	return o.section() + "." + name
 }
 
 // What the service takes: the pictures it edits, the high resolution pass, the creative controls of icebath's it takes, its own arguments
-// with what the person set of them, and the factors it upscales by
+// with what the user set of them, and the factors it upscales by
 func (o offer) takes(cfg *config.Config) generation.ImageTakes {
 	out := generation.ImageTakes{Edits: o.spec.GetEdits(), References: int(o.spec.GetReferences()), Upscale: o.spec.GetPass(),
 		Style: o.spec.GetStyle(), Notes: o.spec.GetNotes()}
@@ -285,7 +285,7 @@ func (o offer) upscale(ctx context.Context, job *generation.Job, request generat
 
 // Upscales one picture as a job of the extension: started there with the picture handed by address, inline or as a copy in its data
 // folder, asked how it stands until it is done, what it says of how far it got told to whoever watches, the picture kept in the profile's
-// cache. The job is cancelled at the extension when the call is stopped or runs out of time; an extension that stops, or is updated, while
+// cache. The job is cancelled at the extension when the call is stopped or runs out of time. An extension that stops, or is updated, while
 // it upscales fails the call in words
 func (o offer) upscaling(ctx context.Context, job *generation.Job, request generation.UpscaleRequest) generation.Result {
 	e := o.guest.Extension()
@@ -382,7 +382,7 @@ func (o offer) cancel(cfg *config.Config, handle string) {
 }
 
 // Sections of what the image and video services of a profile's extensions draw and make videos with, under the settings of each extension
-// that has any: a section of each image service holding its model and the arguments of its own a person sets, and one of the models of its
+// that has any: a section of each image service holding its model and the arguments of its own a user sets, and one of the models of its
 // video services. They are made while settings are read, so only the extensions running already are asked
 type models struct {
 	host *extensions.Extensions
@@ -429,7 +429,7 @@ func (m models) Sections(values *config.Config) []config.Section {
 	return out
 }
 
-// Setting a person sets an argument of a service's own with on its page, as its property describes it; false for a property of a kind no
+// Setting a user sets an argument of a service's own with on its page, as its property describes it. false for a property of a kind no
 // setting holds, such as a list, or a name a key can't hold
 func argumentSetting(key, name string, property map[string]any) (config.Setting, bool) {
 	if !config.Named(name) {
@@ -480,7 +480,7 @@ func (s services) Checks(*config.Config) []doctor.Check {
 }
 
 // Image services the running extensions of the profile registered that the profile can't take whole: one whose name can't be part of a
-// setting's key or that another service has, which is left out, and an argument of its own a person can't set on its page
+// setting's key or that another service has, which is left out, and an argument of its own a user can't set on its page
 func (s services) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	host := s.registry.Host()
 	var out []doctor.Finding

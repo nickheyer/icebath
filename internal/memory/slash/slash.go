@@ -51,7 +51,7 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 		return guide, nil
 	}
 	if call.Config == nil {
-		return "", errors.New("/memory runs in a session, and this one has none.")
+		return "", errors.New("/memory needs a session.")
 	}
 	cfg := call.Config
 	verb := ""
@@ -66,13 +66,13 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 	case "", "pending":
 		return listed(cfg)
 	case "approve", "apply":
-		id, err := given.One("Name the change by its id, or all.")
+		id, err := given.One("Give a change id, or all.")
 		if err != nil {
 			return "", err
 		}
 		return c.approved(ctx, cfg, id)
 	case "reject", "deny", "drop":
-		id, err := given.One("Name the change by its id, or all.")
+		id, err := given.One("Give a change id, or all.")
 		if err != nil {
 			return "", err
 		}
@@ -92,7 +92,7 @@ func state(cfg *config.Config) string {
 		"answer them."
 }
 
-// Who asked for a held change, as a person reads it
+// Who asked for a held change, as a user reads it
 func origin(name string) string {
 	if name == memory.OriginReview {
 		return "a review"
@@ -121,7 +121,7 @@ func listed(cfg *config.Config) (string, error) {
 	return strings.Join(append(lines, "", "/memory approve <id> makes one, /memory reject <id> drops it."), "\n"), nil
 }
 
-// Applies the change of the id, or every change held in the order they were made; one that can't be applied still waits, its reason said
+// Applies the change of the id, or every change held in the order they were made. One that can't be applied still waits, its reason said
 func (c commands) approved(ctx context.Context, cfg *config.Config, id string) (string, error) {
 	ids := []string{id}
 	if strings.EqualFold(id, "all") {
@@ -156,7 +156,7 @@ func (c commands) approved(ctx context.Context, cfg *config.Config, id string) (
 	return strings.Join(said, "\n"), nil
 }
 
-// Why a change could not be applied, as the person reads it; it still waits
+// Why a change could not be applied, as the user reads it. It still waits
 func waits(result memory.Result) string {
 	switch result.Problem {
 	case memory.Full:
@@ -167,7 +167,7 @@ func waits(result memory.Result) string {
 	case memory.Unreadable:
 		return "The file could not be read, so it still waits. Check that it is plain text icebath may read."
 	}
-	return "The entry it changes is no longer as it was, so it still waits. Drop it, or ask the agent again."
+	return "The entry has changed since this edit was proposed, so the edit is still pending. Drop it, or ask the agent again."
 }
 
 // Drops the change of the id, or every change held
@@ -205,7 +205,7 @@ func approval(cfg *config.Config, given slash.Given) (string, error) {
 		return "", given.Wrong("Say on or off.")
 	}
 	if err := cfg.Change(memoryconfig.WriteApproval, on); err != nil {
-		return "", fmt.Errorf("Approval of changes to the notes was not changed. The error was: %s", strs.Sentence(err.Error()))
+		return "", fmt.Errorf("The note approval setting was not changed. The error was: %s", strs.Sentence(err.Error()))
 	}
 	return state(cfg), nil
 }

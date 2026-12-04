@@ -47,7 +47,7 @@ var levelMarks = map[manifests.Level]string{manifests.Noted: "·", manifests.War
 func (v *Verbs) validate(ctx context.Context, cfg *config.Config, given slash.Given) (string, error) {
 	path := strings.TrimSpace(strings.Join(given.Words, " "))
 	if path == "" {
-		return "", given.Wrong("Name the whole path of an extension's folder or of a pack's file.")
+		return "", given.Wrong("Give the absolute path to an extension folder or a pack file.")
 	}
 	r, err := v.service.host.Validate(ctx, cfg, path)
 	if err != nil {
@@ -67,9 +67,9 @@ func validated(r *extensions.Report) string {
 	case r.Refused():
 		fmt.Fprintf(&out, "✗ **%s**: an install refuses it.\n", what)
 	case slices.ContainsFunc(r.Findings, func(f manifests.Finding) bool { return f.Level == manifests.Warned }):
-		fmt.Fprintf(&out, "⚠ **%s**: an install takes it, with what follows to look at.\n", what)
+		fmt.Fprintf(&out, "⚠ **%s**: installable, with warnings below.\n", what)
 	default:
-		fmt.Fprintf(&out, "✓ **%s**: an install takes it as it is.\n", what)
+		fmt.Fprintf(&out, "✓ **%s**: installable.\n", what)
 	}
 	findings := slices.Clone(r.Findings)
 	slices.SortStableFunc(findings, func(a, b manifests.Finding) int { return int(b.Level) - int(a.Level) })

@@ -76,7 +76,7 @@ func running(program string) []int {
 	return out
 }
 
-// Before any test asked the process takes up nothing; asked twice it answers the same and stays the reaper of its descendants
+// Before any test asked the process takes up nothing. Asked twice it answers the same and stays the reaper of its descendants
 func TestAdoptOnce(t *testing.T) {
 	if before != Unadopted {
 		t.Fatalf("Adopted() before Adopt = %v; want Unadopted", before)
@@ -189,7 +189,7 @@ func child(ctx context.Context, way, code int) error {
 	return nil
 }
 
-// Waits until the kernel lists the child among those of the first thread, as it does once the thread that started it ended; where the
+// Waits until the kernel lists the child among those of the first thread, as it does once the thread that started it ended. Where the
 // kernel keeps no such list there is nothing to look at
 func moved(t *testing.T, pid int) {
 	t.Helper()

@@ -34,7 +34,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	reached := strings.TrimSpace(ask.Config.GetString(serverconfig.PublicURL))
 	public := status.Row{Label: "Public address", Value: reached, Mark: status.Good}
 	if reached == "" {
-		public.Value, public.Mark = "Not set, so other icebaths can't seat profiles of this one in their rooms", status.Off
+		public.Value, public.Mark = "Not set, so other icebaths can't add this icebath's profiles to their rooms", status.Off
 	}
 	rows = append(rows, public)
 	if ask.Depth == status.Brief {
@@ -50,7 +50,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 				Secret: ask.Config.Getenv(peers.KeyVariable(peer.Name))})
 		} else {
 			each.Mark = status.Warn
-			each.Notes = append(each.Notes, "No key is kept for it, so nothing reaches it. Give it the key of its profile on the Peers screen.")
+			each.Notes = append(each.Notes, "It has no key, so it can't be reached. Enter its profile's key on the Peers screen.")
 		}
 		if needs := r.peers.Needs(ask.Config, peer.Name); len(needs) > 0 {
 			each.Notes = append(each.Notes, strs.Full("Used by "+strs.And(needs)))

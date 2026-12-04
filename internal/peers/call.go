@@ -31,7 +31,7 @@ const (
 // One request to another icebath
 type Call struct {
 	Method, Path string
-	// What the Authorization header carries, such as Bearer and a key; none when empty
+	// What the Authorization header carries, such as Bearer and a key. None when empty
 	Auth string
 	// Sent as JSON, nothing for nil
 	Body any
@@ -41,7 +41,7 @@ type Call struct {
 	Timeout time.Duration
 	// Most bytes of the answer read, 16 MiB when zero
 	Limit int64
-	// Variables of the environment the request is made in, which name its proxy and the authorities it trusts; this process's for nil
+	// Variables of the environment the request is made in, which name its proxy and the authorities it trusts. This process's for nil
 	Env httpx.Env
 	// What the other icebath is called in a failure, its address when empty
 	Name string
@@ -159,7 +159,7 @@ func Exchange(ctx context.Context, base string, call Call, out any) error {
 		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return &Failure{Name: name, Sent: true, Err: fmt.Errorf("its answer was no JSON of the shape asked for: %s",
+		return &Failure{Name: name, Sent: true, Err: fmt.Errorf("its answer was not JSON in the requested shape: %s",
 			strs.Clip(strs.Line(string(raw)), 120))}
 	}
 	return nil

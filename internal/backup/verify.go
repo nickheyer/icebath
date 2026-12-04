@@ -49,7 +49,7 @@ func (b *Backup) Verify(ctx context.Context, path string, progress Progress) (Ve
 	case Unsigned:
 		v.Problems = append(v.Problems, "It is not signed, so nothing tells it is as it was made.")
 	case Forged:
-		v.Problems = append(v.Problems, "Its signature does not hold: its manifest changed after it was signed.")
+		v.Problems = append(v.Problems, "Its signature is invalid. Its manifest changed after signing.")
 	}
 	scratch, err := os.MkdirTemp("", "icebath-verify-")
 	if err != nil {
@@ -64,7 +64,7 @@ func (b *Backup) Verify(ctx context.Context, path string, progress Progress) (Ve
 		listed[e.Name] = true
 		progress("", i, len(m.Members))
 		if e.Database {
-			progress("Checking the database "+e.Name+"…", -1, -1)
+			progress("Checking the database "+e.Name+"...", -1, -1)
 		}
 		if problem := b.check(ctx, src, e, scratch); problem != "" {
 			v.Problems = append(v.Problems, problem)
@@ -99,10 +99,10 @@ func (b *Backup) check(ctx context.Context, src source, e Entry, scratch string)
 		w = io.MultiWriter(digest, out)
 	}
 	if _, err := io.Copy(w, r); err != nil {
-		return e.Name + " does not read whole: " + strs.Sentence(err.Error())
+		return e.Name + " is not fully readable: " + strs.Sentence(err.Error())
 	}
 	if hexOf(digest) != e.Digest {
-		return e.Name + " is not as it was taken: its bytes changed."
+		return e.Name + " was modified after the backup was taken."
 	}
 	if !e.Database {
 		return ""

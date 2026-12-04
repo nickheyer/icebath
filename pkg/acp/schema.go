@@ -80,7 +80,7 @@ type SessionCapabilities struct {
 	Close  *struct{} `json:"close,omitempty"`
 }
 
-// A variable a way of signing in asks the person for
+// A variable a way of signing in asks the user for
 type AuthEnvVar struct {
 	Meta     Meta   `json:"_meta,omitempty"`
 	Name     string `json:"name"`
@@ -89,7 +89,7 @@ type AuthEnvVar struct {
 	Secret   bool   `json:"secret,omitempty"`
 }
 
-// A way of signing in an agent offers. One with no type is the agent's own to run; env_var asks the client to set variables, and
+// A way of signing in an agent offers. One with no type is the agent's own to run. env_var asks the client to set variables, and
 // terminal has the client run the agent in a terminal with the arguments and variables given
 type AuthMethod struct {
 	Meta        Meta              `json:"_meta,omitempty"`
@@ -127,7 +127,7 @@ type MCPServer struct {
 	Headers []Named  `json:"headers,omitempty"`
 }
 
-// A way a session works that the person picks, such as asking before each edit
+// A way a session works that the user picks, such as asking before each edit
 type SessionMode struct {
 	Meta        Meta   `json:"_meta,omitempty"`
 	ID          string `json:"id"`
@@ -154,7 +154,7 @@ type SessionModelState struct {
 	AvailableModels []ModelInfo `json:"availableModels"`
 }
 
-// What an agent says of a session it made, loaded, resumed or forked: the id of one it made, and what the person can set on it
+// What an agent says of a session it made, loaded, resumed or forked: the id of one it made, and what the user can set on it
 type SessionState struct {
 	Meta          Meta                  `json:"_meta,omitempty"`
 	SessionID     string                `json:"sessionId,omitempty"`
@@ -305,7 +305,7 @@ type EmbeddedResource struct {
 	Resource    ResourceContents `json:"resource"`
 }
 
-// A part of a message of the person, of the agent, or of what it thought
+// A part of a message of the user, of the agent, or of what it thought
 type MessageChunk struct {
 	Meta      Meta         `json:"_meta,omitempty"`
 	Content   ContentBlock `json:"content"`
@@ -418,7 +418,7 @@ type ToolCallUpdate struct {
 	RawOutput  any                `json:"rawOutput,omitempty"`
 }
 
-// One answer a person may give a request for permission
+// One answer a user may give a request for permission
 type PermissionOption struct {
 	Meta     Meta   `json:"_meta,omitempty"`
 	OptionID string `json:"optionId"`
@@ -438,7 +438,7 @@ type RequestPermissionResponse struct {
 	Outcome PermissionOutcome `json:"outcome"`
 }
 
-// Asks the person of a client something in a form whose fields a schema describes
+// Asks the user of a client something in a form whose fields a schema describes
 type ElicitationRequest struct {
 	Meta            Meta           `json:"_meta,omitempty"`
 	SessionID       string         `json:"sessionId"`
@@ -447,7 +447,7 @@ type ElicitationRequest struct {
 	RequestedSchema map[string]any `json:"requestedSchema,omitempty"`
 }
 
-// What the person did with a form: accept with what they filled in, decline, or cancel
+// What the user did with a form: accept with what they filled in, decline, or cancel
 type ElicitationResponse struct {
 	Meta    Meta           `json:"_meta,omitempty"`
 	Action  string         `json:"action"`

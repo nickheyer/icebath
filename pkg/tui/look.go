@@ -50,7 +50,7 @@ func (k *Kit) as(style string) string {
 	return style
 }
 
-// Takes what the terminal said of its background, wearing anew when that changes the style the window wears
+// Takes what the terminal said of its background, wearing again when that changes the style the window wears
 func (k *Kit) heard(dark bool) tea.Cmd {
 	was := k.Worn()
 	k.looking.told, k.looking.dark = true, dark

@@ -199,7 +199,7 @@ func TestSpeechOfTheChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A reply is read aloud a sentence at a time while it is written. A sentence is whole once the word after it came, and what was
-	// taken and not read yet goes when the message is written anew
+	// taken and not read yet goes when the message is written again
 	room := &played{closed: make(chan bool, 1)}
 	reading := bridge.Read(ctx, cfg, "testapp", room)
 	reading.Feed("First one. Sec")
@@ -292,7 +292,7 @@ func TestVoiceMessagesOfTheChats(t *testing.T) {
 		}
 		// What is of the kind already is the voice message as it is
 		if again, ok := bridge.Voiced(ctx, cfg, made, format); !ok || again != made {
-			t.Errorf("a voice message of the kind %s was made anew at %q, %v", format, again, ok)
+			t.Errorf("a voice message of the kind %s was made again at %q, %v", format, again, ok)
 		}
 		os.Remove(made)
 	}

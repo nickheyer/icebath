@@ -21,7 +21,7 @@ type hearing struct {
 // A model request that asked for a faster tier
 type Sped struct {
 	Profile string
-	// The tier asked for, fast or ultrafast; and how the request was served, one of the Speed outcomes
+	// The tier asked for, fast or ultrafast. And how the request was served, one of the Speed outcomes
 	Tier, Outcome string
 }
 

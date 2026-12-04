@@ -34,7 +34,7 @@ var commandShape = regexp.MustCompile(`^[-_\p{L}\p{N}]{1,32}$`)
 var expired = map[int]bool{10015: true, 10062: true, 50027: true}
 
 // Puts the commands of the profile in the menu Discord shows under the slash, as the profile has it: only those that differ from what
-// Discord lists are changed, every one is written anew at once, or the menu is left as Discord has it. The menu holds none where the
+// Discord lists are changed, every one is written again at once, or the menu is left as Discord has it. The menu holds none where the
 // profile turned slash commands off, and shows them to the people who run a server alone where the profile has it so
 func (b *bot) Menu(ctx context.Context, commands []gateway.Command) error {
 	cfg := b.link.Config
@@ -82,8 +82,8 @@ func (b *bot) Menu(ctx context.Context, commands []gateway.Command) error {
 	return errors.Join(failed...)
 }
 
-// The id of the bot's application, which its commands belong to: the one Discord told as the bot became ready, else the bot's own,
-// which is the same for a bot of its own application; empty while neither is known
+// The id of the bot's application, which its commands belong to: the one Discord told as the bot became ready, otherwise the bot's own,
+// which is the same for a bot of its own application. Empty while neither is known
 func (b *bot) application() string {
 	b.session.State.RLock()
 	defer b.session.State.RUnlock()
@@ -112,11 +112,11 @@ func (b *bot) menu(commands []gateway.Command) []*discordgo.ApplicationCommand {
 			continue
 		}
 		made := &discordgo.ApplicationCommand{Type: discordgo.ChatApplicationCommand, Name: name, DefaultMemberPermissions: hidden,
-			Description: strs.Fit(strs.Filled(strs.Line(command.Help), "/"+name), commandHelp, "…"),
+			Description: strs.Fit(strs.Filled(strs.Line(command.Help), "/"+name), commandHelp, "..."),
 			Options:     []*discordgo.ApplicationCommandOption{}}
 		if usage := strs.Line(command.Usage); usage != "" {
 			made.Options = append(made.Options, &discordgo.ApplicationCommandOption{Type: discordgo.ApplicationCommandOptionString,
-				Name: argsOption, Description: strs.Fit(usage, commandHelp, "…")})
+				Name: argsOption, Description: strs.Fit(usage, commandHelp, "...")})
 		}
 		out = append(out, made)
 	}
@@ -144,7 +144,7 @@ func same(have, want *discordgo.ApplicationCommand) bool {
 }
 
 // Hands a command picked in Discord's menu under the slash to the host as the text of the command. Discord waits three seconds for an
-// answer, so the one who ran it is told at once that it runs, in a line only they see; what answers the command goes back to them the
+// answer, so the one who ran it is told at once that it runs, in a line only they see. What answers the command goes back to them the
 // same way while Discord takes answers to it
 func (b *bot) commanded(i *discordgo.Interaction) {
 	if i == nil || i.Type != discordgo.InteractionApplicationCommand {
@@ -167,7 +167,7 @@ func (b *bot) commanded(i *discordgo.Interaction) {
 		}
 	}
 	ctx, cancel := context.WithTimeout(b.link.Context(), pressWait)
-	running := &discordgo.InteractionResponseData{Content: strs.Fit("Running "+text+"…", messageLimit, "…"),
+	running := &discordgo.InteractionResponseData{Content: strs.Fit("Running "+text+"...", messageLimit, "..."),
 		Flags: discordgo.MessageFlagsEphemeral, AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}}
 	err := b.session.InteractionRespond(i, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseChannelMessageWithSource,
 		Data: running}, discordgo.WithContext(ctx))
@@ -266,7 +266,7 @@ func (b *bot) editPrivate(ctx context.Context, command *discordgo.Interaction, i
 	_, err := b.session.FollowupMessageEdit(command, id, &discordgo.WebhookEdit{Content: &out.Text, Components: &rows,
 		AllowedMentions: b.mentions()}, discordgo.WithContext(ctx))
 	if expired[rejection(err)] {
-		return gateway.Refuse(fmt.Errorf("Discord no longer takes changes to the answer of a command: %w", err))
+		return gateway.Refuse(fmt.Errorf("Discord no longer accepts changes to a command's answer: %w", err))
 	}
 	return settled(err)
 }

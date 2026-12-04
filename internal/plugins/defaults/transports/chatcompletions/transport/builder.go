@@ -74,7 +74,7 @@ func (c *Chunks) Feed(chunk map[string]any) (bool, error) {
 	return stop, Unstopped(err)
 }
 
-// Whether something of the reply reached the person
+// Whether something of the reply reached the user
 func (c *Chunks) Delivered() bool { return c.s.delivered }
 
 // Reply once the chunks ended

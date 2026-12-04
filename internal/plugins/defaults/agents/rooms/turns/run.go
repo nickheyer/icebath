@@ -59,7 +59,7 @@ type attempt struct {
 	over    chan struct{}
 	done    chan struct{}
 	once    sync.Once
-	// Session the room has the member answer in, and the prompt the room was told the reply waits on; the worker's alone
+	// Session the room has the member answer in, and the prompt the room was told the reply waits on. The worker's alone
 	seated string
 	asked  string
 
@@ -166,7 +166,7 @@ func (r *Runtime) forget(a *attempt) {
 	r.mu.Unlock()
 }
 
-// When a reply of the room by a member of the profile may start: the zero time for at once, else when the wait after a start that
+// When a reply of the room by a member of the profile may start: the zero time for at once, otherwise when the wait after a start that
 // failed, or the hold on a profile whose folder moves, is over
 func (r *Runtime) waits(id, profile string) time.Time {
 	r.mu.Lock()
@@ -186,7 +186,7 @@ func (r *Runtime) waits(id, profile string) time.Time {
 	return until
 }
 
-// Has the next try at starting a reply of the room wait, twice as long as the last time up to the most; when the wait is over
+// Has the next try at starting a reply of the room wait, twice as long as the last time up to the most. When the wait is over
 func (r *Runtime) backOff(id string) time.Time {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -198,7 +198,7 @@ func (r *Runtime) backOff(id string) time.Time {
 }
 
 // Session the member answers in as the room has it, empty for a member that never answered or whose session is no longer a session
-// of its profile, such as one a person deleted: its next reply starts a session of its own
+// of its profile, such as one a user deleted: its next reply starts a session of its own
 func (r *Runtime) sessionOf(ctx context.Context, found room.Room, member room.Member) string {
 	session, err := r.store.Session(ctx, found.ID, member.ID)
 	if err != nil || session == "" {
@@ -215,7 +215,7 @@ func (r *Runtime) sessionOf(ctx context.Context, found room.Room, member room.Me
 	return session
 }
 
-// Starts the first reply that waits in the queue of the room and follows it to its end; false when none waits, none may start yet, or
+// Starts the first reply that waits in the queue of the room and follows it to its end. false when none waits, none may start yet, or
 // the start was refused, as it is while an earlier reply of the room is not over
 func (w *worker) next(ctx context.Context, found room.Room) bool {
 	r := w.runtime
@@ -243,7 +243,7 @@ func (w *worker) next(ctx context.Context, found room.Room) bool {
 	case w.fenced(err) || moved(err):
 		return false
 	case err != nil:
-		r.troubled(ctx, err, "A reply of a room could not be started")
+		r.troubled(ctx, err, "A room reply could not be started")
 		return false
 	}
 	// The task as the queue gave it is at the try before, and what is written of this try names this one
@@ -252,7 +252,7 @@ func (w *worker) next(ctx context.Context, found room.Room) bool {
 		origin: room.Origin(task.Identity, try.Generation), changed: make(chan struct{}, 1), over: make(chan struct{}),
 		done: make(chan struct{})}
 	if !seated {
-		w.unstarted(ctx, a, errors.New("The room no longer seats the member this reply is of."))
+		w.unstarted(ctx, a, errors.New("The room no longer seats this reply's member."))
 		return true
 	}
 	w.answer(ctx, a)
@@ -260,12 +260,12 @@ func (w *worker) next(ctx context.Context, found room.Room) bool {
 }
 
 // Has the member answer: the start of the try written to the log, the files of the messages handed over, and the reply run in the
-// hidden session of the member, one made for its first reply, with the tools of its profile but those that ask the person. The run
+// hidden session of the member, one made for its first reply, with the tools of its profile but those that ask the user. The run
 // is followed to its end and the reply ended by what came of it
 func (w *worker) answer(ctx context.Context, a *attempt) {
 	r := w.runtime
 	if _, _, err := r.store.Append(ctx, policy.Started(a.found, a.task)); err != nil && !w.fenced(err) {
-		r.troubled(ctx, err, "The start of a reply could not be written to the log of its room")
+		r.troubled(ctx, err, "A reply's start could not be written to its room's log")
 	}
 	if w.lost {
 		a.finish()
@@ -319,14 +319,14 @@ func (w *worker) answer(ctx context.Context, a *attempt) {
 }
 
 // Ends a try whose run never began: back in the queue when icebath stops or the file of the rooms was busy, the room tried again
-// after a wait that doubles; else put off with why in words the room shows, for the person to have tried again or let go
+// after a wait that doubles. Else put off with why in words the room shows, for the user to have tried again or let go
 func (w *worker) unstarted(ctx context.Context, a *attempt, cause error) {
 	r := w.runtime
 	defer a.finish()
 	if err := files.Clear(r.config, a.task); err != nil {
-		log.Warn().Str("room", a.found.ID).Str("task", a.task.Task).Err(err).Msg("The files handed to a reply that did not start stay behind")
+		log.Warn().Str("room", a.found.ID).Str("task", a.task.Task).Err(err).Msg("Input files for a reply that did not start were not cleaned up")
 	}
-	why := strs.Fit(strs.Full(cause.Error()), maxReason, "…")
+	why := strs.Fit(strs.Full(cause.Error()), maxReason, "...")
 	move := func() error {
 		_, err := r.store.DeferRunning(ctx, a.try, why)
 		return err
@@ -342,12 +342,12 @@ func (w *worker) unstarted(ctx context.Context, a *attempt, cause error) {
 	}
 	if w.land(ctx, move) {
 		log.Warn().Str("room", a.found.ID).Str("member", a.member.ID).Str("task", a.task.Task).Err(cause).
-			Msg("A reply of a room could not be started")
+			Msg("A room reply could not be started")
 	}
 }
 
 // Makes the move that ends a try, again while it fails for no reason of the reply or of the lease, each wait twice the one before
-// up to the most, the lease renewed meanwhile; whether it landed. A reply moved by another hand and a lease lost end the tries, and
+// up to the most, the lease renewed meanwhile. Whether it landed. A reply moved by another hand and a lease lost end the tries, and
 // so do a few failures as icebath stops, when the next icebath finds the reply by its run
 func (w *worker) land(ctx context.Context, move func() error) bool {
 	r := w.runtime
@@ -360,7 +360,7 @@ func (w *worker) land(ctx context.Context, move func() error) bool {
 		case w.fenced(err):
 			return false
 		case moved(err):
-			log.Info().Str("room", w.binding.Room).Err(err).Msg("A reply of a room was moved on by another hand before its end was written")
+			log.Info().Str("room", w.binding.Room).Err(err).Msg("A room reply was changed by another process before its end was written")
 			return false
 		case r.stopping() && tries >= appendTries:
 			r.troubled(ctx, err, "The end of a reply could not be written as icebath stopped")
@@ -449,17 +449,17 @@ type verdict struct {
 // The verdict of a reply that failed for the words given, cut to what is kept of a failure
 func failure(why, cause string, timeout time.Duration) verdict {
 	why = strs.Filled(why, "The reply failed without saying why.")
-	kept := strs.Fit(why, maxError, "…")
+	kept := strs.Fit(why, maxError, "...")
 	return verdict{outcome: room.Failed, result: room.Result{Error: kept, Reason: policy.Reason(cause, why), Truncated: kept != why,
 		Timeout: int64(timeout / time.Second)}}
 }
 
 // What a run of the reply came to, from how its reply ended: one cut off by what is no doing of the reply waits its turn again, as
 // icebath stopping, its profile's folder moving, its session deleted, the room passing to another icebath, or the icebath that ran it
-// going away, the last only a few times; one stopped at the limit of its time, stopped otherwise or failed has failed; any other
+// going away, the last only a few times. One stopped at the limit of its time, stopped otherwise or failed has failed. Any other
 // settled with its text, the files it shares by MEDIA: tags kept in the room for the event its reply is written under. Session is the
 // one the reply was written in. The runner ends a run whose icebath went away before it did as cut, once its keeper found it and it was
-// not taken up again; one the room asked to stop that went away so is told with the room's words first, then the runner's
+// not taken up again. One the room asked to stop that went away so is told with the room's words first, then the runner's
 func (r *Runtime) judge(ctx context.Context, found room.Room, member room.Member, task room.Task, reply runner.Reply, session string) (verdict,
 	error) {
 	settings := r.host.Settings(member.Profile)
@@ -495,8 +495,8 @@ func (r *Runtime) judge(ctx context.Context, found room.Room, member room.Member
 	return verdict{outcome: room.Settled, result: room.Result{Text: text, Files: shared, Truncated: truncated}}, nil
 }
 
-// Ends the try by what came of its run, in one move of its task: back in the queue when it was cut off; cancelled when a stop of the
-// room stopped it, or settled all the same when it ended by itself before the stop reached it; else settled or failed. The session
+// Ends the try by what came of its run, in one move of its task: back in the queue when it was cut off. Cancelled when a stop of the
+// room stopped it, or settled all the same when it ended by itself before the stop reached it. Else settled or failed. The session
 // the reply ended in is noted for its member and the files handed to it are removed first
 func (w *worker) conclude(ctx context.Context, a *attempt) {
 	r := w.runtime
@@ -507,7 +507,7 @@ func (w *worker) conclude(ctx context.Context, a *attempt) {
 		return
 	}
 	if err := files.Clear(r.config, a.task); err != nil {
-		log.Warn().Str("room", a.found.ID).Str("task", a.task.Task).Err(err).Msg("The files handed to a reply that ended stay behind")
+		log.Warn().Str("room", a.found.ID).Str("task", a.task.Task).Err(err).Msg("A finished reply's input files were not cleaned up")
 	}
 	if reply.Halt == runner.HaltProfile {
 		r.hold(a.member.Profile)
@@ -550,18 +550,18 @@ func (w *worker) conclude(ctx context.Context, a *attempt) {
 		// A reply the room can't keep as it came, such as one whose text takes more than a result holds, has failed for that
 		if errors.Is(err, room.ErrInvalid) && ruled.outcome == room.Settled {
 			ruled = failure(strs.Full(err.Error()), "", 0)
-			return errors.New("The reply could not be kept as it came, so it is kept as failed.")
+			return errors.New("The reply could not be stored, so it is recorded as failed.")
 		}
 		// A stop asked between the look at the reply and its move is seen at the next try
 		if errors.Is(err, room.ErrStaleTask) && !stopping && task.Status == room.Running {
 			if now, read := r.store.Task(ctx, a.task.Identity); read == nil && now.Status == room.Stopping {
-				return errors.New("A stop was asked of the reply as its end was written, so it is ended as stopped.")
+				return errors.New("A stop was requested while the reply's end was being written, so it is recorded as stopped.")
 			}
 		}
 		return err
 	})
 	if landed {
 		log.Info().Str("room", a.found.ID).Str("member", a.member.ID).Str("task", a.task.Task).Int64("try", a.try.Generation).
-			Str("run", a.run.ID).Str("came", how).Msg("A reply of a room ended")
+			Str("run", a.run.ID).Str("came", how).Msg("A room reply finished")
 	}
 }

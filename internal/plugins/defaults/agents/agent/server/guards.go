@@ -12,9 +12,9 @@ import (
 	providertarget "github.com/nickheyer/icebath/v2/internal/provider/target"
 )
 
-// Takes every write a person asks for of the settings of the agent that must be kept whole or name a provider: the provider of new
+// Takes every write a user asks for of the settings of the agent that must be kept whole or name a provider: the provider of new
 // sessions with its model, the provider of subagents, the fallback models of both, a model shortcut, which is nothing without its model, a
-// mixture, and a personality, which is nothing without what it tells the agent. A provider a person types by its kind or an alias is kept
+// mixture, and a personality, which is nothing without what it tells the agent. A provider a user types by its kind or an alias is kept
 // by its id. The pages, the settings search and icebath config all write through it
 func (a *Agent) guard(cfg *config.Config) {
 	resolver := providertarget.Resolver{Providers: a.providers}
@@ -33,7 +33,7 @@ func (a *Agent) checkProvider(cfg *config.Config, _ string, value any) error {
 }
 
 // A provider changed alone takes its own default model: the model kept beside it was one of the provider before, so both go in one write.
-// The provider a person types by its kind or an alias is kept by its id
+// The provider a user types by its kind or an alias is kept by its id
 func (a *Agent) writeProvider(cfg *config.Config, key string, value any) (bool, error) {
 	value = providertarget.Resolver{Providers: a.providers}.ProviderValue(cfg, value)
 	if err := a.checkProvider(cfg, key, value); err != nil {
@@ -67,15 +67,15 @@ func (a *Agent) checkShortcut(cfg *config.Config, key string, value any) error {
 			fields = read
 		}
 		if !config.Named(name) {
-			return fmt.Errorf("A shortcut's name holds only lower case letters, digits, - and _, such as fast, not %s.", name)
+			return fmt.Errorf("A shortcut name can only contain lower case letters, digits, - and _, such as fast, not %s.", name)
 		}
 		if aliasField(fields[providertarget.ShortcutModel]) == "" {
 			return fmt.Errorf("The shortcut %s needs a model.", name)
 		}
 		for field := range fields {
 			if field != providertarget.ShortcutModel && field != providertarget.ShortcutProvider {
-				return fmt.Errorf("A shortcut names a model and the provider it runs on, not %s. Add a server of your own as a provider in "+
-					"/providers and name it in the shortcut %s.", field, name)
+				return fmt.Errorf("A shortcut has a model and its provider, not %s. Add your own server as a provider in "+
+					"/providers and use it in the shortcut %s.", field, name)
 			}
 		}
 		if err := a.checkProvider(cfg, key, fields[providertarget.ShortcutProvider]); err != nil {
@@ -85,7 +85,7 @@ func (a *Agent) checkShortcut(cfg *config.Config, key string, value any) error {
 	return nil
 }
 
-// Keeps a model shortcut with the provider a person typed by its kind or an alias kept by its id
+// Keeps a model shortcut with the provider a user typed by its kind or an alias kept by its id
 func (a *Agent) writeShortcut(cfg *config.Config, key string, value any) (bool, error) {
 	resolver := providertarget.Resolver{Providers: a.providers}
 	value = rewritten(agentconfig.Aliases, key, value, func(field string, v any) any {
@@ -121,7 +121,7 @@ func (a *Agent) checkMixture(cfg *config.Config, key string, value any) error {
 	return nil
 }
 
-// Keeps a mixture with its acting provider by its id and each adviser as "<provider id>:<model>", whatever a person typed for them
+// Keeps a mixture with its acting provider by its id and each adviser as "<provider id>:<model>", whatever a user typed for them
 func (a *Agent) writeMixture(cfg *config.Config, key string, value any) (bool, error) {
 	resolver := providertarget.Resolver{Providers: a.providers}
 	var failed error
@@ -188,10 +188,10 @@ func checkPersonality(cfg *config.Config, key string, value any) error {
 			continue
 		}
 		if agentprompt.Neutral(name) {
-			return fmt.Errorf("%s means no personality, so a personality of your own can't have that name.", name)
+			return fmt.Errorf("%s is reserved, so a custom personality can't use that name.", name)
 		}
 		if !config.Named(name) {
-			return fmt.Errorf("A personality's name holds only lower case letters, digits, - and _, such as calm, not %s.", name)
+			return fmt.Errorf("A personality name can only contain lower case letters, digits, - and _, such as calm, not %s.", name)
 		}
 		if (agentprompt.Personality{Name: name, Definition: entry}).Instructions() == "" {
 			return fmt.Errorf("The personality %s needs instructions, a tone or a style.", name)

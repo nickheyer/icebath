@@ -71,7 +71,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				}
 				return keep(kit, settings, appconfig.Style, strconv.Quote(look.Name))
 			},
-			// The styles a person may wear, as /style [name] is completed, the one worn said so
+			// The styles a user may wear, as /style [name] is completed, the one worn said so
 			Values: func(kit *tui.Kit, _ string, _ []string) []cards.Offer {
 				var out []cards.Offer
 				for _, name := range kit.Env.Styles.Names() {
@@ -182,7 +182,7 @@ func pictureOf(value string) string {
 }
 
 // A picture of the backdrop was set, or the app started with it: new sessions draw their backdrop from the pictures as they are now, every
-// card drawn again once as a new look has them. A file that can't be drawn is looked at off the UI loop and said in a toast; one that
+// card drawn again once as a new look has them. A file that can't be drawn is looked at off the UI loop and said in a toast. One that
 // can be is said nothing of, and nothing reaches the UI loop for it
 func backdrop(kit *tui.Kit, slot brand.Slot, value string) tea.Cmd {
 	brand.Put(slot, pictureOf(value))
@@ -201,7 +201,7 @@ func shownPicture(ask tui.Ask) string {
 	return pictureOf(ask.Values[ask.Key])
 }
 
-// Picker of a picture of the backdrop: icebath's, none, or a file to name
+// Picker of a picture of the backdrop: icebath's, or a file to name. The empty key leaves it empty, which draws no picture
 func pickPicture(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	current := pictureOf(ask.Values[ask.Key])
 	file := ""
@@ -225,7 +225,6 @@ func pickPicture(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		Rows: func() [][]string {
 			return [][]string{
 				{kit.Mark(true, current == brand.Own), brand.Own, ""},
-				{kit.Mark(true, current == brand.None), "None", ""},
 				{kit.Mark(true, file != ""), "File", render.Dim(file, kit.Env.Theme)},
 			}
 		},
@@ -237,11 +236,8 @@ func pickPicture(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
-				switch i {
-				case 0:
+				if i == 0 {
 					return pick(brand.Own)
-				case 1:
-					return pick(brand.None)
 				}
 				field := cards.Field{Label: "File", Value: file, Select: true, Path: cards.PathFile, Check: func(typed string) string {
 					if err := brand.Probe(strings.TrimSpace(typed)); err != nil {
@@ -253,10 +249,7 @@ func pickPicture(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 			},
 		},
 	})
-	switch {
-	case file != "":
-		list.Select(2)
-	case current == brand.None:
+	if file != "" {
 		list.Select(1)
 	}
 	cmd := hub.Push(list)

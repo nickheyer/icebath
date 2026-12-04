@@ -83,7 +83,7 @@ func stage(t *testing.T, w, h int) *Model {
 }
 
 // Steps the frames until nothing moves, drawing each, and counts for every cell that holds a block of a picture at any time how often
-// it was written anew
+// it was written again
 func (m *Model) settleCounting(t *testing.T) (written map[[2]int]int, frames int) {
 	t.Helper()
 	type look struct {
@@ -195,7 +195,7 @@ func TestPictureComesIntoViewWithItsCardWithEachOfItsCellsWrittenOnce(t *testing
 	card := &canvas{title: "picture", picture: true}
 	m.Open(m.Active(), card)
 	m.settleCounting(t)
-	// The card comes into view anew where it stands, so nothing but its fade and the light of its focus changes what shows
+	// The card comes into view again where it stands, so nothing but its fade and the light of its focus changes what shows
 	e := m.entryOf(card)
 	e.open, e.lit = fast(0), fast(0)
 	e.open.Set(1)

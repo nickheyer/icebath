@@ -18,7 +18,7 @@ func Register(host *status.Status, pj *projects.Projects) {
 
 // The projects of this computer: the one the profile works in at every depth, and every project with its folders in the full report
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
-	row := status.Row{Label: "Project", Value: "None: sessions start in the folder they are opened in", Mark: status.Off}
+	row := status.Row{Label: "Project", Value: "None", Mark: status.Off}
 	if active, ok := r.projects.Active(ask.Config); ok {
 		row = status.Row{Label: "Project", Value: active.Name}
 		if len(active.Folders) > 0 {

@@ -113,7 +113,7 @@ func (c commands) gate(ctx context.Context, id, argument string) (string, error)
 	return note, err
 }
 
-// /subgoal: adds a criterion the goal must also meet, removes one or clears them; alone it lists them
+// /subgoal: adds a criterion the goal must also meet, removes one or clears them. Alone it lists them
 func (c commands) subgoal(ctx context.Context, call *slash.Call) (string, error) {
 	argument := strings.TrimSpace(call.Argument)
 	head, rest, _ := strings.Cut(argument, " ")
@@ -133,7 +133,7 @@ func (c commands) subgoal(ctx context.Context, call *slash.Call) (string, error)
 	return note, err
 }
 
-// Whether the word is a place in a list as a person types it, a whole number of digits alone
+// Whether the word is a place in a list as a user types it, a whole number of digits alone
 func numbered(word string) bool {
 	word = strings.TrimSpace(word)
 	return word != "" && strings.Trim(word, "0123456789") == ""

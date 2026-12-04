@@ -18,7 +18,7 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// How often the app asks a widget shown to refresh, each fetching anew only once the refresh of its settings passed
+// How often the app asks a widget shown to refresh, each fetching again only once the refresh of its settings passed
 const tick = 30 * time.Second
 
 // The weather and the ticker, alpha's built-in widgets, beside the window by the very model of an extension's widget: the app lists them,
@@ -39,7 +39,7 @@ func (w widgets) Builtins(*config.Config) []extensions.Builtin {
 		{Spec: &protocolv1.Widget{Id: service.WeatherID, Help: "The weather of a place now, from Open-Meteo", Usage: "[place]",
 			Mode: protocolv1.Mode_MODE_AMBIENT, Zone: protocolv1.Zone_ZONE_TOP_RIGHT, Width: 44, Refresh: durationpb.New(tick), Tick: true},
 			Serve: w.serve(service.WeatherID)},
-		{Spec: &protocolv1.Widget{Id: service.TickerID, Help: "Prices of symbols over the day, from the sources of Widgets settings", Usage: "[symbol…]",
+		{Spec: &protocolv1.Widget{Id: service.TickerID, Help: "Prices of symbols over the day, from the sources of Widgets settings", Usage: "[symbol...]",
 			Mode: protocolv1.Mode_MODE_AMBIENT, Zone: protocolv1.Zone_ZONE_TOP_RIGHT, Width: 36, Refresh: durationpb.New(tick), Tick: true},
 			Serve: w.serve(service.TickerID)},
 	}
@@ -85,7 +85,7 @@ func (w widgets) serve(id string) func(ctx context.Context, cfg *config.Config, 
 			}
 			return encode(s)
 		case *protocolv1.WidgetInput:
-			// Beside the window they take no keys; one handed a key all the same stays as it was
+			// Beside the window they take no keys. One handed a key all the same stays as it was
 			return &protocolv1.WidgetState{State: asked.GetState(), Open: true}, nil
 		case *protocolv1.WidgetRender:
 			s, err := decode(asked.GetState())
@@ -131,7 +131,7 @@ func (w widgets) fetch(ctx context.Context, cfg *config.Config, id string, s *st
 
 // Lines of what the state holds for a widget the columns wide and the rows high: the weather, or a row for each symbol in turn, its quote
 // with the sparkline where every quote has room for one, or in its place why it has none, such as the key stocks need, and the sources
-// the quotes came from; the reason of a failure under what was shown before, the failure alone where nothing was
+// the quotes came from. The reason of a failure under what was shown before, the failure alone where nothing was
 func paint(s state, cols, rows int) []feeds.Line {
 	var lines, notes []feeds.Line
 	if s.Failure != "" {

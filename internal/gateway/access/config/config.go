@@ -19,7 +19,7 @@ const (
 	Strangers = Key + ".unauthorized_dm_behavior"
 	// What a stranger who is declined is told, the usual words when it holds none
 	DeclineMessage = Key + ".unauthorized_dm_decline_message"
-	// The person is told in icebath when a stranger writes
+	// The user is told in icebath when a stranger writes
 	Notify = Key + ".notify_strangers"
 	// People who may approve, deny and revoke others from a direct chat of a chat app, each the name of an app, a colon and an id there
 	Admins = Key + ".admins"
@@ -95,13 +95,13 @@ const (
 
 // Fields of the rules of one chat
 const (
-	// Who may write in the chat: the app's own settings when it holds none, else Open, Allowlist, Disabled or Approvers
+	// Who may write in the chat: the app's own settings when it holds none, otherwise Open, Allowlist, Disabled or Approvers
 	RulePolicy = "policy"
 	// People let in in the chat besides those let in everywhere
 	RuleAllowFrom = "allow_from"
 	// People the bot never answers in the chat
 	RuleBlockFrom = "block_from"
-	// Whether the chat needs the bot named: the app's own rule when it holds none, else Always or Never
+	// Whether the chat needs the bot named: the app's own rule when it holds none, otherwise Always or Never
 	RuleMention = "mention"
 	// What the agent is told in the chat on top of what every session is told
 	RuleInstructions = "instructions"
@@ -110,7 +110,7 @@ const (
 	// The provider and the model that answer in the chat, in place of those of new sessions
 	RuleProvider = "provider"
 	RuleModel    = "model"
-	// Whether the agent may leave a message of the chat without a reply: May or MayNot, else as the rules of every chat say
+	// Whether the agent may leave a message of the chat without a reply: May or MayNot, otherwise as the rules of every chat say
 	RuleSilence = "silence"
 	// RuleWritable lists the folders the chat's sessions change without asking, besides the session's folder.
 	RuleWritable = "writable"
@@ -120,7 +120,7 @@ const (
 const (
 	// Strangers get a pairing code until people are listed, and are ignored once some are
 	Auto = "auto"
-	// Strangers get a pairing code the person approves
+	// Strangers get a pairing code the user approves
 	Pairing = "pairing"
 	// Only people listed or approved
 	Allowlist = "allowlist"
@@ -162,7 +162,7 @@ const (
 )
 
 // DefaultDecline is the default decline message.
-const DefaultDecline = "Hi! I only answer the people I was set up for, so I can't help you here. Sorry!"
+const DefaultDecline = "Sorry, I only reply to approved users."
 
 // Defaults of the settings, which the engine falls back to for a value that is no number: how long a pairing code is good for, the
 // least time between two codes of one sender, the codes of one app that may wait, the wrong codes in a row before none is taken and for

@@ -38,17 +38,17 @@ func (c checks) registry(_ context.Context, cfg *config.Config) ([]doctor.Findin
 	for _, peer := range listed {
 		if _, err := peers.Address(peer.URL); err != nil {
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The peer " + peer.Name + " has no address that can be reached",
-				Detail: doctor.Said(err), Fix: "Give it the address of its server in /peers set " + peer.Name + " --address.",
+				Detail: doctor.Said(err), Fix: "Set its server address with /peers set " + peer.Name + " --address.",
 				Key: "address." + peer.Name})
 		}
 		if !peer.Keyed {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "No key is kept for the peer " + peer.Name,
-				Detail: peers.KeyVariable(peer.Name), Fix: "Give it the key of its profile on the Peers screen, or put it in the .env of " +
-					"the profile as " + peers.KeyVariable(peer.Name) + ".", Key: "key." + peer.Name})
+				Detail: peers.KeyVariable(peer.Name), Fix: "Enter its profile's key on the Peers screen, or put it in " +
+					"this profile's .env as " + peers.KeyVariable(peer.Name) + ".", Key: "key." + peer.Name})
 		}
 	}
 	if len(listed) > 0 && len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: fmt.Sprintf("Every peer of the profile has an address and a key (%d)",
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: fmt.Sprintf("Every peer in the profile has an address and a key (%d)",
 			len(listed)), Key: "kept"})
 	}
 	return out, nil
@@ -90,7 +90,7 @@ func (c checks) public(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	}
 	checked, err := peers.Address(address)
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The public address of the server is no address", Detail: doctor.Said(err),
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The server's public address is not a valid address", Detail: doctor.Said(err),
 			Fix: "Set Public address in /settings server to the address other icebaths reach this server at.", Key: "shape"}}, nil
 	}
 	if strings.HasPrefix(checked, "http://") {
@@ -100,7 +100,7 @@ func (c checks) public(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 			host = hostname
 		}
 		if !httpx.Loopback(host) {
-			return []doctor.Finding{{Status: doctor.Warn, Text: "The public address of the server is plain http off this computer",
+			return []doctor.Finding{{Status: doctor.Warn, Text: "The server's public address uses plain http to another computer",
 				Detail: checked, Fix: "Serve it over https, as other icebaths take a room member only over https unless it is on their " +
 					"own computer.", Key: "plain"}}, nil
 		}

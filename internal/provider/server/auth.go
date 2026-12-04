@@ -23,8 +23,8 @@ import (
 const reasonLength = 160
 
 // Account of the provider as a listing shows it: where its credential comes from or why it has none, what stands against it, whether
-// requests go out with it now, the one named by using, and its place in the rotation; its credential read once in the look given, and what
-// its settings hold shown as the person wrote it
+// requests go out with it now, the one named by using, and its place in the rotation. Its credential read once in the look given, and what
+// its settings hold shown as the user wrote it
 func (s *service) account(instance provider.Instance, name, using string, look *credentials.Look) *providerv1.Account {
 	account := credentials.Of(instance, name)
 	found, _ := look.Credential(account)
@@ -32,7 +32,7 @@ func (s *service) account(instance provider.Instance, name, using string, look *
 	state, resets := look.State(account)
 	status := look.Status(account)
 	reason := status.Reason
-	if message := strs.Fit(strs.Line(status.Message), reasonLength, "…"); message != "" {
+	if message := strs.Fit(strs.Line(status.Message), reasonLength, "..."); message != "" {
 		reason = strings.TrimSpace(reason + ": " + message)
 	}
 	message := &providerv1.Account{
@@ -73,7 +73,7 @@ func sourced(account credentials.Account, found credentials.Credential) credenti
 	return found
 }
 
-// Account of the provider by name; for none, the one that requests go out with now, else the one its choice names
+// Account of the provider by name. For none, the one that requests go out with now, otherwise the one its choice names
 func (s *service) named(ctx context.Context, profile, name, account string) (provider.Instance, credentials.Account, error) {
 	instance, err := s.instance(ctx, profile, name)
 	if err != nil {
@@ -176,7 +176,7 @@ func (s *service) RenameAccount(ctx context.Context, request *providerv1.RenameA
 }
 
 // Whether the provider is ready, by the one test every screen and the agent use, and with what: how it signs in, the account and where its
-// credential comes from, as whom, until when, and what its kind adds; why not when it is not
+// credential comes from, as whom, until when, and what its kind adds. Why not when it is not
 func (s *service) Status(ctx context.Context, request *providerv1.StatusRequest) (*providerv1.StatusResponse, error) {
 	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
 	if err != nil {
@@ -270,8 +270,8 @@ func (s *service) KeepKey(ctx context.Context, request *providerv1.KeepKeyReques
 	return &providerv1.KeepKeyResponse{Account: s.account(instance, account.Name, s.inUse(instance, look), look)}, nil
 }
 
-// How a credential of the provider signs in: as it says, else as the provider's kind does, a key on a kind that needs none being an API
-// key; empty for no credential
+// How a credential of the provider signs in: as it says, otherwise as the provider's kind does, a key on a kind that needs none being an
+// API key. Empty for no credential
 func signsIn(instance provider.Instance, found credentials.Credential) provider.AuthKind {
 	switch {
 	case found.APIKey == "" && found.Sign == nil:

@@ -49,7 +49,7 @@ type group struct {
 	verb, plural string
 }
 
-// alpha's verbs of its sixteen tools by name; a call of any other tool counts among the tools called
+// alpha's verbs of its sixteen tools by name. A call of any other tool counts among the tools called
 var groups = map[string]group{
 	"write_file":       {"edited", "files"},
 	"patch":            {"edited", "files"},
@@ -137,7 +137,7 @@ func (t *Tally) Record(tool, result string, failed bool) {
 }
 
 // The first JSON object a result starts with, raw control characters inside its strings taken the way a tool writes them and what follows
-// it, such as words added after the result, left out; false for any other text
+// it, such as words added after the result, left out. false for any other text
 func object(text string) (map[string]any, bool) {
 	var fixed strings.Builder
 	inString := false
@@ -223,7 +223,7 @@ func Plural(count int, plural string) string {
 	return "1 " + plural
 }
 
-// What the model calls of a reply took: their tokens, read and written, and their cost in dollars, zero for what is not known; and the
+// What the model calls of a reply took: their tokens, read and written, and their cost in dollars, zero for what is not known. And the
 // fastest tier any of them ran at, fast or ultrafast, slow where every one ran slow, empty at the usual one
 type Spent struct {
 	Tokens int64
@@ -252,7 +252,7 @@ func dollars(cost float64) string {
 
 // The line of a reply: the mark, the time it took, each verb with its counts in order, edits with the lines they added and removed, the
 // calls of other tools, the rest past the most named counted, then the faster tier its model calls ran at, their tokens and their cost
-// where known; empty for a reply that called no tools and took less than two seconds
+// where known. Empty for a reply that called no tools and took less than two seconds
 func Line(took time.Duration, t *Tally, spent Spent, most int) string {
 	if t == nil {
 		t = &Tally{}

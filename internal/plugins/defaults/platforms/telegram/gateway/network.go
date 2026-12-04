@@ -34,7 +34,7 @@ const (
 type dialer = func(ctx context.Context, network, address string) (net.Conn, error)
 
 // The start of every call's address and of every file's, each with the token in it. Where the settings write TokenMark the token goes
-// there; an address of the API without it gets /bot and the token at its end, the token alone where it ends in /bot already, and an
+// there. An address of the API without it gets /bot and the token at its end, the token alone where it ends in /bot already, and an
 // address of the files without it gets the token at its end. Files are read from beside the calls, as Telegram's own API keeps them,
 // where the settings name no address for them
 func addresses(api, files, token string) (string, string) {
@@ -107,8 +107,8 @@ type paths struct {
 	sticky string
 }
 
-// Dials Telegram's own Bot API at its name, else at the addresses of the paths. The name still checks the certificate, so only Telegram
-// answers at any of them. Any other host, a proxy among them, is dialed as it is
+// Dials Telegram's own Bot API at its name, otherwise at the addresses of the paths. The name still checks the certificate, so only
+// Telegram answers at any of them. Any other host, a proxy among them, is dialed as it is
 func (p *paths) dial(dial dialer) dialer {
 	if dial == nil {
 		dial = httpx.Dial

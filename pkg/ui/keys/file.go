@@ -12,11 +12,11 @@ import (
 )
 
 // What a keymap file says of itself at its top
-const fileHead = "# The keys of icebath: each action with the keys that run it, under where it works. Change the keys in the brackets, then\n" +
+const fileHead = "# icebath key bindings: each action and its keys, grouped by context. Change the keys in the brackets, then\n" +
 	"# save and close the file. Write keys as ctrl+x, alt+enter, shift+tab, f5 or a letter; [] leaves an action without keys. An action\n" +
 	"# the file does not list keeps the keys it has.\n"
 
-// The keymap as a file a person edits and keeps: each action under the place it works, with its keys in brackets and, in a comment beside
+// The keymap as a file a user edits and keeps: each action under the place it works, with its keys in brackets and, in a comment beside
 // them, what it does and its default keys. Only the actions whose keys differ from their defaults when changed is true, as a keymap is
 // shared with another computer
 func (m *Map) File(changed bool) []byte {
@@ -53,9 +53,9 @@ func said(a Action) string {
 	return what + ". By default " + strings.Join(formatted, ", ") + "."
 }
 
-// Takes the keys a keymap file gives the actions it lists, as File writes it or a person edited it: each of them has the keys listed and no
-// others, and every other action keeps its own; the count of the actions whose keys changed. All or nothing: a file that does not read, names
-// an action there is none of, or gives an action keys it can't take changes nothing, and the error says each of what is wrong
+// Takes the keys a keymap file gives the actions it lists, as File writes it or a user edited it: each of them has the keys listed and no
+// others, and every other action keeps its own. The count of the actions whose keys changed. All or nothing: a file that does not read,
+// names an action there is none of, or gives an action keys it can't take changes nothing, and the error says each of what is wrong
 func (m *Map) Read(file []byte) (int, error) {
 	var listed map[string][]string
 	if err := yaml.Unmarshal(file, &listed); err != nil {

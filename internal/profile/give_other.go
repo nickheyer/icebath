@@ -13,19 +13,19 @@ import (
 	"syscall"
 )
 
-// Most of what a hand-over left that it names; the count says the rest
+// Most of what a hand-over left that it names. The count says the rest
 const leftNamed = 10
 
 // Gives the folder and everything below it that is not the owner's to the ids, -1 leaving an id: a link is never followed nor changed,
 // another file system never entered, and a file with more names than one that is not the owner's is left, as it may be another name of a
-// file outside the folder. How many entries changed hands, and what was left, a line a person reads
+// file outside the folder. How many entries changed hands, and what was left, a line a user reads
 func give(dir string, uid, gid int) (int, string, error) {
 	top, err := os.Lstat(dir)
 	if err != nil {
 		return 0, "", err
 	}
 	if top.Mode()&fs.ModeSymlink != 0 || !top.IsDir() {
-		return 0, "", fmt.Errorf("%s is no folder of its own, so nothing in it is given away.", dir)
+		return 0, "", fmt.Errorf("%s is not a separate folder, so its contents keep their owner.", dir)
 	}
 	device := deviceOf(top)
 	changed := 0
@@ -74,7 +74,7 @@ func give(dir string, uid, gid int) (int, string, error) {
 		return changed, "", nil
 	}
 	named := left[:min(len(left), leftNamed)]
-	line := strconv.Itoa(len(left)) + " entries were left as they are: " + strings.Join(named, "; ")
+	line := strconv.Itoa(len(left)) + " entries were not changed: " + strings.Join(named, ", ")
 	if len(left) > leftNamed {
 		line += "; and " + strconv.Itoa(len(left)-leftNamed) + " more"
 	}

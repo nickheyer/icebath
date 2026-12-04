@@ -44,8 +44,8 @@ func (s *service) Mount(services *connect.Server) {
 	extensionsv1connect.RegisterExtensionServiceHandler(services, s)
 }
 
-// A failure the person reads as it is, coded as an extension answered it when one did: refused by what its manifest grants or by the
-// extension, asked for what it does not have, else failed
+// A failure the user reads as it is, coded as an extension answered it when one did: refused by what its manifest grants or by the
+// extension, asked for what it does not have, otherwise failed
 func failed(err error) error {
 	if err == nil {
 		return nil
@@ -145,7 +145,7 @@ func (s *service) extension(cfg *config.Config, e *extensions.Extension, updates
 	return out
 }
 
-// What an extension adds by kind: what its code registered while it runs, else what its manifest says it adds, with what it ships
+// What an extension adds by kind: what its code registered while it runs, otherwise what its manifest says it adds, with what it ships
 func (s *service) adds(e *extensions.Extension, guest *extensions.Guest) []*extensionsv1.Adds {
 	var out []*extensionsv1.Adds
 	add := func(noun string, slash bool, names ...string) {
@@ -349,7 +349,8 @@ func (s *service) Widgets(ctx context.Context, request *extensionsv1.WidgetsRequ
 	for _, widget := range s.host.Builtins(cfg) {
 		response.Widgets = append(response.Widgets, &extensionsv1.Widget{Extension: extensions.Itself, Spec: widget.Spec, Key: widget.Spec.GetId()})
 	}
-	// An extension still starting at its start limit is answered as it stands; the shelf hears through Watch once it started and reads again
+	// An extension still starting at its start limit is answered as it stands. The shelf hears through Watch once it started and reads
+	// again
 	for _, guest := range s.host.Settled(ctx, cfg) {
 		for _, item := range extensions.Specs[protocolv1.Widget](guest) {
 			// Its id is its slash command, so one whose id is no word of its own could never be opened

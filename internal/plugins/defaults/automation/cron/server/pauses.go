@@ -14,8 +14,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// The moment a person means by a time to resume: a length from now such as 3h, 2d or in 45m; a time of day such as 9am or 17:30, at its
-// next coming, tomorrow before it naming the day after; or a date and time such as 2026-12-02T09:00, read in the zone of now when it names
+// The moment a user means by a time to resume: a length from now such as 3h, 2d or in 45m. A time of day such as 9am or 17:30, at its
+// next coming, tomorrow before it naming the day after. Or a date and time such as 2026-12-02T09:00, read in the zone of now when it names
 // none. Refused in words for a time that is past or can't be read
 func ParseUntil(text string, now time.Time) (time.Time, error) {
 	t := strings.TrimSpace(strings.ToLower(text))
@@ -53,7 +53,7 @@ func ParseUntil(text string, now time.Time) (time.Time, error) {
 	return at, nil
 }
 
-// Pauses the job, saying why, until the time given, when it resumes by itself; zero for a pause with no end. Its next run is kept, as
+// Pauses the job, saying why, until the time given, when it resumes by itself. Zero for a pause with no end. Its next run is kept, as
 // alpha's pause keeps it, so a resume keeps a run that came meanwhile due for its misfire rule
 func (s *Scheduler) PauseUntil(ctx context.Context, cfg *config.Config, ref, why string, until time.Time) (*Job, error) {
 	if !until.IsZero() && !until.After(time.Now()) {
@@ -74,7 +74,7 @@ func pause(job *Job, why string, until, now time.Time) error {
 	return nil
 }
 
-// Resumes the job at the time given: a paused job is paused until then, resuming by itself; a one-time job that ran is made to run once
+// Resumes the job at the time given: a paused job is paused until then, resuming by itself. A one-time job that ran is made to run once
 // more then, as alpha's resume --at re-arms it. A time that is zero or past resumes a paused job now and runs a one-time job that ran at
 // the next look
 func (s *Scheduler) ResumeAt(ctx context.Context, cfg *config.Config, ref string, at time.Time) (*Job, error) {
@@ -125,7 +125,7 @@ func (s *Scheduler) rearm(ctx context.Context, cfg *config.Config, id string, at
 	return job, s.register(ctx, cfg, job)
 }
 
-// Resumes in place each paused job of the list whose time to resume came, by alpha's resume rule; the jobs resumed
+// Resumes in place each paused job of the list whose time to resume came, by alpha's resume rule. The jobs resumed
 func resumeDue(jobs []*Job, now time.Time, loc *time.Location) []*Job {
 	var resumed []*Job
 	for _, job := range jobs {

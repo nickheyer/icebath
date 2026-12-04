@@ -105,7 +105,7 @@ func (s *Agents) join(address string, a *agent) error {
 	return nil
 }
 
-// Opens the address: listened at when no other icebath of this computer listens there, else through an inbox. Said is the address as
+// Opens the address: listened at when no other icebath of this computer listens there, otherwise through an inbox. Said is the address as
 // the settings write it, what is told of it. The lock held
 func (s *Agents) start(address, said string, cfg *config.Config) (*exchange, error) {
 	e := &exchange{owner: s, asked: address, address: address, said: said, agents: map[string]*agent{}, held: map[string]func(){}}
@@ -113,7 +113,7 @@ func (s *Agents) start(address, said string, cfg *config.Config) (*exchange, err
 		e.shared = filepath.Join(cfg.Dir(), "gateway", a2aconfig.Name, spot(address))
 		release, free, err := fsx.TryLock(filepath.Join(e.shared, "listener.lock"))
 		if err != nil {
-			return nil, fmt.Errorf("A2A can't tell whether another icebath of this computer listens at %s: %w. Check that icebath may write to "+
+			return nil, fmt.Errorf("A2A can't tell whether another icebath on this computer listens at %s: %w. Check that icebath can write to "+
 				"%s.", said, e.failed(said, err), e.folder(said))
 		}
 		if !free {
@@ -143,13 +143,13 @@ func (s *Agents) drop(e *exchange) {
 	maps.DeleteFunc(s.open, func(_ string, open *exchange) bool { return open == e })
 }
 
-// Whether the address as a person is told it is not the address it comes to, as the settings write it with a reference: nothing told of it
+// Whether the address as a user is told it is not the address it comes to, as the settings write it with a reference: nothing told of it
 // then names the address it comes to, not even inside the path of the folder kept for it
 func (e *exchange) hides(said string) bool {
 	return said != e.asked
 }
 
-// Folder kept for the address as a person is told it: its own, or the folder of every address when its own is named after an address that
+// Folder kept for the address as a user is told it: its own, or the folder of every address when its own is named after an address that
 // is told as it is written
 func (e *exchange) folder(said string) string {
 	if e.hides(said) {
@@ -158,7 +158,7 @@ func (e *exchange) folder(said string) string {
 	return e.shared
 }
 
-// What went wrong with a file of the folder of the address as a person is told it: without the path, which names the address, when the
+// What went wrong with a file of the folder of the address as a user is told it: without the path, which names the address, when the
 // address is told as it is written
 func (e *exchange) failed(said string, err error) error {
 	if !e.hides(said) {
@@ -242,7 +242,7 @@ func (e *exchange) listen() error {
 func (e *exchange) lodge() error {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		return fmt.Errorf("A2A can't take the requests another icebath of this computer hands on from %s: %w.", e.said, err)
+		return fmt.Errorf("A2A can't receive the requests forwarded from %s by another icebath on this computer: %w.", e.said, err)
 	}
 	e.inbox = &http.Server{Handler: http.HandlerFunc(e.inboxed), ReadHeaderTimeout: 10 * time.Second, ErrorLog: quiet()}
 	e.box, e.key = listener.Addr().String(), rand.Text()
@@ -303,14 +303,14 @@ func (e *exchange) take(ctx context.Context, release func()) bool {
 	}
 	if err := e.listen(); err != nil {
 		release()
-		log.Warn().Str("address", e.said).Err(err).Msg("A2A could not listen at an address another icebath of this computer let go of")
+		log.Warn().Str("address", e.said).Err(err).Msg("A2A could not listen at an address released by another icebath on this computer")
 		return false
 	}
 	e.lease = release
 	for _, a := range e.agents {
 		if err := e.sit(a); err != nil {
 			log.Warn().Str("address", e.said).Err(e.failed(e.said, err)).
-				Msg("A2A could not seat an agent for the other icebaths of this computer")
+				Msg("A2A could not register an agent for the other icebaths on this computer")
 		}
 	}
 	inbox := e.inbox
@@ -342,13 +342,13 @@ func (e *exchange) admit(a *agent) error {
 		where = "the path " + a.shownSlug + " of " + a.said
 	}
 	if other := e.agents[a.slug]; other != nil {
-		return fmt.Errorf("The profile %s serves its agent at %s already. Give this profile a path or a port of its own in /settings a2a.",
+		return fmt.Errorf("The profile %s already serves its agent at %s. Give this profile its own path or port in /settings a2a.",
 			other.link.Profile(), where)
 	}
 	if e.shared != "" {
 		release, free, err := fsx.TryLock(e.file(a.slug, ".lock"))
 		if err != nil {
-			return fmt.Errorf("A2A can't tell whether another icebath of this computer serves an agent at %s: %w. Check that icebath may "+
+			return fmt.Errorf("A2A can't tell whether another icebath on this computer serves an agent at %s: %w. Check that icebath can "+
 				"write to %s.", where, e.failed(a.said, err), e.folder(a.said))
 		}
 		if !free {
@@ -356,12 +356,12 @@ func (e *exchange) admit(a *agent) error {
 			if at, ok := readSeat(e.file(a.slug, ".json")); ok && at.Profile != "" {
 				holder = "The profile " + at.Profile
 			}
-			return fmt.Errorf("%s serves its agent at %s already, in another icebath of this computer. Give this profile a path or a port "+
-				"of its own in /settings a2a.", holder, where)
+			return fmt.Errorf("%s already serves its agent at %s, in another icebath on this computer. Give this profile its own path or "+
+				"port in /settings a2a.", holder, where)
 		}
 		if err := e.sit(a); err != nil {
 			release()
-			return fmt.Errorf("A2A can't seat this profile's agent for the other icebaths of this computer: %w. Check that icebath may write "+
+			return fmt.Errorf("A2A can't register this profile's agent for the other icebaths on this computer: %w. Check that icebath can write "+
 				"to %s.", e.failed(a.said, err), e.folder(a.said))
 		}
 		e.held[a.slug] = release
@@ -431,8 +431,8 @@ func halt(server *http.Server) {
 	}
 }
 
-// The agent of this icebath a request is for and the path under it: the agent whose path the request starts with, else the one at the
-// top; nil when neither is served here
+// The agent of this icebath a request is for and the path under it: the agent whose path the request starts with, otherwise the one at the
+// top. nil when neither is served here
 func (e *exchange) routed(path string) (*agent, string) {
 	path, _, _ = strings.Cut(path, "?")
 	head, rest, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
@@ -492,7 +492,7 @@ func (e *exchange) guest(slug string) (seat, bool) {
 }
 
 // Hands the request on to the icebath of this computer that serves the agent of the path here, the body given when it was read already
-// and the path given when it is to change; false when no other icebath serves one there
+// and the path given when it is to change. false when no other icebath serves one there
 func (e *exchange) handOn(w http.ResponseWriter, r *http.Request, raw []byte, slug, path string) bool {
 	at, ok := e.guest(slug)
 	if !ok {

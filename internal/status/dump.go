@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// Lines that open and close the setup summary, so a person who pastes it and whoever reads it see where it starts and ends
+// Lines that open and close the setup summary, so a user who pastes it and whoever reads it see where it starts and ends
 const (
 	dumpOpens  = "--- icebath dump ---"
 	dumpCloses = "--- end dump ---"
@@ -24,7 +24,7 @@ const (
 // Words a mark is written as in plain text, none for a plain fact
 var markWords = map[Mark]string{Good: "ok", Off: "off", Warn: "warn", Bad: "failed"}
 
-// The setup summary a person pastes when asking for help: every section of the full report of the profile as plain text, each secret only
+// The setup summary a user pastes when asking for help: every section of the full report of the profile as plain text, each secret only
 // as set, or by its first and last four characters when keys are asked for, then the whole text with every other secret in it masked,
 // those the profile keeps by their values wherever they stand
 func (s *Status) Dump(ctx context.Context, cfg *config.Config, keys bool) string {
@@ -36,7 +36,7 @@ func (s *Status) Dump(ctx context.Context, cfg *config.Config, keys bool) string
 	return redact.Shared(dumpOpens+"\n"+report.Text()+dumpCloses+"\n", Secrets(cfg)...)
 }
 
-// The report as plain text a person pastes: the title of each section, then its rows two spaces in a level, each with its mark as a word
+// The report as plain text a user pastes: the title of each section, then its rows two spaces in a level, each with its mark as a word
 // and the sentences under it, then what was left out
 func (r Report) Text() string {
 	var out strings.Builder
@@ -85,7 +85,7 @@ func Logged(cfg *config.Config) []string {
 
 // Values the profile of the settings keeps that are secrets wherever they turn up in text: every text of a setting kept secret and of each
 // field kept secret of an entry of a table or a record of a list, the texts inside one that holds JSON too, such as what renews a sign-in;
-// the secrets among the variables of its environment; and the headers and query parameters of its providers whose names say they hold one
+// the secrets among the variables of its environment. And the headers and query parameters of its providers whose names say they hold one
 func Secrets(cfg *config.Config) []string {
 	var out []string
 	add := func(value string) {
@@ -156,7 +156,7 @@ func entriesOf(value any) []any {
 }
 
 // Value of the field of an entry by its name, a dotted name for one inside a group of the entry, each part spelled as declared or else in
-// any case; nil when it holds none
+// any case. nil when it holds none
 func fieldOf(record map[string]any, name string) any {
 	var value any = record
 	for part := range strings.SplitSeq(name, ".") {

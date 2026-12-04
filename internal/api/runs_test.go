@@ -345,7 +345,7 @@ func TestRuns(t *testing.T) {
 	// and with its end that nobody saw
 	held()
 	if lost := standing(t, at, "run_elsewhere1", "cancelled"); lost["interrupted"] != true || !strings.HasPrefix(lost["error"].(string), "You stopped the run. ") ||
-		!strings.Contains(lost["error"].(string), "ended before the run did") {
+		!strings.Contains(lost["error"].(string), "exited before the run finished") {
 		t.Errorf("a run whose icebath ended first is told as %v", lost)
 	}
 	if status, _, _ := call(t, http.MethodPost, at+"/v1/runs", map[string]any{"input": "Hi", "session_id": "no-such-session"}, nil); status != http.StatusNotFound {

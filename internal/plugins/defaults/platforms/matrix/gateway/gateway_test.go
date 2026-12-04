@@ -129,7 +129,7 @@ func TestMatrix(t *testing.T) {
 	if got.Text != "what is new" || !got.Mentioned || got.From.ID != "@ada:example.org" || got.From.Name != "ada" || got.Reply != nil {
 		t.Errorf("the message read as %q from %+v, mentioned %v, reply %v", got.Text, got.From, got.Mentioned, got.Reply)
 	}
-	// A message its writer changed arrives as it stands now, under the id and in the thread of the one it takes the place of, and
+	// A message its writer changed arrives as it stands now, under the id and in the thread of the one it replaces, and
 	// one taken out of the room as one that is gone
 	if changed := heard.Next(t); changed.ID != "$m1" || !changed.Edited || changed.Text != "what is old" || !changed.Mentioned || changed.Chat.Thread != "$root" {
 		t.Errorf("the changed message came as %+v", changed)

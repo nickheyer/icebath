@@ -17,7 +17,7 @@ import (
 )
 
 // The roster in its dialog: the bots of this icebath, then those of the peers, each with how it stands, read again every two seconds while
-// it is the view on top; enter opens the page of a bot
+// it is the view on top. Enter opens the page of a bot
 type lobby struct {
 	d    *desk
 	hub  *cards.Hub
@@ -39,7 +39,7 @@ type lobby struct {
 	rows [][]string
 }
 
-// Opens the roster. Words after /bots run as its command does and show what they answered on a page over the list; open and a bot opens
+// Opens the roster. Words after /bots run as its command does and show what they answered on a page over the list. Open and a bot opens
 // the page of that bot
 func (d *desk) lobby(argument string) tea.Cmd {
 	l := &lobby{d: d, chat: front(d.kit)}
@@ -248,7 +248,7 @@ func (l *lobby) load(then func() tea.Cmd) tea.Cmd {
 // Reads the roster again after a change
 func (l *lobby) reload() tea.Cmd { return l.load(nil) }
 
-// Reads the roster again as the person asked, saying so along the bottom until the newest read asked answers
+// Reads the roster again as the user asked, saying so along the bottom until the newest read asked answers
 func (l *lobby) reread() tea.Cmd {
 	l.hub.Busy("Reading the bots...")
 	asked := 0
@@ -262,7 +262,7 @@ func (l *lobby) reread() tea.Cmd {
 	return cmd
 }
 
-// Reads the roster again every two seconds while the list is the view on top of the dialog shown; the list coming back on top starts it
+// Reads the roster again every two seconds while the list is the view on top of the dialog shown. The list coming back on top starts it
 // again
 func (l *lobby) watch() tea.Cmd {
 	if l.watching {
@@ -294,7 +294,7 @@ func (l *lobby) add() tea.Cmd {
 		return l.hub.Fail("The bots are still being read. Try again in a moment.")
 	}
 	if len(l.others) == 0 {
-		return l.hub.Fail("Every profile of this icebath is a bot already. Make another profile in /profiles first.")
+		return l.hub.Fail("Every profile on this icebath is already a bot. Create another profile in /profiles first.")
 	}
 	choices := make([]tui.Choice, len(l.others))
 	for i, name := range l.others {
@@ -317,7 +317,7 @@ func (l *lobby) add() tea.Cmd {
 // Gives the bot another title, or none
 func (l *lobby) title(bot *botsv1.Bot) tea.Cmd {
 	if bot.GetPeer() != "" {
-		return l.hub.Fail("The title of a bot of a peer is given on that icebath.")
+		return l.hub.Fail("A peer bot's title can only be changed on that icebath.")
 	}
 	return l.d.kit.AskAny(l.hub, "Title of @"+bot.GetHandle(), cards.Field{Label: "Title", Value: bot.GetTitle(), Select: true,
 		Help: "What its teammates and this screen call it."}, "Save",
@@ -330,10 +330,10 @@ func (l *lobby) title(bot *botsv1.Bot) tea.Cmd {
 		})
 }
 
-// Takes the bot off the roster once the person says yes
+// Takes the bot off the roster once the user says yes
 func (l *lobby) remove(bot *botsv1.Bot) tea.Cmd {
 	if bot.GetPeer() != "" {
-		return l.hub.Fail("A bot of a peer is taken off on that icebath.")
+		return l.hub.Fail("A peer bot can only be removed on that icebath.")
 	}
 	l.list.Confirm(cards.Question{Text: "Take @" + bot.GetHandle() + " off the roster? Its profile and its Bot Session stay.",
 		Verb: "Remove"}, func() tea.Cmd {

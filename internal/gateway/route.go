@@ -29,12 +29,12 @@ type route struct {
 	Session  string `json:"session_id"`
 	// Id of the last message of the session's transcript the chat was sent
 	Sent int64 `json:"sent"`
-	// Message of the person that the reply under way answers
+	// Message of the user that the reply under way answers
 	Asked string `json:"asked,omitempty"`
 	// The reply under way may be left out, the agent answering with the word for staying silent: the message did not name the bot, or
 	// the rules of the chat let any message go without a reply
 	Quiet bool `json:"quiet,omitempty"`
-	// The reply under way answers what a person said aloud, in a voice message or in a room, which a chat that answers speech with
+	// The reply under way answers what a user said aloud, in a voice message or in a room, which a chat that answers speech with
 	// speech reads aloud
 	Spoke bool `json:"spoke,omitempty"`
 	// How many of the messages its chat was told of the session knows, beside what it was sent itself (context.go)
@@ -49,7 +49,7 @@ type route struct {
 	// Ids of the messages of the app the session was last sent, oldest first, so one its writer changes later is known as read already
 	// (edited.go)
 	Taken []string `json:"taken,omitempty"`
-	// Ids of the messages the replies of the session were posted as, oldest first, so a reaction a person puts on one is known as one on
+	// Ids of the messages the replies of the session were posted as, oldest first, so a reaction a user puts on one is known as one on
 	// a reply (events.go)
 	Replied []string  `json:"replied,omitempty"`
 	Updated time.Time `json:"updated_at"`
@@ -64,7 +64,7 @@ type route struct {
 	Opened  time.Time `json:"opened_at,omitzero"`
 	Started string    `json:"started,omitempty"`
 	// When the reply the chat's session was writing was found cut off as icebath started again, which the session picks up while it is
-	// fresh; zero while nothing was cut off. A chat whose reply was cut off again while it was picked up is suspended, and starts over in a
+	// fresh. Zero while nothing was cut off. A chat whose reply was cut off again while it was picked up is suspended, and starts over in a
 	// new session at its next message rather than going round the same failure
 	ResumePending time.Time `json:"resume_pending_at,omitzero"`
 	Suspended     bool      `json:"suspended,omitempty"`
@@ -90,7 +90,7 @@ type route struct {
 	tuned string
 	// The reply under way was read aloud while it was written, so it is not read into a voice message as well
 	read bool
-	// Message of the person marked as being worked on, empty for none
+	// Message of the user marked as being worked on, empty for none
 	marked string
 	// A command that came the way of the app that answers the one who wrote alone, whose answer goes back that way, empty for none
 	private string
@@ -102,8 +102,8 @@ type route struct {
 	busy bool
 }
 
-// The chat the message was written in, with the session it talks to: the one kept, else the newest session the chat had, else one made
-// for it
+// The chat the message was written in, with the session it talks to: the one kept, otherwise the newest session the chat had, otherwise one
+// made for it
 func (g *Gateway) route(ctx context.Context, link *Link, message Message) (*route, error) {
 	key := g.key(link, message.Chat, message.From)
 	g.mu.Lock()
@@ -164,7 +164,7 @@ func (g *Gateway) peer(r *route) *sessionsv1.Peer {
 		"user_id": r.User.ID, "user_name": r.User.Name})
 	peer := &sessionsv1.Peer{SessionKey: r.Key, ChatId: r.Chat.ID, ChatType: cmp.Or(r.Chat.Kind, Direct), ThreadId: r.Chat.Thread,
 		DisplayName: cmp.Or(r.Chat.Title, r.User.Name), Origin: string(origin)}
-	// A direct chat is one person's, so its sessions are that person's too, as are those of a chat that keeps a session for each person
+	// A direct chat is one user's, so its sessions are that user's too, as are those of a chat that keeps a session for each person
 	if peer.ChatType == Direct || r.Personal {
 		peer.UserId = r.User.ID
 	}
@@ -294,7 +294,7 @@ func (g *Gateway) renew(ctx context.Context, link *Link, r *route, reason string
 		err = store.End(ctx, old, reason)
 	}
 	if err != nil && !errors.Is(err, sessions.ErrNotFound) {
-		link.Log().Warn().Str("session", old).Err(err).Msg("The session a chat left did not end cleanly")
+		link.Log().Warn().Str("session", old).Err(err).Msg("A chat's previous session did not end cleanly")
 	}
 	return g.save(ctx, link.Config, r)
 }

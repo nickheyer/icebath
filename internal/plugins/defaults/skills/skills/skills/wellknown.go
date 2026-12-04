@@ -100,7 +100,7 @@ func (w *wellKnown) Search(ctx context.Context, query string, limit int, _ strin
 	return out
 }
 
-// Where an identifier's skill is published: its index, its site's base, its name and its folder; false when it is no well-known address
+// Where an identifier's skill is published: its index, its site's base, its name and its folder. false when it is no well-known address
 type wellKnownID struct {
 	index, base, name, skill string
 }

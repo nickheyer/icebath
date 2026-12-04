@@ -23,7 +23,7 @@ func (catalog) Models(ctx context.Context, cfg *config.Config, route provider.Ro
 	return models.List(ctx, cfg, route, "")
 }
 
-// Models Ollama Cloud lists, then those models.dev knows it serves by their names without the cloud suffix; the latter alone stand in when
+// Models Ollama Cloud lists, then those models.dev knows it serves by their names without the cloud suffix. The latter alone stand in when
 // it lists none
 func (c catalog) Catalog(ctx context.Context, env *models.Env) (models.Catalog, bool) {
 	if env.Route.Spec != ollamacloudconfig.Name {

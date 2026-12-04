@@ -36,9 +36,9 @@ func (c checks) files(_ context.Context, _ *config.Config) ([]doctor.Finding, er
 		if len(problems) == 0 {
 			continue
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The files of the tokenizer " + k.Title() + " are not the ones downloaded",
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The " + k.Title() + " tokenizer files do not match the download",
 			Detail: strings.Join(problems, " "), Fix: "Remove them, and they are downloaded and checked again the next time a model counts " +
-				"with this tokenizer; until then its tokens are estimated.", Key: "files:" + k.Title(),
+				"with this tokenizer. Until then its tokens are estimated.", Key: "files:" + k.Title(),
 			Repair: func(context.Context) (string, error) {
 				if err := c.tokenizers.Remove(k); err != nil {
 					return "", err

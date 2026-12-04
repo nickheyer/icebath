@@ -156,7 +156,7 @@ func skippedWarning(paths []string, omitted int) string {
 		shown += " (+" + strconv.Itoa(extra) + " more)"
 	}
 	return "Skipped " + strs.Count(len(paths)+omitted, "unreadable path") + " with restricted permissions: " + shown + ". Results may be " +
-		"incomplete. Fix the permissions, or run as a user that can read them, to include them."
+		"incomplete. To include them, fix the permissions or run from an account that can read them."
 }
 
 // Unreadable paths of a search and how many more the diagnostics left out
@@ -455,7 +455,7 @@ func (o *ops) notFound(path string) *searchResult {
 	return &searchResult{err: strings.Join(parts, ". ")}
 }
 
-// Searches every existing part of a path that holds several, split at commas or whitespace; nil when it holds only one
+// Searches every existing part of a path that holds several, split at commas or whitespace. nil when it holds only one
 func (o *ops) searchSeveral(pattern, path, target, glob string, limit, offset int, mode string, around int, order string) *searchResult {
 	var parts []string
 	if strings.Contains(path, ",") {
@@ -650,7 +650,7 @@ func (w *walks) release(keys []string) {
 	w.changed = make(chan struct{})
 }
 
-// Error unless the ripgrep at the path reports version 14 or newer, which sorts by modification time; asked once per path
+// Error unless the ripgrep at the path reports version 14 or newer, which sorts by modification time. Asked once per path
 func (o *ops) orderError(executable string) string {
 	o.cache.mu.Lock()
 	cached, ok := o.cache.ordered[executable]
@@ -768,7 +768,7 @@ func (o *ops) shell(argv []string) string {
 }
 
 // First fetch lines of an rg run in the folder, the call's folder when empty: straight on this machine when direct access is on, through
-// the shell and head otherwise; diagnostics kept ahead of the lines when asked
+// the shell and head otherwise. Diagnostics kept ahead of the lines when asked
 func (o *ops) rgBounded(argv []string, dir string, fetch, timeout int, diagnostics bool) run {
 	if o.native {
 		return o.rgDirect(argv, dir, fetch, timeout, diagnostics)
@@ -891,7 +891,7 @@ func (o *ops) rgDirect(argv []string, dir string, fetch, timeout int, diagnostic
 	return run{output: output, code: code}
 }
 
-// File name glob search across roots through rg's files mode, with folders found through find, else a bounded find
+// File name glob search across roots through rg's files mode, with folders found through find, otherwise a bounded find
 func (o *ops) searchFiles(pattern string, roots []string, several bool, limit, offset int, order string) *searchResult {
 	glob := pattern
 	if strings.HasPrefix(pattern, "**/") || strings.Contains(pattern, "/") {
@@ -1298,7 +1298,7 @@ func commonPath(paths []string) string {
 	return "/" + strings.Join(common, "/")
 }
 
-// Content search through rg, else grep, with a hint when nothing matched and grep's note on regexes that want a line break
+// Content search through rg, otherwise grep, with a hint when nothing matched and grep's note on regexes that want a line break
 func (o *ops) searchContent(pattern, path, glob string, limit, offset int, mode string, around int) *searchResult {
 	usedRg := o.has("rg")
 	var result *searchResult

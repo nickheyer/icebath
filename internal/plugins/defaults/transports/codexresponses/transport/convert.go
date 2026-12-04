@@ -53,7 +53,7 @@ func identity(model string) string {
 	return strings.TrimSpace(strings.TrimSuffix(model, "-900k"))
 }
 
-// Endpoint that made an encrypted blob: xAI's, the kind's own name for it, the Codex backend, else any other by its address
+// Endpoint that made an encrypted blob: xAI's, the kind's own name for it, the Codex backend, otherwise any other by its address
 func issuerOf(p *prepared) string {
 	switch {
 	case p.xai:
@@ -276,7 +276,7 @@ func status(value string) string {
 	return "completed"
 }
 
-// Input items of the session's messages: the person's messages, the replies with their encrypted reasoning, message items and calls, and the
+// Input items of the session's messages: the user's messages, the replies with their encrypted reasoning, message items and calls, and the
 // results of the calls
 func input(messages []*sessionsv1.Message, rules replayRules) []any {
 	var items []any
@@ -582,7 +582,7 @@ func reasoningText(item map[string]any) string {
 	return strings.TrimSpace(s)
 }
 
-// Message of an error object of a response, by its code and message, else its status
+// Message of an error object of a response, by its code and message, otherwise its status
 func responseError(object any, state string) string {
 	field := func(name string) string {
 		m, _ := object.(map[string]any)
@@ -751,7 +751,7 @@ func normalize(p *prepared, response map[string]any, issuer, model string) (*rep
 	return out, nil
 }
 
-// Reasoning or compaction item kept to replay, stamped with the endpoint and model that made it; nil for one without a blob, and for a
+// Reasoning or compaction item kept to replay, stamped with the endpoint and model that made it. nil for one without a blob, and for a
 // transient reasoning item
 func capture(item map[string]any, kind, issuer, model string) map[string]any {
 	encrypted, _ := item["encrypted_content"].(string)

@@ -121,7 +121,7 @@ func officialRel(identifier string) (string, bool) {
 	return rel, true
 }
 
-// The skill shipped here at its folder, or of its name; its upstream when it points at one; else the repository's copy
+// The skill shipped here at its folder, or of its name. Its upstream when it points at one. Otherwise the repository's copy
 func (o *official) Fetch(ctx context.Context, identifier string) *Bundle {
 	rel, ok := officialRel(identifier)
 	if !ok {
@@ -164,7 +164,7 @@ func (o *official) Fetch(ctx context.Context, identifier string) *Bundle {
 	return bundle
 }
 
-// What a skill shipped here says of itself by its name, else the repository's one folder of the name
+// What a skill shipped here says of itself by its name, otherwise the repository's one folder of the name
 func (o *official) Inspect(ctx context.Context, identifier string) *Meta {
 	name := path.Base(strings.TrimPrefix(identifier, "official/"))
 	for _, m := range o.metas() {
@@ -219,8 +219,8 @@ func (o *official) remoteDirs(ctx context.Context) map[string]bool {
 	return o.remote
 }
 
-// Files of the archive of the official optional skills icebath.app publishes: the copy kept in the last six hours, else the one there
-// now, else the kept copy however old; nil when none can be had
+// Files of the archive of the official optional skills icebath.app publishes: the copy kept in the last six hours, otherwise the one there
+// now, otherwise the kept copy however old. nil when none can be had
 func (o *official) archive(ctx context.Context) fs.FS {
 	file := filepath.Join(o.r.cacheDir(), "optional-skills.tar.zst")
 	if info, err := os.Stat(file); err == nil && time.Since(info.ModTime()) <= indexTTL {

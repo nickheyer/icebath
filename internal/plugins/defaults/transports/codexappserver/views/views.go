@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Rows of a command's output shown open; more fold under its last line
+// Rows of a command's output shown open. More fold under its last line
 const outputOpen = 10
 
 type views struct{}
@@ -24,8 +24,8 @@ func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
 }
 
-// How a window shows the steps of Codex's own tools: a command as its line, then how it ended and what it printed; a change of files as
-// its diff; a plan as a checklist, its newest alone in a reply; a search as what it looked for; a picture as its file
+// How a window shows the steps of Codex's own tools: a command as its line, then how it ended and what it printed. A change of files as
+// its diff. A plan as a checklist, its newest alone in a reply. A search as what it looked for. A picture as its file
 func (views) Views() []toolsapp.View {
 	return []toolsapp.View{
 		{Tool: codexapptransport.ToolCommand, Line: commandLine, Result: commandResult, Fails: true},
@@ -48,7 +48,7 @@ func commandLine(call toolsapp.Call) string {
 	}
 	line, _, more := strings.Cut(strings.TrimSpace(args.Command), "\n")
 	if more {
-		line += " …"
+		line += " ..."
 	}
 	if args.Cwd != "" {
 		line += " · in " + fsx.Tilde(args.Cwd)
@@ -59,7 +59,7 @@ func commandLine(call toolsapp.Call) string {
 // The line the result of a command that exited with a code ends with
 var exitLine = regexp.MustCompile(`\n?\[exit code (-?\d+)\]\s*$`)
 
-// How the command ended and what it printed, folded when it printed much; a command that never ran says why
+// How the command ended and what it printed, folded when it printed much. A command that never ran says why
 func commandResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	text := call.Result
 	code := 0
@@ -70,7 +70,7 @@ func commandResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown 
 	switch strings.TrimSpace(text) {
 	case "The command printed nothing.":
 		return &toolsapp.Shown{Head: render.Dim("No output", look)}
-	case "The command did not run: the person or a rule of icebath refused it.":
+	case "The command did not run: the user or a rule of icebath refused it.":
 		return &toolsapp.Shown{Head: render.Warm("Refused, so it did not run", look)}
 	}
 	rows := toolsapp.Text(text)
@@ -111,7 +111,7 @@ func patchLine(call toolsapp.Call) string {
 	return strs.Count(len(args.Changes), "file")
 }
 
-// The diff of the change open under a head counting what it added and removed; a change refused or failed says so
+// The diff of the change open under a head counting what it added and removed. A change refused or failed says so
 func patchResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	if call.Failed || strings.TrimSpace(call.Display) == "" {
 		return toolsapp.Failure(call, look)

@@ -20,7 +20,7 @@ import (
 // Secret store the proxy fetches its keys from when the settings say bitwarden, by the name it registers with the secrets host
 const Bitwarden = ironconfig.FromBitwarden
 
-// The proxy as the terminal host reads it: no backends of its own, the egress every sandbox of the profile goes through; and as the
+// The proxy as the terminal host reads it: no backends of its own, the egress every sandbox of the profile goes through. And as the
 // profiles read it, a daemon that stops with its profile
 type registrant struct {
 	egress *Egress
@@ -35,7 +35,7 @@ func Register(registry *terminal.Registry, profiles *profile.Registry, cfg *conf
 	return e
 }
 
-// The docker or podman program the profile's sandboxes run on, found on the search path of its environment; empty when there is none
+// The docker or podman program the profile's sandboxes run on, found on the search path of its environment. Empty when there is none
 func (e *Egress) Docker(cfg *config.Config) string {
 	return sandbox.Docker(cfg, e.terminal.ChildEnv(cfg, nil))
 }

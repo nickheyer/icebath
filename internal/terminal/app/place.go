@@ -150,7 +150,7 @@ func (p *sandbox) placeState(name string) []string {
 		lines = append(lines, render.Warm(place.GetState()+". "+strs.Full(place.GetWhy()), t))
 	}
 	if p.variable != "" && !place.GetSelected() {
-		lines = append(lines, render.Warm(p.variable+" names another place, which wins over what you choose here while it is set.", t))
+		lines = append(lines, render.Warm(p.variable+" is set to another place, and it overrides your choice here.", t))
 	}
 	return lines
 }
@@ -182,7 +182,7 @@ func (p *sandbox) placeRows(name string) []placeRow {
 	return rows
 }
 
-// Options of a place, those of its own section alone, and the cells of the row of its advanced ones with what it opens; the advanced ones
+// Options of a place, those of its own section alone, and the cells of the row of its advanced ones with what it opens. The advanced ones
 // in place, no row, while they are few
 func (p *sandbox) placeOptions(name string) (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	place := p.find(name)
@@ -226,9 +226,9 @@ func (p *sandbox) placeDetail(name string, row placeRow, cut bool) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case row.use:
-		return []string{"Run the agent's commands on " + place.GetTitle() + " from the next one on."}
+		return []string{"Run the agent's commands on " + place.GetTitle() + ", starting with the next command."}
 	case row.setup:
-		return []string{place.GetReadies(), render.Dim("What it does shows on a page of its own as it goes.", t)}
+		return []string{place.GetReadies(), render.Dim("Progress shows on a separate page.", t)}
 	case row.check != nil:
 		var lines []string
 		// What the first line of the page says already is not said again
@@ -242,10 +242,10 @@ func (p *sandbox) placeDetail(name string, row placeRow, cut bool) []string {
 	case row.setting != nil:
 		return p.options.Detail(row.setting, cut)
 	}
-	return []string{"Settings of " + place.GetTitle() + " that few people change."}
+	return []string{"Advanced " + place.GetTitle() + " settings."}
 }
 
-// Gets the place ready on a job page that shows how it goes, carried on to its end when the page is closed; how it ended is the last line
+// Gets the place ready on a job page that shows how it goes, carried on to its end when the page is closed. How it ended is the last line
 // of the page while it shows, and the note of the view under it once it closes. The page is read again once it ends
 func (p *sandbox) prepare(name string) tea.Cmd {
 	place := p.find(name)

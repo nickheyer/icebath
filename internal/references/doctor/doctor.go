@@ -32,8 +32,8 @@ func (c checks) prefixes(_ context.Context, cfg *config.Config) ([]doctor.Findin
 	}
 	var out []doctor.Finding
 	for _, why := range c.references.Conflicts(cfg) {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A prefix a plugin brings is not read", Detail: why,
-			Fix: "Turn off one of the extensions or plugins that bring the same prefix, or ask its maker for a prefix of its own.", Key: why})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A plugin's prefix is ignored", Detail: why,
+			Fix: "Turn off one of the extensions or plugins with the same prefix, or ask its author for a unique prefix.", Key: why})
 	}
 	known := c.references.Known(cfg)
 	for _, prefix := range known {

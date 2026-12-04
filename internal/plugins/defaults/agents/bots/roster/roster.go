@@ -33,7 +33,7 @@ const peerFresh = 30 * time.Second
 // Longest a peer is waited for as it is asked for its bots
 const peerWait = 10 * time.Second
 
-// Words no alias of a bot can be, as they address everyone, the person or the default profile
+// Words no alias of a bot can be, as they address everyone, the user or the default profile
 var reserved = strs.Set("all", "everyone", "user", "default", mail.DefaultHandle)
 
 var (
@@ -46,12 +46,12 @@ var (
 type Bot struct {
 	// Profile of this icebath that is the bot, empty for a bot of a peer
 	Profile string
-	// Peer of the profile asking that the bot lives on, empty for a bot of this icebath; and its handle there
+	// Peer of the profile asking that the bot lives on, empty for a bot of this icebath. And its handle there
 	Peer, There string
 	// What it is addressed by with an @ before it: icebath for the default profile, the name of any other, and the peer, a slash and the
 	// handle there for a bot of a peer
 	Handle string
-	// What a person reads for it: its title, else the display name of its profile, else its handle
+	// What a user reads for it: its title, otherwise the display name of its profile, otherwise its handle
 	Name string
 	// Title it shows as a bot, as set
 	Title string
@@ -124,14 +124,14 @@ func Role(parts ...string) string {
 			kept = append(kept, part)
 		}
 	}
-	return strs.Fit(strs.Line(strings.Join(kept, " — ")), roleChars, "…")
+	return strs.Fit(strs.Line(strings.Join(kept, " — ")), roleChars, "...")
 }
 
 // The bots of this icebath, the default profile first and the others by name
 func (r *Roster) Local() ([]Bot, error) {
 	names, err := profile.Names(r.config)
 	if err != nil {
-		return nil, fmt.Errorf("The profiles of this computer could not be listed: %s Check that the folder of the profiles can be read.",
+		return nil, fmt.Errorf("This computer's profiles could not be listed: %s Check that the profiles folder is readable.",
 			strs.Sentence(err.Error()))
 	}
 	var out []Bot
@@ -210,7 +210,7 @@ type Roll struct {
 	Bots    []Told `json:"bots"`
 }
 
-// What the peer of the profile tells of its bots: kept for half a minute, then asked again; the id of its icebath kept as the peer's,
+// What the peer of the profile tells of its bots: kept for half a minute, then asked again. The id of its icebath kept as the peer's,
 // so a message it sends is known as from that peer
 func (r *Roster) ask(ctx context.Context, cfg *config.Config, name string) telling {
 	key := cfg.Profile() + "\x00" + name
@@ -242,7 +242,7 @@ func (r *Roster) ask(ctx context.Context, cfg *config.Config, name string) telli
 			}
 			if r.store != nil && roll.Icebath != "" {
 				if err := r.store.Kin(ctx, cfg.Profile(), name, roll.Icebath); err != nil {
-					log.Debug().Str("profile", cfg.Profile()).Str("peer", name).Err(err).Msg("The id a peer told of its icebath was not kept")
+					log.Debug().Str("profile", cfg.Profile()).Str("peer", name).Err(err).Msg("A peer's icebath id was not saved")
 				}
 			}
 		}
@@ -260,8 +260,8 @@ func (r *Roster) Forget() {
 	r.mu.Unlock()
 }
 
-// The peer of the profile of the settings whose icebath told the id: from what the peers told before, else after asking each of them
-// again; false when none of them is that icebath
+// The peer of the profile of the settings whose icebath told the id: from what the peers told before, otherwise after asking each of them
+// again. false when none of them is that icebath
 func (r *Roster) Kinsman(ctx context.Context, cfg *config.Config, icebath string) (string, bool) {
 	if icebath == "" || r.store == nil {
 		return "", false
@@ -288,7 +288,7 @@ func (r *Roster) Kinsman(ctx context.Context, cfg *config.Config, icebath string
 }
 
 // Alias forms of a friendly name: in lower case, every run of other characters a dash, and every such run taken out, the forms that
-// address everyone, the person or the default profile left out
+// address everyone, the user or the default profile left out
 func Aliases(value string) []string {
 	name := strings.ToLower(strings.TrimSpace(value))
 	var out []string
@@ -303,12 +303,12 @@ func Aliases(value string) []string {
 // No bot answers to the words given
 var ErrNoBot = errors.New("No bot answers to that name. /bots lists the bots.")
 
-// The bot of this icebath the words name: by its handle, with or without the @, by the name of its profile, else by the one bot whose
+// The bot of this icebath the words name: by its handle, with or without the @, by the name of its profile, otherwise by the one bot whose
 // title or display name reads as the words; ErrNoBot, in words that name them, when none does
 func Find(bots []Bot, words string) (Bot, error) {
 	want := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(words), "@"))
 	if want == "" {
-		return Bot{}, errors.New("Name the bot by its handle, such as @" + mail.DefaultHandle + ".")
+		return Bot{}, errors.New("Give the bot's handle, such as @" + mail.DefaultHandle + ".")
 	}
 	for _, bot := range bots {
 		if bot.Handle == want || bot.Profile != "" && bot.Profile == want {
@@ -338,12 +338,12 @@ func Find(bots []Bot, words string) (Bot, error) {
 	for i, bot := range hits {
 		handles[i] = "@" + bot.Handle
 	}
-	return Bot{}, fmt.Errorf("%d bots answer to %s. Name the one you mean by its handle: %s.", len(hits), strs.Typed(words), strs.Or(handles))
+	return Bot{}, fmt.Errorf("%d bots match %s. Use a handle: %s.", len(hits), strs.Typed(words), strs.Or(handles))
 }
 
 // The bot the words name among the bots of this icebath and those of the peers of the profile of the settings: a handle of a bot here, the
 // peer and a handle there as peer/handle or handle@peer, or the name of a peer alone for the bot of the profile it stands for. A bot of a
-// peer is found by what the peer told; one it did not tell of is taken as named, which the peer refuses when it has none of that handle
+// peer is found by what the peer told. One it did not tell of is taken as named, which the peer refuses when it has none of that handle
 func (r *Roster) Resolve(ctx context.Context, cfg *config.Config, words string) (Bot, error) {
 	want := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(words), "@"))
 	peer, there := "", ""
@@ -380,13 +380,13 @@ func (r *Roster) Resolve(ctx context.Context, cfg *config.Config, words string) 
 	}
 	if there == "" {
 		if told.why != "" {
-			return Bot{}, fmt.Errorf("The bots of the peer %s could not be read, so its own is not known. %s Name it as %s/<handle>.", peer,
+			return Bot{}, fmt.Errorf("The bots on the peer %s could not be read, so its default bot is unknown. %s Use %s/<handle>.", peer,
 				told.why, peer)
 		}
-		return Bot{}, fmt.Errorf("The peer %s tells of no bot of its own. Name one of its bots as %s/<handle>.", peer, peer)
+		return Bot{}, fmt.Errorf("The peer %s has no default bot. Use %s/<handle> for one of its bots.", peer, peer)
 	}
 	if !Handled(there) {
-		return Bot{}, fmt.Errorf("%s can't be the handle of a bot. A handle is a lower case name, such as %s.", strs.Typed(there),
+		return Bot{}, fmt.Errorf("%s is not a valid bot handle. A handle is a lower case name, such as %s.", strs.Typed(there),
 			mail.DefaultHandle)
 	}
 	if told.why == "" {

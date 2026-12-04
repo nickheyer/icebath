@@ -5,6 +5,9 @@ package heic
 import (
 	"bytes"
 	"go/build"
+	"go/parser"
+	"go/printer"
+	"go/token"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -68,6 +71,21 @@ func copied(source []byte) []byte {
 	return []byte(strings.Join(kept, "\n"))
 }
 
+// code returns a Go file printed without its comments, so a copy is compared by its code.
+func code(t *testing.T, name string, source []byte) []byte {
+	t.Helper()
+	files := token.NewFileSet()
+	parsed, err := parser.ParseFile(files, name, source, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	var out bytes.Buffer
+	if err := printer.Fprint(&out, files, parsed); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return out.Bytes()
+}
+
 // A build of Android as the go command reads the files of a folder for it: by their names and their //go:build lines
 func android(arch string) build.Context {
 	ctx := build.Default
@@ -84,13 +102,14 @@ func TestTheCopiesAreTheLibrarysFiles(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		if strings.HasSuffix(of, ".go") {
-			want = copied(want)
-		}
 		got, err := os.ReadFile(filepath.FromSlash(name))
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
+		}
+		// A Go copy is the library's code. Its comments are free to differ
+		if strings.HasSuffix(of, ".go") {
+			want, got = code(t, of, copied(want)), code(t, name, got)
 		}
 		if !bytes.Equal(got, want) {
 			t.Errorf("%s is not %s of the library at %s. Copy it again, without its //go:build and //go:generate lines.", name, of, folder)

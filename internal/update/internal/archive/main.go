@@ -30,8 +30,8 @@ func publish() error {
 	tag := strings.TrimSpace(os.Getenv("RELEASE_TAG"))
 	channel, sequence, ok := update.PublishedTo(tag)
 	if !ok {
-		return fmt.Errorf("RELEASE_TAG %q publishes to no channel of the archive: such a tag is vX.Y.Z-<channel>.<sequence>, the channel "+
-			"neither stable nor main.", tag)
+		return fmt.Errorf("RELEASE_TAG %q does not match an archive channel. An archive tag is vX.Y.Z-<channel>.<sequence>, with a channel "+
+			"other than stable or main.", tag)
 	}
 	repository := cmp.Or(strings.TrimSpace(os.Getenv("RELEASE_REPOSITORY")), strings.TrimPrefix(install.Repository, "https://github.com/"))
 	dir := cmp.Or(strings.TrimSpace(os.Getenv("RELEASE_ARCHIVE")), defaultArchive)

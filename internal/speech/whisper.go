@@ -32,7 +32,7 @@ func WhisperModel(model string) string {
 	return model
 }
 
-// Names of Chinese a person may write for its code
+// Names of Chinese a user may write for its code
 var languageAliases = map[string]string{"繁體中文": "zh", "繁体中文": "zh", "简体中文": "zh", "簡體中文": "zh"}
 
 // Whisper codes of three letters
@@ -53,11 +53,11 @@ func WhisperLanguage(language string, supported []string) string {
 	}
 	letters := candidate != "" && !strings.ContainsFunc(candidate, func(r rune) bool { return r >= utf8.RuneSelf || !unicode.IsLetter(r) })
 	if !letters || utf8.RuneCountInString(candidate) != 2 && !longCodes[candidate] {
-		log.Warn().Msgf("Local STT language %q is not a language code; using fallback", raw)
+		log.Warn().Msgf("Local STT language %q is not a language code, using fallback", raw)
 		return ""
 	}
 	if supported != nil && !slices.ContainsFunc(supported, func(code string) bool { return fold.String(code) == candidate }) {
-		log.Warn().Msgf("Local STT language %q is unsupported; using fallback", raw)
+		log.Warn().Msgf("Local STT language %q is unsupported, using fallback", raw)
 		return ""
 	}
 	return candidate

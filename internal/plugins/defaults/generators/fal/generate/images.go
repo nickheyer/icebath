@@ -439,7 +439,7 @@ func inline(job *generation.Job, sources []string) ([]string, error) {
 	return out, nil
 }
 
-// Clarity upscale of a picture, its new address; empty when the pass failed, an interruption passed on
+// Clarity upscale of a picture, its new address. Empty when the pass failed, an interruption passed on
 func enlarge(ctx context.Context, cfg *config.Config, address, prompt string) (string, error) {
 	log.Info().Msg("Upscaling image with Clarity Upscaler...")
 	arguments := maps.Clone(upscalerSettings)

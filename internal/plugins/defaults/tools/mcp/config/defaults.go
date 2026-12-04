@@ -102,7 +102,7 @@ func (w way) of(remote bool) bool {
 	return w == either || w == reached && remote || w == local && !remote
 }
 
-// One field of a server's entry, keyed inside the entry, with the way it belongs to; a field of a group of fields is keyed inside its group
+// One field of a server's entry, keyed inside the entry, with the way it belongs to. A field of a group of fields is keyed inside its group
 type field struct {
 	way     way
 	group   string
@@ -175,7 +175,7 @@ func declare() []field {
 				config.Option{Value: "untrusted", Title: "Ask", About: "Ask before tools that can make changes"},
 			)},
 		config.Setting{Key: "lazy", Title: "On demand", About: "Start the server only when the agent first uses one of its tools.",
-			Help: "Requires a previously loaded tool list.", Default: false},
+			Help: "Needs a tool list from an earlier connection.", Default: false},
 		config.Setting{Key: "events", Title: "Events", About: "Allow event subscriptions that trigger agent runs.",
 			Help: "Each subscription requires approval. Events use the webhook listener, which needs a public HTTPS URL.", Default: false},
 		config.Setting{Key: "runs_code", Title: "Runs code", About: "This server executes agent-written commands or code.",
@@ -260,10 +260,10 @@ func groups() []group {
 			{Key: "expose_client_tools", Title: "Tools", About: "Allow the model to use agent tools for server requests.", Default: false},
 			{Key: "log_level", Title: "Logging", About: "Detail level for request logging.", Default: "info",
 				Options: config.Options(
-					config.Option{Value: "debug", Title: "Everything", About: "Every request and answer in full"},
-					config.Option{Value: "info", Title: "Normal", About: "One line for each request and answer"},
-					config.Option{Value: "warning", Title: "Problems", About: "Warnings and errors"},
-					config.Option{Value: "error", Title: "Failures", About: "Errors only"},
+					config.Option{Value: "debug", Title: "Debug", About: "Every request and answer in full"},
+					config.Option{Value: "info", Title: "Info", About: "One line for each request and answer"},
+					config.Option{Value: "warning", Title: "Warnings", About: "Warnings and errors"},
+					config.Option{Value: "error", Title: "Errors", About: "Errors only"},
 				)},
 		}},
 		{Elicitation, "Questions", "When the server may ask you a question", either, []config.Setting{
@@ -303,7 +303,7 @@ func groups() []group {
 				)},
 			{Key: "application_type", Title: "Kind", About: "Application type used during client registration.", Default: "native",
 				Options: config.Options(
-					config.Option{Value: "native", Title: "This computer", About: "A program on this computer"},
+					config.Option{Value: "native", Title: "Native", About: "A program on this computer"},
 					config.Option{Value: "web", Title: "Web", About: "A site on the web"},
 				)},
 			{Key: "user_agent", Title: "User agent", About: "User-Agent header for sign-in requests.",

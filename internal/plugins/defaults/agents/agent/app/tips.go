@@ -61,7 +61,7 @@ func (c *chat) tipLongTool(response *agentv1.WatchResponse, replay bool) tea.Cmd
 	})
 }
 
-// When the call of the id was made, by the message of the agent that made it, the newest first; false while the transcript has none
+// When the call of the id was made, by the message of the agent that made it, the newest first. false while the transcript has none
 func (c *chat) called(id string) (time.Time, bool) {
 	for i := len(c.log.entries) - 1; i >= 0; i-- {
 		message := c.log.entries[i].message

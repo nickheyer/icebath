@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech"
 )
 
-// Live transcription through Scribe realtime, committed by its voice detection; none without a key
+// Live transcription through Scribe realtime, committed by its voice detection. None without a key
 func live(ctx context.Context, job *speech.Job, hints speech.Hints, partial func(string)) (speech.Live, error) {
 	apiKey := key(job)
 	if apiKey == "" {

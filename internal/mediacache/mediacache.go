@@ -51,7 +51,7 @@ const (
 	textLimit = 100 << 10
 )
 
-// Ends of the names of files that hold text a person wrote, whose words are worth reading out when they are few
+// Ends of the names of files that hold text a user wrote, whose words are worth reading out when they are few
 var texts = strs.Set(strings.Fields(".txt .md .markdown .csv .tsv .log .json .jsonl .ndjson .xml .yaml .yml .toml .ini .cfg .conf .env " +
 	".properties .html .htm .css .scss .sass .less .py .pyi .js .mjs .cjs .ts .tsx .jsx .sh .bash .zsh .fish .ps1 .bat .c .h .cpp .cc " +
 	".hpp .cs .java .kt .go .rs .rb .php .pl .lua .r .jl .swift .m .scala .clj .ex .exs .erl .sql .graphql .proto .tf .hcl .dockerfile " +
@@ -63,7 +63,7 @@ type TooLargeError struct {
 }
 
 func (e *TooLargeError) Error() string {
-	return fmt.Sprintf("it is more than the %s a file may be", strs.Size(float64(e.Limit)))
+	return fmt.Sprintf("it is over the %s file size limit", strs.Size(float64(e.Limit)))
 }
 
 // A file the disk has no room for a copy of
@@ -100,7 +100,7 @@ type Kept struct {
 	// What its bytes are: Image, Audio, Video or Document
 	Kind string
 	MIME string
-	// Name of the file as the sender gave it, cleaned of what a file name should not hold; what it was kept as when the sender gave none
+	// Name of the file as the sender gave it, cleaned of what a file name should not hold. What it was kept as when the sender gave none
 	Name string
 	Size int64
 	// The same bytes were kept before, and are kept once
@@ -144,7 +144,7 @@ func Clean(name string) string {
 	return name
 }
 
-// What a kept document was called by its sender, which its name in the cache ends with; the name itself for any other file
+// What a kept document was called by its sender, which its name in the cache ends with. The name itself for any other file
 func Called(name string) string {
 	rest, ok := strings.CutPrefix(name, folders[Document].prefix+"_")
 	if !ok || len(rest) < 18 || rest[16] != '_' || strings.Trim(rest[:16], "0123456789abcdef") != "" {
@@ -153,7 +153,7 @@ func Called(name string) string {
 	return rest[17:]
 }
 
-// The words of a kept file a person can read, where it holds text and little of it; false for anything else
+// The words of a kept file a user can read, where it holds text and little of it. false for anything else
 func Text(kept Kept) (string, bool) {
 	base, _, _ := mime.ParseMediaType(kept.MIME)
 	if kept.Kind != Document || kept.Size > textLimit || !texts[strings.ToLower(filepath.Ext(kept.Path))] && !strings.HasPrefix(base, "text/") {
@@ -193,7 +193,7 @@ func Sweep(cfg *config.Config, age time.Duration) int {
 }
 
 // Lets go of the copies of files sent on that nothing touched since the cutoff, those a send that ended without letting them go left, and
-// of the folders left empty; says how many copies went
+// of the folders left empty. Says how many copies went
 func sweepCopies(cfg *config.Config, cutoff time.Time) int {
 	root := filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(Sending))
 	removed := 0
@@ -213,7 +213,7 @@ func sweepCopies(cfg *config.Config, cutoff time.Time) int {
 		}
 		return nil
 	})
-	// The deepest first, so a folder whose folders went goes too; one that holds anything is left, which Remove refuses on its own
+	// The deepest first, so a folder whose folders went goes too. One that holds anything is left, which Remove refuses on its own
 	for i := len(folders) - 1; i >= 0; i-- {
 		os.Remove(folders[i])
 	}

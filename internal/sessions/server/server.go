@@ -80,7 +80,7 @@ func failure(err error) error {
 	return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 }
 
-// Name of the profile a request names, the one in use when it names none; not found for one that is not there
+// Name of the profile a request names, the one in use when it names none. Not found for one that is not there
 func (s *service) profile(ctx context.Context, name string) (string, error) {
 	cfg, err := server.Profile(ctx, s.config, name)
 	if err != nil {
@@ -89,8 +89,8 @@ func (s *service) profile(ctx context.Context, name string) (string, error) {
 	return cfg.Profile(), nil
 }
 
-// Session of the id when it runs on the profile named, else on the one in use. One of another profile is not found, the same as an id of
-// no session, so a request never learns that it is there
+// Session of the id when it runs on the profile named, otherwise on the one in use. One of another profile is not found, the same as an id
+// of no session, so a request never learns that it is there
 func (s *service) own(ctx context.Context, store sessions.Store, name, id string) (*sessionsv1.Session, error) {
 	profile, err := s.profile(ctx, name)
 	if err != nil {
@@ -106,7 +106,7 @@ func (s *service) own(ctx context.Context, store sessions.Store, name, id string
 	return session, nil
 }
 
-// Session of the profile named, else of the one in use, that a ref names: its id, the start of one or its title. A ref of a session of
+// Session of the profile named, otherwise of the one in use, that a ref names: its id, the start of one or its title. A ref of a session of
 // another profile matches nothing
 func (s *service) resolved(ctx context.Context, store sessions.Store, name, ref string) (*sessionsv1.Session, error) {
 	profile, err := s.profile(ctx, name)
@@ -136,7 +136,7 @@ func (s *service) scoped(ctx context.Context, filter *sessionsv1.Filter) (*sessi
 
 func (s *service) Create(ctx context.Context, request *sessionsv1.CreateRequest) (*sessionsv1.CreateResponse, error) {
 	if !filepath.IsAbs(request.GetDirectory()) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "The folder of a new session must be a full path, such as /home/you/project.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "A new session's folder must be an absolute path, such as /home/you/project.")
 	}
 	store, err := s.store()
 	if err != nil {
@@ -164,7 +164,7 @@ func (s *service) Create(ctx context.Context, request *sessionsv1.CreateRequest)
 	return &sessionsv1.CreateResponse{Session: session}, nil
 }
 
-// Sessions of the profile the filter names, else of the window's, else of the one in use, ids of another profile's matching none
+// Sessions of the profile the filter names, otherwise of the window's, otherwise of the one in use, ids of another profile's matching none
 func (s *service) List(ctx context.Context, request *sessionsv1.ListRequest) (*sessionsv1.ListResponse, error) {
 	store, err := s.store()
 	if err != nil {
@@ -375,7 +375,7 @@ func (s *service) Import(ctx context.Context, request *sessionsv1.ImportRequest)
 	kept := map[[2]string]*sessions.Held{}
 	for _, transcript := range request.GetTranscripts() {
 		if transcript.GetSession() == nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, "An imported transcript holds no session, so nothing was imported.")
+			return nil, connect.NewError(connect.CodeInvalidArgument, "The transcript has no session, so nothing was imported.")
 		}
 		profile, err := s.profile(ctx, transcript.GetSession().GetProfile())
 		if err != nil {
@@ -403,7 +403,7 @@ func (s *service) Import(ctx context.Context, request *sessionsv1.ImportRequest)
 	return response, nil
 }
 
-// Stored session of the transcript's profile that holds the session of another agent it imports, imported before; false for none, or for a
+// Stored session of the transcript's profile that holds the session of another agent it imports, imported before. false for none, or for a
 // transcript of no other agent. The stored sessions of a profile and source are listed the first time a transcript of them asks, none read
 // for its preview, and kept by them for the rest of the import
 func (s *service) held(ctx context.Context, store sessions.Store, kept map[[2]string]*sessions.Held,
@@ -451,10 +451,10 @@ func (s *service) Save(ctx context.Context, request *sessionsv1.SaveRequest, str
 		}
 		r.ID, base = session.GetId(), cmp.Or(session.GetDirectory(), base)
 	}
-	// An output that is no full path goes under the folder of the session named, else the folder the request names
+	// An output that is no full path goes under the folder of the session named, otherwise the folder the request names
 	if output := fsx.ExpandHome(r.Output); output != "" && output != "-" && !filepath.IsAbs(output) {
 		if base == "" {
-			return connect.NewError(connect.CodeInvalidArgument, "Name the whole path of the file, because the session works in no folder.")
+			return connect.NewError(connect.CodeInvalidArgument, "Give the file's absolute path, because the session has no working folder.")
 		}
 		joined := filepath.Join(base, output)
 		if strings.HasSuffix(output, "/") || strings.HasSuffix(output, string(filepath.Separator)) {
@@ -473,7 +473,8 @@ func (s *service) Save(ctx context.Context, request *sessionsv1.SaveRequest, str
 	return stream.Send(&sessionsv1.SaveResponse{Done: true})
 }
 
-// Every importer the plugins offer, with the folder each reads on this computer for the profile named, else the terminal's, else the one in use
+// Every importer the plugins offer, with the folder each reads on this computer for the profile named, otherwise the terminal's, otherwise
+// the one in use
 func (s *service) Importers(ctx context.Context, request *sessionsv1.ImportersRequest) (*sessionsv1.ImportersResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -491,7 +492,7 @@ func described(importer sessions.Importer, cfg *config.Config) *sessionsv1.Impor
 	return &sessionsv1.Importer{Name: importer.Name, Title: importer.Title, Folder: importer.Root(cfg.Getenv)}
 }
 
-// Conversations of the importer in the folder it reads for the profile named, else the terminal's, else the one in use
+// Conversations of the importer in the folder it reads for the profile named, otherwise the terminal's, otherwise the one in use
 func (s *service) Importable(ctx context.Context, request *sessionsv1.ImportableRequest) (*sessionsv1.ImportableResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -510,7 +511,8 @@ func (s *service) Importable(ctx context.Context, request *sessionsv1.Importable
 	return response, nil
 }
 
-// Imports the conversation in the file with the importer named, else the one its path names, else lists the importers to pick from
+// Imports the conversation in the file with the importer named, otherwise the one its path names, otherwise lists the importers to pick
+// from
 func (s *service) Adopt(ctx context.Context, request *sessionsv1.AdoptRequest) (*sessionsv1.AdoptResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -544,7 +546,7 @@ func (s *service) Adopt(ctx context.Context, request *sessionsv1.AdoptRequest) (
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "The file "+path+" can't be read. "+strs.Sentence(err.Error()))
 	}
 	if f.Turns() == 0 {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, path+" holds no messages between you and the agent.")
+		return nil, connect.NewError(connect.CodeFailedPrecondition, path+" has no messages between you and the agent.")
 	}
 	imported, err := s.Import(ctx, &sessionsv1.ImportRequest{Transcripts: []*sessionsv1.Transcript{f.Transcript(importer.Title, cfg.Profile())},
 		Once: true})
@@ -585,7 +587,7 @@ func (s *service) Restore(ctx context.Context, request *sessionsv1.RestoreReques
 		return fail(err.Error())
 	}
 	if len(transcripts) == 0 {
-		return stream.Send(&sessionsv1.RestoreResponse{Line: path + " holds no sessions.", Tone: sessionsv1.Tone_TONE_WARN, Done: true})
+		return stream.Send(&sessionsv1.RestoreResponse{Line: path + " has no sessions.", Tone: sessionsv1.Tone_TONE_WARN, Done: true})
 	}
 	restored, there := 0, 0
 	for start := 0; start < len(transcripts); start += restoreBatch {
@@ -609,9 +611,9 @@ func (s *service) Restore(ctx context.Context, request *sessionsv1.RestoreReques
 	}
 	switch {
 	case there == 1:
-		err = stream.Send(&sessionsv1.RestoreResponse{Line: "  1 session was there already, so it stayed as it is."})
+		err = stream.Send(&sessionsv1.RestoreResponse{Line: "  1 session already existed and was not changed."})
 	case there > 1:
-		err = stream.Send(&sessionsv1.RestoreResponse{Line: "  " + strs.Count(there, "session") + " were there already, so they stayed as they are."})
+		err = stream.Send(&sessionsv1.RestoreResponse{Line: "  " + strs.Count(there, "session") + " already existed and were not changed."})
 	}
 	if err != nil {
 		return err
@@ -887,8 +889,8 @@ func (s *service) Discard(ctx context.Context, request *sessionsv1.DiscardReques
 }
 
 // What there is to tell the terminal or the command that the terminal has not read yet: what every profile is told and what the profile
-// named, else the terminal's, is, never another profile's. Each terminal reads each notice once; a command, which names no terminal, reads
-// them all
+// named, otherwise the terminal's, is, never another profile's. Each terminal reads each notice once. A command, which names no terminal,
+// reads them all
 func (s *service) Notices(ctx context.Context, request *sessionsv1.NoticesRequest) (*sessionsv1.NoticesResponse, error) {
 	profile, err := s.profile(ctx, request.GetProfile())
 	if err != nil {
@@ -897,7 +899,7 @@ func (s *service) Notices(ctx context.Context, request *sessionsv1.NoticesReques
 	return &sessionsv1.NoticesResponse{Notices: s.sessions.Read(profile, server.WindowID(ctx))}, nil
 }
 
-// What the sessions of the profile named, else of the one in use, came to over the days asked for, those of the place asked for alone
+// What the sessions of the profile named, otherwise of the one in use, came to over the days asked for, those of the place asked for alone
 func (s *service) Insights(ctx context.Context, request *sessionsv1.InsightsRequest) (*sessionsv1.InsightsResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -914,7 +916,7 @@ func (s *service) Insights(ctx context.Context, request *sessionsv1.InsightsRequ
 	return insighted(cfg.Profile(), report), nil
 }
 
-// Tells the watcher of the changes of the sessions of its window's profile, else of the one in use, and of changes that may be of any
+// Tells the watcher of the changes of the sessions of its window's profile, otherwise of the one in use, and of changes that may be of any
 func (s *service) Watch(ctx context.Context, _ *sessionsv1.WatchRequest, stream sessionsv1connect.SessionServiceWatchServerStream) error {
 	store, err := s.store()
 	if err != nil {
@@ -1037,8 +1039,8 @@ func owned(ctx context.Context, store sessions.Store, ids []string) []owner {
 	return owners
 }
 
-// Of the sessions a change names, those a watcher of the profile hears of: its own, and those gone, which may have been; false when every one
-// is of another profile. A change that names none may be of any session, so it is told as it is
+// Of the sessions a change names, those a watcher of the profile hears of: its own, and those gone, which may have been. false when every
+// one is of another profile. A change that names none may be of any session, so it is told as it is
 func watched(ids []string, owners []owner, profile string) ([]string, bool) {
 	if len(ids) == 0 {
 		return nil, true

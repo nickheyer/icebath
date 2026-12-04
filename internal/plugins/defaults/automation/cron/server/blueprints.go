@@ -91,7 +91,7 @@ func fill(b runner.Blueprint, given map[string]string) (string, string, error) {
 	return schedule, replace(b.Prompt), nil
 }
 
-// Day of the week field of the days named: everyday, weekdays, weekends or one day; empty for none of those
+// Day of the week field of the days named: everyday, weekdays, weekends or one day. Empty for none of those
 func days(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	if dow, ok := dayspecs[value]; ok {

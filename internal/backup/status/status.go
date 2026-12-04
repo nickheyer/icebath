@@ -19,7 +19,7 @@ func Register(host *status.Status, bk *backup.Backup) {
 	host.Register(report{backup: bk})
 }
 
-// The backups of the installation: when the last archive and the last snapshot were taken in the brief report; how many are kept, where,
+// The backups of the installation: when the last archive and the last snapshot were taken in the brief report. How many are kept, where,
 // the schedule with its next run and the key they are signed with in the full one
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
@@ -42,7 +42,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		snaps.Value, snaps.Mark = "None yet", status.Warn
 		snaps.Notes = []string{"Nothing could be brought back if a store broke. Take one with /snapshot create."}
 	case snapshots[0].Manifest == nil:
-		snaps.Value, snaps.Mark = "The newest does not read", status.Warn
+		snaps.Value, snaps.Mark = "The newest is unreadable", status.Warn
 	default:
 		snaps.Value = "Last " + ago(snapshots[0].Manifest.Made)
 		if len(snapshots[0].Manifest.Failed) > 0 {
@@ -79,7 +79,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	backups.Rows = append(backups.Rows, status.Row{Label: "Keys and passwords", Value: held})
 	if key := r.backup.PublicKey(); key != "" {
-		backups.Rows = append(backups.Rows, status.Row{Label: "Signed with", Value: strs.Head(key, 12) + "…"})
+		backups.Rows = append(backups.Rows, status.Row{Label: "Signed with", Value: strs.Head(key, 12) + "..."})
 	}
 	snaps.Rows = append(snaps.Rows, status.Row{Label: "Kept", Value: strs.Count(len(snapshots), "snapshot") + " of " +
 		strs.Number(float64(cfg.GetInt(backupconfig.Snapshots)))}, status.Row{Label: "Folder", Value: fsx.Tilde(r.backup.SnapshotFolder())})

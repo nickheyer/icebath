@@ -199,7 +199,7 @@ func (o onepassword) token() *cobra.Command {
 				return c.Fail("✗ No token was pasted, so nothing changed.")
 			}
 			if !noVerify {
-				c.Say("Checking the token with op…")
+				c.Say("Checking the token with op...")
 			}
 			rotated, err := o.service.Token(ctx, &onepasswordv1.TokenRequest{Token: token, Verify: !noVerify})
 			if err != nil {

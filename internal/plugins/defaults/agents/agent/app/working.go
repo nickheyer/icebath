@@ -17,7 +17,7 @@ import (
 )
 
 // What the windows of the terminal do while the agent works, as While it works says: the bell of the terminal as a reply ends and as the
-// agent waits on the person, and, each kept by what it leaves out so the zero value is the setting's default, the words between tool calls,
+// agent waits on the user, and, each kept by what it leaves out so the zero value is the setting's default, the words between tool calls,
 // the tokens that came in so far and the hint of the key of the agents view
 type works struct {
 	bellDone, bellQuestion bool
@@ -87,13 +87,13 @@ func (c *chat) worked(response *agentv1.WatchResponse, replay, busy, waited bool
 	if response.GetSubagent() != nil && w.agentsHint && !c.agentsTold && c.tree == nil {
 		c.agentsTold = true
 		if key := c.kit.Env.Keys.Reach(agentsAction); key != "" {
-			cmds = append(cmds, c.kit.WM.Toast("Subagents are at work. "+key+" shows them.", wm.Info, hintFor))
+			cmds = append(cmds, c.kit.WM.Toast("Subagents are running. "+key+" shows them.", wm.Info, hintFor))
 		}
 	}
 	return tea.Batch(cmds...)
 }
 
-// Whether the session waits on an approval or a question set the window has not called the person for yet, each then remembered: a stream
+// Whether the session waits on an approval or a question set the window has not called the user for yet, each then remembered: a stream
 // opened again replays the waits the window already called for, which must not ring a second time
 func (c *chat) freshWait() bool {
 	if c.callers == nil {
@@ -112,7 +112,7 @@ func (c *chat) freshWait() bool {
 }
 
 // The tokens that came in for the reply running, beside the working sign while Tokens flowing says so, as alpha counts them: four
-// characters to a token, reasoning among them; empty before the first
+// characters to a token, reasoning among them. Empty before the first
 func (c *chat) flowing() string {
 	tokens := (c.flowed + 3) / 4
 	if c.desk.works.noFlow || tokens <= 0 {

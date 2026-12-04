@@ -16,7 +16,7 @@ import (
 // Keeps what sessions hold of providers and accounts in step with them, as the provider host tells of each change: the provider and model
 // a session picked for itself, the settings it runs with over its profile's, such as the account choice it holds, and the retries armed
 // for an account to reset. A session that named a provider or account removed drops that choice, one that named a renamed one takes the
-// new name. The sessions this process runs and those no live process runs are carried here; one another live process runs is carried by
+// new name. The sessions this process runs and those no live process runs are carried here. One another live process runs is carried by
 // that process as it hears of the change. What it changed, as phrases such as 2 sessions
 func (a *Agent) Follow(ctx context.Context, cfg *config.Config, change provider.Change) ([]string, error) {
 	var said []string
@@ -109,7 +109,7 @@ func carriedOverrides(cfg *config.Config, overrides *sessions.Overrides, change 
 	return values, base
 }
 
-// Writes what was carried of the session's settings, the values chosen for it and its base each in one change; what the store keeps after.
+// Writes what was carried of the session's settings, the values chosen for it and its base each in one change. What the store keeps after.
 // A base that lost its provider has it fixed again at the session's next turn
 func keepCarried(ctx context.Context, store sessions.Store, id string, values, base map[string]any) (*sessions.Overrides, error) {
 	var kept *sessions.Overrides

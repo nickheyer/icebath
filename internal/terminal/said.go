@@ -18,8 +18,8 @@ func Written(cfg *config.Config, key string) string {
 // that names what the settings gave says in its place, so no variable's value is ever said for a reference to it. Made as Said{}
 type Said map[string]string
 
-// Adds what one setting gave as it is read for use and as it is written: item by item where both hold as many, else every item read for
-// use said as all that is written. An item that reads as it is written adds nothing
+// Adds what one setting gave as it is read for use and as it is written: item by item where both hold as many, otherwise every item read
+// for use said as all that is written. An item that reads as it is written adds nothing
 func (s Said) Add(used, written []string) {
 	if len(written) == 0 {
 		return
@@ -54,7 +54,7 @@ func (s Said) Text(cfg *config.Config, key string) string {
 	return used
 }
 
-// The text as a person is told it: as the settings write it when they gave it, else as it is
+// The text as a user is told it: as the settings write it when they gave it, otherwise as it is
 func (s Said) Say(text string) string {
 	if told, ok := s[text]; ok {
 		return told
@@ -62,7 +62,7 @@ func (s Said) Say(text string) string {
 	return text
 }
 
-// Texts as a person is told them, each as Say says it
+// Texts as a user is told them, each as Say says it
 func (s Said) All(texts []string) []string {
 	out := make([]string, len(texts))
 	for i, text := range texts {

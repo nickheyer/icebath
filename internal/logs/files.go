@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
-// A log a person picks to read: one of icebath itself, read from the files of the profile and of the icebath folder as one, or one a feature
+// A log a user picks to read: one of icebath itself, read from the files of the profile and of the icebath folder as one, or one a feature
 // keeps
 type Log struct {
 	// What a read picks it by, unique among the logs of a profile, such as icebath, errors or tool_calls
@@ -72,7 +72,7 @@ func (l *Logs) Catalog(cfg *config.Config) []Log {
 	add(Log{Name: "errors", Title: "Warnings and errors", Paths: both(Errors), Own: true}, true)
 	for _, part := range cfg.GetStringSlice(logsconfig.Apart) {
 		if part = strings.ToLower(strings.TrimSpace(part)); part != "" && !strings.ContainsAny(part, `/\.`) {
-			add(Log{Name: part, Title: "Records of " + part, Paths: both(part + ".log"), Own: true}, false)
+			add(Log{Name: part, Title: part + " records", Paths: both(part + ".log"), Own: true}, false)
 		}
 	}
 	add(Log{Name: "crash", Title: "Crash reports", Paths: []string{filepath.Join(own, Crashes)}}, false)
@@ -101,7 +101,7 @@ func measure(file *Log, keep int) {
 	}
 }
 
-// Name a log is picked by: its path below the logs folder it is in without its ending, else its file name without it
+// Name a log is picked by: its path below the logs folder it is in without its ending, otherwise its file name without it
 func nameOf(path string, folders ...string) string {
 	name := filepath.Base(path)
 	for _, dir := range folders {
@@ -136,7 +136,7 @@ func loose(dir string) []string {
 	return out
 }
 
-// The log of the profile of the settings a person names: by its name or title in any case, its name with .log, or one of its paths
+// The log of the profile of the settings a user names: by its name or title in any case, its name with .log, or one of its paths
 func (l *Logs) Find(cfg *config.Config, name string) (Log, bool) {
 	name = strings.TrimSpace(name)
 	for _, file := range l.Catalog(cfg) {

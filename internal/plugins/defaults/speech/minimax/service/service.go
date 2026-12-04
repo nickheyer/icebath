@@ -36,7 +36,7 @@ func Register(registry *speech.Registry) {
 	}}})
 }
 
-// Region, endpoint and key chosen together: the region set, else global, or China when only a China key is set
+// Region, endpoint and key chosen together: the region set, otherwise global, or China when only a China key is set
 type runtime struct {
 	region, endpoint, key string
 }
@@ -85,7 +85,7 @@ func refused(result map[string]any) error {
 	return fmt.Errorf("MiniMax TTS API error (code %s): %s", speech.Text(status), message)
 }
 
-// Speech through t2a_v2, which answers hex audio in JSON, or a legacy endpoint answering audio; told apart by the address
+// Speech through t2a_v2, which answers hex audio in JSON, or a legacy endpoint answering audio. Told apart by the address
 func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	rt, err := route(job)
 	if err != nil {
@@ -159,7 +159,7 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 	return "", errors.New("MiniMax TTS returned no audio data")
 }
 
-// Failure of a reply that is neither audio nor a JSON object: its status when it failed, else what it held
+// Failure of a reply that is neither audio nor a JSON object: its status when it failed, otherwise what it held
 func unexpected(response *http.Response, kind string, size int) error {
 	if response.StatusCode >= 400 {
 		reason := strings.TrimSpace(strings.TrimPrefix(response.Status, strconv.Itoa(response.StatusCode)))

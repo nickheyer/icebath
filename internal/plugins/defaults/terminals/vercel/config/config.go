@@ -6,7 +6,7 @@ const (
 	Key = terminalconfig.Key + ".vercel_sandbox"
 	// Image sandboxes start from, a Vercel managed image or a VCR repository[:tag]
 	Image = Key + ".image"
-	// Language runtime, which Vercel deprecated, taking the place of the image when set
+	// Language runtime, which Vercel deprecated, replacing the image when set
 	Runtime = Key + ".runtime"
 	// Access token and the project and team it acts for
 	Token     = Key + ".token"

@@ -33,8 +33,8 @@ func httpsOrigin(raw string) (string, bool) {
 	return "https://" + parsed.Host, true
 }
 
-// Token of the account the gh command signed in to, in the environment base, the tokens it exports hidden from it; empty when gh is not on its search
-// path or has none
+// Token of the account the gh command signed in to, in the environment base, the tokens it exports hidden from it. Empty when gh is not on
+// its search path or has none
 func ghToken(ctx context.Context, base map[string]string) string {
 	env := Env(ctx, base)
 	gh := packages.Lookup("gh", env)

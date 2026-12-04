@@ -19,46 +19,46 @@ import (
 // What the file /init writes has to meet, as the model is told it
 const initQualityBar = `Quality bar for the file you write (this is what separates a useful AGENTS.md
 from noise):
-- CONCISE: target under 100 lines. Agents load this file every session — every
+- CONCISE: target under 100 lines. Agents load this file every session, and every
   line costs context. No essays, no marketing prose, no filler.
 - Commands must be EXACT invocations you verified from the repo (package.json
   scripts, Makefile targets, pyproject/tox/CI config, existing docs). Write
   ` + "`npm run test:unit`" + ` or ` + "`scripts/run_tests.sh tests/foo`" + `, never "run the
   tests". NEVER invent a command you didn't see evidence for.
 - No generic advice. "Write tests for new code" and "follow best practices"
-  are banned — if a line would be true of any repo, cut it.
+  are banned. If a line would apply to any repo, cut it.
 - Conventions must be OBSERVED, not assumed: naming patterns, module layout,
-  error-handling style, commit-message format — only what the code actually
+  error-handling style, commit-message format. Only what the code actually
   shows.
 - Include pitfalls that would genuinely trip up a newcomer or an agent
   (required env vars, generated files not to hand-edit, slow test suites,
   ports already in use), if you found any. Skip the section if you found none.
 - Markdown structure: a short title + one-paragraph overview, then focused
   sections (e.g. "Dev environment", "Build & test", "Conventions",
-  "Pitfalls"). Flat and scannable — no deep nesting.`
+  "Pitfalls"). Flat and scannable. No deep nesting.`
 
-// How the turn message of /init starts, and the line the person's notes follow
+// How the turn message of /init starts, and the line the user's notes follow
 const (
 	initMark  = "[/init] The user wants you to "
-	initNotes = "\nUSER NOTES — honor these while authoring (they override the defaults above where they conflict):\n"
+	initNotes = "\nUSER NOTES: honor these while authoring (they override the defaults above where they conflict):\n"
 )
 
-// Names an existing AGENTS.md may have, which /init updates rather than writes anew; and the one it writes when there is none
+// Names an existing AGENTS.md may have, which /init updates rather than writes again. And the one it writes when there is none
 var (
 	agentsFiles = []string{"AGENTS.md", "agents.md"}
 	agentsFile  = "AGENTS.md"
 )
 
 // What /init found of the folder: the file it writes or updates, the text of that file when it is there, and the other instruction
-// files the folder holds by the names a person reads
+// files the folder holds by the names a user reads
 type initFinding struct {
 	target   string
 	existing *string
 	others   []string
 }
 
-// The instruction files of the folder: AGENTS.md or agents.md to update, else AGENTS.md to write, and every other file of the one list the
-// prompt reads that the folder holds
+// The instruction files of the folder: AGENTS.md or agents.md to update, otherwise AGENTS.md to write, and every other file of the one list
+// the prompt reads that the folder holds
 func initFind(folder string) initFinding {
 	found := initFinding{target: filepath.Join(folder, agentsFile)}
 	for _, name := range agentsFiles {
@@ -88,7 +88,7 @@ func initFind(folder string) initFinding {
 }
 
 // The turn message of /init: the file to generate, or to update with the merge discipline when one is there with its text, the other
-// instruction files the folder holds to read and leave as they are, the quality bar, then the person's notes
+// instruction files the folder holds to read and leave as they are, the quality bar, then the user's notes
 func initPrompt(folder string, found initFinding, notes string) string {
 	notes = strings.TrimSpace(notes)
 	update := found.existing != nil
@@ -102,26 +102,26 @@ func initPrompt(folder string, found initFinding, notes string) string {
 			"how to work in THIS repo: what the project is, how to set up, the exact build/test/lint commands, the conventions the code actually " +
 			"follows, and the pitfalls that waste time.\n",
 		"Do this:\n" +
-			"1. Inspect the project with your read-only tools (`read_file`, `search_files`) — start with manifests and toolchain files " +
+			"1. Inspect the project with your read-only tools (`read_file`, `search_files`). Start with manifests and toolchain files " +
 			"(package.json, pyproject.toml, Cargo.toml, go.mod, Makefile, CI workflow configs, lockfiles), then the directory layout, existing " +
 			"README/docs, and test/lint configuration. Learn the real commands, don't guess them.\n" +
 			"2. Write the file to " + found.target + " with `write_file`" + write + "\n" +
 			"3. Confirm to the user the exact path you wrote and summarize in one or two lines what the file covers.\n",
 	}
 	if update {
-		parts = append(parts, "MERGE DISCIPLINE — an AGENTS.md already exists (its current content is below). Do NOT overwrite or regenerate "+
-			"it from scratch. Preserve the user's existing content — their wording, their sections, their rules — and merge in only what is "+
-			"missing or verifiably stale (e.g. a command that no longer exists in the repo). When existing content conflicts with what you "+
-			"observed, prefer minimal surgical edits over rewrites, and keep the user's intent. The result must still meet the quality bar.\n\n"+
+		parts = append(parts, "MERGE DISCIPLINE: an AGENTS.md already exists (its current content is below). Do NOT overwrite or regenerate "+
+			"it from scratch. Preserve the user's existing content (their wording, their sections, their rules) and merge in only what is "+
+			"missing or verifiably stale (e.g. a command that no longer exists in the repo). When existing content conflicts with your "+
+			"observations, prefer minimal surgical edits over rewrites, and keep the user's intent. The result must still meet the quality bar.\n\n"+
 			"CURRENT AGENTS.md CONTENT:\n"+
 			"<<<EXISTING_AGENTS_MD\n"+
 			*found.existing+"\n"+
 			"EXISTING_AGENTS_MD\n")
 	}
 	if len(found.others) > 0 {
-		other := "OTHER INSTRUCTION FILES — this project already has instructions for agents in " + strs.And(found.others) + ". Read them " +
-			"first: carry into AGENTS.md what holds for any agent working in this repo (commands, conventions, pitfalls), so AGENTS.md stands " +
-			"on its own, and never contradict them. Do NOT edit, move or delete those files; the tools that read them keep reading them."
+		other := "OTHER INSTRUCTION FILES: this project already has instructions for agents in " + strs.And(found.others) + ". Read them " +
+			"first: carry into AGENTS.md everything that applies to any agent working in this repo (commands, conventions, pitfalls), so AGENTS.md is " +
+			"self-contained, and never contradict them. Do NOT edit, move or delete those files. Their tools still read them."
 		for _, name := range found.others {
 			if slices.Contains(agentprompt.InstructionFiles[0], name) || name == "AGENTS.override.md" {
 				other += " Note that Icebath loads " + name + " in this folder in place of AGENTS.md, so tell the user so in your summary."
@@ -137,7 +137,7 @@ func initPrompt(folder string, found initFinding, notes string) string {
 	return strings.Join(parts, "\n")
 }
 
-// The command as the person typed it of a turn message of /init, which the queue and the transcript show in its place; false for any other
+// The command as the user typed it of a turn message of /init, which the queue and the transcript show in its place. false for any other
 // text
 func initTyped(text string) (string, bool) {
 	if !strings.HasPrefix(text, initMark) || !strings.Contains(text, initQualityBar) {
@@ -148,7 +148,7 @@ func initTyped(text string) (string, bool) {
 }
 
 // Runs the turn of /init: the agent studies the folder the session works in and writes its AGENTS.md, or updates the one there, the
-// notes the person gave honored; once the turn ends the session's prompt is built again, so the instructions written are what it reads
+// notes the user gave honored. Once the turn ends the session's prompt is built again, so the instructions written are what it reads
 // from its next message on. The transcript, the queue and the title show the command as typed, the model alone reads the rules of the turn
 func (a *Agent) Init(ctx context.Context, id, notes string) (string, error) {
 	r, err := a.run(id)
@@ -181,7 +181,7 @@ func (a *Agent) Init(ctx context.Context, id, notes string) (string, error) {
 }
 
 // What hears of the turn of a message of /init, a message queued again after a restart among them: once it ends, however it ends, the
-// session's prompt is built again on its next turn, so the instruction file written is read; nil for any other message
+// session's prompt is built again on its next turn, so the instruction file written is read. nil for any other message
 func (a *Agent) initTurn(r *run, text string) *ticket {
 	if _, ok := initTyped(text); !ok {
 		return nil

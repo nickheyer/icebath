@@ -49,10 +49,10 @@ func (r registrant) Needs(name string) string {
 		names = append(names, called)
 	}
 	if len(names) == 1 {
-		return fmt.Sprintf("The profile %s, or a peer of it, is a member of the room %s. Disband the room in /rooms, then delete the "+
+		return fmt.Sprintf("The profile %s, or one of its peers, is a member in the room %s. Disband the room in /rooms, then delete the "+
 			"profile.", name, names[0])
 	}
-	return fmt.Sprintf("The profile %s, or a peer of it, is a member of the rooms %s. Disband them in /rooms, then delete the profile.",
+	return fmt.Sprintf("The profile %s, or one of its peers, is a member in the rooms %s. Disband them in /rooms, then delete the profile.",
 		name, strs.AndMore(names, named))
 }
 
@@ -72,7 +72,7 @@ func (r registrant) shared(ctx context.Context, name string) string {
 	if len(rooms) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("Rooms are shared with peers of the profile %s: %s. Unshare them in /rooms, then delete the profile.", name,
+	return fmt.Sprintf("Rooms are shared through the profile %s with its peers: %s. Unshare them in /rooms, then delete the profile.", name,
 		strs.AndMore(rooms, named))
 }
 
@@ -84,14 +84,14 @@ func (r registrant) Delete(name string) error {
 		errs = append(errs, &profile.StoreError{Store: "the rooms", Err: err})
 	}
 	if err := settle(r.config, name, ""); err != nil {
-		errs = append(errs, &profile.StoreError{Store: "the settings of the rooms", Err: err})
+		errs = append(errs, &profile.StoreError{Store: "the room settings", Err: err})
 	}
 	return errors.Join(errs...)
 }
 
 // Gives the new name to the profile's seat in every room, to the members it seated through its peers, to the rooms it shares with them
 // and to its place among the profiles a new room may seat, saying how many rooms seat it. The seats it held in rooms of other icebaths
-// are handed back, as those icebaths reach it at its old name: they seat it anew once their peer names it under the new one
+// are handed back, as those icebaths reach it at its old name: they seat it again once their peer names it under the new one
 func (r registrant) Move(old, renamed string) ([]string, error) {
 	ctx := context.Background()
 	var errs []error
@@ -111,11 +111,11 @@ func (r registrant) Move(old, renamed string) ([]string, error) {
 	if gone, err := r.store.Unseat(ctx, old); err != nil {
 		errs = append(errs, &profile.StoreError{Store: "the rooms", Err: err})
 	} else if gone > 0 {
-		lines = append(lines, "Handed back its seat in "+strs.Count(gone, "room")+" of other icebaths, which reach it by its old name: they "+
-			"seat it again once their peer names it "+renamed+".")
+		lines = append(lines, "Gave up its seat in "+strs.Count(gone, "room")+" on other icebaths, which know it by its old name. They "+
+			"seat it again when their peer setting uses "+renamed+".")
 	}
 	if err := settle(r.config, old, renamed); err != nil {
-		errs = append(errs, &profile.StoreError{Store: "the settings of the rooms", Err: err})
+		errs = append(errs, &profile.StoreError{Store: "the room settings", Err: err})
 	}
 	return lines, errors.Join(errs...)
 }

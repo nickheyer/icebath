@@ -40,7 +40,7 @@ func heard(lines *[]string) hub.Say {
 	}
 }
 
-// Why the hub did not do what it was asked: the last thing that went wrong as it said it, else the words given
+// Why the hub did not do what it was asked: the last thing that went wrong as it said it, otherwise the words given
 func failure(lines []string, otherwise string) error {
 	if len(lines) > 0 {
 		return errors.New(strs.Full(lines[len(lines)-1]))

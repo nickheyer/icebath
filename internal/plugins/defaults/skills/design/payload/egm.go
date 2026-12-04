@@ -35,7 +35,7 @@ func EGMSkills() []string {
 	return out
 }
 
-// Every persona of EGM's agents folder, sorted by the name its frontmatter gives; an error for one with no name or a name two share
+// Every persona of EGM's agents folder, sorted by the name its frontmatter gives. An error for one with no name or a name two share
 func Personas() ([]Persona, error) {
 	var out []Persona
 	seen := map[string]string{}

@@ -64,8 +64,8 @@ func (s *service) Close() error {
 	return s.manager.Close()
 }
 
-// Settings of the profile named, else of the window's, else the one in use, with the session asking when there is one, which must be of
-// that profile so a window never reaches the sessions of another
+// Settings of the profile named, otherwise of the window's, otherwise the one in use, with the session asking when there is one, which must
+// be of that profile so a window never reaches the sessions of another
 func (s *service) scope(ctx context.Context, profile, session string) (*config.Config, error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil || session == "" {
@@ -85,7 +85,8 @@ func (s *service) scope(ctx context.Context, profile, session string) (*config.C
 	return cfg, nil
 }
 
-// Profile a request names, else its window's, else the one in use: the only profile whose sign-ins and connection cards it reaches
+// Profile a request names, otherwise its window's, otherwise the one in use: the only profile whose sign-ins and connection cards it
+// reaches
 func (s *service) own(ctx context.Context, profile string) (string, error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {
@@ -100,7 +101,7 @@ func table(text string) (map[string]any, error) {
 	}
 	var m map[string]any
 	if err := json.Unmarshal([]byte(text), &m); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "The settings of the server cannot be read: "+err.Error()+".")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "The server's settings cannot be read: "+err.Error()+".")
 	}
 	return m, nil
 }

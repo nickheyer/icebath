@@ -1,5 +1,5 @@
 // Page of Sandbox in the settings menu: the places the agent's commands run, the page of each with what was checked and its own options,
-// setting one up, the options of where commands run and the key proxy; and the sudo passwords work asks of whoever sits at the window
+// setting one up, the options of where commands run and the key proxy. And the sudo passwords work asks of whoever sits at the window
 package app
 
 import (

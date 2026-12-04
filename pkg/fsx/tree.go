@@ -12,7 +12,7 @@ import (
 )
 
 // Digest of the files of a tree: each file's path from the root and the digest of its bytes, in path order, so no bytes moved from one
-// file to the next read the same; the names skip says yes to left out with what they hold. skip sees slash paths from the root and may be
+// file to the next read the same. The names skip says yes to left out with what they hold. skip sees slash paths from the root and may be
 // nil
 func TreeDigest(files fs.FS, skip func(name string) bool) (string, error) {
 	h := sha256.New()
@@ -46,7 +46,7 @@ func TreeDigest(files fs.FS, skip func(name string) bool) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), err
 }
 
-// Copies the folders and regular files of a tree into dest, made when missing, an executable file staying executable; the names skip says
+// Copies the folders and regular files of a tree into dest, made when missing, an executable file staying executable. The names skip says
 // yes to are left out with what they hold, and a link is refused since it could lead out of dest. skip sees slash paths from the root and
 // may be nil
 func CopyTree(files fs.FS, dest string, skip func(name string) bool) error {

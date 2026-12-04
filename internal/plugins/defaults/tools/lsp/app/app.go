@@ -112,7 +112,7 @@ type act struct {
 	run                func(l *cards.List) tea.Cmd
 }
 
-// Shows the page, then reads the servers and the options; an argument adds a server or opens the page of one
+// Shows the page, then reads the servers and the options. An argument adds a server or opens the page of one
 func (p *page) open(argument string) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
@@ -139,8 +139,8 @@ func (p *page) open(argument string) tea.Cmd {
 			return p.detail(p.rows[i], p.list.Cut(i, 2))
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
-		// Back in view, such as once a view over it closed, the list reads the servers again and follows them from then on; while the read the
-		// page opened with runs, it only follows them
+		// Back in view, such as once a view over it closed, the list reads the servers again and follows them from then on. While the read
+		// the page opened with runs, it only follows them
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !p.loaded {
 				return p.watch()
@@ -289,7 +289,7 @@ func (p *page) server(id string) *lspv1.Server {
 }
 
 // Rows of the page once the servers are read: Checks first, the servers by their state and name, the row that adds one, what is done
-// to the servers, then the options and the row of the advanced ones; and the cells of that row when there is one
+// to the servers, then the options and the row of the advanced ones. And the cells of that row when there is one
 func (p *page) order() ([]row, []string) {
 	if p.status == nil {
 		return nil, nil
@@ -358,7 +358,7 @@ func (p *page) acts() []*act {
 	return out
 }
 
-// Cells of a row: its name, the mark of a changed value or of a row that opens, and its value or state; the row of the advanced options
+// Cells of a row: its name, the mark of a changed value or of a row that opens, and its value or state. The row of the advanced options
 // the cells given
 func (p *page) cells(r row, advanced []string) []string {
 	t := p.kit.Env.Theme
@@ -439,7 +439,7 @@ func (p *page) facts(srv *lspv1.Server) []string {
 	return lines
 }
 
-// The files a server checks, as a sentence; one you added by hand with no file types yet checks none
+// The files a server checks, as a sentence. One you added by hand with no file types yet checks none
 func checked(srv *lspv1.Server) string {
 	if len(srv.GetExtensions()) == 0 {
 		return "Checks no files until it has file types."

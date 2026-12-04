@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Fields of a Messages request the count_tokens endpoint reads; the others shape a reply, which a count makes none of
+// Fields of a Messages request the count_tokens endpoint reads. The others shape a reply, which a count makes none of
 var countFields = []string{"model", "messages", "system", "tools", "tool_choice", "thinking", "mcp_servers"}
 
 // Longest a count is waited for

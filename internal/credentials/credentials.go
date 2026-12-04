@@ -32,8 +32,8 @@ const (
 type Credential struct {
 	APIKey  string
 	BaseURL string
-	// BaseURL as the settings it was read from write it, every ${NAME} kept, for an address read from settings of the account; empty for
-	// one read from nowhere a person writes or made from the provider's own, which the provider's Address puts back
+	// BaseURL as the settings it was read from write it, every ${NAME} kept, for an address read from settings of the account. Empty for
+	// one read from nowhere a user writes or made from the provider's own, which the provider's Address puts back
 	Address provider.Written
 	Auth    provider.AuthKind
 	Origin  Origin
@@ -43,13 +43,13 @@ type Credential struct {
 	Headers map[string]string
 	// When it stops working, zero when it doesn't or that isn't known
 	Expires time.Time
-	// Who it signs in as, such as an email; never a secret
+	// Who it signs in as, such as an email. Never a secret
 	Identity string
 	// Signs each request, for a credential that signs requests rather than sending a key, such as AWS SigV4
 	Sign func(request *http.Request, body []byte) error
-	// Region its requests are signed for and served in, such as an AWS region; empty when its provider has none
+	// Region its requests are signed for and served in, such as an AWS region. Empty when its provider has none
 	Region string
-	// Address of another service of its provider in a region, resolved as BaseURL was, such as the control plane of Bedrock; nil for a
+	// Address of another service of its provider in a region, resolved as BaseURL was, such as the control plane of Bedrock. nil for a
 	// provider of one address
 	Endpoint func(service, region string) (string, error)
 }
@@ -76,7 +76,7 @@ type Registry struct {
 	registrants []Registrant
 	// What every registry of the host shares, nil for a registry of its own
 	pool *pool
-	// Registry this one was registered into, which holds what it registers; nil for the host's own
+	// Registry this one was registered into, which holds what it registers. nil for the host's own
 	into *Registry
 }
 
@@ -123,7 +123,7 @@ func (r *Registry) Credential(account Account) (Credential, bool) {
 	return Credential{}, false
 }
 
-// Account of the provider with the name, the one the provider's choice names for no name; with none, its credential outside its accounts
+// Account of the provider with the name, the one the provider's choice names for no name. With none, its credential outside its accounts
 func Of(instance provider.Instance, name string) Account {
 	name = cmp.Or(name, instance.Account)
 	if name == "" {
@@ -138,7 +138,7 @@ func Outside(instance provider.Instance) Account {
 	return Account{Provider: instance, Fields: instance.Settings.Bare()}
 }
 
-// Account whose credential a route of the provider carries: the account the route names, else the credential outside its accounts
+// Account whose credential a route of the provider carries: the account the route names, otherwise the credential outside its accounts
 func Carried(instance provider.Instance, route provider.Route) Account {
 	if route.Account == "" {
 		return Outside(instance)
@@ -156,8 +156,8 @@ func (a Account) Ignores(source string) bool {
 	return source != "" && slices.Contains(a.Provider.Settings.GetStringSlice(providerconfig.Ignored), source)
 }
 
-// Credential of a key: for an account, the key kept in its field, else the one in the variable it reads its key from; for the credential
-// outside the accounts, the first of the variables set that its provider doesn't ignore
+// Credential of a key: for an account, the key kept in its field, otherwise the one in the variable it reads its key from. For the
+// credential outside the accounts, the first of the variables set that its provider doesn't ignore
 func (a Account) Lookup(field string, variables ...string) (Credential, bool) {
 	if a.Name == "" {
 		return Lookup(a.Fields, "", slices.DeleteFunc(slices.Clone(variables), a.Ignores)...)
@@ -205,7 +205,7 @@ func SourceName(source string) string {
 	return strings.TrimSpace(name)
 }
 
-// Credential kept in the field of the account, else in the first of the variables the account's profile has set, a variable a secret
+// Credential kept in the field of the account, otherwise in the first of the variables the account's profile has set, a variable a secret
 // store supplied naming the store
 func Lookup(fields config.View, field string, variables ...string) (Credential, bool) {
 	if field != "" {

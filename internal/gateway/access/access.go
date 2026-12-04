@@ -1,5 +1,5 @@
 // Package access decides who may write to the chat apps of a profile: the people its settings list, the people it approved, the pairing
-// codes strangers are given and a person approves, the chats and topics answered in, when a message must name the bot, which bots are
+// codes strangers are given and a user approves, the chats and topics answered in, when a message must name the bot, which bots are
 // answered, who may run which commands and the guard against bots that keep answering each other. The host of the chat apps asks it once
 // for every message that arrives
 package access
@@ -31,11 +31,11 @@ const (
 	Channel = "channel"
 )
 
-// Surfaces a person works in at this computer: the app, icebath chat at a terminal with one question or many, and a code editor of
+// Surfaces a user works in at this computer: the app, icebath chat at a terminal with one question or many, and a code editor of
 // theirs. A session a subagent, a schedule, a chat app or a program that names a surface of its own has now is none of them
 var local = []string{"", "tui", "cli", "oneshot", "local", "desktop", "acp"}
 
-// Whether a session the surface has is one a person works in at this computer, so a command typed in it is theirs rather than a chat app's
+// Whether a session the surface has is one a user works in at this computer, so a command typed in it is theirs rather than a chat app's
 func Local(source string) bool {
 	return slices.Contains(local, strings.ToLower(strings.TrimSpace(source)))
 }
@@ -106,7 +106,7 @@ type Decision struct {
 	// A message let in named the bot or was written to it alone, so whoever wrote it waits for a reply
 	Named bool
 	// The commands the sender of a command let in may run where they wrote it, by name without the slash, where the commands are limited
-	// for them; nil where they may run every one
+	// for them. nil where they may run every one
 	Commands []string
 }
 
@@ -122,7 +122,7 @@ type Shape struct {
 	Bots bool
 	// People hold roles a rule can name, as on Discord
 	Roles bool
-	// What a person's id looks like there, for the settings' help, such as "a phone number with its country code"
+	// What a user's id looks like there, for the settings' help, such as "a phone number with its country code"
 	ID string
 	// What a stranger gets there while the profile says nothing of the app, such as Ignore on an app that must never answer strangers on
 	// its own. The choice every app shares when empty
@@ -134,7 +134,7 @@ type Shape struct {
 
 // A chat app as the engine names it to people
 type App struct {
-	// Name its settings sit under, and what a person calls it
+	// Name its settings sit under, and what a user calls it
 	Name, Title string
 	Shape       Shape
 	// The profile has it turned on and set up, so people can write to it
@@ -150,16 +150,16 @@ type Access struct {
 	mu sync.Mutex
 	// What lists the chat apps of a profile, nil before the host of the apps said
 	apps func(cfg *config.Config) []App
-	// What tells the person on a profile something in icebath, nil for nothing
+	// What tells the user on a profile something in icebath, nil for nothing
 	tell func(profile, text string)
-	// What posts a line in the chat an address names on an app of a profile, the home chat of the app for none; nil for nothing
+	// What posts a line in the chat an address names on an app of a profile, the home chat of the app for none. nil for nothing
 	post func(ctx context.Context, cfg *config.Config, platform, address, text string) error
 	// What each profile keeps, by its folder
 	stores map[string]*store
 	// Messages of bots each chat brought lately
 	loops map[chatKey]*loop
 	swept time.Time
-	// Strangers the person was told of, oldest first
+	// Strangers the user was told of, oldest first
 	told []string
 	// Patterns that count as naming the bot, compiled, by the list they were written as
 	words map[string][]*regexp.Regexp
@@ -177,7 +177,7 @@ func (a *Access) Listing(apps func(cfg *config.Config) []App) {
 	a.apps = apps
 }
 
-// Has the engine tell the person on a profile when a stranger writes
+// Has the engine tell the user on a profile when a stranger writes
 func (a *Access) Telling(tell func(profile, text string)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -186,7 +186,7 @@ func (a *Access) Telling(tell func(profile, text string)) {
 
 // Has the engine post in the chats of the apps through what posts a line in the chat an address names on an app of a profile, the home
 // chat of the app for none, and fails where this icebath holds no connection to the app: someone just approved is told so in the chat
-// their pairing code was given in, and the person in the home chat of the app hears of a stranger who got no code
+// their pairing code was given in, and the user in the home chat of the app hears of a stranger who got no code
 func (a *Access) Answering(post func(ctx context.Context, cfg *config.Config, platform, address, text string) error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -204,13 +204,13 @@ func (a *Access) Apps(cfg *config.Config) []App {
 	return apps(cfg)
 }
 
-// What a person calls the app of the name
+// What a user calls the app of the name
 func (a *Access) Title(cfg *config.Config, name string) string {
 	return Titles(a.Apps(cfg))(name)
 }
 
-// What a person calls each app of the list by its name, for one listing that names many: the title of the first of the name that has one,
-// else the name made a title
+// What a user calls each app of the list by its name, for one listing that names many: the title of the first of the name that has one,
+// otherwise the name made a title
 func Titles(apps []App) func(name string) string {
 	titles := make(map[string]string, len(apps))
 	for _, app := range apps {
@@ -249,7 +249,7 @@ func (a *Access) people(cfg *config.Config) people {
 	held, err := a.store(cfg).people()
 	if err != nil {
 		log.Warn().Str("profile", cfg.Profile()).Err(err).
-			Msg("The people let in on chat apps could not be read, so only the settings let anyone in")
+			Msg("The approved chat app users could not be read, so only the settings grant access")
 	}
 	return held
 }
@@ -264,10 +264,10 @@ func (a *Access) Admit(ctx context.Context, cfg *config.Config, request Request)
 			Str("outcome", decision.Why).Msg("A stranger wrote to a chat app")
 	case Refuse:
 		log.Info().Str("profile", cfg.Profile()).Str("app", request.Platform).Str("user", request.User).Str("name", tidy(request.Name)).
-			Str("why", decision.Why).Msg("A message of a chat app was refused")
+			Str("why", decision.Why).Msg("A chat app message was refused")
 	default:
 		log.Debug().Str("profile", cfg.Profile()).Str("app", request.Platform).Str("chat", request.Chat).Str("user", request.User).
-			Str("why", decision.Why).Msg("A message of a chat app was dropped")
+			Str("why", decision.Why).Msg("A chat app message was dropped")
 	}
 	return decision
 }
@@ -302,8 +302,8 @@ func (a *Access) Trusts(cfg *config.Config, request Request) bool {
 	return p.admits(held, who, chat, rule, gate, several, request.Roles) != ""
 }
 
-// Whether a message of the person that turned to the bot in the chat would be let in, as Admit weighs one, with nothing kept, counted or
-// said: what the host of the apps asks before it readies the session of a chat a person opened without writing there yet
+// Whether a message of the user that turned to the bot in the chat would be let in, as Admit weighs one, with nothing kept, counted or
+// said: what the host of the apps asks before it readies the session of a chat a user opened without writing there yet
 func (a *Access) Opens(ctx context.Context, cfg *config.Config, request Request) bool {
 	request.Mentioned, request.Text, request.weighed = true, "", true
 	return a.admit(ctx, cfg, request).Verdict == Allow
@@ -313,7 +313,7 @@ func (a *Access) Opens(ctx context.Context, cfg *config.Config, request Request)
 func (a *Access) admit(ctx context.Context, cfg *config.Config, request Request) Decision {
 	app := normal(request.Platform)
 	if app == "" || !config.Named(app) {
-		return Decision{Verdict: Ignore, Why: "the message names no chat app"}
+		return Decision{Verdict: Ignore, Why: "the message has no chat app"}
 	}
 	p := policy{cfg: cfg, app: app, view: cfg.View(gatewayconfig.Platform(app))}
 	who := known(append([]string{request.User}, request.Aliases...)...)
@@ -339,7 +339,7 @@ func (a *Access) admit(ctx context.Context, cfg *config.Config, request Request)
 		}
 		switch {
 		case gate == "" && p.choice(accessconfig.GroupPolicy, accessconfig.Allowlist) == accessconfig.Disabled:
-			return Decision{Verdict: Ignore, Why: "chats of several people are off"}
+			return Decision{Verdict: Ignore, Why: "group chats are off"}
 		case request.Others && !request.Mentioned && p.toggle(accessconfig.ExclusiveMentions, true):
 			return Decision{Verdict: Ignore, Why: "the message names other bots"}
 		}
@@ -386,7 +386,7 @@ func (a *Access) admit(ctx context.Context, cfg *config.Config, request Request)
 
 	if several && !named && p.needsMention(chat, rule, request.Thread) &&
 		!(request.Thread != "" && !p.on(accessconfig.ThreadMention) && (request.Joined || a.joined(cfg, app, request.Chat, request.Thread))) {
-		return Decision{Verdict: Ignore, Why: "the message does not name the bot", Unaddressed: !request.Bot}
+		return Decision{Verdict: Ignore, Why: "the message does not mention the bot", Unaddressed: !request.Bot}
 	}
 	if request.Bot && !request.weighed && !a.loopAdmits(cfg, app, request.Chat) {
 		return Decision{Verdict: Ignore, Why: "bots keep answering each other in the chat"}
@@ -441,12 +441,12 @@ func (p policy) closed(who names, rule map[string]any, gate string) string {
 	case len(who) > 0 && who.listed(entries(rule[accessconfig.RuleBlockFrom])):
 		return "the sender is blocked in the chat"
 	case gate == accessconfig.Disabled && !p.approver(who):
-		return "the rule of the chat closes it"
+		return "the chat's rule closes it"
 	}
 	return ""
 }
 
-// Why the person who wrote is let in where they wrote, empty when nothing lets them in: an approver always is, a chat whose rule lets in
+// Why the user who wrote is let in where they wrote, empty when nothing lets them in: an approver always is, a chat whose rule lets in
 // the approvers alone lets in nobody else, and otherwise what lets everyone in there or a list that names them
 func (p policy) admits(held people, who, chat names, rule map[string]any, gate string, several bool, roles []string) string {
 	switch {
@@ -464,13 +464,13 @@ func (p policy) admits(held people, who, chat names, rule map[string]any, gate s
 func (p policy) open(chat names, gate string, several bool) string {
 	switch {
 	case gate == accessconfig.Open:
-		return "the rule of the chat opens it"
+		return "the chat's rule opens it"
 	case gate != "":
 		return ""
 	case p.on(accessconfig.AllowEveryone) || on(p.cfg.Get(accessconfig.AllowAll)):
 		return "everyone is let in"
 	case several && p.choice(accessconfig.GroupPolicy, accessconfig.Allowlist) == accessconfig.Open:
-		return "chats of several people are open"
+		return "group chats are open"
 	case several && chat.listed(p.list(accessconfig.OpenChats)):
 		return "the chat is open"
 	case !several && p.choice(accessconfig.DirectPolicy, accessconfig.Auto) == accessconfig.Open:
@@ -499,7 +499,7 @@ func listed(p policy, held people, who names, rule map[string]any, several bool,
 	case among(held.Approved[p.app], who) >= 0:
 		return "the sender was approved"
 	case several && in(p.list(accessconfig.GroupAllowFrom)):
-		return "the sender is listed for chats of several people"
+		return "the sender is listed for group chats"
 	case several && in(entries(rule[accessconfig.RuleAllowFrom])):
 		return "the sender is listed for the chat"
 	case holds(roles, p.list(accessconfig.AllowedRoles)):
@@ -516,7 +516,7 @@ func holds(roles, listed []string) bool {
 	return known(roles...).listed(listed)
 }
 
-// Place of the person among the list that the names answer to, -1 for none. A person is found by the id they were added under
+// Place of the user among the list that the names answer to, -1 for none. A user is found by the id they were added under
 func among(list []Person, who names) int {
 	for i, person := range list {
 		if who.is(person.User) {

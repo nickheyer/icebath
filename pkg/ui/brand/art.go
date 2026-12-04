@@ -16,7 +16,7 @@ var artTag = regexp.MustCompile(`\[(/?)([^\[\]\n]*)\]`)
 
 // Banner art a style writes in text as rows of cells of one width, as a backdrop is drawn: each grapheme a cell in the colors in force,
 // a grapheme two cells wide followed by a cell that holds nothing, the blank rows at its top and bottom left out. A tag names the color
-// of the text after it as #rrggbb or a part of the style such as accent, and that of its ground after on, until [/]; a tag that names no
+// of the text after it as #rrggbb or a part of the style such as accent, and that of its ground after on, until [/]. A tag that names no
 // color is text. Text outside any tag is in the color of the style's text. None for art that holds nothing
 func Text(markup string, t theme.Theme) [][]mosaic.Cell {
 	var rows [][]mosaic.Cell
@@ -84,7 +84,7 @@ func Text(markup string, t theme.Theme) [][]mosaic.Cell {
 	return rows
 }
 
-// The colors a tag of banner art names: the text's, then the ground's after on, each #rrggbb or a part of the style; false for a tag
+// The colors a tag of banner art names: the text's, then the ground's after on, each #rrggbb or a part of the style. false for a tag
 // that names no color, which is text
 func inks(words string, t theme.Theme) (fg, bg color.RGBA, ok bool) {
 	colorOf := func(word string) (color.RGBA, bool) {

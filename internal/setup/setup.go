@@ -1,6 +1,6 @@
 // Package setup is the first run of icebath: the steps of setting it up that the features offer, what this computer and profile have of
-// each, read without sending anything anywhere, and the progress the person made, kept for the profile so a first run interrupted comes
-// back where it was and one finished never comes back by itself. A step that proves itself is tried once the person asks, and the blank
+// each, read without sending anything anywhere, and the progress the user made, kept for the profile so a first run interrupted comes
+// back where it was and one finished never comes back by itself. A step that proves itself is tried once the user asks, and the blank
 // slate turns off what each feature says is not the basics. The host names no feature
 package setup
 
@@ -41,16 +41,16 @@ const (
 // One step of setting icebath up, as a feature offers it
 type Step struct {
 	firstrun.Step
-	// Reads what this computer and the profile have of the step, sending nothing anywhere; nil for a step that finds nothing
+	// Reads what this computer and the profile have of the step, sending nothing anywhere. nil for a step that finds nothing
 	Look func(ctx context.Context, cfg *config.Config) firstrun.Found
-	// Tries the step once the person asks, such as the model of new sessions asked for one word; nil for a step with no try
+	// Tries the step once the user asks, such as the model of new sessions asked for one word. nil for a step with no try
 	Prove func(ctx context.Context, cfg *config.Config) (Proof, error)
 }
 
 // What a try of a step came to
 type Proof struct {
 	Worked bool
-	// What the try found, a sentence or two a person reads, such as how long the model took to answer and what the try cost
+	// What the try found, a sentence or two a user reads, such as how long the model took to answer and what the try cost
 	Said string
 }
 
@@ -69,7 +69,7 @@ type Blank struct {
 	// Setting it writes, and the value it writes there
 	Key string
 	To  any
-	// What it is, as the plan of the blank slate lists it, such as Memory; and what becomes of it, a phrase such as off
+	// What it is, as the plan of the blank slate lists it, such as Memory. And what becomes of it, a phrase such as off
 	Title, Said string
 }
 
@@ -125,7 +125,7 @@ func New(cfg *config.Config) *Setup {
 	return s
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (s *Setup) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = s
@@ -134,7 +134,7 @@ func (s *Setup) Register(registrant Registrant) {
 }
 
 // Every step the features offer the profile of the settings, each with what this computer and the profile have of it, looked at all at
-// once and each within a few seconds; a look that runs over or fails says so in the step's words
+// once and each within a few seconds. A look that runs over or fails says so in the step's words
 func (s *Setup) Look(ctx context.Context, cfg *config.Config) []firstrun.Step {
 	steps := s.Steps(cfg)
 	out := make([]firstrun.Step, len(steps))
@@ -153,7 +153,7 @@ func (s *Setup) Look(ctx context.Context, cfg *config.Config) []firstrun.Step {
 	return out
 }
 
-// What a step's look found, within its time; a look that panics or runs over says it could not look
+// What a step's look found, within its time. A look that panics or runs over says it could not look
 func look(ctx context.Context, cfg *config.Config, step Step) (found firstrun.Found) {
 	ctx, cancel := context.WithTimeout(ctx, lookWait)
 	defer cancel()
@@ -161,7 +161,7 @@ func look(ctx context.Context, cfg *config.Config, step Step) (found firstrun.Fo
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				log.Error().Any("panic", r).Str("step", step.ID).Msg("Looking at a step of the first run failed")
+				log.Error().Any("panic", r).Str("step", step.ID).Msg("A setup step check panicked")
 				done <- firstrun.Found{Said: "icebath could not look at this here."}
 			}
 		}()
@@ -171,7 +171,7 @@ func look(ctx context.Context, cfg *config.Config, step Step) (found firstrun.Fo
 	case found = <-done:
 		return found
 	case <-ctx.Done():
-		return firstrun.Found{Said: "Looking at this took too long, so icebath can't say how it stands."}
+		return firstrun.Found{Said: "This check took too long, so its status is unknown."}
 	}
 }
 
@@ -190,7 +190,7 @@ func path(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), File)
 }
 
-// What the person did of the first run of the profile of the settings, nothing for a profile that never started one
+// What the user did of the first run of the profile of the settings, nothing for a profile that never started one
 func (s *Setup) Progress(cfg *config.Config) (firstrun.Progress, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -204,10 +204,10 @@ func read(cfg *config.Config) (firstrun.Progress, error) {
 		return progress, nil
 	}
 	if err != nil {
-		return progress, fmt.Errorf("The progress of the first run could not be read: %w", err)
+		return progress, fmt.Errorf("The setup progress could not be read: %w", err)
 	}
 	if err := json.Unmarshal(data, &progress); err != nil {
-		return firstrun.Progress{}, fmt.Errorf("The progress of the first run in %s does not read, so it starts over: %w", path(cfg), err)
+		return firstrun.Progress{}, fmt.Errorf("The setup progress in %s is unreadable, so setup starts over: %w", path(cfg), err)
 	}
 	return progress, nil
 }
@@ -218,28 +218,28 @@ func write(cfg *config.Config, progress firstrun.Progress) error {
 		return err
 	}
 	if err := fsx.Write(path(cfg), append(data, '\n'), 0o600); err != nil {
-		return fmt.Errorf("The progress of the first run could not be kept: %w", err)
+		return fmt.Errorf("The setup progress could not be saved: %w", err)
 	}
 	return nil
 }
 
-// Every step the features offer the profile of the settings with what was found of it, and what the person did of its first run. A
+// Every step the features offer the profile of the settings with what was found of it, and what the user did of its first run. A
 // progress that does not read is taken as none, the first run starting over
 func (s *Setup) Standing(ctx context.Context, cfg *config.Config) ([]firstrun.Step, firstrun.Progress) {
 	progress, err := s.Progress(cfg)
 	if err != nil {
-		log.Warn().Err(err).Msg("The progress of the first run is taken as none")
+		log.Warn().Err(err).Msg("The setup progress is treated as empty")
 	}
 	return s.Look(ctx, cfg), progress
 }
 
-// The plan of the first run of the profile of the settings as it stands: every step with what was found of it and what the person did. A
+// The plan of the first run of the profile of the settings as it stands: every step with what was found of it and what the user did. A
 // progress that does not read is taken as none, the first run starting over
 func (s *Setup) Plan(ctx context.Context, cfg *config.Config) firstrun.Plan {
 	return firstrun.Make(s.Standing(ctx, cfg))
 }
 
-// What a person does in the first run, the step or the way it is about after it
+// What a user does in the first run, the step or the way it is about after it
 const (
 	// The step in view
 	MarkView = "view"
@@ -256,7 +256,7 @@ const (
 	MarkAgain = "again"
 )
 
-// Records what the person did of the first run of the profile of the settings and gives the steps and the progress as they stand after it.
+// Records what the user did of the first run of the profile of the settings and gives the steps and the progress as they stand after it.
 // The window that shows the first run ends it once nothing waits any more, as it alone knows the steps of its own computer too
 func (s *Setup) Mark(ctx context.Context, cfg *config.Config, mark, about string) ([]firstrun.Step, firstrun.Progress, error) {
 	about = strings.TrimSpace(about)
@@ -280,7 +280,7 @@ func (s *Setup) Mark(ctx context.Context, cfg *config.Config, mark, about string
 	defer s.mu.Unlock()
 	progress, err := read(cfg)
 	if err != nil {
-		log.Warn().Err(err).Msg("The progress of the first run is taken as none")
+		log.Warn().Err(err).Msg("The setup progress is treated as empty")
 	}
 	now := time.Now().UTC()
 	switch mark {
@@ -302,12 +302,12 @@ func (s *Setup) Mark(ctx context.Context, cfg *config.Config, mark, about string
 	return steps, progress, write(cfg, progress)
 }
 
-// Tries the step of the id once the person asked, within a minute and a half, and keeps whether it worked: a step said to work is one whose
+// Tries the step of the id once the user asked, within a minute and a half, and keeps whether it worked: a step said to work is one whose
 // try worked since
 func (s *Setup) Prove(ctx context.Context, cfg *config.Config, id string) (Proof, error) {
 	step, ok := s.Step(cfg, id)
 	if !ok {
-		return Proof{}, fmt.Errorf("There is no step %q in the first run of this profile.", id)
+		return Proof{}, fmt.Errorf("There is no step %q in this profile's setup.", id)
 	}
 	if step.Prove == nil {
 		return Proof{}, fmt.Errorf("%s has nothing to try.", step.Title)
@@ -325,13 +325,13 @@ func (s *Setup) Prove(ctx context.Context, cfg *config.Config, id string) (Proof
 	defer s.mu.Unlock()
 	progress, err := read(cfg)
 	if err != nil {
-		log.Warn().Err(err).Msg("The progress of the first run is taken as none")
+		log.Warn().Err(err).Msg("The setup progress is treated as empty")
 	}
 	progress.Prove(id, proof.Worked, time.Now().UTC())
 	return proof, write(cfg, progress)
 }
 
-// What the blank slate turns off for the profile of the settings, each feature's part in the order they registered; a setting this build
+// What the blank slate turns off for the profile of the settings, each feature's part in the order they registered. A setting this build
 // leaves out, such as that of a plugin it does not carry, is left out with it
 func (s *Setup) Blanks(cfg *config.Config) []Blank {
 	var out []Blank
@@ -366,7 +366,7 @@ func (s *Setup) Blankout(ctx context.Context, cfg *config.Config) (string, error
 			continue
 		}
 		if err := cfg.Change(blank.Key, blank.To); err != nil {
-			errs = append(errs, fmt.Errorf("%s was left as it is: %w", blank.Title, err))
+			errs = append(errs, fmt.Errorf("%s was not changed: %w", blank.Title, err))
 			continue
 		}
 		changed = append(changed, blank.Title+" "+blank.Said)
@@ -388,7 +388,7 @@ func (s *Setup) Unset(ctx context.Context, cfg *config.Config) []firstrun.Step {
 	return s.Plan(ctx, cfg).Needs
 }
 
-// Logs what each profile still needs to set up, as a server starts with nobody watching; runs in the background since it can take a few
+// Logs what each profile still needs to set up, as a server starts with nobody watching. Runs in the background since it can take a few
 // seconds
 func (s *Setup) Unattended(ctx context.Context) {
 	go func() {
@@ -438,11 +438,11 @@ type blankSlate struct {
 
 func (b blankSlate) Steps(*config.Config) []Step {
 	return []Step{{Step: firstrun.Step{ID: Blanked, Title: "Blank slate", Order: 95, Ways: []string{firstrun.Blank},
-		About: "Turns off all but the basics, each feature saying what of it is more, so you turn on only what you want. Each comes back " +
+		About: "Turns off everything except the basics, so you turn on only what you want. Each feature can be turned back " +
 			"on in its own page."}, Look: b.look}}
 }
 
-// Whether every setting the blank slate writes holds its value already; a profile where nothing would change has nothing to do here
+// Whether every setting the blank slate writes holds its value already. A profile where nothing would change has nothing to do here
 func (b blankSlate) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	blanks := b.setup.Blanks(cfg)
 	if len(blanks) == 0 {

@@ -34,7 +34,7 @@ type system struct {
 	overlay string
 	// Example messages sent after it
 	prefill []*sessionsv1.Message
-	// Count of prompt refreshes of the session it was built under; a higher one builds it again
+	// Count of prompt refreshes of the session it was built under. A higher one builds it again
 	epoch int64
 }
 
@@ -60,7 +60,7 @@ func (s *system) messages(route, primary provider.Route) []*sessionsv1.Message {
 }
 
 // System prompt of the session for the turn, built on its first turn, kept and stored, built again once what it was built for changes or
-// a refresh asked for it; and what it was built for
+// a refresh asked for it. And what it was built for
 func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, session *sessionsv1.Session, instance provider.Instance, route provider.Route,
 	definitions []map[string]any, shape shaping) (*system, *prompt.Env, error) {
 	env := a.promptEnv(settings, session.GetId(), session.GetDirectory(), shape.surface, instance, route, definitions, session.GetCreated().AsTime())

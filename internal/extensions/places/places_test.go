@@ -83,9 +83,9 @@ func TestProjectFolders(t *testing.T) {
 		t.Fatalf("found %+v", found)
 	}
 	says := map[string]string{
-		filepath.Join(plugins, "alpha"):  "An extension of the name alpha nearer to where the session works",
+		filepath.Join(plugins, "alpha"):  "An extension named alpha closer to the session's folder",
 		filepath.Join(plugins, "escape"): "It is a link that leads out of the project, to " + outside + ".",
-		filepath.Join(plugins, "open"):   "Every user of this computer can change it, so they could put code of their own in it.",
+		filepath.Join(plugins, "open"):   "Every user of this computer can change it, so they could add their own code.",
 	}
 	if len(refused) != len(says) {
 		t.Fatalf("refused %+v", refused)
@@ -120,7 +120,7 @@ func TestProjectFolders(t *testing.T) {
 		t.Fatalf("identity %q %v", id, err)
 	}
 	if again, _ := Identity(lone); again != mustIdentity(t, lone) {
-		t.Fatal("the identity of a folder changed")
+		t.Fatal("a folder's identity changed")
 	}
 }
 

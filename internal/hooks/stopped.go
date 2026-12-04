@@ -2,7 +2,7 @@ package hooks
 
 // Why a reply was stopped from outside before it ended, as agent_loop_stopped names it in invalidation_reason
 const (
-	// A person stopped it: /stop, the stop key of a window, the stop of a chat app or of an editor
+	// A user stopped it: /stop, the stop key of a window, the stop of a chat app or of an editor
 	StopAsked = "stop_command"
 	// A message sent while it ran stopped it to be answered next, as the session's settings have a message do
 	StopInterrupted = "interrupt_message"
@@ -22,7 +22,7 @@ const (
 	StopCancelled = "cancelled"
 )
 
-// Words of each cause, as a person reads why the reply stopped
+// Words of each cause, as a user reads why the reply stopped
 var stopReasons = map[string]string{
 	StopAsked:        "Stop requested",
 	StopInterrupted:  "Interrupted by a new message",
@@ -35,7 +35,7 @@ var stopReasons = map[string]string{
 	StopCancelled:    "The reply was cancelled",
 }
 
-// Why a reply stopped, in words, for the cause it stopped for; the cause itself for one icebath does not know
+// Why a reply stopped, in words, for the cause it stopped for. The cause itself for one icebath does not know
 func StopReason(cause string) string {
 	if reason, ok := stopReasons[cause]; ok {
 		return reason
@@ -43,7 +43,7 @@ func StopReason(cause string) string {
 	return cause
 }
 
-// A reply of a session stopped from outside before it ended, with why; what the person sent meanwhile is answered next
+// A reply of a session stopped from outside before it ended, with why. What the user sent meanwhile is answered next
 type LoopStopped struct {
 	// Key of the chat the session talks to, the session itself where no chat does
 	SessionKey string `json:"session_key"`

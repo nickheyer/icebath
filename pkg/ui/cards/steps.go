@@ -50,7 +50,7 @@ func (s *Steps) Step() wm.Card {
 // Steps shown so far, the one in view the last
 func (s *Steps) Len() int { return len(s.steps) }
 
-// Shows a step after the one in view, which waits as it was left until the person comes back to it
+// Shows a step after the one in view, which waits as it was left until the user comes back to it
 func (s *Steps) Next(step wm.Card) tea.Cmd {
 	var cmds []tea.Cmd
 	if before := s.Step(); before != nil {

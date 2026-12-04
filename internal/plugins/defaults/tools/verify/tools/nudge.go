@@ -38,7 +38,7 @@ const hiddenWarning = " Your last check run (`%s`) did not count: the shell coul
 // Characters most a project's own check words may run to
 const wordsShown = 2000
 
-// The instruction the agent is told, the project's own words over the person's over the built-in ones
+// The instruction the agent is told, the project's own words over the user's over the built-in ones
 func worded(cfg *config.Config, root, builtIn string) string {
 	project := ""
 	if data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(verifyconfig.ProjectWords))); err == nil {
@@ -47,7 +47,7 @@ func worded(cfg *config.Config, root, builtIn string) string {
 	return nudges.Words(project, cfg.GetString(verifyconfig.Words), builtIn)
 }
 
-// Folders of the changed paths, each once in order: a folder itself, else a file's parent
+// Folders of the changed paths, each once in order: a folder itself, otherwise a file's parent
 func folders(paths []string) []string {
 	var out []string
 	for _, path := range paths {
@@ -65,7 +65,7 @@ func folders(paths []string) []string {
 	return out
 }
 
-// State and project of the first changed workspace that lacks passing evidence, else of the first workspace found
+// State and project of the first changed workspace that lacks passing evidence, otherwise of the first workspace found
 func (l *Ledger) snapshot(ctx context.Context, cfg *config.Config, session string, paths []string) (*status, *tools.Project, error) {
 	var first *status
 	var firstProject *tools.Project
@@ -125,7 +125,7 @@ func listed(paths []string) string {
 }
 
 // Message sending the agent back to check the code it changed in the turn while its workspace has no fresh passing evidence, pointing at
-// verify_project when the session is offered it; empty when the changes are prose alone, lie in no project or were checked
+// verify_project when the session is offered it. Empty when the changes are prose alone, lie in no project or were checked
 func (l *Ledger) nudge(ctx context.Context, cfg *config.Config, session string, changed []string, offered bool) (string, error) {
 	paths := nudges.Due(changed, cfg.GetStringSlice(verifyconfig.Kinds))
 	if len(paths) == 0 {
@@ -180,7 +180,7 @@ func (l *Ledger) nudge(ctx context.Context, cfg *config.Config, session string, 
 	if cfg.GetBool(verifyconfig.Guidance) {
 		addendum = "\n\n" + Guidance
 	}
-	// The project's own words, else the person's, stand in for the built-in instruction
+	// The project's own words, otherwise the user's, stand in for the built-in instruction
 	instruction = worded(cfg, project.Root, instruction)
 	return "[System: You edited code in this turn, but the workspace does not have fresh passing verification evidence yet.\n\n" +
 		"Verification status: " + detail(st) + "\n\n" +

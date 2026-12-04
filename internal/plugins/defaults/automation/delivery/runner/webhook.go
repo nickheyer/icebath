@@ -41,7 +41,7 @@ func checkWebhook(_ *config.Config, rest string) error {
 	address, err := url.Parse(strings.TrimSpace(rest))
 	switch {
 	case err != nil || address.Host == "":
-		return runner.Permanent(fmt.Errorf("%s is no address of a webhook. Give it whole, such as https://example.com/hooks/123.", rest))
+		return runner.Permanent(fmt.Errorf("%s is not a webhook address. Use a full address such as https://example.com/hooks/123.", rest))
 	case address.Scheme == "https":
 		return nil
 	case address.Scheme == "http" && httpx.Loopback(address.Hostname()):

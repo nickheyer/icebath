@@ -48,7 +48,7 @@ func (p *page) check() tea.Cmd {
 	})
 }
 
-// Shows what the approval rules do with the command of the request as the next step of the check, so going back asks again
+// test shows what the approval rules do with the request's command as the check's next step, so going back asks again.
 func (p *page) test(f *tui.Flow, request *approvalsv1.TestRequest) tea.Cmd {
 	p.hub.Busy("Checking...")
 	return tui.Call(p.hub, func() (*approvalsv1.TestResponse, error) {
@@ -70,7 +70,7 @@ func (p *page) test(f *tui.Flow, request *approvalsv1.TestRequest) tea.Cmd {
 				lines = append(lines, "  "+variant)
 			}
 		}
-		// The lines as wrapped at the width they were last read at, wrapped again only at another
+		// Wrapped lines are cached by width and rewrapped only when the width changes.
 		width, wrapped := 0, []string(nil)
 		return f.Show(cards.NewPage(p.kit.Env, cards.PageSpec{Title: "Check", Key: "approvals:check", Lines: func(w int) []string {
 			if wrapped != nil && w == width {
@@ -98,7 +98,7 @@ func where(backend string) string {
 	return strs.Capital(backend)
 }
 
-// What the approval rules do with a command, as a sentence
+// verdict describes what the approval rules do with a command.
 func verdict(v string, look theme.Theme) string {
 	switch v {
 	case "allow":

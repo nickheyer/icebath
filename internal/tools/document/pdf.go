@@ -43,7 +43,7 @@ func LocalOCR(env map[string]string) bool {
 	return len(missing) == 0
 }
 
-// Environment of the commands of a read: the one given, the session's, else this machine's variables alone
+// Environment of the commands of a read: the one given, the session's, otherwise this machine's variables alone
 func commands(env map[string]string) map[string]string {
 	if env == nil {
 		return proc.Machine()
@@ -82,7 +82,7 @@ func (u Using) command(ctx context.Context, bin string, args ...string) *exec.Cm
 }
 
 // Text of a PDF whose listed pages, every page when none are listed, have no text layer: read by the hosted service when there is one,
-// else by local OCR, else the warning saying the content is missing, why OCR did not run and how to recover the pages
+// otherwise by local OCR, otherwise the warning saying the content is missing, why OCR did not run and how to recover the pages
 func scanned(ctx context.Context, data []byte, name string, pages []int, using Using) (string, error) {
 	hosted := ""
 	if parse := using.Parse; parse != nil {
@@ -107,7 +107,7 @@ func scanned(ctx context.Context, data []byte, name string, pages []int, using U
 
 // Warning standing in for a PDF's missing pages: which pages, every page when none are named, why OCR did not run and how to recover them
 func needsOCR(name string, pages []int, hostedError, localError string) string {
-	lead := "[NEEDS OCR: no page of this PDF has a text layer, so its content is MISSING below. "
+	lead := "[NEEDS OCR: no page in this PDF has a text layer, so its content is MISSING below. "
 	if len(pages) > 0 {
 		numbers := make([]string, len(pages))
 		for i, n := range pages {
@@ -151,7 +151,7 @@ func ocr(ctx context.Context, data []byte, pages []int, using Using) (string, er
 	}
 	texts := pageTexts(ctx, using, pdf)
 	if len(texts) == 0 {
-		return "", errors.New("pdftotext could not list the pages of the PDF")
+		return "", errors.New("pdftotext could not list the PDF's pages")
 	}
 	scannedPages := make(map[int]bool, len(pages))
 	last := len(texts)
@@ -178,7 +178,7 @@ func ocr(ctx context.Context, data []byte, pages []int, using Using) (string, er
 		"so their text may hold recognition errors]\n" + strings.TrimRight(b.String(), "\n") + "\n", nil
 }
 
-// Languages tesseract reads with: English when installed, else every installed language but script detection
+// Languages tesseract reads with: English when installed, otherwise every installed language but script detection
 func tesseractLanguages(ctx context.Context, using Using, bin string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, ocrRenderTimeout)
 	defer cancel()
@@ -224,7 +224,7 @@ func tesseractPage(ctx context.Context, using Using, bins map[string]string, lan
 	return decodeUTF8(stdout.Bytes()), nil
 }
 
-// Last line a failed command wrote, else how it failed
+// Last line a failed command wrote, otherwise how it failed
 func commandFailure(err error, output []byte) string {
 	return cmp.Or(strs.Last(decodeUTF8(output)), err.Error())
 }
@@ -254,7 +254,7 @@ func pageTexts(ctx context.Context, using Using, file string) []string {
 	return pages
 }
 
-// Warning heading a PDF's text when many of its pages yielded none, each gap labeled by the text before it; empty otherwise
+// Warning heading a PDF's text when many of its pages yielded none, each gap labeled by the text before it. Empty otherwise
 func coverage(ctx context.Context, data []byte, name string, using Using) string {
 	file, remove, err := temporary(using.Scratch, data, ".pdf")
 	if err != nil {
@@ -318,7 +318,7 @@ func gapMap(counts []int, texts []string, empty []int) string {
 		for _, run := range rest {
 			total += run[1] - run[0] + 1
 		}
-		lines = append(lines, fmt.Sprintf("  … %s (%s)", strs.Count(len(rest), "more gap"), strs.Count(total, "page")))
+		lines = append(lines, fmt.Sprintf("  ... %s (%s)", strs.Count(len(rest), "more gap"), strs.Count(total, "page")))
 	}
 	return strings.Join(lines, "\n")
 }

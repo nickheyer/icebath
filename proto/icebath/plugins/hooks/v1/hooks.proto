@@ -11,7 +11,7 @@ import "google/protobuf/timestamp.proto";
 service HooksService {
   // Every shell hook and outbound webhook of the profile, with the events a hook may be set on
   rpc List(ListRequest) returns (ListResponse);
-  // Adds a hook to an event, allowed too when the person who adds it agrees to it
+  // Adds a hook to an event, allowed too when the user who adds it agrees to it
   rpc Add(AddRequest) returns (ChangeResponse);
   // Changes fields of a hook
   rpc Edit(EditRequest) returns (ChangeResponse);
@@ -78,7 +78,7 @@ message Folder {
   int32 timeout = 8;
   // The profile turned it off, so it does not run
   bool off = 9;
-  // Allowed for what it holds now; allowed for what it held before and changed since, so it does not run until allowed again; running
+  // Allowed for what it holds now. Allowed for what it held before and changed since, so it does not run until allowed again; running
   // though nobody allowed it, because Run without asking lets every hook run
   bool allowed = 10;
   bool changed = 11;
@@ -97,20 +97,20 @@ message Folder {
   repeated string unfired = 18;
 }
 
-// One place a hook point is fired from: the feature whose moment it is, and that moment, as a person reads them
+// One place a hook point is fired from: the feature whose moment it is, and that moment, as a user reads them
 message Site {
   string by = 1;
   string when = 2;
 }
 
-// One hook point as a person is told of it: what a hook set on it receives, what its answer may do and what fires it
+// One hook point as a user is told of it: what a hook set on it receives, what its answer may do and what fires it
 message Point {
   string name = 1;
   // The event a hook receives, as JSON: an example of every field it holds
   string example = 2;
-  // What a hook's answer may do there, each a line with the JSON a command prints for it; none for a point that only tells
+  // What a hook's answer may do there, each a line with the JSON a command prints for it. None for a point that only tells
   repeated string answers = 3;
-  // Where this icebath fires it; none for a point nothing here fires, whose hooks never run
+  // Where this icebath fires it. None for a point nothing here fires, whose hooks never run
   repeated Site sites = 4;
 }
 
@@ -223,11 +223,11 @@ message AddRequest {
   string profile = 1;
   string event = 2;
   string command = 3;
-  // The tools it runs for, the seconds it may take, and whether its failure blocks; left to their defaults when empty
+  // The tools it runs for, the seconds it may take, and whether its failure blocks. Left to their defaults when empty
   string matcher = 4;
   int32 timeout = 5;
   bool fail_closed = 6;
-  // Allow it too, as the person who adds it agrees to it
+  // Allow it too, as the user who adds it agrees to it
   bool allow = 7;
 }
 
@@ -237,7 +237,7 @@ message EditRequest {
   // The hook, by its event and the command it runs now
   string event = 2;
   string command = 3;
-  // The fields it changes, by their names in the settings: command, matcher, timeout and fail_closed; each put back to its default when the
+  // The fields it changes, by their names in the settings: command, matcher, timeout and fail_closed. Each put back to its default when the
   // value given for it is empty
   repeated string fields = 4;
   // The command it runs from now on
@@ -264,7 +264,7 @@ message AllowRequest {
 message RevokeRequest {
   // Profile whose allowlist, the one in use when empty
   string profile = 1;
-  // Event the command is set on, which names it as the settings keep it; any event when empty
+  // Event the command is set on, which names it as the settings keep it. Any event when empty
   string event = 2;
   string command = 3;
 }
@@ -300,7 +300,7 @@ message TestRequest {
   string event = 2;
   // Hook to run, every hook of the event when empty
   string command = 3;
-  // Tool the sample event names; with no command, only the hooks of tool calls whose matcher names it run
+  // Tool the sample event names. With no command, only the hooks of tool calls whose matcher names it run
   string tool = 4;
   // JSON object of fields laid over the sample event, none when empty
   string payload = 5;
@@ -342,7 +342,7 @@ message Checked {
   // What a finished run printed: empty, json or invalid
   string output = 12;
   int32 problems = 13;
-  // It is on the allowlist, a person having allowed it; false for one that runs with no approval of its own, which the launch accepted or
+  // It is on the allowlist, a person having allowed it. false for one that runs with no approval of its own, which the launch accepted or
   // Run without asking lets run
   bool listed = 14;
 }

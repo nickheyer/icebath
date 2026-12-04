@@ -37,7 +37,7 @@ func (a *Agent) Fallbacks(cfg *config.Config) []Fallback {
 		id, model := resolver.Split(cfg, item.Entry)
 		switch {
 		case id == "" && strings.Contains(item.Entry, ":"):
-			item.Err = errors.New("It names no provider of the profile. Write it as <provider id>:<model>.")
+			item.Err = errors.New("Its provider is not in the profile. Write it as <provider id>:<model>.")
 		case id == "" || model == "":
 			item.Err = errors.New("It is not written as <provider id>:<model>.")
 		default:

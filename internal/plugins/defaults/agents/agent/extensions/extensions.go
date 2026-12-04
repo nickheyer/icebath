@@ -19,7 +19,7 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Bounds of what an extension asks the person at once: questions, the characters of a heading, a question, a choice, and choices
+// Bounds of what an extension asks the user at once: questions, the characters of a heading, a question, a choice, and choices
 const (
 	mostQuestions = 10
 	mostHeader    = 100
@@ -36,7 +36,7 @@ type answers struct {
 }
 
 // What the agent answers the code of extensions: the agent's tools run in a session as its own calls run there, messages sent to a session
-// as the person's, questions asked of the person of a session, and side questions to the agent about a session's conversation; and the
+// as the user's, questions asked of the user of a session, and side questions to the agent about a session's conversation. And the
 // session's own environment for what any feature runs there for an extension
 func Register(registry *extensions.Registry, agent *server.Agent) {
 	registry.Register(answers{agent: agent})
@@ -45,7 +45,7 @@ func Register(registry *extensions.Registry, agent *server.Agent) {
 func (answers) Runtimes() []extensions.Runtime { return nil }
 func (answers) Kinds() []extensions.Kind       { return nil }
 
-// The session's own environment for what an extension runs in it, as the agent's own calls run there; with no session and no folder
+// The session's own environment for what an extension runs in it, as the agent's own calls run there. With no session and no folder
 // named, the extension's data folder
 func (a answers) Bind(ctx context.Context, asker extensions.Asker, session, cwd string) (*tools.Env, func(), error) {
 	if session == "" && cwd == "" {
@@ -81,7 +81,7 @@ func (a answers) Answers() []extensions.Answer {
 	}
 }
 
-// What a person calls the right to start subagents, and what an extension granted it may do
+// What a user calls the right to start subagents, and what an extension granted it may do
 const (
 	subagents = "subagents in your sessions"
 	spawns    = "Starts subagents in your sessions with the tools the session has, which spend your models' tokens, and steers and stops those it " +
@@ -107,13 +107,13 @@ func (a answers) spawn(ctx context.Context, asker extensions.Asker, request prot
 	case goal == "":
 		return nil, errors.New("A subagent needs a goal.")
 	case utf8.RuneCountInString(goal) > mostGoal:
-		return nil, fmt.Errorf("The goal of a subagent holds %d characters at most.", mostGoal)
+		return nil, fmt.Errorf("A subagent goal has %d characters at most.", mostGoal)
 	case utf8.RuneCountInString(asked.GetContext()) > mostContext:
-		return nil, fmt.Errorf("The context of a subagent holds %d characters at most.", mostContext)
+		return nil, fmt.Errorf("A subagent context has %d characters at most.", mostContext)
 	}
 	role := strings.TrimSpace(asked.GetRole())
 	if role != "" && role != "leaf" && role != "orchestrator" {
-		return nil, fmt.Errorf("The role of a subagent is leaf or orchestrator, not %s.", role)
+		return nil, fmt.Errorf("A subagent role is leaf or orchestrator, not %s.", role)
 	}
 	if err := asker.Owned(ctx, asked.GetSession()); err != nil {
 		return nil, err
@@ -198,7 +198,7 @@ func (a answers) side(ctx context.Context, asker extensions.Asker, request proto
 	case question == "":
 		return nil, errors.New("A side question needs text.")
 	case utf8.RuneCountInString(question) > mostSide:
-		return nil, fmt.Errorf("A side question holds %d characters at most.", mostSide)
+		return nil, fmt.Errorf("A side question has %d characters at most.", mostSide)
 	}
 	if err := asker.Owned(ctx, asked.GetSession()); err != nil {
 		return nil, err
@@ -215,7 +215,7 @@ func (a answers) side(ctx context.Context, asker extensions.Asker, request proto
 func (a answers) tool(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.RunTool)
 	if strings.TrimSpace(asked.GetName()) == "" {
-		return nil, errors.New("Name the tool to run.")
+		return nil, errors.New("Give the tool to run.")
 	}
 	session, cwd := asked.GetSession(), asked.GetCwd()
 	if session != "" {
@@ -232,7 +232,7 @@ func (a answers) tool(ctx context.Context, asker extensions.Asker, request proto
 	return &protocolv1.Text{Text: a.agent.Tool(ctx, asker.Config, session, cwd, from(asker), asked.GetName(), string(args))}, nil
 }
 
-// Sends text to a session of the extension's profile as the person's next message
+// Sends text to a session of the extension's profile as the user's next message
 func (a answers) send(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.Send)
 	text := asked.GetText()
@@ -240,7 +240,7 @@ func (a answers) send(ctx context.Context, asker extensions.Asker, request proto
 	case strings.TrimSpace(text) == "":
 		return nil, errors.New("A message needs text.")
 	case utf8.RuneCountInString(text) > mostMessage:
-		return nil, fmt.Errorf("A message an extension sends holds %d characters at most.", mostMessage)
+		return nil, fmt.Errorf("An extension message has %d characters at most.", mostMessage)
 	}
 	if err := asker.Owned(ctx, asked.GetSession()); err != nil {
 		return nil, err
@@ -248,7 +248,7 @@ func (a answers) send(ctx context.Context, asker extensions.Asker, request proto
 	return nil, a.agent.Submit(ctx, asked.GetSession(), text, text)
 }
 
-// Asks the person of a session of the extension's profile the questions, shown as the extension's, and gives back how they answered
+// Asks the user of a session of the extension's profile the questions, shown as the extension's, and gives back how they answered
 func (a answers) ask(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.AskUser)
 	questions, err := checked(asked.GetQuestions())
@@ -272,7 +272,7 @@ func (a answers) ask(ctx context.Context, asker extensions.Asker, request proto.
 	return out, nil
 }
 
-// The questions as the agent asks them, a heading put before its question, each id its place from 1 when it names none; refused in a
+// The questions as the agent asks them, a heading put before its question, each id its place from 1 when it names none. Refused in a
 // sentence when there are none or too many, an id is taken twice or a text, a choice or the choices are too long
 func checked(asked []*protocolv1.UserQuestion) ([]tools.Question, error) {
 	if len(asked) == 0 || len(asked) > mostQuestions {
@@ -296,7 +296,7 @@ func checked(asked []*protocolv1.UserQuestion) ([]tools.Question, error) {
 		case len(q.GetChoices()) > mostChoices:
 			return nil, fmt.Errorf("The question %s has %d choices, and %d is the most.", id, len(q.GetChoices()), mostChoices)
 		case q.GetMany() && len(q.GetChoices()) == 0:
-			return nil, fmt.Errorf("The question %s lets the person pick many choices but has none.", id)
+			return nil, fmt.Errorf("The question %s allows multiple choices but has no choices.", id)
 		}
 		for _, choice := range q.GetChoices() {
 			if strings.TrimSpace(choice) == "" || utf8.RuneCountInString(choice) > mostChoice {
@@ -312,7 +312,7 @@ func checked(asked []*protocolv1.UserQuestion) ([]tools.Question, error) {
 	return out, nil
 }
 
-// Who asks, as the person is shown it
+// Who asks, as the user is shown it
 func from(asker extensions.Asker) string {
 	return "the extension " + asker.Title()
 }

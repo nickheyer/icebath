@@ -32,8 +32,8 @@ func Register(host *status.Status, mh *memory.Memory) {
 	host.Register(report{memory: mh})
 }
 
-// What the agent remembers: the outside service in the brief report; the notes and what they hold of their limits, the writes waiting for
-// the person, and the service with what it lacks in the full one
+// What the agent remembers: the outside service in the brief report. The notes and what they hold of their limits, the writes waiting for
+// the user, and the service with what it lacks in the full one
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	own := r.memory.Own(ask.Config)
 	service := status.Row{Label: "Memory service", Value: "Notes only", Mark: status.Off}

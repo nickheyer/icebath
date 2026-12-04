@@ -51,7 +51,7 @@ type opus struct {
 	set            setter
 }
 
-// libopus once it is loaded, which stays loaded for as long as icebath runs; until then each call that needs it looks for it again, so
+// libopus once it is loaded, which stays loaded for as long as icebath runs. Until then each call that needs it looks for it again, so
 // one installed meanwhile is found without a restart
 var (
 	opusLoading sync.Mutex
@@ -93,7 +93,7 @@ func opusPlaces() []string {
 	return places
 }
 
-// How a person gets libopus on this kind of computer
+// How a user gets libopus on this kind of computer
 func opusHint() string {
 	switch runtime.GOOS {
 	case "darwin":
@@ -198,7 +198,7 @@ func libEncoder() (*encoder, error) {
 
 func (e *encoder) Encode(pcm []byte) ([]byte, error) {
 	if len(pcm) < frameBytes {
-		return nil, fmt.Errorf("a frame of sound holds %d bytes, not the %d of 20 milliseconds", len(pcm), frameBytes)
+		return nil, fmt.Errorf("an audio frame has %d bytes, not the %d bytes for 20 milliseconds", len(pcm), frameBytes)
 	}
 	out := make([]byte, len(pcm))
 	wrote := e.lib.encode(e.state, unsafe.Pointer(&pcm[0]), frameSamples, unsafe.Pointer(&out[0]), int32(len(out)))
@@ -231,7 +231,7 @@ func libDecoder() (*decoder, error) {
 
 func (d *decoder) Decode(packet []byte) ([]byte, error) {
 	if len(packet) == 0 {
-		return nil, fmt.Errorf("a packet of Opus holds nothing")
+		return nil, fmt.Errorf("an Opus packet is empty")
 	}
 	frames := d.lib.frames(unsafe.Pointer(&packet[0]), int32(len(packet)))
 	if frames < 0 {

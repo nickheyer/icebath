@@ -51,7 +51,7 @@ func (c checks) cleanup(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 }
 
 // How the connection of each chat app the profile turned on stands: turned on without what it needs, failing, stuck connecting, or
-// waiting on the person, such as for a code to be scanned. A failing one is made again on repair
+// waiting on the user, such as for a code to be scanned. A failing one is made again on repair
 func (c checks) apps(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	connected := 0
@@ -75,7 +75,7 @@ func (c checks) apps(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 		case app.State == gateway.Failed:
 			profileName := cfg.Profile()
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: title + " can't connect", Detail: strs.Line(app.Problem),
-				Key: "failed:" + name, Fix: "Check the settings of " + title + " in /chatapps; icebath tries again on its own meanwhile.",
+				Key: "failed:" + name, Fix: "Check the " + title + " settings in /chatapps. icebath keeps retrying meanwhile.",
 				Repair: func(context.Context) (string, error) {
 					return "Made the connection of " + title + " again", c.gateway.Reconnect(profileName, name)
 				}})
@@ -127,8 +127,8 @@ func (c checks) shared(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 				if mine != "" && mine == strings.TrimSpace(theirs.GetString(key)) {
 					out = append(out, doctor.Finding{Status: doctor.Warn, Text: app.Platform.Title + " uses the same account as profile " + other,
 						Detail: key, Key: "shared:" + app.Platform.Name + ":" + other,
-						Fix: "Give one of the two profiles an account of its own in /chatapps, or turn " + app.Platform.Title + " off there: " +
-							"both connections take the messages of the one account."})
+						Fix: "Give one of the two profiles a separate account in /chatapps, or turn " + app.Platform.Title + " off there. " +
+							"Both connections currently compete for the same account's messages."})
 					break
 				}
 			}

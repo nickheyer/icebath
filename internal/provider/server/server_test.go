@@ -26,7 +26,7 @@ func (kinds) Specs() []provider.Spec {
 		Auth: provider.AuthAPIKey}}
 }
 
-// The service of the providers of a profile of the test's kind, its guards taking the writes and renames a person asks for; with the
+// The service of the providers of a profile of the test's kind, its guards taking the writes and renames a user asks for. With the
 // settings and the path of the profile's config.yaml
 func serving(t *testing.T) (*service, *config.Config, string) {
 	t.Helper()
@@ -208,17 +208,17 @@ func TestSavedBackAsWritten(t *testing.T) {
 	if got := reread(t, path); got != before {
 		t.Fatalf("the lists saved back as shown changed the file:\n%s", got)
 	}
-	// An address with a reference typed anew is checked as it reads and kept as typed
+	// An address with a reference typed again is checked as it reads and kept as typed
 	if err := cfg.Change(entry.GetSection()+".base_url", "https://${ACME_HOST}/v2"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := reread(t, path), replaced(t, before, "${ACME_HOST}/v1", "${ACME_HOST}/v2"); got != want {
-		t.Fatalf("the address typed anew reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("the address typed again reads\n%s\nrather than\n%s", got, want)
 	}
 	if err := cfg.Change(entry.GetSection()+".base_url", "https://${ACME_NOWHERE}/v1"); err == nil || !strings.Contains(err.Error(), "ACME_NOWHERE is not set") {
 		t.Fatalf("an address of a variable not set: %v", err)
 	}
-	// The name the page shows, given back as it is, keeps its reference; the key follows what it says as written
+	// The name the page shows, given back as it is, keeps its reference. The key follows what it says as written
 	before = reread(t, path)
 	renamed, err := s.Rename(ctx, &providerv1.RenameRequest{Profile: "default", Provider: "acme", Title: entry.GetDisplayName()})
 	if err != nil {

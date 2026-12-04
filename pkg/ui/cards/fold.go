@@ -64,7 +64,7 @@ func compact(n int) string {
 }
 
 // The start and the end of a text as one line, white space collapsed and ]] broken so a label holds none: the whole of a text of at most 48
-// characters with cut false, else its first 16 and its last 28
+// characters with cut false, otherwise its first 16 and its last 28
 func edges(text string) (head, tail string, cut bool) {
 	one := strings.ReplaceAll(strings.Join(strings.Fields(text), " "), "]]", "] ]")
 	runes := []rune(one)
@@ -103,7 +103,7 @@ func chipLabel(text string, n int) string {
 }
 
 // The text with every label of a paste chip in place of the paste it stands for, in one pass, so a paste that holds a label is never
-// expanded again; labels of no chip given stay as they are
+// expanded again. Labels of no chip given stay as they are
 func Expand(text string, chips []Chip) string {
 	var pairs []string
 	for _, chip := range chips {
@@ -157,7 +157,7 @@ func Unfolded(shown, sent string) ([]Folded, bool) {
 	var out []Folded
 	for i, span := range at {
 		label := shown[span[0]:span[1]]
-		// The last paste runs to the text after the last label; any other to the first place its own label reads it up to
+		// The last paste runs to the text after the last label. Any other to the first place its own label reads it up to
 		if i == len(at)-1 {
 			paste := sent[rest:end]
 			if !reads(label, paste) {
@@ -264,7 +264,7 @@ func (c *Composer) foldBounds() (int, int) {
 	return lines, chars
 }
 
-// Chip of the text, kept among the prompt's, and its label: the chip of the same text when there is one, else a new one whose label no
+// Chip of the text, kept among the prompt's, and its label: the chip of the same text when there is one, otherwise a new one whose label no
 // chip of other text holds. The oldest chips past alpha's bounds are let go of
 func (c *Composer) chip(text string) string {
 	for n := 0; ; n++ {
@@ -414,7 +414,7 @@ func (c *Composer) labelSpans(value string) []foldSpan {
 }
 
 // Moves over or deletes a label as one whole, a chip of a paste or the label of an image: backspace at its end or inside it deletes it, as
-// delete does at its start, and an arrow beside it crosses it; false for any other key, a selection, or a cursor beside no label
+// delete does at its start, and an arrow beside it crosses it. false for any other key, a selection, or a cursor beside no label
 func (c *Composer) atomic(id string) (tea.Cmd, bool) {
 	switch id {
 	case "text.delete.back", "text.delete.forward", "text.left", "text.right":
@@ -446,9 +446,9 @@ func (c *Composer) atomic(id string) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// Paste key on the prompt: a paste unfolded into it folds back into a chip of the text it holds now; else the chip at the cursor, or the last
-// one of the prompt, unfolds into its text to read and edit, each as one edit undo takes back. False when the prompt holds neither, for
-// the owner to do what the key does then
+// Paste key on the prompt: a paste unfolded into it folds back into a chip of the text it holds now. Otherwise the chip at the cursor, or
+// the last one of the prompt, unfolds into its text to read and edit, each as one edit undo takes back. False when the prompt holds
+// neither, for the owner to do what the key does then
 func (c *Composer) TogglePaste() (tea.Cmd, bool) {
 	if c.search != nil {
 		return nil, false
@@ -493,7 +493,7 @@ func (c *Composer) TogglePaste() (tea.Cmd, bool) {
 	return c.persist(), true
 }
 
-// Folds the paste unfolded into the prompt back into a chip of the text it holds now; a paste a label landed in stays text, as its chip
+// Folds the paste unfolded into the prompt back into a chip of the text it holds now. A paste a label landed in stays text, as its chip
 // would carry that label in place of what it stands for
 func (c *Composer) refold() tea.Cmd {
 	span := c.unfolded

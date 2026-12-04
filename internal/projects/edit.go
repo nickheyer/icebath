@@ -32,7 +32,7 @@ type Spec struct {
 	// Board of tasks bound to it once it is made, none when empty
 	Board string
 	// Asked with the main folder as it is kept, its links resolved, once every check the projects as they are allow passed and before
-	// anything is made, such as for the user's approval: its error is answered as it is and nothing is made; nil asks nothing
+	// anything is made, such as for the user's approval: its error is answered as it is and nothing is made. nil asks nothing
 	Allow func(main string) error
 }
 
@@ -69,13 +69,13 @@ func (p *Projects) Create(ctx context.Context, spec Spec) (Project, error) {
 		}
 	}
 	if len(folders) == 0 {
-		return Project{}, errors.New("A project needs a folder. Name the folder of the work, such as ~/code/site.")
+		return Project{}, errors.New("A project needs a folder. Give the work folder, such as ~/code/site.")
 	}
 	// Branches of the repository of the main folder, where the branches of the project's tasks are made
 	heads := branches(ctx, folders[0])
 	if slug != "" && heads[folded(slug)] {
-		return Project{}, fmt.Errorf("%s can't be the slug of this project: its main folder %s is in a repository with a branch %s, so git "+
-			"could not make the branches of its tasks, which start %s/. Choose another.", slug, fsx.Tilde(folders[0]), slug, slug)
+		return Project{}, fmt.Errorf("%s can't be this project's slug: its main folder %s is in a repository with a branch %s, so git "+
+			"could not create its task branches, which start with %s/. Choose another.", slug, fsx.Tilde(folders[0]), slug, slug)
 	}
 	board := strings.TrimSpace(spec.Board)
 	if board != "" {
@@ -110,7 +110,7 @@ func (p *Projects) Create(ctx context.Context, spec Spec) (Project, error) {
 }
 
 // The project made among the projects of its folders and its slug, the slug made from its name when empty, its id drawn and made now: an
-// error the person reads for a slug taken, a folder another project holds, or two of its folders that nest
+// error the user reads for a slug taken, a folder another project holds, or two of its folders that nest
 func shape(projects []Project, made Project, folders []string, slug string, heads map[string]bool) (Project, error) {
 	made.Slug = slug
 	if made.Slug == "" {
@@ -139,7 +139,7 @@ func shape(projects []Project, made Project, folders []string, slug string, head
 // Asks the spec's question of the main folder before a project is made: outside the lock of the projects, as an answer of the user's can
 // take minutes, once the project passes every check against the projects as they are now, so nothing they refuse is asked about. Once it
 // is answered each folder is read again, so what is made is what was asked about: a folder gone or led elsewhere by a link since is
-// refused; what changed among the projects meanwhile is checked again under the lock as the project is made
+// refused. What changed among the projects meanwhile is checked again under the lock as the project is made
 func (p *Projects) allowed(made Project, folders []string, slug string, heads map[string]bool,
 	allow func(main string) error) error {
 	projects, err := p.load()
@@ -158,14 +158,14 @@ func (p *Projects) allowed(made Project, folders []string, slug string, heads ma
 		case err != nil:
 			return err
 		case key(again) != key(folder):
-			return fmt.Errorf("The folder %s leads to %s now, which is not the folder asked about, so no project was made.", fsx.Tilde(folder),
+			return fmt.Errorf("The folder %s now resolves to %s, which is a different folder, so no project was created.", fsx.Tilde(folder),
 				fsx.Tilde(again))
 		}
 	}
 	return nil
 }
 
-// Slug of the board of tasks the text names among those features keep: an error the person reads when none is
+// Slug of the board of tasks the text names among those features keep: an error the user reads when none is
 func (p *Projects) board(text string) (string, error) {
 	boards, err := p.Hooks().Boards()
 	var known []string
@@ -179,7 +179,7 @@ func (p *Projects) board(text string) (string, error) {
 }
 
 // Why the folder can't join the project: a folder of a project already, the project itself among them, or one lying inside or holding a
-// folder of the project; nil when it can
+// folder of the project. nil when it can
 func admit(projects []Project, project Project, folder string) error {
 	for _, other := range projects {
 		for _, kept := range other.Folders {
@@ -195,7 +195,7 @@ func admit(projects []Project, project Project, folder string) error {
 		case holds(kept.Path, folder):
 			return fmt.Errorf("The folder %s lies inside %s, a folder of %s already.", fsx.Tilde(folder), fsx.Tilde(kept.Path), project.Title())
 		case holds(folder, kept.Path):
-			return fmt.Errorf("The folder %s holds %s, a folder of %s already. Take that folder out first.", fsx.Tilde(folder),
+			return fmt.Errorf("The folder %s contains %s, which already belongs to %s. Remove that folder first.", fsx.Tilde(folder),
 				fsx.Tilde(kept.Path), project.Title())
 		}
 	}
@@ -288,7 +288,7 @@ func (p *Projects) AddFolder(ctx context.Context, id, path, label string, main b
 	return changed, nil
 }
 
-// Takes the folder out of the project of the id, the folder itself left as it is; the next folder becomes the main one when it was
+// Takes the folder out of the project of the id, the folder itself left as it is. The next folder becomes the main one when it was
 func (p *Projects) RemoveFolder(ctx context.Context, id, path string) (Project, error) {
 	var was, changed Project
 	if _, err := p.change(ctx, func(projects []Project) ([]Project, error) {
@@ -368,12 +368,12 @@ func (p *Projects) Label(ctx context.Context, id, path, label string) (Project, 
 	return changed, nil
 }
 
-// Place of the folder the text names among the project's: the folder as this computer resolves it, else as it is written, so a folder gone
-// from the disk can still be named
+// Place of the folder the text names among the project's: the folder as this computer resolves it, otherwise as it is written, so a folder
+// gone from the disk can still be named
 func matched(project Project, text string) (int, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return -1, errors.New("Name the folder by its whole path, such as ~/code/site.")
+		return -1, errors.New("Give the folder as an absolute path, such as ~/code/site.")
 	}
 	written := filepath.Clean(expanded(text))
 	candidates := []string{written}
@@ -498,7 +498,7 @@ func (p *Projects) unbind(ctx context.Context, id, what string) ([]string, error
 	case len(stuck) > 1:
 		return unbound, fmt.Errorf("The boards %s are still bound to %s: %w", strs.And(stuck), what, cause)
 	case listed != nil:
-		return unbound, fmt.Errorf("The boards of tasks could not all be read, so some may still be bound to %s: %w", what, listed)
+		return unbound, fmt.Errorf("Some task boards could not be read, so some may still be bound to %s: %w", what, listed)
 	}
 	return unbound, nil
 }
@@ -536,7 +536,7 @@ func (p *Projects) after(ctx context.Context, was, now Project) {
 
 // Has every session of every profile whose project the change made a difference to build its prompt again, so it names its project as it
 // stands now: each session in a folder of the project as it was or as it is, whose project, read as Of reads it, was or is this one. The
-// sessions are listed whole, as a session keeps its folder as it was given and the store matches a folder by its text alone; an ended one
+// sessions are listed whole, as a session keeps its folder as it was given and the store matches a folder by its text alone. An ended one
 // is built again too, as reopening it brings back the prompt it kept. A failure is only logged
 func (p *Projects) refresh(ctx context.Context, was, now Project) {
 	store, err := p.sessions.Current()

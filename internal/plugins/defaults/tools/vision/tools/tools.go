@@ -462,7 +462,7 @@ func (r *registrant) reserve(session, key string, limit int) string {
 			continue
 		}
 		if limit > 0 && seen.count >= limit {
-			return failure(fmt.Sprintf("vision_analyze refused: this image has already been loaded into context %s in this session (region crops of the same "+
+			return failure(fmt.Sprintf("vision_analyze refused: this image has already been loaded into context %s in this session (region crops from the same "+
 				"file count too), and every native load re-sends the full image on each later API call. Answer from what you can already see, or ask the user. "+
 				"(limit %d)", strs.Count(seen.count, "time"), limit))
 		}
@@ -487,7 +487,7 @@ func (r *registrant) release(session, key string) {
 	}
 }
 
-// What makes two loads the same image: the hash of a data URL, a URL without its fragment, else the file's full path
+// What makes two loads the same image: the hash of a data URL, a URL without its fragment, otherwise the file's full path
 func imageKey(call *tools.Call, source string) string {
 	source = strings.TrimSpace(source)
 	switch {
@@ -511,7 +511,7 @@ func imageKey(call *tools.Call, source string) string {
 	return "file:" + fsx.Resolved(path)
 }
 
-// Thumbnail of an image as a data URL the window draws with the call's result; empty when it can't be read
+// Thumbnail of an image as a data URL the window draws with the call's result. Empty when it can't be read
 func thumbnail(data []byte) string {
 	small, mime := tools.Thumbnail(data)
 	if small == nil {

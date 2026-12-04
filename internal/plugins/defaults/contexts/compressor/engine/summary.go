@@ -41,7 +41,7 @@ const (
 	transientWait  = 60 * time.Second
 	// Overload failures in a row after which a summary falls back rather than aborting
 	overloadEscalation = 3
-	// Sentinel the task snapshot holds when no turn of the person was summarised
+	// Sentinel the task snapshot holds when no turn of the user was summarised
 	noUserTask = "None. This session contains no user-authored turns."
 	// Line the in flight request is restated after the handoff with
 	inflightHeader = "[STILL IN PROGRESS: this is the active request, restated after the compaction boundary because it was not finished yet. Continue it; do not start over.]"
@@ -108,7 +108,7 @@ var anchorPatterns = []struct {
 	{"urls", regexp.MustCompile(`https?://[^\s)"']{10,110}`), 30},
 }
 
-// Openings of messages of the person the lean sections leave out as scaffolding
+// Openings of messages of the user the lean sections leave out as scaffolding
 var scaffolds = []string{"[System:", "[CONTEXT", "[PRIOR CONTEXT", "[IMPORTANT: Background", "[Your active task list", "[Planning state preserved",
 	"[ASYNC DELEGATION", "[OUT-OF-BAND", "Cronjob Response:"}
 
@@ -129,7 +129,7 @@ var terminalFailures = []struct{ flag, class, message string }{
 		"unchanged; the session was NOT rotated. Retry with /compress once capacity recovers, or continue the session as it is."},
 }
 
-// What the summary's sections ask for, of a session with the person in it and of one without
+// What the summary's sections ask for, of a session with the user in it and of one without
 type sections struct{ language, task, goal, constraints, resolved string }
 
 var sectionTexts = map[bool]sections{
@@ -222,7 +222,7 @@ func withPrefix(summary string) string {
 	return contexts.Handoff
 }
 
-// Whether the messages hold a turn of the person rather than icebath's own
+// Whether the messages hold a turn of the user rather than icebath's own
 func hasRealUser(messages []*sessionsv1.Message) bool {
 	return slices.ContainsFunc(messages, func(m *sessionsv1.Message) bool { return isUser(m) && !contexts.Synthetic(m) })
 }
@@ -639,7 +639,7 @@ type pinned struct {
 	entry string
 }
 
-// Summary of the turns, updating the previous one when there is one; empty when every way failed, the cooldown then set
+// Summary of the turns, updating the previous one when there is one. Empty when every way failed, the cooldown then set
 func (c *compressor) summarize(ctx context.Context, env *contexts.Env, turns []*sessionsv1.Message, focus, memory string, bypass bool, pin pinned) (string, error) {
 	if left := time.Until(c.cooldownUntil); left > 0 && !bypass {
 		log.Debug().Msgf("Skipping context summary during cooldown (%.0fs remaining)", left.Seconds())
@@ -762,7 +762,7 @@ func classify(err error) failure {
 	}
 }
 
-// Whether a failure is one of access, credentials or a spent quota, which retrying will not fix; a rate limit is not
+// Whether a failure is one of access, credentials or a spent quota, which retrying will not fix. A rate limit is not
 func accessFailure(err error) bool {
 	var api *provider.APIError
 	if errors.As(err, &api) {
@@ -783,11 +783,11 @@ func shortError(err error, limit int) string {
 	if text == "" {
 		text = "No reason was given."
 	}
-	return strs.Fit(text, limit, "…")
+	return strs.Fit(text, limit, "...")
 }
 
-// Handles a failed summary: once on the main model when the summarising model differs, else a cooldown on the rung the failure calls for,
-// with the failures that abort the compression marked; empty for the caller to fall back
+// Handles a failed summary: once on the main model when the summarising model differs, otherwise a cooldown on the rung the failure calls
+// for, with the failures that abort the compression marked. Empty for the caller to fall back
 func (c *compressor) failed(ctx context.Context, env *contexts.Env, err error, turns []*sessionsv1.Message, focus, memory string) (string, error) {
 	if _, none := errors.AsType[*auxiliary.NoProvider](err); none {
 		c.recordCooldown(failureCooldown, "No helper model can make summaries. Set one in /settings under Helper models › Summaries.")
@@ -865,7 +865,7 @@ func (c *compressor) terminalFailure() *struct{ flag, class, message string } {
 	return nil
 }
 
-// What a summary should keep, from the person's newest messages, empty when none says anything
+// What a summary should keep, from the user's newest messages, empty when none says anything
 func deriveFocus(messages []*sessionsv1.Message) string {
 	var candidates []string
 	for i := len(messages) - 1; i >= 0 && len(candidates) < autoFocusTurns; i-- {
@@ -877,7 +877,7 @@ func deriveFocus(messages []*sessionsv1.Message) string {
 		if said == "" {
 			continue
 		}
-		candidates = append(candidates, strs.Fit(said, autoFocusTurnMax, "…"))
+		candidates = append(candidates, strs.Fit(said, autoFocusTurnMax, "..."))
 	}
 	if len(candidates) == 0 {
 		return ""
@@ -886,16 +886,16 @@ func deriveFocus(messages []*sessionsv1.Message) string {
 	for i := len(candidates) - 1; i >= 0; i-- {
 		lines = append(lines, "- "+candidates[i])
 	}
-	return strs.Fit("Recent user focus:\n"+strings.Join(lines, "\n"), autoFocusMaxChars, "…")
+	return strs.Fit("Recent user focus:\n"+strings.Join(lines, "\n"), autoFocusMaxChars, "...")
 }
 
-// Whether a message of the person is scaffolding rather than what they typed
+// Whether a message of the user is scaffolding rather than what they typed
 func scaffold(text string) bool {
 	trimmed := strings.TrimLeftFunc(text, unicode.IsSpace)
 	return trimmed == "" || slices.ContainsFunc(scaffolds, func(p string) bool { return strings.HasPrefix(trimmed, p) })
 }
 
-// Quotes of every message the person sent in the summarised turns, newest first, under the budget
+// Quotes of every message the user sent in the summarised turns, newest first, under the budget
 func verbatimUsers(turns []*sessionsv1.Message) string {
 	var collected []string
 	used := 0
@@ -1039,7 +1039,7 @@ func authored(text string) string {
 	return strings.TrimSpace(text)
 }
 
-// Task snapshot from the person's newest message of the turns, empty when they sent none
+// Task snapshot from the user's newest message of the turns, empty when they sent none
 func taskSnapshot(messages []*sessionsv1.Message) string {
 	for i := len(messages) - 1; i >= 0; i-- {
 		m := messages[i]
@@ -1066,7 +1066,7 @@ func taskSnapshot(messages []*sessionsv1.Message) string {
 	return ""
 }
 
-// Summary whose task snapshot is the person's real newest message of the turns, when there is one
+// Summary whose task snapshot is the user's real newest message of the turns, when there is one
 func groundTask(summary string, messages []*sessionsv1.Message) string {
 	snapshot := taskSnapshot(messages)
 	if snapshot == "" {
@@ -1152,7 +1152,7 @@ func collectMentions(text string, files *[]string) {
 	}
 }
 
-// What can be told of the dropped turns without a model: the person's asks, the actions taken, the files, the blockers and the last turns
+// What can be told of the dropped turns without a model: the user's asks, the actions taken, the files, the blockers and the last turns
 type anchors struct{ asks, completed, files, blockers, last []string }
 
 func fallbackAnchors(turns []*sessionsv1.Message) anchors {

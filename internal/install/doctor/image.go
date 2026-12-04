@@ -9,8 +9,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/install"
 )
 
-// What a person does about an image whose marker can't be trusted: the published image, pulled again, made into a new container
-const pullAgain = "Pull ghcr.io/nickheyer/icebath again and make the container anew, such as with docker compose up -d --force-recreate."
+// What a user does about an image whose marker can't be trusted: the published image, pulled again, made into a new container
+const pullAgain = "Pull ghcr.io/nickheyer/icebath again and make the container again, such as with docker compose up -d --force-recreate."
 
 // Whether the container icebath runs in is icebath's image as its provenance marker says, the marker naming the program that runs; nothing
 // to say outside a container
@@ -30,10 +30,10 @@ func image(_ context.Context, _ *config.Config) ([]doctor.Finding, error) {
 		}
 		return []doctor.Finding{finding}, nil
 	case err != nil:
-		return []doctor.Finding{{Status: doctor.Warn, Text: "The provenance marker of the image does not read", Detail: doctor.Said(err),
-			Key: "unreadable", Fix: "Updates and uninstalls can't name the image without it. " + pullAgain}}, nil
+		return []doctor.Finding{{Status: doctor.Warn, Text: "The image's provenance marker is unreadable", Detail: doctor.Said(err),
+			Key: "unreadable", Fix: "Updates and uninstalls can't identify the image without it. " + pullAgain}}, nil
 	case !marker.Describes(in.Program):
-		return []doctor.Finding{{Status: doctor.Note, Text: "icebath runs a program of its own inside the image " + named(marker),
+		return []doctor.Finding{{Status: doctor.Note, Text: "icebath runs a replaced program inside the image " + named(marker),
 			Detail: in.Program + ", not " + marker.Program, Key: "foreign"}}, nil
 	}
 	running := install.Running()
@@ -47,12 +47,12 @@ func image(_ context.Context, _ *config.Config) ([]doctor.Finding, error) {
 	default:
 		return []doctor.Finding{{Status: doctor.Good, Text: "icebath runs as the image " + named(marker) + " built it", Detail: marker.Program}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Warn, Text: "The program of the image was replaced", Key: "replaced",
+	return []doctor.Finding{{Status: doctor.Warn, Text: "The image's program was replaced", Key: "replaced",
 		Detail: "The image was built with " + built + ", the program runs " + running.Line(),
-		Fix:    "A program changed inside a container goes with the container, and updates of an image come as a new image. " + pullAgain}}, nil
+		Fix:    "A program changed inside a container is lost with the container, and image updates come as a new image. " + pullAgain}}, nil
 }
 
-// The image as a person reads it: its name and the version it was built with
+// The image as a user reads it: its name and the version it was built with
 func named(marker install.Provenance) string {
 	name := marker.Image
 	if name == "" {
@@ -64,7 +64,7 @@ func named(marker install.Provenance) string {
 	return name
 }
 
-// Commit cut to the seven digits a person reads
+// Commit cut to the seven digits a user reads
 func short(commit string) string {
 	return commit[:min(len(commit), 7)]
 }

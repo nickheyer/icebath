@@ -57,7 +57,7 @@ func Register(registry *mcp.Registry) {
 	registry.Register(&catalog{folders: map[string]map[string]read{}})
 }
 
-// Entries of the folder tools.mcp.catalog_dir names, else of the bundled manifests; a manifest that can't be read is an entry with its
+// Entries of the folder tools.mcp.catalog_dir names, otherwise of the bundled manifests. A manifest that can't be read is an entry with its
 // problem
 func (c *catalog) Catalog(cfg *config.Config) []mcp.Entry {
 	if dir := cfg.GetPath(mcpconfig.CatalogDir); dir != "" {
@@ -134,7 +134,7 @@ func (c *catalog) keep(dir string, reads map[string]read) {
 	}
 }
 
-// Entry of the manifest at rel of the root, path naming it to a person, an entry with its problem when it can't be installed; false when
+// Entry of the manifest at rel of the root, path naming it to a person, an entry with its problem when it can't be installed. false when
 // its file could not be read, which a later read tries again
 func load(root fs.FS, rel, path, name string) (mcp.Entry, bool) {
 	var entry mcp.Entry
@@ -168,7 +168,7 @@ func manifest(data []byte, path string) (mcp.Entry, error) {
 	// The name is the one the server is kept under and its files are cloned to, so it is one a server can have
 	name, _ := doc["name"].(string)
 	if !config.Named(name) {
-		return mcp.Entry{}, fmt.Errorf("The catalog file %s has no usable name. A name holds only lower case letters, digits, - and _.", path)
+		return mcp.Entry{}, fmt.Errorf("The catalog file %s has no usable name. A name can only have lower case letters, digits, - and _.", path)
 	}
 	description := strings.TrimSpace(text(doc["description"]))
 	if description == "" {
@@ -187,7 +187,7 @@ func manifest(data []byte, path string) (mcp.Entry, error) {
 	if slug, present := doc["connector_slug"]; present && slug != nil {
 		text, ok := slug.(string)
 		if !ok || !slugPattern.MatchString(text) {
-			return mcp.Entry{}, fmt.Errorf("connector_slug in the catalog file %s must name a hosted connector.", path)
+			return mcp.Entry{}, fmt.Errorf("connector_slug in the catalog file %s must be a hosted connector.", path)
 		}
 		entry.ConnectorSlug = text
 	}
@@ -276,7 +276,7 @@ func launch(path string, raw any) (mcp.Launch, error) {
 		l.Headers[k] = value
 	}
 	if kind == "stdio" && len(l.Headers) > 0 {
-		return mcp.Launch{}, fmt.Errorf("The catalog file %s runs a server on this computer, which takes no headers.", path)
+		return mcp.Launch{}, fmt.Errorf("The catalog file %s runs a local server, which can't have headers.", path)
 	}
 	if kind == "stdio" && l.Command == "" {
 		return mcp.Launch{}, fmt.Errorf("The catalog file %s runs a server on this computer, so it needs a command.", path)
@@ -308,11 +308,11 @@ func auth(path string, raw any, name string, http bool) (mcp.Auth, error) {
 	for _, raw := range envs {
 		e, ok := raw.(map[string]any)
 		if !ok {
-			return mcp.Auth{}, fmt.Errorf("Each entry of auth.env must be a table, not %T.", raw)
+			return mcp.Auth{}, fmt.Errorf("Each auth.env entry must be a table, not %T.", raw)
 		}
 		envName, _ := e["name"].(string)
 		if !envPattern.MatchString(envName) {
-			return mcp.Auth{}, fmt.Errorf("“%s” cannot name a variable.", envName)
+			return mcp.Auth{}, fmt.Errorf("“%s” is not a valid variable name.", envName)
 		}
 		spec := mcp.EnvSpec{Name: envName, Prompt: envName, Required: true, Secret: true}
 		if prompt := text(e["prompt"]); prompt != "" {

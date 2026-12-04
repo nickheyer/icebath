@@ -42,7 +42,7 @@ type connections struct {
 	kit     *tui.Kit
 	service mcpv1connect.McpServiceClient
 	cards   map[string]*connection
-	// Profile the window runs on as last heard, whose operations are watched; empty before, which the server reads as the window's
+	// Profile the window runs on as last heard, whose operations are watched. Empty before, which the server reads as the window's
 	profile string
 	// Ends the stream of the profile watched, nil before one is opened
 	stop context.CancelFunc
@@ -58,13 +58,13 @@ type connection struct {
 	hub     *cards.Hub
 	// What the view in the hub was built for: the target, its state and link
 	subject string
-	// The user put the card away; the next change of the operation shows it again
+	// The user put the card away. The next change of the operation shows it again
 	hidden bool
 	ended  bool
 }
 
 // Watches the operations of every session of the profile the window runs on until the window switches to another or the app ends, the
-// stream opened again whenever it breaks; the stream of the profile watched before ends
+// stream opened again whenever it breaks. The stream of the profile watched before ends
 func (c *connections) watch() {
 	if c.stop != nil {
 		c.stop()
@@ -132,8 +132,9 @@ func (c *connections) clear() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Shows the operation as it stands: its card closed once it settled, else the view of the target that waits on the user. An operation of
-// a session no window of this app shows is left to the app that shows it. The card answers the operation on the profile it was watched on
+// Shows the operation as it stands: its card closed once it settled, otherwise the view of the target that waits on the user. An operation
+// of a session no window of this app shows is left to the app that shows it. The card answers the operation on the profile it was watched
+// on
 func (c *connections) update(profile string, op *mcpv1.Operation) tea.Cmd {
 	card := c.cards[op.GetId()]
 	if card != nil && card.op.GetSeq() > op.GetSeq() {
@@ -226,7 +227,7 @@ func (c *connections) lines(op *mcpv1.Operation) []string {
 	}
 	// When the agent stops waiting and goes on with the servers it has
 	if op.GetDeadline() != nil && op.GetSettled() == "" {
-		out = append(out, "", render.Dim("The agent waits until "+op.GetDeadline().AsTime().Local().Format("15:04")+", then goes on with the servers it has.", t))
+		out = append(out, "", render.Dim("The agent waits until "+op.GetDeadline().AsTime().Local().Format("15:04")+", then continues with the connected servers.", t))
 	}
 	return out
 }
@@ -257,7 +258,7 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 	}
 	// When the view was built, which the spinner of a view that waits on the server turns from
 	since := time.Now()
-	// A page of the card; one that waits says so beside a spinner, which turns while it shows
+	// A page of the card. One that waits says so beside a spinner, which turns while it shows
 	page := func(subject string, lines func() []string, hints []wm.Hint, actions map[string]func(*cards.Page) tea.Cmd, waits bool) (wm.Card, string) {
 		// Enter, the key of going on, runs the first button where going on is not offered
 		if _, own := actions["mcp.connection.continue"]; !own && len(hints) > 0 {

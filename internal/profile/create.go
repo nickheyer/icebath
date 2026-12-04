@@ -40,7 +40,7 @@ const noSkillsMarker = ".no-bundled-skills"
 // Everything a create can be asked for, the zero value a fresh profile taking the keys, sign-ins and model of the profile it is made from
 type Request struct {
 	Name string
-	// Copies the settings, keys, skills and extensions of a profile: the one named by From, else the one in use
+	// Copies the settings, keys, skills and extensions of a profile: the one named by From, otherwise the one in use
 	Clone bool
 	From  string
 	// Copies every file of the source but its history, not its settings alone
@@ -77,7 +77,7 @@ type Made struct {
 	Keys bool
 }
 
-// Folder of the profile's files to copy from: the one named, else the one the request came from
+// Folder of the profile's files to copy from: the one named, otherwise the one the request came from
 func (p *Profiles) source(r Request) (string, string, error) {
 	label := r.Launch
 	if r.From != "" {
@@ -99,16 +99,16 @@ func refuseRequest(r Request) error {
 	cloning := r.Clone || r.From != "" || r.All
 	switch {
 	case r.NoSkills && cloning:
-		return &ValueError{"A copy takes the skills of the profile it copies, so it can't also be made without the bundled skills."}
+		return &ValueError{"A copy gets the source profile's skills, so it can't also skip the bundled skills."}
 	case r.SyncImports && !cloning:
 		return &ValueError{"Only a copy keeps syncing imports, because it takes the record of imported agents from the profile it copies."}
 	case r.Channels && !cloning:
-		return &ValueError{"Only a copy takes the chat app channels of another profile."}
+		return &ValueError{"Chat app channels can only be copied when the profile is a copy."}
 	}
 	return nil
 }
 
-// Makes a profile in a hidden staging folder published with one rename, then has every feature do its part for it; only the make itself
+// Makes a profile in a hidden staging folder published with one rename, then has every feature do its part for it. Only the make itself
 // fails it, what a feature could not do coming back as a warning. Every act on profiles of every process waits for it, so no two makes of
 // one name and no rename to that name meet
 func (p *Profiles) Create(r Request) (Made, error) {
@@ -213,7 +213,7 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 	}
 	notes, err := p.Made(making)
 	if len(gone) > 0 {
-		notes = append([]string{fmt.Sprintf("Left behind %s of the profile %s.", strs.And(gone), label)}, notes...)
+		notes = append([]string{fmt.Sprintf("Did not copy %s from the profile %s.", strs.And(gone), label)}, notes...)
 	}
 	made.Notes = notes
 	made.Warnings = append(made.Warnings, warnings(err)...)
@@ -221,7 +221,7 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 }
 
 // Takes out of the profile being made in the folder what the features have it leave behind: their settings from its config.yaml and the
-// variables that set them from its .env; the titles of those it held anything of, in order
+// variables that set them from its .env. The titles of those it held anything of, in order
 func leave(dir string, left []Left) ([]string, error) {
 	if len(left) == 0 {
 		return nil, nil
@@ -284,7 +284,7 @@ func leave(dir string, left []Left) ([]string, error) {
 	return titles, nil
 }
 
-// Takes the setting at the path out of the mapping, each part of the path matched in any case as a key is read; whether it held it
+// Takes the setting at the path out of the mapping, each part of the path matched in any case as a key is read. Whether it held it
 func dropKey(mapping *yaml.Node, path []string) bool {
 	if mapping == nil || mapping.Kind != yaml.MappingNode || len(path) == 0 {
 		return false

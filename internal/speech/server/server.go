@@ -69,7 +69,7 @@ func (s *service) Mount(services *connect.Server) {
 	speechv1connect.RegisterSpeechServiceHandler(services, s)
 }
 
-// Speech of the profile a request names, else of its window's, else the one in use
+// Speech of the profile a request names, otherwise of its window's, otherwise the one in use
 func (s *service) job(ctx context.Context, name string) (*speech.Job, error) {
 	cfg, err := server.Profile(ctx, s.config, name)
 	if err != nil {
@@ -389,7 +389,7 @@ func (s *service) Lease(ctx context.Context, request *speechv1.LeaseRequest) (*s
 }
 
 // Settings of a service picked from lists, with their values now as written, which the page of the service shows and puts in the field a
-// value is typed in, so no variable's value is shown or kept for a reference to it; the lists themselves read when one is opened
+// value is typed in, so no variable's value is shown or kept for a reference to it. The lists themselves read when one is opened
 func choices(job *speech.Job, given []speech.Choices) []*speechv1.Choice {
 	var out []*speechv1.Choice
 	for _, c := range given {
@@ -456,7 +456,7 @@ func (s *service) Services(ctx context.Context, request *speechv1.ServicesReques
 	recognizers := s.speech.Recognizers(cfg)
 	slices.SortStableFunc(recognizers, func(a, b speech.Recognizer) int { return rank(a.Rank) - rank(b.Rank) })
 	recognizers = distinct(recognizers, func(r speech.Recognizer) string { return r.Name })
-	// Every service is asked how it stands and read for its page side by side; which is in use, and which Automatic stands for, answer from
+	// Every service is asked how it stands and read for its page side by side. Which is in use, and which Automatic stands for, answer from
 	// the standings the reading keeps
 	voiceRows, voiceStandings := make([]*speechv1.Service, len(voices)), make([]speech.Standing, len(voices))
 	recognizerRows, recognizerStandings := make([]*speechv1.Service, len(recognizers)), make([]speech.Standing, len(recognizers))
@@ -574,7 +574,7 @@ func (s *service) kind(kind speechv1.Kind) (speech.Programs, error) {
 	return speech.Programs{}, connect.NewError(connect.CodeInvalidArgument, "Say whether the program reads text aloud or turns speech into text.")
 }
 
-// Refusal of a change to programs of yours, the reason a person reads kept whole
+// Refusal of a change to programs of yours, the reason a user reads kept whole
 func refused(err error) error {
 	if err == nil {
 		return nil

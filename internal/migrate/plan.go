@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a person asks of a source: which setup, which of it, and how
+// What a user asks of a source: which setup, which of it, and how
 type Ask struct {
 	// Name of the source
 	Source string
@@ -24,7 +24,7 @@ type Ask struct {
 	With, Without []string
 	// Which preset of the source applies, its options taken in place of those on by default
 	Preset string
-	// What the person gave, each value by name, such as the folder OpenClaw's workspace instructions go to
+	// What the user gave, each value by name, such as the folder OpenClaw's workspace instructions go to
 	Values map[string]string
 	// Which pieces of the setup are taken, every one when none, such as the bots of a Grok Bot export
 	Parts []string
@@ -34,13 +34,13 @@ type Ask struct {
 	Settle Settle
 	// Things taken or left, and how each conflict is settled, by key, over what the rest says
 	Choices map[string]Choice
-	// Profile made for the setup, which it all comes into; the profile of the settings when empty
+	// Profile made for the setup, which it all comes into. The profile of the settings when empty
 	Into string
 	// Goes on while the program runs
 	Anyway bool
 }
 
-// What the person said of one thing of a plan
+// What the user said of one thing of a plan
 type Choice struct {
 	Take   bool
 	Settle Settle
@@ -58,7 +58,7 @@ const (
 	Changed
 	// It came, and it changed at its source and here since: a conflict
 	Edited
-	// The person left it
+	// The user left it
 	Dropped
 )
 
@@ -128,12 +128,12 @@ func (m *Migrate) source(name string) (Source, error) {
 		names = append(names, source.Name)
 	}
 	if name == "" {
-		return Source{}, fmt.Errorf("Name the program to bring in: %s.", strs.Or(names))
+		return Source{}, fmt.Errorf("Give the program to import: %s.", strs.Or(names))
 	}
 	return Source{}, fmt.Errorf("icebath brings in no program named %s. It knows %s.", name, strs.Or(names))
 }
 
-// Finds where the ask reads: the place it names, the reply it pasted, else the first place the source finds
+// Finds where the ask reads: the place it names, the reply it pasted, otherwise the first place the source finds
 func place(source Source, cfg *config.Config, ask Ask) (Place, error) {
 	if source.Pasted && strings.TrimSpace(ask.Text) != "" {
 		return Place{Label: "the reply you pasted"}, nil
@@ -153,7 +153,7 @@ func place(source Source, cfg *config.Config, ask Ask) (Place, error) {
 	}
 	if len(found) == 0 {
 		if source.Pasted {
-			return Place{}, fmt.Errorf("No export of %s was found on this computer. Ask it for one with the prompt of /migrate prompt %s, then "+
+			return Place{}, fmt.Errorf("No %s export was found on this computer. Get one by giving it the prompt from /migrate prompt %s, then "+
 				"paste its reply on the Migrate page or save it in Downloads.", source.Title, source.Name)
 		}
 		return Place{}, fmt.Errorf("No setup of %s was found on this computer.", source.Title)
@@ -161,19 +161,19 @@ func place(source Source, cfg *config.Config, ask Ask) (Place, error) {
 	return found[0], nil
 }
 
-// The settings of the profile the ask brings the setup into: the one of the settings, else the one it names to make
+// The settings of the profile the ask brings the setup into: the one of the settings, otherwise the one it names to make
 func (m *Migrate) target(cfg *config.Config, ask Ask) (*config.Config, bool, error) {
 	into := strings.ToLower(strings.TrimSpace(ask.Into))
 	if into == "" || into == cfg.Profile() {
 		return cfg, false, nil
 	}
 	if !config.Named(into) {
-		return nil, false, fmt.Errorf("%q can't name a profile. Use lower case letters, digits, dashes and underscores.", ask.Into)
+		return nil, false, fmt.Errorf("%q is not a valid profile name. Use lower case letters, digits, dashes and underscores.", ask.Into)
 	}
 	return cfg.In(into), !cfg.Exists(into), nil
 }
 
-// Whether the option comes as the ask takes options: the preset's, else those on unless left and those off when taken
+// Whether the option comes as the ask takes options: the preset's, otherwise those on unless left and those off when taken
 func taking(source Source, ask Ask, id string) bool {
 	if id == "" {
 		return true
@@ -261,19 +261,19 @@ func optionIDs(source Source) []string {
 }
 
 // One thing of a plan: how it fits as the feature taking it says, what an earlier import did with it, and whether and how it comes by what
-// the ask says, what the person chose last time, and what the person chose of it now
+// the ask says, what the user chose last time, and what the user chose of it now
 func (m *Migrate) item(ctx context.Context, cfg *config.Config, source Source, ask Ask, thing Thing, standing map[string]Held) Item {
-	// A server comes without the values of its secrets unless keys come, which the person fills in on its page
+	// A server comes without the values of its secrets unless keys come, which the user fills in on its page
 	if server, ok := thing.Value.(Server); ok && !ask.Keys && len(server.Secrets)+len(server.SecretHeaders) > 0 {
 		thing.Value = server.Bare()
 		thing.Note = strings.TrimSpace(thing.Note + " Its " + strs.Count(len(server.Secrets)+len(server.SecretHeaders), "secret") +
-			" come only with keys; without them, give each on the page of the server.")
+			" are only imported with keys. Without keys, enter each one on the server's page.")
 	}
 	item := Item{Thing: thing, Settle: cmp.Or(ask.Settle, Keep)}
 	lander, ok := m.lander(thing.Kind())
 	switch {
 	case !ok:
-		item.Fit = Fit{State: Refused, Why: "Nothing of icebath takes " + strings.ToLower(thing.Kind().Title()) + " in this build."}
+		item.Fit = Fit{State: Refused, Why: "This build can't import " + strings.ToLower(thing.Kind().Title()) + "."}
 	default:
 		item.Fit = guarded(ctx, cfg, lander, thing)
 	}
@@ -296,7 +296,7 @@ func (m *Migrate) item(ctx context.Context, cfg *config.Config, source Source, a
 	case thing.Secret && !ask.Keys, item.Fit.Ask != "":
 		item.Take = false
 	case item.Again == Unchanged, item.Again == Dropped:
-		// Nothing to do, or the person left it last time: it comes only when they take it now
+		// Nothing to do, or the user left it last time: it comes only when they take it now
 		item.Take = false
 	case item.Again == Changed:
 		item.Settle = Replace

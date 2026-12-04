@@ -165,7 +165,7 @@ func (p *page) intro() []string {
 	return lines
 }
 
-// Reads how the Codex app stands, the program looked at, then runs then; with Codex's own sign-in its account is read too
+// Reads how the Codex app stands, the program looked at, then runs then. With Codex's own sign-in its account is read too
 func (p *page) read(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -198,7 +198,7 @@ func (p *page) read(then func() tea.Cmd) tea.Cmd {
 }
 
 // Rows of the page once read: the program, the providers, Codex's own sign-in while the profile uses it, the app servers, Codex's own
-// extras, then the options and the row of the advanced ones; and the cells of that row when there is one
+// extras, then the options and the row of the advanced ones. And the cells of that row when there is one
 func (p *page) order() ([]row, []string) {
 	if p.status == nil {
 		return nil, nil
@@ -283,11 +283,7 @@ func (p *page) cells(r row, advanced []string) []string {
 	case r.act != nil:
 		return []string{r.act.title, "", ""}
 	case r.live:
-		live := len(p.status.GetLive())
-		if live == 0 {
-			return []string{"App servers", opens, "None running"}
-		}
-		return []string{"App servers", opens, fmt.Sprintf("%d running", live)}
+		return []string{"App servers", opens, fmt.Sprintf("%d running", len(p.status.GetLive()))}
 	case r.extras:
 		return []string{"Plugins and MCP servers", opens, ""}
 	case r.setting != nil:

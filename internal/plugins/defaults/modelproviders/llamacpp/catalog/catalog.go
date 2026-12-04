@@ -1,4 +1,4 @@
-// The models a person picks from to run on this computer: each family with its builds, their files and exact sizes, the layer facts that
+// The models a user picks from to run on this computer: each family with its builds, their files and exact sizes, the layer facts that
 // price it before a download, its companions and its sampling defaults. Shipped with icebath, published on icebath.app and read from there
 // again every few hours
 package catalog
@@ -136,7 +136,7 @@ func (s Settings) MarshalJSON() ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// One model a person may download, with what prices it before a download and what loads beside it
+// One model a user may download, with what prices it before a download and what loads beside it
 type Entry struct {
 	ID          string    `json:"id"`
 	Name        string    `json:"display_name"`
@@ -314,7 +314,7 @@ func Check(data []byte) error {
 	return err
 }
 
-// The catalog in use: the one read last from icebath.app, kept in a folder every icebath of the computer shares, else the shipped one
+// The catalog in use: the one read last from icebath.app, kept in a folder every icebath of the computer shares, otherwise the shipped one
 type Catalog struct {
 	// File the catalog read from the site is kept in
 	file string
@@ -376,7 +376,7 @@ func (c *Catalog) Owner(model string) (Entry, Variant, bool) {
 }
 
 // Reads the catalog from icebath.app again unless it was asked within the hours it is kept, or forced, through the proxy of the
-// environment; one that reads is kept for every icebath of the computer. Whether it changed what is in use
+// environment. One that reads is kept for every icebath of the computer. Whether it changed what is in use
 func (c *Catalog) Refresh(ctx context.Context, env httpx.Env, force bool) (bool, error) {
 	c.mu.Lock()
 	if !force && time.Since(c.asked) < Fresh {

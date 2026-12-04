@@ -61,8 +61,8 @@ func joined(lines []saveLine) (string, bool) {
 }
 
 // Saves the session of the profile to a file through the server: in the format, to the file named, under the home folder for ~ and a
-// relative one under the session's folder or, for a session with none, the folder the app works in, else into the exports folder of the
-// profile, a file there already replaced. Secrets hidden when asked, and in a trace and a trajectory always. What the save told, each
+// relative one under the session's folder or, for a session with none, the folder the app works in, otherwise into the exports folder of
+// the profile, a file there already replaced. Secrets hidden when asked, and in a trace and a trajectory always. What the save told, each
 // line in its tone
 func (d *desk) save(ctx context.Context, profile, id, format, file, workDir string, redact bool) ([]saveLine, error) {
 	if file = strings.TrimSpace(file); file == "-" {
@@ -90,8 +90,8 @@ func (d *desk) save(ctx context.Context, profile, id, format, file, workDir stri
 	return lines, nil
 }
 
-// Saves a session to a file in steps: the kind of file, whether its secrets are hidden, then where it goes. The one way a person saves
-// one session, from the sessions list and from /save alike; what came of it is said along the bottom of the flow's dialog
+// Saves a session to a file in steps: the kind of file, whether its secrets are hidden, then where it goes. The one way a user saves
+// one session, from the sessions list and from /save alike. What came of it is said along the bottom of the flow's dialog
 func (d *desk) saveFlow(flow *tui.Flow, profile, id, name string) tea.Cmd {
 	kit, hub := d.kit, flow.Hub()
 	secrets := []tui.Choice{
@@ -133,7 +133,7 @@ func (c *chat) saved(lines []saveLine) string {
 	return strings.Join(out, "\n\n")
 }
 
-// /save [<md|jsonl|html|qmd|trace|trajectory> [file] [redact]]: bare, the steps of saving the session; with a format, the save at once
+// /save [<md|jsonl|html|qmd|trace|trajectory> [file] [redact]]: bare, the steps of saving the session. With a format, the save at once
 func (c *chat) saveTo(argument string) (tea.Cmd, bool) {
 	echo := strings.TrimSpace("/save " + argument)
 	words := strings.Fields(argument)
@@ -181,7 +181,7 @@ func (c *chat) saveTo(argument string) (tea.Cmd, bool) {
 	}), true
 }
 
-// /branch or /fork [title]: clones the session into a new one, which takes this window's place; the session cloned goes on where it runs
+// /branch or /fork [title]: clones the session into a new one, which takes this window's place. The session cloned goes on where it runs
 func (c *chat) branch(argument string) (tea.Cmd, bool) {
 	echo := strings.TrimSpace("/branch " + argument)
 	switch {

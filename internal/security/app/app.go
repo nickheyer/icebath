@@ -243,7 +243,7 @@ func tinted(severity, title string, t theme.Theme) string {
 	return title
 }
 
-// Heading of the row: the severity of a finding that stands, else what became of it or of its check
+// Heading of the row: the severity of a finding that stands, otherwise what became of it or of its check
 func group(r row) string {
 	switch {
 	case r.finding != nil && r.finding.GetDismissed():
@@ -259,7 +259,7 @@ func group(r row) string {
 	return "Nothing found"
 }
 
-// Lines under the list about a row: why the finding is unsafe, what to do and what a repair does; what a check looked at, or why it could
+// Lines under the list about a row: why the finding is unsafe, what to do and what a repair does. What a check looked at, or why it could
 // not
 func (s *screen) detail(r row) []string {
 	t := s.kit.Env.Theme
@@ -286,7 +286,7 @@ func (s *screen) detail(r row) []string {
 		lines = append(lines, "", "What to do: "+fix)
 	}
 	if repairs := f.GetRepairs(); repairs != "" && !f.GetDismissed() {
-		lines = append(lines, "", s.kit.Env.Keys.Display("security.fix")+" puts it right: "+repairs)
+		lines = append(lines, "", s.kit.Env.Keys.Display("security.fix")+" fixes it: "+repairs)
 	}
 	if f.GetDismissed() {
 		lines = append(lines, "", render.Dim("Dismissed: it counts for nothing until "+s.kit.Env.Keys.Display("security.dismiss")+
@@ -344,7 +344,7 @@ func (s *screen) audit() tea.Cmd {
 		if standing == 0 {
 			return s.hub.Done("Audited. Nothing unsafe found.")
 		}
-		return s.hub.Done("Audited. " + strs.Agreeing(standing, "finding", "stands", "stand") + ".")
+		return s.hub.Done("Audited. " + strs.Agreeing(standing, "finding", "is open", "are open") + ".")
 	})
 }
 

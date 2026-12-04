@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -63,11 +64,11 @@ func insightsScreen(service sessionsv1connect.SessionServiceClient) tui.Screen {
 		Where: map[string]string{insightsContext: "insights page"},
 		Actions: []keys.Action{
 			{ID: "insights.days", Context: insightsContext, Label: "days", Doc: "Show a longer or shorter stretch of days", Default: []string{"d"}},
-			{ID: "insights.place", Context: insightsContext, Label: "place", Doc: "Show the sessions of one place alone",
+			{ID: "insights.place", Context: insightsContext, Label: "place", Doc: "Filter sessions by source",
 				Default: []string{"s"}},
-			{ID: "insights.open", Context: insightsContext, Label: "longest", Doc: "Open the longest session of the stretch",
+			{ID: "insights.open", Context: insightsContext, Label: "longest", Doc: "Open the longest session in the period",
 				Default: []string{"o"}},
-			{ID: "insights.export", Context: insightsContext, Label: "export", Doc: "Save the insights to a file, as the page reads or as JSON",
+			{ID: "insights.export", Context: insightsContext, Label: "export", Doc: "Save the insights to a text or JSON file",
 				Default: []string{"e"}},
 		},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -104,7 +105,7 @@ type insightsPage struct {
 	page  *cards.Page
 	found *sessionsv1.InsightsResponse
 	err   error
-	// A read under way, when it started, and a count of reads so an answer to an older one is dropped; and what ends the read under way,
+	// A read under way, when it started, and a count of reads so an answer to an older one is dropped. And what ends the read under way,
 	// which a newer read or the dialog closing stops, nil while none runs
 	reading bool
 	started time.Time
@@ -187,7 +188,7 @@ func (p *insightsPage) title() string {
 	return title
 }
 
-// What a place is called, as the last answer names it; its name where none does
+// What a place is called, as the last answer names it. Its name where none does
 func (p *insightsPage) placeTitle(name string) string {
 	for _, source := range p.found.GetSources() {
 		if strings.EqualFold(source.GetName(), name) || strings.EqualFold(source.GetTitle(), name) {
@@ -207,21 +208,30 @@ func (p *insightsPage) next() int {
 	return insightSpans[0]
 }
 
-// Offers every place sessions of the stretch came from, every place first, and shows the one picked
+// Offers every place sessions of the stretch came from, and shows the one picked. While one is picked the empty key shows them all again
 func (p *insightsPage) pickPlace() tea.Cmd {
-	choices := []tui.Choice{{ID: everyPlace, Title: "Every place", Detail: "The sessions of every place together"}}
+	var choices []tui.Choice
 	for _, source := range p.found.GetSources() {
 		choices = append(choices, tui.Choice{ID: source.GetName(), Title: cmp.Or(source.GetTitle(), source.GetName()),
 			Detail: strs.Count(int(source.GetCount()), "session") + ", " + strs.Count(int(source.GetMessages()), "message")})
 	}
-	return p.kit.Pick(p.hub, "Sessions of which place?", "show", choices, p.place, func(choice tui.Choice) tea.Cmd {
-		p.place = choice.ID
+	// The place picked stays a choice when the stretch holds none of its sessions, so the list can still be opened to show them all again
+	if p.place != everyPlace && !slices.ContainsFunc(choices, func(choice tui.Choice) bool { return choice.ID == p.place }) {
+		choices = append(choices, tui.Choice{ID: p.place, Title: p.placeTitle(p.place)})
+	}
+	if len(choices) == 0 {
+		return p.hub.Say("Nothing to filter by.", cards.NoteInfo)
+	}
+	show := func(place string) tea.Cmd {
+		p.place = place
 		p.page.Retitle(p.title())
 		return p.load()
-	})
+	}
+	ask := tui.Ask{Empty: func() tea.Cmd { return show(everyPlace) }}
+	return p.kit.PickAsked(p.hub, ask, "Place", nil, "show", choices, p.place, func(choice tui.Choice) tea.Cmd { return show(choice.ID) })
 }
 
-// Reads the insights of the stretch off the UI thread, the page showing a spinner meanwhile; a read still under way is stopped, as its
+// Reads the insights of the stretch off the UI thread, the page showing a spinner meanwhile. A read still under way is stopped, as its
 // stretch is no longer the one asked for
 func (p *insightsPage) load() tea.Cmd {
 	p.end()
@@ -240,7 +250,7 @@ func (p *insightsPage) load() tea.Cmd {
 			p.reading, p.err = false, err
 			if err == nil {
 				p.found = found
-				// The place asked for as a person wrote it is the one the answer counted, by its name
+				// The place asked for as a user wrote it is the one the answer counted, by its name
 				p.place = found.GetSource()
 				p.page.Retitle(p.title())
 			}
@@ -262,7 +272,7 @@ func (p *insightsPage) lines(w int) []string {
 	if !p.reading {
 		return p.drawn.lines
 	}
-	return append([]string{cards.Spinning("Reading the sessions of the last "+strs.Count(p.days, "day")+"...", p.started, t), ""},
+	return append([]string{cards.Spinning("Reading sessions from the last "+strs.Count(p.days, "day")+"...", p.started, t), ""},
 		p.drawn.lines...)
 }
 
@@ -339,7 +349,7 @@ func (p *insightsPage) body(found *sessionsv1.InsightsResponse, w int, t theme.T
 func costLines(found *sessionsv1.InsightsResponse, t theme.Theme) []string {
 	var lines []string
 	if found.GetCost() > 0 {
-		lines = append(lines, "About "+render.Money(found.GetCost())+" spent, as the prices of the models stood at each call.")
+		lines = append(lines, "About "+render.Money(found.GetCost())+" spent, at the model prices in effect for each call.")
 	}
 	if found.GetActual() > 0 {
 		lines = append(lines, "The providers billed "+render.Money(found.GetActual())+" where they said.")
@@ -395,7 +405,7 @@ func modelTable(models []*sessionsv1.ModelInsight, w int, t theme.Theme) []strin
 		lines = append(lines, render.Dim("  And "+strs.Number(float64(rest))+" more.", t))
 	}
 	if part {
-		lines = append(lines, render.Dim("  * Some calls of this model had no price known, so the cost shown leaves them out.", t))
+		lines = append(lines, render.Dim("  * Some calls to this model had no known price, so they are not in the cost.", t))
 	}
 	return lines
 }
@@ -421,7 +431,7 @@ func skillLines(skills *sessionsv1.SkillsInsight, w int, t theme.Theme) []string
 		said := fmt.Sprintf("  %s and %s of %s.", strs.Count(int(skills.GetLoads()), "load"), strs.Count(int(skills.GetEdits()), "change"),
 			strs.Count(len(used), "skill"))
 		if step := skills.GetStep(); step > 1 {
-			said += " Each mark of a trend is " + strs.Count(int(step), "day") + "."
+			said += " Each trend mark is " + strs.Count(int(step), "day") + "."
 		}
 		lines = append(lines, render.Dim(said, t))
 	}
@@ -470,7 +480,8 @@ func notableLines(notable []*sessionsv1.NotableSession, t theme.Theme) []string 
 	return lines
 }
 
-// Asks where to save the insights read, then saves them: as JSON as the service answered for a file ending in .json, else as the page reads
+// Asks where to save the insights read, then saves them: as JSON as the service answered for a file ending in .json, otherwise as the page
+// reads
 func (p *insightsPage) export() tea.Cmd {
 	found := p.found
 	if found == nil {
@@ -481,8 +492,8 @@ func (p *insightsPage) export() tea.Cmd {
 		name += "-" + found.GetSource()
 	}
 	field := cards.Field{ID: "file", Label: "File", Value: name + ".md", Required: true, Select: true, Path: cards.PathFile,
-		Help: "A name or a path. A name ending in .json is saved as JSON, any other as the page reads. A name alone goes in the folder the app " +
-			"works in."}
+		Help: "A name or a path. A name ending in .json is saved as JSON, anything else as text. A bare name goes in the app's " +
+			"working folder."}
 	return p.kit.Ask(p.hub, "Save the insights", field, "Save", func(text string) tea.Cmd {
 		path := fsx.ExpandHome(strings.TrimSpace(text))
 		if !filepath.IsAbs(path) {
@@ -533,7 +544,7 @@ func perDay(days []*sessionsv1.Tally, w int, t theme.Theme) []string {
 	return []string{"  " + render.Cool(render.Spark(counts, t), t), render.Dim("  "+first+strings.Repeat(" ", gap)+last, t)}
 }
 
-// A date of the insights as a person reads it, such as Jul 5
+// A date of the insights as a user reads it, such as Jul 5
 func shortDay(date string) string {
 	if at, err := time.ParseInLocation(time.DateOnly, date, time.Local); err == nil {
 		return at.Format("Jan 2")
@@ -572,7 +583,7 @@ func weekdays(counts []int64, t theme.Theme) []string {
 	return out
 }
 
-// A table of tallies under a heading, the most counted first with a bar of each one's share, the rest counted under it; none for no tallies
+// A table of tallies under a heading, the most counted first with a bar of each one's share, the rest counted under it. None for no tallies
 func tallied(heading string, tallies []*sessionsv1.Tally, name string, sessions bool, w int, t theme.Theme) []string {
 	if len(tallies) == 0 {
 		return nil

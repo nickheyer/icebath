@@ -18,7 +18,7 @@ const hintChars = 32000
 // The hint of a folder the agent's work first entered: the first of its instruction files with text, by the one list the prompt reads,
 // read as the prompt reads one within its wait, the front matter of an icebath file left out, scanned for what looks like instructions
 // slipped in by someone else and cut to what a hint keeps. The file's path, its text before it was scanned and cut, which tells two
-// copies apart, and what the model reads of it; false when the folder holds none with text. Admit says whether a file, its links followed,
+// copies apart, and what the model reads of it. false when the folder holds none with text. Admit says whether a file, its links followed,
 // may be read for the folder
 func Hint(ctx context.Context, cfg *config.Config, folder string, admit func(path string) bool) (string, string, string, bool) {
 	env := &prompt.Env{Config: cfg}

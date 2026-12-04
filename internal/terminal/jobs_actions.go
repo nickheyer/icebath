@@ -121,7 +121,7 @@ func (r *Jobs) Poll(cfg *config.Config, session, id string) *Report {
 	return report
 }
 
-// Lines of the job's output: the last limit lines without an offset, else limit lines from it
+// Lines of the job's output: the last limit lines without an offset, otherwise limit lines from it
 func (r *Jobs) Log(cfg *config.Config, session, id string, offset *int, limit int) *Report {
 	j := r.Get(cfg, session, id)
 	if j == nil {
@@ -240,7 +240,7 @@ func (r *Jobs) Wait(ctx context.Context, cfg *config.Config, session, id string,
 	return &Report{Status: "timeout", Command: j.Command, Output: &tail, ProcessRunning: true, TimeoutNote: base}
 }
 
-// Kills the job and its tree, answering its output; source names what killed it
+// Kills the job and its tree, answering its output. Source names what killed it
 func (r *Jobs) Kill(ctx context.Context, cfg *config.Config, session, id, source string, consume bool) *Report {
 	source = cmp.Or(source, "process.kill")
 	j := r.Get(cfg, session, id)
@@ -297,7 +297,7 @@ func (r *Jobs) Kill(ctx context.Context, cfg *config.Config, session, id, source
 	return report
 }
 
-// Delivers the kill through the job's pseudo terminal, its process tree, its sandbox or its recovered pid; a result when it can't
+// Delivers the kill through the job's pseudo terminal, its process tree, its sandbox or its recovered pid. A result when it can't
 func (r *Jobs) signal(j *Job, id string, consume bool) *Report {
 	switch {
 	case j.pty != nil:
@@ -328,7 +328,7 @@ func (r *Jobs) signal(j *Job, id string, consume bool) *Report {
 	return nil
 }
 
-// Stops the job's systemd scope and what is left in it, true when it has none or it stopped; a failed stop is tried again by the next kill
+// Stops the job's systemd scope and what is left in it, true when it has none or it stopped. A failed stop is tried again by the next kill
 func (r *Jobs) stopScope(j *Job) bool {
 	if j.unit == "" {
 		return true
@@ -524,7 +524,7 @@ func (r *Jobs) EOF(cfg *config.Config, session, id string) *Report {
 	return r.stdin(cfg, session, id, func(p *ptyProc) error { return p.SendEOF() }, func(*HostProc) error { return nil }, &Report{Status: "ok", Message: message})
 }
 
-// Jobs of the session, running and recently finished, receipts it kept included when receipts is set; every job for no session
+// Jobs of the session, running and recently finished, receipts it kept included when receipts is set. Every job for no session
 func (r *Jobs) List(cfg *config.Config, session string, receipts bool) []*Report {
 	var order []string
 	jobs := map[string]*Job{}
@@ -598,7 +598,7 @@ func (r *Jobs) KillAll(ctx context.Context, session, source string, consume bool
 }
 
 // Kills the running jobs of the profile started in the session, those started outside every session for none, as the processes screen
-// kills the processes of one session; answers how many it stopped
+// kills the processes of one session. Answers how many it stopped
 func (r *Jobs) KillIn(ctx context.Context, profile, session string) int {
 	return r.killWhere(ctx, func(j *Job) bool { return j.Config != nil && j.Config.Profile() == profile && j.Session == session }, "process.stop",
 		false)
@@ -637,7 +637,7 @@ func (r *Jobs) Release(ctx context.Context, session string) {
 	}
 }
 
-// Kills every job as icebath stops; jobs that outlive icebath survive only its crash, to be recovered when it starts again
+// Kills every job as icebath stops. Jobs that outlive icebath survive only its crash, to be recovered when it starts again
 func (r *Jobs) Close() {
 	r.closing.Store(true)
 	if killed := r.KillAll(context.Background(), "", "shutdown", false); killed > 0 {
@@ -716,7 +716,7 @@ func (r *Jobs) Forget(profile string) {
 	r.mu.Unlock()
 	for _, entry := range unresolved {
 		if !stopUnit(entry.Unit) {
-			log.Warn().Msgf("Could not reap scope %s of the deleted profile %s", entry.Unit, profile)
+			log.Warn().Msgf("Could not reap scope %s for the deleted profile %s", entry.Unit, profile)
 		}
 	}
 	r.mu.Lock()

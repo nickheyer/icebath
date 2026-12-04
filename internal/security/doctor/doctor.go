@@ -41,7 +41,7 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 }
 
 // What the check of the audit found, as Doctor reads it: critical and high findings fail, medium ones warn, the rest are notes, and one
-// the person dismissed in the audit is a note that says so
+// the user dismissed in the audit is a note that says so
 func (c checks) run(check security.Check) func(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	return func(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 		found, err := check.Run(ctx, cfg)

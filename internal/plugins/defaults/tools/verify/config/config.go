@@ -9,8 +9,8 @@ const (
 	OnStop    = Key + ".on_stop"
 	Guidance  = Key + ".guidance"
 	MaxNudges = Key + ".max_nudges"
-	// How often one turn is sent back to check the files it changed, which kinds of files ask for a check, and words of the person's own
-	// the agent is told in place of the built-in instruction; a project's own words, in the file Words names under its root, win over them
+	// How often one turn is sent back to check the files it changed, which kinds of files ask for a check, and words of the user's own
+	// the agent is told in place of the built-in instruction. A project's own words, in the file Words names under its root, win over them
 	StopNudges = Key + ".stop_nudges"
 	Kinds      = Key + ".kinds"
 	Words      = Key + ".words"

@@ -1,5 +1,5 @@
-// Writes held for a person's approval because nobody could give it when they were asked for, such as those of a review nobody watches, a
-// scheduled job or a subagent: each one a JSON file of its subsystem's folder in alpha's shape, kept until a person approves it, changes
+// Writes held for a user's approval because nobody could give it when they were asked for, such as those of a review nobody watches, a
+// scheduled job or a subagent: each one a JSON file of its subsystem's folder in alpha's shape, kept until a user approves it, changes
 // it or refuses it, or until it is older than the queue keeps writes
 package pending
 
@@ -113,7 +113,7 @@ func valid(id string) bool {
 // Error of a write whose payload is no JSON
 var ErrPayload = errors.New("The write can't be held, as what it writes is not JSON.")
 
-// The payload in its compact form, which every record holds and hands back, an empty one as an empty object; ErrPayload for one that is
+// The payload in its compact form, which every record holds and hands back, an empty one as an empty object. ErrPayload for one that is
 // no JSON
 func compact(payload json.RawMessage) (json.RawMessage, error) {
 	if len(bytes.TrimSpace(payload)) == 0 {
@@ -148,7 +148,7 @@ func (q Queue) write(r Record) error {
 	return fsx.Replace(q.path(r.ID), data, 0o600)
 }
 
-// The writes waiting, oldest first, and how many files of the folder could not be read as one; none for a folder that is not there
+// The writes waiting, oldest first, and how many files of the folder could not be read as one. None for a folder that is not there
 func (q Queue) List() ([]Record, int, error) {
 	entries, err := os.ReadDir(q.Dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -219,8 +219,8 @@ func (q Queue) Discard(ctx context.Context, id string) error {
 	})
 }
 
-// Puts what a person changed the write to in place of what it held: what it does, its summary, what it writes to and the write itself, so
-// approving it applies exactly what they saw; who asked, where, when and why stay, and the time they changed it is kept
+// Puts what a user changed the write to in place of what it held: what it does, its summary, what it writes to and the write itself, so
+// approving it applies exactly what they saw. Who asked, where, when and why stay, and the time they changed it is kept
 func (q Queue) Revise(ctx context.Context, id string, change Record) (Record, error) {
 	payload, err := compact(change.Payload)
 	if err != nil {
@@ -242,7 +242,7 @@ func (q Queue) Revise(ctx context.Context, id string, change Record) (Record, er
 	return out, err
 }
 
-// Applies the write of the id with the queue held, so no other process applies it at once, and takes it out once it went; it stays
+// Applies the write of the id with the queue held, so no other process applies it at once, and takes it out once it went. It stays
 // waiting when apply fails, the error said
 func (q Queue) Take(ctx context.Context, id string, apply func(r Record) error) error {
 	return q.locked(ctx, func() error {
@@ -257,7 +257,7 @@ func (q Queue) Take(ctx context.Context, id string, apply func(r Record) error) 
 	})
 }
 
-// Drops the writes held longer than the age, answering them, oldest first; nothing for no age
+// Drops the writes held longer than the age, answering them, oldest first. Nothing for no age
 func (q Queue) Expire(ctx context.Context, age time.Duration, now time.Time) ([]Record, error) {
 	if age <= 0 {
 		return nil, nil
@@ -282,7 +282,7 @@ func (q Queue) Expire(ctx context.Context, age time.Duration, now time.Time) ([]
 	return gone, err
 }
 
-// Notes that a person looked at the queue now
+// Notes that a user looked at the queue now
 func (q Queue) Look(at time.Time) error {
 	return fsx.Replace(filepath.Join(q.Dir, ".seen"), []byte(at.UTC().Format(time.RFC3339Nano)), 0o600)
 }

@@ -144,7 +144,7 @@ type liveSession struct {
 	stopOnce sync.Once
 }
 
-// Closed once the recognizer heard the speaker stop, which ends the recording there; never for a recognizer that leaves the end to the
+// Closed once the recognizer heard the speaker stop, which ends the recording there. Never for a recognizer that leaves the end to the
 // recording
 func (s *liveSession) heardEnd() <-chan struct{} { return s.stopped }
 

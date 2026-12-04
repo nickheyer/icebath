@@ -18,7 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Heading of the checks of what this operating system asks of icebath: Android for a build of it or a run in Termux, else Linux
+// Heading of the checks of what this operating system asks of icebath: Android for a build of it or a run in Termux, otherwise Linux
 var platformTitle = func() string {
 	if proc.Android() {
 		return "Android"
@@ -35,7 +35,7 @@ var sharedKinds = map[uint32]string{
 	0xfe534d42: "network (SMB2)",
 	0x00c36400: "network (Ceph)",
 	0x5346414f: "network (AFS)",
-	0x01021997: "shared (9p, as Windows drives under WSL and folders shared into a VM are)",
+	0x01021997: "shared (9p, such as Windows drives under WSL and VM shared folders)",
 	0x65735546: "FUSE (such as sshfs or a folder shared into a VM)",
 }
 
@@ -83,11 +83,11 @@ func platform(_ context.Context, cfg *config.Config) ([]Finding, error) {
 	var out []Finding
 	if wsl() {
 		if dir := cfg.Dir(); strings.HasPrefix(filepath.ToSlash(dir), "/mnt/") {
-			out = append(out, Finding{Status: Warn, Text: "Under WSL the icebath folder is on a drive of Windows", Detail: dir, Key: "wsl-drive",
-				Fix: "Keep the icebath folder in the files of Linux, such as ~/.config/icebath, with ICEBATH_HOME: files on a drive of Windows " +
+			out = append(out, Finding{Status: Warn, Text: "Under WSL the icebath folder is on a Windows drive", Detail: dir, Key: "wsl-drive",
+				Fix: "Keep the icebath folder on the Linux file system, such as ~/.config/icebath (set ICEBATH_HOME). Files on a Windows drive " +
 					"are slow there and their databases can be damaged."})
 		} else {
-			out = append(out, Finding{Status: Good, Text: "Under WSL the icebath folder is in the files of Linux", Detail: dir})
+			out = append(out, Finding{Status: Good, Text: "Under WSL the icebath folder is on the Linux file system", Detail: dir})
 		}
 	}
 	if sup := install.Supervised(); sup.Kind == install.Systemd && sup.Scope == "user" {
@@ -107,12 +107,12 @@ func platform(_ context.Context, cfg *config.Config) ([]Finding, error) {
 func termuxFindings() []Finding {
 	var out []Finding
 	if Program("termux-open-url") == "" {
-		out = append(out, Finding{Status: Note, Text: "Termux:API is not installed, so links do not open in a browser of the phone and voice " +
+		out = append(out, Finding{Status: Note, Text: "Termux:API is not installed, so links do not open in the phone's browser and voice " +
 			"does not record", Key: "termux-api",
 			Fix: "Install it with pkg install termux-api, and the Termux:API app from the store you installed Termux from."})
 	}
 	if resolv := filepath.Join(proc.TermuxPrefix(), "etc", "resolv.conf"); !fsx.IsFile(resolv) {
-		out = append(out, Finding{Status: Warn, Text: "Termux names no name servers, so the programs icebath starts can't look up hosts",
+		out = append(out, Finding{Status: Warn, Text: "Termux has no name servers configured, so programs started by icebath can't resolve hosts",
 			Detail: resolv, Key: "resolv", Fix: "Install them with pkg install resolv-conf."})
 	}
 	out = append(out, Finding{Status: Note, Text: "Android stops what runs in Termux in the background, the icebath server too", Key: "background",

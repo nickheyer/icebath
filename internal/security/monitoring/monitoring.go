@@ -45,7 +45,7 @@ func (m measures) reports(ctx context.Context) []security.Report {
 func (m measures) Metrics() []monitoring.Metric {
 	profiled := monitoring.Label{Name: "profile", Opaque: true}
 	return []monitoring.Metric{
-		{Name: "icebath.security.findings", About: "What the last audit of each profile found unsafe and still stands, by how serious",
+		{Name: "icebath.security.findings", About: "Open findings from each profile's last audit, by severity",
 			Unit: "{finding}", Kind: monitoring.Gauge, Labels: []monitoring.Label{profiled, {Name: "severity", Values: severities}},
 			Read: func(ctx context.Context) []monitoring.Point {
 				var out []monitoring.Point

@@ -63,7 +63,7 @@ func binaryKind(content string) string {
 	return ""
 }
 
-// Kind of document a page turned out to be, a file the document reader turns into text; empty when it is none
+// Kind of document a page turned out to be, a file the document reader turns into text. Empty when it is none
 func documentKind(content string) string {
 	leading := head(content, 1024)
 	switch {
@@ -131,7 +131,7 @@ func (r *registrant) truncate(cfg *config.Config, pages []*web.Page, limit int, 
 	}
 }
 
-// Text within the budget: whole when it fits, else its head and tail cut at line breaks with a footer naming the file the whole text
+// Text within the budget: whole when it fits, otherwise its head and tail cut at line breaks with a footer naming the file the whole text
 // is saved to, as the agent's commands see it, and the read_file call that pages through the middle. Cut says it did not fit
 func (r *registrant) window(cfg *config.Config, content, url string, limit int) (string, bool) {
 	runes := []rune(content)

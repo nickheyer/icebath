@@ -157,7 +157,7 @@ func (s *services) open() tea.Cmd {
 			},
 			"services.down": func(l *cards.List, i int) tea.Cmd {
 				row := s.rows[i]
-				l.Confirm(cards.Question{Text: "Take " + row.GetTitle() + " down in every icebath of this computer?", Verb: "Stop"},
+				l.Confirm(cards.Question{Text: "Stop " + row.GetTitle() + " in every icebath on this computer?", Verb: "Stop"},
 					func() tea.Cmd { return s.control(row, runner.VerbDown) })
 				return nil
 			},
@@ -196,7 +196,7 @@ func (s *services) intro() []string {
 	case s.well.GetWell():
 		return []string{render.Good("icebath is well: it serves at "+s.well.GetAddress()+" and every service it wants up is up and ready.", t)}
 	case s.well.GetAddress() == "":
-		return []string{render.Dim("This icebath is a window that serves no address, so nothing asks whether it is well.", t)}
+		return []string{render.Dim("This icebath is a window without a server address, so it has no health checks.", t)}
 	}
 	lines := []string{render.Bad("icebath is not well.", t)}
 	for _, problem := range s.well.GetProblems() {
@@ -229,7 +229,7 @@ func (s *services) detail(row *runnerv1.Service) []string {
 		lines = append(lines, render.Warm(why, t))
 	}
 	if row.GetHeld() {
-		lines = append(lines, render.Dim("A person took it down, and every icebath of this computer keeps it down until it is brought up.", t))
+		lines = append(lines, render.Dim("A user stopped it, and it stays down in every icebath on this computer until it is brought up.", t))
 	}
 	if last := row.GetLast(); last != nil {
 		ended := "Its last run ended " + render.Relative(last.GetAt().AsTime()) + " after " + strs.Rounded(last.GetRan().AsDuration()) +

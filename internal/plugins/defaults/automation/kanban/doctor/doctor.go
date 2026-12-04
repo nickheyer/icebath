@@ -26,12 +26,12 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 }
 
 // Whether the file of each board is whole, checked without changing it: damage to its indexes alone is mended on repair, a copy kept aside
-// first; other damage asks for the backup. A board on a shared file system is said too, as its file is not safe there
+// first. Other damage asks for the backup. A board on a shared file system is said too, as its file is not safe there
 func (c checks) files(ctx context.Context, _ *config.Config) ([]doctor.Finding, error) {
 	boards, err := c.boards.List(false)
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The boards can't be read", Detail: doctor.Said(err), Key: "unread",
-			Fix: "Fix or move away the list of boards in the kanban folder of icebath."}}, nil
+			Fix: "Fix or move away the board list in icebath's kanban folder."}}, nil
 	}
 	var out []doctor.Finding
 	whole := 0
@@ -46,17 +46,17 @@ func (c checks) files(ctx context.Context, _ *config.Config) ([]doctor.Finding, 
 		if kind := doctor.Shared(filepath.Dir(checked.File)); kind != "" {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The board " + name + " is on a " + kind + " file system",
 				Detail: checked.File, Key: "shared:" + slug,
-				Fix: "Keep the icebath folder on a disk of this computer: the file of a board can be damaged where locks do not hold."})
+				Fix: "Keep the icebath folder on a local disk. A board file can be damaged on file systems with unreliable locks."})
 		}
 		switch checked.Status {
 		case "corrupt":
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The file of the board " + name + " is damaged",
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The file for the board " + name + " is damaged",
 				Detail: strs.Clip(strings.Join(checked.Messages, "; "), 160), Key: "corrupt:" + slug,
 				Fix: "Restore the board from a backup, or export what it still reads with /kanban and start it again."})
 		case "mendable":
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The indexes of the board " + name + " are out of step with its tasks",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The indexes for the board " + name + " do not match its tasks",
 				Detail: strings.Join(checked.Reindexed, ", "), Key: "indexes:" + slug,
-				Fix: "Let the doctor rebuild them, or run /kanban repair on the board; a copy of the file is kept first.",
+				Fix: "Let the doctor rebuild them, or run /kanban repair on the board. The file is backed up first.",
 				Repair: func(ctx context.Context) (string, error) {
 					repaired, err := c.boards.Repair(ctx, slug)
 					if err != nil {
@@ -70,7 +70,7 @@ func (c checks) files(ctx context.Context, _ *config.Config) ([]doctor.Finding, 
 		}
 	}
 	if whole > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The files of " + strs.Count(whole, "board") + " are whole"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The files for " + strs.Count(whole, "board") + " are intact"})
 	}
 	return out, nil
 }

@@ -38,7 +38,7 @@ func (h *Hub) Search(ctx context.Context, scope *skills.Scope, query, filter str
 	return slices.Clone(head(list.skills, limit)), nil
 }
 
-// One page of every skill the sources a filter selects offer; done hears of each source as it answers. A screen asks the sources for
+// One page of every skill the sources a filter selects offer. Done hears of each source as it answers. A screen asks the sources for
 // fewer skills than the command line. Every page of the list the registries gave is cut from it while it holds, done hearing of each
 // source as it answered then
 func (h *Hub) Browse(ctx context.Context, scope *skills.Scope, page, size int, filter string, screen bool, done func(source string, n int)) (Page, error) {
@@ -84,7 +84,7 @@ func (h *Hub) InstalledIDs(scope *skills.Scope) map[string]bool {
 	return out
 }
 
-// What a skill of the hub is and the start of its SKILL.md, without installing it; nil when no source has it
+// What a skill of the hub is and the start of its SKILL.md, without installing it. nil when no source has it
 func (h *Hub) Inspect(ctx context.Context, scope *skills.Scope, identifier string, say Say) (*Meta, string, error) {
 	r := h.run(scope, say)
 	sources, err := r.sources()
@@ -102,7 +102,7 @@ func (h *Hub) Inspect(ctx context.Context, scope *skills.Scope, identifier strin
 	return meta, preview(bundle), nil
 }
 
-// The first lines of the body of a bundle's SKILL.md, under its front matter, with a count of the rest; empty when it has none
+// The first lines of the body of a bundle's SKILL.md, under its front matter, with a count of the rest. Empty when it has none
 func preview(b *Bundle) string {
 	if b == nil {
 		return ""
@@ -260,7 +260,7 @@ func (h *Hub) Update(ctx context.Context, scope *skills.Scope, name string, forc
 				continue
 			}
 		}
-		r.line(Heading, "Updating %s…", c.Name)
+		r.line(Heading, "Updating %s...", c.Name)
 		// The new version replaces the installed copy only once its scan lets it, as a first install would
 		attempt, err := h.Stage(ctx, scope, Install{Identifier: c.Identifier, Category: category, Reinstall: true, Yes: true, Source: c.Source}, say)
 		if err != nil {
@@ -286,7 +286,7 @@ func (h *Hub) Update(ctx context.Context, scope *skills.Scope, name string, forc
 	return true, nil
 }
 
-// Scans the installed hub skills again, or the one named; deep adds the scan of their Python for code loaded by computed names
+// Scans the installed hub skills again, or the one named. Deep adds the scan of their Python for code loaded by computed names
 func (h *Hub) Audit(ctx context.Context, scope *skills.Scope, name string, deep bool, say Say) (bool, error) {
 	r := h.run(scope, say)
 	lock, err := skills.ReadLock(scope.Dir())
@@ -302,7 +302,7 @@ func (h *Hub) Audit(ctx context.Context, scope *skills.Scope, name string, deep 
 		r.fail("%s is not a skill from the hub, so audit does not scan it.", name)
 		return false, nil
 	}
-	r.line(Heading, "Scanning %s for risks…", strs.Count(len(targets), "skill"))
+	r.line(Heading, "Scanning %s for risks...", strs.Count(len(targets), "skill"))
 	for _, n := range targets {
 		entry := lock.Installed[n]
 		// A record whose folder leaves the skills folder is never scanned, as Check calls it a broken install
@@ -329,7 +329,7 @@ func (h *Hub) Audit(ctx context.Context, scope *skills.Scope, name string, deep 
 	return true, nil
 }
 
-// Removes a skill the hub installed and its record; false with why when it was not installed from the hub or its path is unsafe
+// Removes a skill the hub installed and its record. false with why when it was not installed from the hub or its path is unsafe
 func (h *Hub) Uninstall(ctx context.Context, scope *skills.Scope, name string) (bool, string, error) {
 	r := h.run(scope, nil)
 	lock, err := skills.ReadLock(scope.Dir())
@@ -379,7 +379,7 @@ func (h *Hub) Taps(scope *skills.Scope) ([]Tap, error) {
 }
 
 // Adds a repository to the taps with the folder of its skills, skills/ when none is given, gives one there already the folder given, or
-// removes it; false when that changed nothing
+// removes it. false when that changed nothing
 func (h *Hub) Tap(ctx context.Context, scope *skills.Scope, repo, path string, remove bool) (bool, error) {
 	r := h.run(scope, nil)
 	if err := r.ensure(); err != nil {
@@ -397,7 +397,7 @@ func (h *Hub) Tap(ctx context.Context, scope *skills.Scope, repo, path string, r
 	return r.addTap(ctx, repo, folder)
 }
 
-// Trusts a project with its own skills, or stops trusting it, saying what it did; what it did, and false when it could not
+// Trusts a project with its own skills, or stops trusting it, saying what it did. What it did, and false when it could not
 func (h *Hub) Trust(scope *skills.Scope, path string, trust bool, say Say) (skills.Trust, bool) {
 	r := h.run(scope, say)
 	result, err := scope.SetTrusted(path, trust)

@@ -24,7 +24,7 @@ const quickTimeout = 30 * time.Second
 // Longest output of a quick command shown, the end kept
 const quickOutput = 4000
 
-// The quick command of the setting's value under the name: its kind and command; false when it has none by that name or no command
+// The quick command of the setting's value under the name: its kind and command. false when it has none by that name or no command
 func quickEntry(raw map[string]any, name string) (kind, command string, ok bool) {
 	entry, _ := raw[name].(map[string]any)
 	command = strings.TrimSpace(fmt.Sprint(entry["command"]))
@@ -77,7 +77,7 @@ func oddKind(word string, shown map[string]any) error {
 }
 
 // The command a shortcut stands for at the end of its chain: a shortcut to a shortcut followed on to the first command the slash list
-// runs that is no shortcut of the person's, the words each one gave kept in front of what was typed; an error naming the shortcuts when the
+// runs that is no shortcut of the user's, the words each one gave kept in front of what was typed. An error naming the shortcuts when the
 // chain comes back to one it passed, however long it is
 func (a *Agent) quickTarget(settings *config.Config, word, command string) (string, error) {
 	raw, _ := settings.Get(agentconfig.QuickCommands).(map[string]any)
@@ -131,7 +131,7 @@ func (a *Agent) runQuick(r *run, command string) string {
 	return note
 }
 
-// Quick commands of the profile of the settings as commands of the person's own, so a session lists and runs those of its own profile and
+// Quick commands of the profile of the settings as commands of the user's own, so a session lists and runs those of its own profile and
 // none of them shadows another command
 func (a *Agent) Quicks(cfg *config.Config) []slash.Command {
 	raw, _ := cfg.Get(agentconfig.QuickCommands).(map[string]any)
@@ -155,7 +155,7 @@ func (a *Agent) Quicks(cfg *config.Config) []slash.Command {
 	return out
 }
 
-// Words the slash list shows for a quick command of the kind, read from its entry as it is written: its description, else what it runs
+// Words the slash list shows for a quick command of the kind, read from its entry as it is written: its description, otherwise what it runs
 // or the command it stands for
 func quickHelp(shown map[string]any, kind string) string {
 	if help := strings.TrimSpace(cast.ToString(shown["description"])); help != "" {

@@ -37,7 +37,7 @@ const (
 	// Most characters kept of why a reply failed, and of why one that could not be started waits
 	maxError  = 4096
 	maxReason = 1000
-	// Tries of a reply cut off as the icebath that ran it went away after which it is put off for the person rather than started again,
+	// Tries of a reply cut off as the icebath that ran it went away after which it is put off for the user rather than started again,
 	// so a reply that takes its icebath down with it does not do so for ever
 	cutTries = 3
 	// How often what the rooms keep is tidied: disbanded rooms and ended replies past their time, and files nothing lists any more
@@ -53,16 +53,16 @@ const (
 
 // Why this icebath stops a run of a member itself, as the run records it
 const (
-	stopWhy  = "The work of the room was stopped."
+	stopWhy  = "The room's work was stopped."
 	goneWhy  = "The reply was let go in its room."
-	lostWhy  = "Another icebath runs the replies of the room now, so this reply was stopped here."
-	movedWhy = "The folder of the member's profile moves or goes, so the reply was stopped and waits its turn again."
+	lostWhy  = "Another icebath is running the room's replies now, so this reply was stopped here."
+	movedWhy = "The member's profile folder is being moved or removed, so the reply was stopped and requeued."
 	shutWhy  = "icebath stopped, so the reply was stopped and waits its turn again."
 	downWhy  = "The rooms were taken down in this icebath, so the reply was stopped and waits its turn again."
 )
 
 // Why the replies of the rooms can't run again in this icebath once their runtime closed
-var errClosed = errors.New("The runtime of the rooms closed in this icebath, so it runs no reply until icebath starts again.")
+var errClosed = errors.New("The rooms runtime is closed in this icebath, so replies can't run until icebath restarts.")
 
 // What runs the replies of the rooms this installation hosts: while icebath runs it looks at the rooms that have something to do,
 // writes how the replies that ended came out, queues the next one, and has it answered in a hidden session of its member's profile.
@@ -74,7 +74,7 @@ type Runtime struct {
 	shells *terminal.Terminal
 	gate   *approvals.Approvals
 	fire   *hooks.Hooks
-	// Peers of the profiles of this computer, through which a member of another icebath is seated again; nil where there are none
+	// Peers of the profiles of this computer, through which a member of another icebath is seated again. nil where there are none
 	peers *peers.Peers
 	// Id of this run of icebath, which the leases it takes and the replies it starts carry
 	process string
@@ -87,7 +87,7 @@ type Runtime struct {
 	group sync.WaitGroup
 
 	mu sync.Mutex
-	// Context of the host, which ends as icebath stops; nil until the host started the runtime
+	// Context of the host, which ends as icebath stops. nil until the host started the runtime
 	ctx context.Context
 	// icebath stops, so nothing new is started
 	closing bool
@@ -132,7 +132,7 @@ func (r *Runtime) Sources() []runner.Source {
 
 // The replies of the rooms as a service of this icebath
 func (r *Runtime) Service() runner.Service {
-	return runner.Service{Name: "rooms", Title: "Rooms", About: "Runs the replies of the members of the rooms this icebath hosts",
+	return runner.Service{Name: "rooms", Title: "Rooms", About: "Runs member replies for the rooms hosted by this icebath",
 		Limit: closeWait + time.Second}
 }
 
@@ -184,11 +184,11 @@ func (r *Runtime) stopping() bool {
 }
 
 // The look at the rooms: the index made as wide as the settings ask and what the rooms keep tidied before the first look, so a file a
-// reply is owed is held again before any room is prepared; then one look after another
+// reply is owed is held again before any room is prepared. Then one look after another
 func (r *Runtime) loop(ctx context.Context) {
 	defer r.group.Done()
 	if _, err := r.limits(ctx); err != nil {
-		r.troubled(ctx, err, "The rooms could not be readied for the discussions the settings allow, which is tried again as a room is prepared")
+		r.troubled(ctx, err, "The rooms could not be set up for the configured discussion limits. This is retried when a room is prepared")
 	}
 	for {
 		r.upkeep(ctx)
@@ -208,7 +208,7 @@ func (r *Runtime) loop(ctx context.Context) {
 	}
 }
 
-// How long until the next look at the rooms: the active poll while a room is worked on, else the idle one, and no longer than until
+// How long until the next look at the rooms: the active poll while a room is worked on, otherwise the idle one, and no longer than until
 // a room put off is due again
 func (r *Runtime) period() time.Duration {
 	r.mu.Lock()
@@ -227,7 +227,7 @@ func (r *Runtime) period() time.Duration {
 
 // One look at the rooms: each room that has something to do and no worker gets one, four at once, starting a room further each look
 // so none waits behind the others for ever. A room put off is passed over until its time, and one whose preparation stalled while
-// this icebath ran is left alone until the person moves it on, unless a reply of it waits to be run, stopped or found
+// this icebath ran is left alone until the user moves it on, unless a reply of it waits to be run, stopped or found
 func (r *Runtime) pass(ctx context.Context) {
 	if r.stopping() {
 		return
@@ -242,7 +242,7 @@ func (r *Runtime) pass(ctx context.Context) {
 	}
 	standings, err := r.store.Standings(ctx)
 	if err != nil {
-		r.troubled(ctx, err, "How the work of the rooms stands could not be read")
+		r.troubled(ctx, err, "The rooms' work status could not be read")
 		return
 	}
 	r.mu.Lock()
@@ -268,18 +268,18 @@ func (r *Runtime) pass(ctx context.Context) {
 	}
 }
 
-// Forgets the stall of a room that stalled before this icebath started, so an icebath started since tries its preparation afresh,
-// once; false for a stall noted since, which holds until the person moves the room on
+// Forgets the stall of a room that stalled before this icebath started, so an icebath started since tries its preparation again,
+// once. false for a stall noted since, which holds until the user moves the room on
 func (r *Runtime) revive(ctx context.Context, id string) bool {
 	stall, err := r.store.Stalled(ctx, id)
 	if err != nil || !stall.Stalled || !stall.At.Before(r.born) {
 		return false
 	}
 	if err := r.store.Unstall(ctx, id); err != nil {
-		r.troubled(ctx, err, "The stall of a room noted before icebath started could not be forgotten")
+		r.troubled(ctx, err, "A room's stall from before icebath started could not be cleared")
 		return false
 	}
-	log.Info().Str("room", id).Str("error", stall.Error).Msg("A room that stalled before icebath started is prepared afresh")
+	log.Info().Str("room", id).Str("error", stall.Error).Msg("A room that stalled before icebath started is prepared again")
 	return true
 }
 
@@ -340,24 +340,24 @@ func (r *Runtime) upkeep(ctx context.Context) {
 		log.Info().Int("rooms", gone).Msg("Removed the logs of disbanded rooms past their time")
 	}
 	if changed, err := r.store.Reconcile(ctx); err != nil {
-		r.troubled(ctx, err, "The files of the rooms could not be matched with the messages that list them")
+		r.troubled(ctx, err, "The room files could not be matched with their messages")
 	} else if changed > 0 {
-		log.Debug().Int("files", changed).Msg("Matched the files of the rooms with the messages that list them")
+		log.Debug().Int("files", changed).Msg("Matched the room files with their messages")
 	}
 	if gone, err := r.store.Sweep(ctx); err != nil {
-		r.troubled(ctx, err, "The files of the rooms past their time could not be removed")
+		r.troubled(ctx, err, "Expired room files could not be removed")
 	} else if gone > 0 {
-		log.Debug().Int("files", gone).Msg("Removed files of the rooms past their time")
+		log.Debug().Int("files", gone).Msg("Removed expired room files")
 	}
 	if gone, err := r.store.PruneGuests(ctx); err != nil {
-		r.troubled(ctx, err, "The replies answered for rooms of other icebaths past their time could not be removed")
+		r.troubled(ctx, err, "Expired replies for rooms on other icebaths could not be removed")
 	} else if gone > 0 {
-		log.Debug().Int("replies", gone).Msg("Removed replies answered for rooms of other icebaths past their time")
+		log.Debug().Int("replies", gone).Msg("Removed expired replies for rooms on other icebaths")
 	}
 	if gone, err := r.store.SweepGuests(ctx); err != nil {
-		r.troubled(ctx, err, "The files held for rooms of other icebaths past their time could not be removed")
+		r.troubled(ctx, err, "Expired files for rooms on other icebaths could not be removed")
 	} else if gone > 0 {
-		log.Debug().Int("files", gone).Msg("Removed files held for rooms of other icebaths past their time")
+		log.Debug().Int("files", gone).Msg("Removed expired files for rooms on other icebaths")
 	}
 	if gone, err := r.store.PruneReplicas(ctx); err != nil {
 		r.troubled(ctx, err, "The copies of rooms disbanded at their home could not be removed")
@@ -371,9 +371,9 @@ func (r *Runtime) upkeep(ctx context.Context) {
 	}
 	for _, binding := range hosted {
 		if gone, err := r.store.PruneTasks(ctx, binding.Room); err != nil {
-			r.troubled(ctx, err, "The replies of a room that ended long ago could not be removed")
+			r.troubled(ctx, err, "A room's old finished replies could not be removed")
 		} else if gone > 0 {
-			log.Debug().Str("room", binding.Room).Int("replies", gone).Msg("Removed replies of a room that ended long ago")
+			log.Debug().Str("room", binding.Room).Int("replies", gone).Msg("Removed a room's old finished replies")
 		}
 	}
 }
@@ -408,8 +408,8 @@ func (r *Runtime) Stop(profile string) error {
 		a.halt(movedWhy)
 	}
 	if !settled(held, stopWait) {
-		log.Warn().Str("profile", profile).Msg("Replies of members of rooms did not stop in time as their profile's folder moved or went")
-		return errors.New("Replies of members of rooms were still running as the folder of their profile moved or went. They are put " +
+		log.Warn().Str("profile", profile).Msg("Room member replies did not stop in time when their profile's folder was moved or removed")
+		return errors.New("Room member replies were still running when their profile's folder was moved or removed. They are put " +
 			"back in the queue once they stopped.")
 	}
 	return nil
@@ -435,7 +435,7 @@ func (r *Runtime) running(pick func(a *attempt) bool) []*attempt {
 	return out
 }
 
-// Waits until nothing more is done for the replies, at most the time given; false when one was still worked on by then
+// Waits until nothing more is done for the replies, at most the time given. false when one was still worked on by then
 func settled(held []*attempt, wait time.Duration) bool {
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
@@ -489,7 +489,7 @@ const workedPoll = 50 * time.Millisecond
 
 // Lets the rooms worked on here go once the look at them ended: the replies still running here are stopped saying why and put back in
 // the queue by the workers of their rooms, each of which lets the lease of its room go as it ends, which closes ended. A room whose worker
-// did not end in time has its reply put back and its lease let go here; a lease that could not be let go runs out by itself
+// did not end in time has its reply put back and its lease let go here. A lease that could not be let go runs out by itself
 func (r *Runtime) wind(why string, ended <-chan struct{}) error {
 	for _, a := range r.running(nil) {
 		a.halt(why)

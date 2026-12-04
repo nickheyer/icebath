@@ -62,5 +62,5 @@ func (s *service) Ack(ctx context.Context, request *cronv1.AckRequest) (*cronv1.
 
 // What an acknowledgement did, in a sentence
 func ackSaid(i *incidents.Incident) string {
-	return "Acknowledged incident " + i.ID + ". Failures of its kind are no longer told; a failure with another error opens a new incident."
+	return "Acknowledged incident " + i.ID + ". Failures with the same error are no longer reported. A failure with another error opens a new incident."
 }

@@ -36,7 +36,7 @@ type Index struct {
 func ReadIndex(r io.Reader, arch string) (*Index, error) {
 	stanzas, err := Stanzas(r)
 	if err != nil {
-		return nil, fmt.Errorf("Termux's index of packages does not read: %w", err)
+		return nil, fmt.Errorf("Termux's package index is unreadable: %w", err)
 	}
 	index := &Index{Arch: arch, Packages: map[string]Package{}, providers: map[string][]Package{}}
 	for _, s := range stanzas {
@@ -51,14 +51,14 @@ func ReadIndex(r io.Reader, arch string) (*Index, error) {
 			}
 		}
 		if p.Depends, err = Relations(s.Field("Depends")); err != nil {
-			return nil, fmt.Errorf("Termux's index lists what %s depends on in a way that does not read: %w", p.Name, err)
+			return nil, fmt.Errorf("Termux's index has invalid dependencies for %s: %w", p.Name, err)
 		}
 		if p.PreDepends, err = Relations(s.Field("Pre-Depends")); err != nil {
-			return nil, fmt.Errorf("Termux's index lists what %s depends on in a way that does not read: %w", p.Name, err)
+			return nil, fmt.Errorf("Termux's index has invalid dependencies for %s: %w", p.Name, err)
 		}
 		provides, err := Relations(s.Field("Provides"))
 		if err != nil {
-			return nil, fmt.Errorf("Termux's index lists what %s provides in a way that does not read: %w", p.Name, err)
+			return nil, fmt.Errorf("Termux's index has invalid provides for %s: %w", p.Name, err)
 		}
 		for _, group := range provides {
 			p.Provides = append(p.Provides, group...)

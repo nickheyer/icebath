@@ -21,7 +21,7 @@ const settings = "hooks:\n  shell:\n    events:\n      pre_tool_call:\n        #
 	"    outbound:\n      team:\n        url: https://example.test/hooks/${HOOK_KEY}\n        events:\n          - post_tool_call\n" +
 	"        secret_env: ${HOOK_VARIABLE}\n"
 
-// The service of the hooks of a profile whose settings file holds the settings above, written once as icebath writes it; the service and
+// The service of the hooks of a profile whose settings file holds the settings above, written once as icebath writes it. The service and
 // the path of the file
 func served(t *testing.T) (*service, string) {
 	t.Helper()
@@ -113,7 +113,7 @@ func TestChangesNameHooksAsListed(t *testing.T) {
 		t.Fatalf("changed, the file reads\n%s\nrather than\n%s", got, want)
 	}
 	unread(t, "the change", changed.String())
-	// Allowed by the command as listed, and as a person types it with its variables put in, and revoked as listed
+	// Allowed by the command as listed, and as a user types it with its variables put in, and revoked as listed
 	for _, typed := range []string{command, "/opt/hooks/check.sh --token tok-never-shown"} {
 		allowed, err := s.Allow(ctx, &hooksv1.AllowRequest{Event: "pre_tool_call", Command: typed})
 		if err != nil {

@@ -23,7 +23,7 @@ func Register(host *pause.Pause, gw *gateway.Gateway) {
 }
 
 func (held) Holds(*config.Config) []pause.Hold {
-	return []pause.Hold{{Title: "Messages of chat apps", Waiting: -1,
-		Resume: "A message that is no command and answers nothing is not passed on, and its chat is told so once. Commands such as " +
-			"/unpause and answers to what the agent asked go through."}}
+	return []pause.Hold{{Title: "Chat app messages", Waiting: -1,
+		Resume: "Regular messages are dropped, and each chat gets one notice. Commands such as " +
+			"/unpause and answers to the agent's questions still work."}}
 }

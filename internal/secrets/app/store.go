@@ -198,7 +198,7 @@ func (p *page) storeRows(name string) []storeRow {
 	return rows
 }
 
-// Options of a store: the settings of its own section alone, and the cells of the row of the advanced ones with what it opens; the advanced
+// Options of a store: the settings of its own section alone, and the cells of the row of the advanced ones with what it opens. The advanced
 // ones in place while they are few
 func (p *page) storeOptions(name string) (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	source := p.find(name)
@@ -302,7 +302,7 @@ func (p *page) storeDetail(name string, r storeRow, cut bool) []string {
 	if r.setting != nil {
 		return p.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings of " + label + " that few people change."}
+	return []string{"Advanced " + label + " settings."}
 }
 
 // What the last fetch of a store did, said under the row that fetches it again: the variables it set, those it left and why, and what went
@@ -320,7 +320,7 @@ func (p *page) fetched(source *secretsv1.Source) []string {
 		lines = append(lines, render.Dim("Set by a store before it in Order: "+strings.Join(claimed, ", ")+".", t))
 	}
 	if protected := source.GetProtected(); len(protected) > 0 {
-		lines = append(lines, render.Dim("Left alone because they hold the token of a store: "+strings.Join(protected, ", ")+".", t))
+		lines = append(lines, render.Dim("Skipped because they contain a store token: "+strings.Join(protected, ", ")+".", t))
 	}
 	if invalid := source.GetInvalid(); len(invalid) > 0 {
 		lines = append(lines, render.Dim("Not set because they are not variable names: "+strings.Join(invalid, ", ")+".", t))
@@ -449,7 +449,7 @@ func (p *page) previewPage(source *secretsv1.Source) tea.Cmd {
 		},
 		Columns: []render.Column{{}, {Flex: 1}},
 		Rows:    func() [][]string { return rows },
-		Empty:   func() string { return tui.Waiting(found != nil, failure, label+" holds no variable.") },
+		Empty:   func() string { return tui.Waiting(found != nil, failure, label+" has no variables.") },
 		Free:    map[string]bool{"hub.use": true},
 		Hints:   func(*cards.List, int) []wm.Hint { return []wm.Hint{{Action: "hub.use", Label: "fetch"}} },
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
@@ -464,7 +464,7 @@ func (p *page) previewPage(source *secretsv1.Source) tea.Cmd {
 							set++
 						}
 					}
-					// The preview closes wherever it is now, nothing closing once the person left it
+					// The preview closes wherever it is now, nothing closing once the user left it
 					return tea.Batch(p.hub.Close(view), p.hub.Done(label+" set "+strs.Count(set, "variable")+"."), p.load(nil))
 				})
 			},

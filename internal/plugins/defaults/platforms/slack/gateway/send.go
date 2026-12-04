@@ -93,7 +93,7 @@ func (a *app) posting(place gateway.Chat, broadcast bool) []slack.MsgOption {
 
 // Posts the message into the chat's thread when it has one: its text, with its choices under it as blocks in the same message, then its
 // files uploaded there as one message. The answer to a slash command goes to the one who typed it alone, and so does a notice the host
-// shows one person alone, where Slack takes it so. A message of a reply that is posted takes the place of what showed the reply being
+// shows one person alone, where Slack takes it so. A message of a reply that is posted replaces what showed the reply being
 // written
 func (a *app) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	out.Text = called(out.Text, out.Mentions)
@@ -105,7 +105,7 @@ func (a *app) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 			return sent, err
 		}
 	}
-	// A message of the reply that is no part of what grows takes the place of what showed the reply being written; a line of its tool
+	// A message of the reply that is no part of what grows replaces what showed the reply being written. A line of its tool
 	// progress and a notice beside it leave that as it is
 	if (out.Role == gateway.Answer || out.Role == gateway.Interim) && !out.Growing {
 		a.drop(ctx, place)
@@ -143,7 +143,7 @@ func shownWith(out gateway.Outgoing) string {
 }
 
 // Posts an answer to a slash command to the one who typed it alone: at the address Slack gave with the command while Slack takes answers
-// there, the first in the place of the word that the command runs, then as a message only they see; its files go in the chat, as Slack
+// there, the first in the place of the word that the command runs, then as a message only they see. Its files go in the chat, as Slack
 // shows no file to one person alone. Done is false where the command is not known any more, so the answer goes another way
 func (a *app) privately(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, bool, error) {
 	a.mu.Lock()
@@ -173,7 +173,7 @@ func (a *app) privately(ctx context.Context, place gateway.Chat, out gateway.Out
 			err := wire.JSON(ctx, a.link.Client(30*time.Second), http.MethodPost, address, nil, body, nil)
 			if taken = err == nil; !taken {
 				a.link.Log().Debug().Err(err).
-					Msg("Slack took no answer at the address of a slash command, so it goes as a message to the person")
+					Msg("Slack refused an answer at a slash command's response address, so it is sent as a message to the user")
 			}
 		}
 		if !taken {
@@ -188,21 +188,21 @@ func (a *app) privately(ctx context.Context, place gateway.Chat, out gateway.Out
 
 // Shows a notice the host has for one person alone to that person, as a message of the chat only they see, its files in the chat, as
 // Slack shows no file to one person alone. Done is false for a notice that names nobody, and where Slack would not show it so, such as
-// to a person who is in the chat no more, so it goes in the chat
+// to a user who is in the chat no more, so it goes in the chat
 func (a *app) alone(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, bool, error) {
 	if out.To.ID == "" {
 		return gateway.Sent{}, false, nil
 	}
 	if text := shownWith(out); text != "" {
 		if err := a.ephemeral(ctx, a.at(place), place, out.To.ID, text, blocks(text, out.Buttons, out.List)); err != nil {
-			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Slack showed no notice to one person alone, so it goes in the chat")
+			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Slack could not show a notice to a single user, so it is posted in the chat")
 			return gateway.Sent{}, false, nil
 		}
 	}
 	return a.rest(ctx, place, out)
 }
 
-// Posts a message only the person sees in the chat's thread, with its choices as blocks
+// Posts a message only the user sees in the chat's thread, with its choices as blocks
 func (a *app) ephemeral(ctx context.Context, w workspace, place gateway.Chat, person, text string, set []slack.Block) error {
 	options := []slack.MsgOption{slack.MsgOptionText(text, false)}
 	if place.Thread != "" {
@@ -275,7 +275,7 @@ func (a *app) stage(ctx context.Context, w workspace, file gateway.File, name st
 		reader, size = bytes.NewReader(data), int64(len(data))
 	}
 	if size == 0 {
-		return "", gateway.Refuse(fmt.Errorf("%s holds nothing, and Slack takes no file that holds nothing.", name))
+		return "", gateway.Refuse(fmt.Errorf("%s is empty, and Slack does not accept empty files.", name))
 	}
 	target, err := w.api.GetUploadURLExternalContext(ctx, slack.GetUploadURLExternalParameters{FileName: name, FileSize: int(size)})
 	if err != nil {
@@ -292,7 +292,7 @@ var styles = map[string]slack.Style{gateway.ButtonGo: slack.StylePrimary, gatewa
 	gateway.ButtonStop: slack.StyleDanger}
 
 // A message with choices as the blocks Slack shows them in: its text, in as many sections as it takes, then the rows of buttons, each
-// coloured as the host asks, then the choices to pick from in menus of as many options as one holds; nil for a message with none. The
+// coloured as the host asks, then the choices to pick from in menus of as many options as one holds. nil for a message with none. The
 // choices go in the message whole, so the one message that carries them is the one changed once they are answered: rows past what a
 // message shows are laid out again as many buttons to a row as a row holds, and a text past the room left is cut
 func blocks(text string, rows [][]gateway.Button, list []gateway.Button) []slack.Block {
@@ -304,7 +304,7 @@ func blocks(text string, rows [][]gateway.Button, list []gateway.Button) []slack
 		var keys []slack.BlockElement
 		for j, button := range row {
 			key := slack.NewButtonBlockElement(fmt.Sprintf("b%d_%d", i, j), button.Data,
-				slack.NewTextBlockObject(slack.PlainTextType, strs.Fit(button.Label, optionLimit, "…"), true, false))
+				slack.NewTextBlockObject(slack.PlainTextType, strs.Fit(button.Label, optionLimit, "..."), true, false))
 			key.URL, key.Style = button.URL, styles[button.Style]
 			keys = append(keys, key)
 		}
@@ -317,7 +317,7 @@ func blocks(text string, rows [][]gateway.Button, list []gateway.Button) []slack
 		var options []*slack.OptionBlockObject
 		for _, choice := range list[start:min(start+mostOptions, len(list))] {
 			options = append(options, slack.NewOptionBlockObject(choice.Data,
-				slack.NewTextBlockObject(slack.PlainTextType, strs.Fit(choice.Label, optionLimit, "…"), true, false), nil))
+				slack.NewTextBlockObject(slack.PlainTextType, strs.Fit(choice.Label, optionLimit, "..."), true, false), nil))
 		}
 		// A menu holds no text before a pick, so its answers show only as it opens
 		menus = append(menus, slack.NewOptionsSelectBlockElement(slack.OptTypeStatic, nil, fmt.Sprintf("menu%d", start/mostOptions),
@@ -343,7 +343,7 @@ func blocks(text string, rows [][]gateway.Button, list []gateway.Button) []slack
 	}
 	parts := pieces(strs.Filled(text, "Pick an answer."), blockLimit)
 	if room := max(mostBlocks-len(choices), 1); len(parts) > room {
-		parts = append(parts[:room-1], strs.Fit(strings.Join(parts[room-1:], "\n"), blockLimit, "…"))
+		parts = append(parts[:room-1], strs.Fit(strings.Join(parts[room-1:], "\n"), blockLimit, "..."))
 	}
 	out := make([]slack.Block, 0, len(parts)+len(choices))
 	for _, part := range parts {
@@ -390,7 +390,7 @@ func (a *app) ephemeralAt(id string) string {
 func (a *app) answerAt(ctx context.Context, address string, body map[string]any) error {
 	err := wire.JSON(ctx, a.link.Client(30*time.Second), http.MethodPost, address, nil, body, nil)
 	if failed, ok := errors.AsType[*wire.Error](err); ok && failed.Status/100 == 4 {
-		return gateway.Refuse(fmt.Errorf("Slack takes no more changes of a message only one person sees: %w", err))
+		return gateway.Refuse(fmt.Errorf("Slack no longer accepts edits to an ephemeral message: %w", err))
 	}
 	return err
 }
@@ -406,7 +406,7 @@ type labour struct {
 }
 
 // Shows under the thread that the app works on a reply, which Slack shows for an app that is an agent of Slack's: what the host has it
-// say it does, else that it thinks, and past half a minute that it still works and for how long. The status stays until a message is
+// say it does, otherwise that it thinks, and past half a minute that it still works and for how long. The status stays until a message is
 // posted or it is cleared. An app Slack shows no status for is asked for none again
 func (a *app) Typing(ctx context.Context, place gateway.Chat) error {
 	if place.Thread == "" || a.statusless.Load() {
@@ -415,8 +415,8 @@ func (a *app) Typing(ctx context.Context, place gateway.Chat) error {
 	return a.status(ctx, place, a.labouring(place, nil))
 }
 
-// Shows under the thread what the app does, as the host has it said, such as "is using Read file: main.go…", in the place of that it
-// thinks; empty text, once the tool call ended, has the line say again that the app thinks or still works
+// Shows under the thread what the app does, as the host has it said, such as "is using Read file: main.go...", in the place of that it
+// thinks. Empty text, once the tool call ended, has the line say again that the app thinks or still works
 func (a *app) ShowStatus(ctx context.Context, place gateway.Chat, text string) error {
 	if place.Thread == "" || a.statusless.Load() {
 		return nil
@@ -424,8 +424,8 @@ func (a *app) ShowStatus(ctx context.Context, place gateway.Chat, text string) e
 	return a.status(ctx, place, a.labouring(place, &text))
 }
 
-// What the line under the thread says the app does, what the host has it say set first where given: that, else what the profile has it
-// say while the agent thinks, else that it thinks, and past half a minute that it still works and for how long
+// What the line under the thread says the app does, what the host has it say set first where given: that, otherwise what the profile has it
+// say while the agent thinks, otherwise that it thinks, and past half a minute that it still works and for how long
 func (a *app) labouring(place gateway.Chat, doing *string) string {
 	key, now := spot(place), time.Now()
 	a.mu.Lock()
@@ -454,9 +454,9 @@ func (a *app) labouring(place gateway.Chat, doing *string) string {
 	case thinks != "":
 		return thinks
 	case spent >= thinking:
-		return "is still working… (" + strs.About(spent) + ")"
+		return "is still working... (" + strs.About(spent) + ")"
 	}
-	return "is thinking…"
+	return "is thinking..."
 }
 
 // Clears what the app showed under the thread, its work on a reply having ended
@@ -465,7 +465,7 @@ func (a *app) Finished(ctx context.Context, place gateway.Chat) {
 	delete(a.working, spot(place))
 	a.mu.Unlock()
 	if err := a.status(ctx, place, ""); err != nil {
-		a.link.Log().Debug().Err(err).Msg("The status of a thread of Slack could not be cleared")
+		a.link.Log().Debug().Err(err).Msg("A Slack thread's status could not be cleared")
 	}
 }
 
@@ -545,11 +545,11 @@ func (a *app) Unreact(ctx context.Context, place gateway.Chat, id, emoji string)
 	return settled(err)
 }
 
-// Pins a message in its channel, a pin it carries already being no failure; a slash command, which is no message of its chat, is never
+// Pins a message in its channel, a pin it carries already being no failure. A slash command, which is no message of its chat, is never
 // pinned
 func (a *app) Pin(ctx context.Context, place gateway.Chat, id string) error {
 	if a.commandOf(id) {
-		return gateway.Refuse(errors.New("A slash command of Slack is no message of its channel, so it can't be pinned."))
+		return gateway.Refuse(errors.New("A Slack slash command is not a channel message, so it can't be pinned."))
 	}
 	err := a.at(place).api.AddPinContext(ctx, place.ID, slack.NewRefToMessage(place.ID, id))
 	if err != nil && strings.Contains(err.Error(), "already_pinned") {
@@ -596,7 +596,7 @@ func (a *app) Thread(ctx context.Context, place gateway.Chat, under, name string
 	a.titled.put(spot(place), true, threadKept)
 	a.mu.Unlock()
 	if err := a.title(ctx, place, name); err != nil {
-		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Slack did not name a thread of a direct chat")
+		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Slack did not return a direct chat thread")
 	}
 	return place, nil
 }
@@ -633,7 +633,7 @@ func (a *app) Rename(ctx context.Context, place gateway.Chat, _, to string) erro
 	return nil
 }
 
-// Names a thread of a direct chat where the profile has threads named: as a session of an agent of Slack's, else as a thread of an app
+// Names a thread of a direct chat where the profile has threads named: as a session of an agent of Slack's, otherwise as a thread of an app
 // that is an assistant of Slack's
 func (a *app) title(ctx context.Context, place gateway.Chat, name string) error {
 	name = strs.Fit(strs.Line(name), titleLimit, "...")

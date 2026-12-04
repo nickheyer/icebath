@@ -95,7 +95,7 @@ func ClientVariables(extra []string) map[string]string {
 }
 
 // Client a session freezes from the variables its first message came with, kept by the rules of a client on this machine or of a remote
-// one, extra naming the profile's client variables; ErrClient for more than a session takes
+// one, extra naming the profile's client variables. ErrClient for more than a session takes
 func FreezeClient(variables map[string]string, local bool, extra []string) (*Client, error) {
 	if len(variables) > clientMaxNames {
 		return nil, ErrClient
@@ -117,8 +117,8 @@ func FreezeClient(variables map[string]string, local bool, extra []string) (*Cli
 	return client, nil
 }
 
-// Value of a behaviour variable for the session: its client's when it has one that may set it, else that of the environment of the
-// session's profile; false when neither sets it
+// Value of a behaviour variable for the session: its client's when it has one that may set it, otherwise that of the environment of the
+// session's profile. false when neither sets it
 func (c *Client) Lookup(cfg *config.Config, name string) (string, bool) {
 	if c == nil || slices.Contains(hostBehaviour, name) && !c.Local {
 		return cfg.LookupEnv(name)

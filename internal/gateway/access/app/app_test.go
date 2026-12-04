@@ -20,7 +20,7 @@ func read() *page {
 	now := time.Now()
 	return &page{kit: &tui.Kit{Env: &cards.Env{Theme: theme.Plain()}}, loaded: true, listed: &accessv1.ListResponse{
 		Apps: []*accessv1.App{{Name: "telegram", Title: "Telegram", Summary: "Strangers get a pairing code.", On: true},
-			{Name: "slack", Title: "Slack", Summary: "Only the people let in are answered."}},
+			{Name: "slack", Title: "Slack", Summary: "Only approved users are answered."}},
 		Pending: []*accessv1.Pairing{{Id: "00112233aabbccdd", Platform: "telegram", User: "111", Name: "Ann", Aliases: []string{"@ann"},
 			Asked: timestamppb.New(now.Add(-5 * time.Minute)), Expires: timestamppb.New(now.Add(55 * time.Minute))}},
 		Approved: []*accessv1.Person{

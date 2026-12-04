@@ -79,7 +79,7 @@ func window() config.Sections {
 				Help:    "Shows status, title, model, and project. Restores the previous terminal title on exit.",
 				Default: true},
 			{Key: TerminalStatus, Title: "Terminal status", About: "Report whether the active session is working or waiting for input.",
-				Help:    "Uses the Program Status Protocol. Supporting terminals can show this on the tab; other terminals ignore it.",
+				Help:    "Uses the Program Status Protocol. Terminals without support ignore it.",
 				Default: true},
 			{Key: Notify, Title: "Notifications", About: "When to send desktop notifications through the terminal.",
 				Help:    "Sent when the terminal reports it is unfocused. In tmux, requires allow-passthrough.",

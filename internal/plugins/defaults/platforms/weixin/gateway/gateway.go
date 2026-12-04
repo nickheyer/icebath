@@ -62,8 +62,8 @@ const (
 // How long the account is left alone after its session ran out
 const sessionPause = 10 * time.Minute
 
-// How long a person's words wait for more of theirs, and how long after a part of so many characters, at which the service cut a
-// longer message; how long what a person wrote is remembered, so a copy the service hands out again is not answered
+// How long a user's words wait for more of theirs, and how long after a part of so many characters, at which the service cut a
+// longer message. How long what a user wrote is remembered, so a copy the service hands out again is not answered
 const (
 	gatherFor = 300 * time.Millisecond
 	cutFor    = time.Second
@@ -86,7 +86,7 @@ var fileHosts = map[string]bool{"novac2c.cdn.weixin.qq.com": true, "ilinkai.weix
 	"thirdwx.qlogo.cn": true, "res.wx.qq.com": true, "mmbiz.qpic.cn": true, "mmbiz.qlogo.cn": true}
 
 const hint = "You are on WeChat. Markdown is shown, so use it where it helps, but keep replies compact and conversational, as people " +
-	"read them on a phone. To send a file, put MEDIA:/absolute/path on a line of its own: images and videos show in the chat and other " +
+	"read them on a phone. To send a file, put MEDIA:/absolute/path on its own line: images and videos show in the chat and other " +
 	"files arrive as documents."
 
 func Register(registry *gateway.Registry) {
@@ -137,19 +137,19 @@ type account struct {
 	retries, limitCount     int
 	limitWindow, limitPause time.Duration
 
-	// One message goes out at a time; when the last went to each chat
+	// One message goes out at a time. When the last went to each chat
 	sending sync.Mutex
 	posted  map[string]time.Time
 
 	mu sync.Mutex
 	credentials
-	// What each person's last message carried, which an answer to them goes out with, kept in the profile's folder
+	// What each user's last message carried, which an answer to them goes out with, kept in the profile's folder
 	contexts map[string]string
 	// What showing that an answer is being written takes for each person
 	tickets map[string]ticket
-	// What each person wrote lately, by the person and a sum of the words, and when
+	// What each person wrote lately, by the user and a sum of the words, and when
 	said map[string]time.Time
-	// Words still being gathered, by the chat and the person
+	// Words still being gathered, by the chat and the user
 	gathering map[string]*gathered
 	// When the service lately said too much was sent, and until when all sending pauses for it
 	limited []time.Time
@@ -158,7 +158,7 @@ type account struct {
 	done    chan struct{}
 }
 
-// Takes the account the settings name or the one that was linked here before, else asks for a code to link one and tells the person
+// Takes the account the settings name or the one that was linked here before, otherwise asks for a code to link one and tells the user
 // to scan it, and then keeps asking for what people write
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
@@ -213,7 +213,7 @@ func (a *account) path(name string) string {
 	return filepath.Join(a.link.Folder(), name)
 }
 
-// Tells the person where the code that links the account is shown
+// Tells the user where the code that links the account is shown
 func (a *account) tell(address string) {
 	a.link.Tell("To link WeChat, open this address and scan the code it shows with WeChat on your phone, then allow it there: " + address)
 }
@@ -292,7 +292,7 @@ func (a *account) code(ctx context.Context) (string, string, error) {
 	return asked.Code, strs.Filled(asked.Address, asked.Code), nil
 }
 
-// Waits for the person to scan the code and allow the link, and keeps what the account is known by; false when the connection ended
+// Waits for the user to scan the code and allow the link, and keeps what the account is known by. false when the connection ended
 // or nobody scanned in time, which ends the connection so the next try asks for a new code
 func (a *account) await(ctx context.Context, code string) bool {
 	deadline := time.Now().Add(linkLimit)
@@ -339,7 +339,7 @@ func (a *account) await(ctx context.Context, code string) bool {
 			data, _ := json.MarshalIndent(a.credentials, "", "  ")
 			a.mu.Unlock()
 			if err := fsx.Write(a.path("account.json"), data, 0o600); err != nil {
-				a.link.Log().Warn().Err(err).Msg("The linked WeChat account could not be kept, so it is linked anew next time")
+				a.link.Log().Warn().Err(err).Msg("The linked WeChat account could not be kept, so it is linked again next time")
 			}
 			a.link.Tell("")
 			a.link.Log().Info().Str("account", state.Account).Msg("The WeChat account is linked")
@@ -399,7 +399,7 @@ type message struct {
 
 // Asks the service for what people wrote, over and over until the connection ends, each ask waiting for something to arrive. Where the
 // last ask left off is kept in the profile's folder, so what came while nothing ran is read once it does. After several failures in a
-// row the connections to the service are made anew
+// row the connections to the service are made again
 func (a *account) poll(ctx context.Context) {
 	cursor := ""
 	if data, err := os.ReadFile(a.path("sync")); err == nil {
@@ -461,7 +461,7 @@ func (a *account) poll(ctx context.Context) {
 	}
 }
 
-// Hands a message a person wrote to the host, and keeps what an answer to them goes out with. A message that says what the same person
+// Hands a message a user wrote to the host, and keeps what an answer to them goes out with. A message that says what the same person
 // said a little before is a copy the service handed out again, and is left out
 func (a *account) arrived(m message) {
 	a.mu.Lock()
@@ -501,7 +501,7 @@ func (a *account) arrived(m message) {
 			fsx.Write(a.path("contexts.json"), data, 0o600)
 		}
 	}
-	// The ticket that shows the person an answer is being written is had before the answer is
+	// The ticket that shows the user an answer is being written is had before the answer is
 	go a.ticket(a.link.Context(), m.From)
 	// A message the service gave no id is told apart by who wrote it and what it says
 	if out.ID == "" {
@@ -510,7 +510,7 @@ func (a *account) arrived(m message) {
 	a.gather(out)
 }
 
-// Whether the person said what the key sums up within a little while before, and remembers that they said it now
+// Whether the user said what the key sums up within a little while before, and remembers that they said it now
 func (a *account) again(key string) bool {
 	now := time.Now()
 	a.mu.Lock()
@@ -529,7 +529,7 @@ func (a *account) again(key string) bool {
 	return false
 }
 
-// Hands a message to the host once no more words of the same person's came in the chat for a while: the service hands a long message
+// Hands a message to the host once no more words of the same user's came in the chat for a while: the service hands a long message
 // out in parts, which are taken as one, their words joined in order. A message with files goes at once, after the words that waited
 // before it
 func (a *account) gather(message gateway.Message) {
@@ -663,11 +663,11 @@ func seal(key, plain []byte) []byte {
 	return sealed
 }
 
-// Reads the bytes of a file a person sent: fetched from where the service keeps it, and decrypted with the key its message carried
+// Reads the bytes of a file a user sent: fetched from where the service keeps it, and decrypted with the key its message carried
 func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	var parts []string
 	if json.Unmarshal([]byte(file.ID), &parts) != nil || len(parts) != 3 {
-		return nil, errors.New("WeChat gave no way to read the file.")
+		return nil, errors.New("WeChat did not provide a way to read the file.")
 	}
 	address := parts[2]
 	if parts[0] != "" {

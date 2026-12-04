@@ -23,7 +23,7 @@ const (
 	Alerted = "alerted"
 	// A run of the job went well, which a failure of the same kind opens again
 	Resolved = "resolved"
-	// A person acknowledged it, so failures of its kind are no longer told
+	// A user acknowledged it, so failures of its kind are no longer told
 	Closed = "closed"
 )
 
@@ -84,7 +84,7 @@ func head(text string, n int) string {
 	return text
 }
 
-// Kind of failure an error names: rate_limit, timeout, auth, delivery, config, script, agent, else unknown
+// Kind of failure an error names: rate_limit, timeout, auth, delivery, config, script, agent, otherwise unknown
 func Classify(text string) string {
 	text = normal(text)
 	if text == "" {
@@ -172,7 +172,7 @@ func (b *Book) Get(id string) *Incident {
 }
 
 // Notes a failure of the job with its error, masked by mask, and the output its run kept: the incident of its kind, made when there is
-// none and opened again when it was resolved; and whether it is new or opened again
+// none and opened again when it was resolved. And whether it is new or opened again
 func (b *Book) Failed(job, text, output string, now time.Time, mask func(string) string) (*Incident, bool) {
 	signature := Signature(job, text)
 	id := ID(job, signature)
@@ -198,7 +198,7 @@ func (b *Book) Failed(job, text, output string, now time.Time, mask func(string)
 	return i, true
 }
 
-// Whether a failure under the incident is told: never once a person acknowledged it, always while it was not told yet, and once told again
+// Whether a failure under the incident is told: never once a user acknowledged it, always while it was not told yet, and once told again
 // only after the gap given, every time for a gap of zero
 func (i *Incident) Due(now time.Time, gap time.Duration) bool {
 	switch i.State {
@@ -210,7 +210,7 @@ func (i *Incident) Due(now time.Time, gap time.Duration) bool {
 	return true
 }
 
-// Notes that the incident was told now, unless a person closed it meanwhile
+// Notes that the incident was told now, unless a user closed it meanwhile
 func (b *Book) Told(id string, now time.Time) bool {
 	i := b.Get(id)
 	if i == nil || i.State == Closed {
@@ -220,7 +220,7 @@ func (b *Book) Told(id string, now time.Time) bool {
 	return true
 }
 
-// Resolves the open incidents of a job whose run went well; those it resolved
+// Resolves the open incidents of a job whose run went well. Those it resolved
 func (b *Book) Recovered(job string, now time.Time) []*Incident {
 	var out []*Incident
 	for _, i := range b.Incidents {
@@ -232,7 +232,7 @@ func (b *Book) Recovered(job string, now time.Time) []*Incident {
 	return out
 }
 
-// Closes the incident as a person acknowledged it, so failures of its kind are no longer told; false for none, or one closed already
+// Closes the incident as a user acknowledged it, so failures of its kind are no longer told. false for none, or one closed already
 func (b *Book) Ack(id string, now time.Time) bool {
 	i := b.Get(id)
 	if i == nil || i.State == Closed {

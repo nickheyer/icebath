@@ -31,7 +31,7 @@ func Targets() []string {
 	return []string{User, Notes}
 }
 
-// Name of the target's file as a person reads it
+// Name of the target's file as a user reads it
 func Title(target string) string {
 	if target == User {
 		return "About you"
@@ -39,7 +39,7 @@ func Title(target string) string {
 	return "Notes"
 }
 
-// What the target's file holds, as a person reads it
+// What the target's file holds, as a user reads it
 func About(target string) string {
 	if target == User {
 		return "What the agent knows of who you are and how you work"
@@ -75,17 +75,17 @@ const (
 	Fine Problem = iota
 	// The file is there but could not be read or decoded, so writing it could lose what it holds
 	Unreadable
-	// An op the store does not take, such as one of an unknown action or one missing its text; Detail names the field
+	// An op the store does not take, such as one of an unknown action or one missing its text. Detail names the field
 	Invalid
-	// Text the strict scan flags; Detail names the pattern
+	// Text the strict scan flags. Detail names the pattern
 	Flagged
-	// The change would grow the file past its limit; Used is what it would hold
+	// The change would grow the file past its limit. Used is what it would hold
 	Full
-	// The text of the op is in no entry; Closest holds the entries sharing most of its words
+	// The text of the op is in no entry. Closest holds the entries sharing most of its words
 	NoMatch
-	// The text of the op is in several entries; Matches holds them
+	// The text of the op is in several entries. Matches holds them
 	Ambiguous
-	// The span is in the entry more than once; Count says how often
+	// The span is in the entry more than once. Count says how often
 	Repeated
 	// The patch leaves the entry as it was
 	Unchanged
@@ -144,7 +144,7 @@ type Op struct {
 // Whether the op deletes text: a patch or a remove
 func (o Op) Destructive() bool { return o.Action == OpPatch || o.Action == OpRemove }
 
-// The change the op makes to its entry as a person reads it: the entry before, empty for an add, and after, empty for a remove
+// The change the op makes to its entry as a user reads it: the entry before, empty for an add, and after, empty for a remove
 func (o Op) Change() (before, after string) {
 	switch o.Action {
 	case OpAdd:
@@ -243,7 +243,7 @@ type notesFile struct {
 // Files of notes as last read, by path
 var notesRead parsed[notesFile]
 
-// The target's file as it stands, read again only when it changed since it was last read; a file that can't be read holds nothing and is
+// The target's file as it stands, read again only when it changed since it was last read. A file that can't be read holds nothing and is
 // read again each time, so it is seen once it can be
 func (s *Store) file(target string) notesFile {
 	path := s.Path(target)
@@ -310,7 +310,7 @@ func (p *parsed[T]) get(path, version string, settled bool) (T, bool, uint64) {
 }
 
 // Keeps what the file at the path held when it had the version given, unless a file was forgotten since the generation the parse began
-// in; past the most kept, the file asked for longest ago goes
+// in. Past the most kept, the file asked for longest ago goes
 func (p *parsed[T]) put(path, version string, value T, generation uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -387,7 +387,7 @@ func (s *Store) Apply(ctx context.Context, target string, ops []Op) (Result, err
 	return s.batch(ctx, target, ops, true)
 }
 
-// Entry each destructive op of the batch picks now, read under the lock, or the problem applying it would meet; nothing is written
+// Entry each destructive op of the batch picks now, read under the lock, or the problem applying it would meet. Nothing is written
 func (s *Store) Resolve(ctx context.Context, target string, ops []Op) (Result, error) {
 	return s.batch(ctx, target, ops, false)
 }
@@ -397,7 +397,7 @@ func (s *Store) Add(ctx context.Context, target, text string) (Result, error) {
 	return s.Apply(ctx, target, []Op{{Action: OpAdd, Content: text}})
 }
 
-// Puts the text in place of the whole entry, as the Memory screen edits one; an emptied entry is removed
+// Puts the text in place of the whole entry, as the Memory screen edits one. An emptied entry is removed
 func (s *Store) Set(ctx context.Context, target, entry, text string) (Result, error) {
 	if strings.TrimSpace(text) == "" {
 		return s.Remove(ctx, target, entry)
@@ -478,7 +478,7 @@ func (s *Store) batch(ctx context.Context, target string, ops []Op, commit bool)
 	return out, nil
 }
 
-// Applies one op of a batch to the working entries, recording what it did in the result; the problem it met, Fine when it went
+// Applies one op of a batch to the working entries, recording what it did in the result. The problem it met, Fine when it went
 func apply(working *[]string, op Op, out *Result, at int) Result {
 	content, old := op.Content, op.Old
 	if op.Action != OpPatch {
@@ -583,7 +583,7 @@ func fold(text string) string {
 
 func alnum(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-// Indexes of the entries old names: a whole entry first, else those holding it exactly, else as folded
+// Indexes of the entries old names: a whole entry first, otherwise those holding it exactly, otherwise as folded
 func matches(entries []string, old string) []int {
 	var whole, exact []int
 	for i, entry := range entries {

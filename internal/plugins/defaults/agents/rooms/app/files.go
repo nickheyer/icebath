@@ -142,7 +142,7 @@ func (r *room) attach(path string) tea.Cmd {
 
 // Keeps the file at the path in the room under the upload id, which keeping the same bytes again under gives the file kept the first time.
 // It refuses first what is no file, an empty one, one past most bytes, and one that takes the files of the message past whole bytes with
-// the held bytes already attached; a limit of zero is none known
+// the held bytes already attached. A limit of zero is none known
 func (d *desk) upload(ctx context.Context, id, upload, path string, most, whole, held int64) (*roomsv1.File, error) {
 	shown := fsx.Tilde(path)
 	info, err := os.Stat(path)
@@ -156,15 +156,15 @@ func (d *desk) upload(ctx context.Context, id, upload, path string, most, whole,
 	case info.IsDir():
 		return nil, errors.New(shown + " is a folder. Attach the files in it one at a time.")
 	case !info.Mode().IsRegular():
-		return nil, errors.New(shown + " is no file a message can carry.")
+		return nil, errors.New(shown + " is not a file that can be attached.")
 	case info.Size() == 0:
-		return nil, errors.New(shown + " is empty, and a room takes no empty file.")
+		return nil, errors.New(shown + " is empty, and empty files can't be attached.")
 	case most > 0 && info.Size() > most:
 		return nil, errors.New(shown + " is " + render.Bytes(info.Size()) + ", and a room takes files of " + render.Bytes(most) +
 			" at most.")
 	case whole > 0 && held+info.Size() > whole:
-		return nil, errors.New("With " + shown + " the files of the message would come to more than the " + render.Bytes(whole) +
-			" one message takes. Send those attached first, or drop them.")
+		return nil, errors.New("Adding " + shown + " would put the message's files over the " + render.Bytes(whole) +
+			" limit per message. Send the attached files first, or remove them.")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -182,7 +182,7 @@ func (d *desk) upload(ctx context.Context, id, upload, path string, most, whole,
 	return kept.GetFile(), nil
 }
 
-// Takes the files attached to the next message off it; the room lets go of them once they are past their time
+// Takes the files attached to the next message off it. The room lets go of them once they are past their time
 func (r *room) detach() tea.Cmd {
 	n := len(r.attached)
 	if n == 0 {
@@ -238,7 +238,7 @@ func (s *sheet) open(file *roomsv1.File) tea.Cmd {
 			case err != nil:
 				return s.hub.Fail(tui.Reason(err))
 			case saved != "":
-				return s.hub.Done("Saved " + fsx.Tilde(saved) + ", as it can't be shown here.")
+				return s.hub.Done("Saved " + fsx.Tilde(saved) + " because it can't be shown here.")
 			}
 			s.hub.Quiet()
 			if picture {
@@ -288,13 +288,13 @@ func place(dir, name string, data []byte) (string, error) {
 	return path, nil
 }
 
-// Page of a picture, drawn as large as the page as the terminal draws images and Images asks; in the plain style, which draws none, a line
+// Page of a picture, drawn as large as the page as the terminal draws images and Images asks. In the plain style, which draws none, a line
 // saying so
 func (d *desk) picture(title string, data []byte) *cards.Page {
 	return cards.NewPage(d.kit.Env, cards.PageSpec{Title: title, Key: "rooms.picture", Fitted: true, Picture: d.kit.Env.Graphics.Picture(data),
 		Lines: func(int) []string {
 			if t := d.kit.Env.Theme; t.Plain {
-				return []string{render.Dim("The plain style draws no images. Save the file to look at it.", t)}
+				return []string{render.Dim("The plain style can't show images. Save the file to view it.", t)}
 			}
 			return nil
 		}})

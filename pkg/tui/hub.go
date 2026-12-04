@@ -23,9 +23,9 @@ type Choice struct {
 	Title string
 	// What the choice is, shown in the pane beside the list while it is in hand, never in the list
 	Detail string
-	// Heading the choice is listed under, the choices of one heading together in the order given; none for a list with no headings
+	// Heading the choice is listed under, the choices of one heading together in the order given. None for a list with no headings
 	Group string
-	// Word on the button while the choice is in hand, such as Add for a choice that ends a job where the others lead on; the list's own
+	// Word on the button while the choice is in hand, such as Add for a choice that ends a job where the others lead on. The list's own
 	// verb when empty
 	Verb string
 }
@@ -79,6 +79,22 @@ func (k *Kit) PickAsked(hub *cards.Hub, ask Ask, title string, intro []string, v
 		hub.Empties(list, func() tea.Cmd { return tea.Batch(leave(), empty()) })
 	}
 	return cmd
+}
+
+// PickField opens the choices of a form's choice field in a list over the hub and keeps the one picked in the field.
+// While the field holds a choice it may be left without, the empty key leaves it so.
+func (k *Kit) PickField(hub *cards.Hub, form *cards.Form, field cards.Field) tea.Cmd {
+	choices := make([]Choice, len(field.Choices))
+	for i, choice := range field.Choices {
+		choices[i] = Choice{ID: choice.Value, Title: choice.Label, Detail: choice.Meaning}
+	}
+	var ask Ask
+	if field.Unset {
+		ask.Empty = func() tea.Cmd { return form.Commit(field.ID, "") }
+	}
+	return k.PickAsked(hub, ask, field.Label, nil, lang.T("choose"), choices, form.Value(field.ID), func(choice Choice) tea.Cmd {
+		return form.Commit(field.ID, choice.ID)
+	})
 }
 
 // List to pick one of the choices from by their titles, the one in use marked and in hand, what that one is in the pane beside the list;
@@ -151,7 +167,7 @@ type Picker struct {
 	// Keys of the settings kept as one choice with the setting at key: one row shows them all and their own rows are left out. Nil for
 	// a kind whose choice is one value
 	Beside func(key string) []string
-	// What the row shows for the values held; the value in the settings service's own words when nil or when it answers nothing
+	// What the row shows for the values held. The value in the settings service's own words when nil or when it answers nothing
 	Shown func(ask Ask) string
 }
 
@@ -163,19 +179,17 @@ type Ask struct {
 	Key string
 	// Values held now, as YAML, by key: the setting's own and those of the settings beside it
 	Values map[string]string
-	// Choices listed before the things, such as what is in effect when nothing is picked
-	First []Choice
 	// Profile whose things are listed, the one in use when empty
 	Profile string
 	// What of the kind to list, as the setting's Picks says after the kind, such as the provider whose models alone are listed: the
-	// picker's own to read; empty for every thing of the kind
+	// picker's own to read. Empty for every thing of the kind
 	Of string
 	// The setting at Key is a list and one item of it is asked for: Values holds that item alone under Key, nothing for a new one, and Done
 	// is handed the one item picked under Key, the asker keeping the list
 	Item bool
-	// Word on the button that picks, the job's verb when the pick ends a job, such as Add; choose when empty
+	// Word on the button that picks, the job's verb when the pick ends a job, such as Add. Choose when empty
 	Verb string
-	// Handed the values to keep, as YAML, by key; a value of null puts a default back. The asker ends the job once they are kept
+	// Handed the values to keep, as YAML, by key. A value of null puts a default back. The asker ends the job once they are kept
 	Done func(values map[string]string) tea.Cmd
 	// Empty stores the setting's empty value. It is nil for a setting that can't be left empty.
 	Empty func() tea.Cmd
@@ -238,7 +252,7 @@ func (k *Kit) Ask(hub *cards.Hub, title string, field cards.Field, submit string
 	return k.ask(hub, title, field, submit, true, done, nil)
 }
 
-// Ask that takes an empty answer too, for a value a person takes away by leaving its field empty
+// Ask that takes an empty answer too, for a value a user takes away by leaving its field empty
 func (k *Kit) AskAny(hub *cards.Hub, title string, field cards.Field, submit string, done func(text string) tea.Cmd) tea.Cmd {
 	return k.ask(hub, title, field, submit, false, done, nil)
 }
@@ -290,7 +304,7 @@ func Call[R any](hub *cards.Hub, call func() (R, error), then func(result R) tea
 }
 
 // What a list says in place of its rows: why they could not be read, that they are being read, which the list shows beside a spinner
-// until they come, else what it says of having none
+// until they come, otherwise what it says of having none
 func Waiting(loaded bool, err error, none string) string {
 	switch {
 	case err != nil:

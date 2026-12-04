@@ -27,7 +27,7 @@ var setupKeys = []keys.Action{
 }
 
 // Screen of /terminal-setup: what the terminal the app runs in needs to send it every key, shown as a plan before anything is written, made
-// on the person's word; undo takes out what it added
+// on the user's word. Undo takes out what it added
 func terminalSetupScreen() tui.Screen {
 	return tui.Screen{
 		ID:      "terminal-setup",
@@ -104,7 +104,7 @@ func changing(plans []termsetup.Plan) bool {
 }
 
 // The page of the plans: for each terminal what it misses, each file to be written with what goes into it and where its copy is kept, each
-// program to be run, what is said after; the key that makes the changes while there are some
+// program to be run, what is said after. The key that makes the changes while there are some
 func showSetup(kit *tui.Kit, plans []termsetup.Plan, undo bool) tea.Cmd {
 	var hub *cards.Hub
 	var page *cards.Page
@@ -224,7 +224,7 @@ func setupLines(kit *tui.Kit, plans []termsetup.Plan, undo bool) []string {
 		if len(plan.Changes) == 0 {
 			lines = append(lines, plan.Notes...)
 		} else if key := kit.Env.Keys.Display(setupWrite); key != "" {
-			lines = append(lines, render.Dim(key+" makes the changes; nothing is written before.", t))
+			lines = append(lines, render.Dim(key+" applies the changes. Nothing is written until then.", t))
 		}
 	}
 	return lines

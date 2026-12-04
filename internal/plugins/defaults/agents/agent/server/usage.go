@@ -108,7 +108,7 @@ func (a *Agent) countUsage(r *run, route provider.Route, task string, usage *pro
 }
 
 // Seconds the newest calls of the session took on average, and the tokens a second they wrote over that time, as alpha's status bar
-// reads them; zeros before a call ran here
+// reads them. Zeros before a call ran here
 func (s spent) pace() (latency, rate float64) {
 	n := min(len(s.latency), len(s.output))
 	var took time.Duration
@@ -161,7 +161,7 @@ func (a *Agent) capture(r *run, route provider.Route, header http.Header) {
 // Why a session falls back when its provider wants paying
 const billingReason = "the account is out of credit or usage"
 
-// Failure of a route whose provider wants paying, saying where its account adds credit; for a subscription signed in with OAuth, where its
+// Failure of a route whose provider wants paying, saying where its account adds credit. For a subscription signed in with OAuth, where its
 // usage is seen, hedged when only the error's words said so, as a content filter's refusal can read the same
 func (a *Agent) billing(route provider.Route, err error) error {
 	failure, _ := errors.AsType[*provider.APIError](err)
@@ -235,7 +235,7 @@ func (a *Agent) usageLines(r *run, session *sessionsv1.Session) string {
 	return out.String()
 }
 
-// What the session's calls cost as the store counts them: an estimate, or included in a subscription; empty when not known
+// What the session's calls cost as the store counts them: an estimate, or included in a subscription. Empty when not known
 func costLabel(total *sessionsv1.Usage) string {
 	switch {
 	case total.GetCostStatus() == "included" && total.GetEstimatedCost() == 0:
@@ -355,7 +355,7 @@ func (a *Agent) Usage(ctx context.Context, id, argument string) (string, error) 
 		lines = append(lines, account...)
 	}
 	if len(lines) == 0 {
-		return "This session has used no tokens yet. Send a message, then look again.", nil
+		return "This session has not used any tokens yet. Send a message, then check again.", nil
 	}
 	return strings.TrimRight(strings.Join(lines, "\n"), "\n"), nil
 }
@@ -370,7 +370,7 @@ func (a *Agent) modelInfo(settings *config.Config, route provider.Route) string 
 	if window := a.window(a.ctx, settings, route); window > 0 {
 		fmt.Fprintf(&out, "\nContext window: %s tokens", strs.Thousands(int64(window)))
 		if _, set := a.models.Host().WindowSet(settings, route); set {
-			out.WriteString(", as you set it in the model limits of /providers")
+			out.WriteString(", from your model limits in /providers")
 		}
 	}
 	if known && info.MaxOutput > 0 {
@@ -385,7 +385,7 @@ func (a *Agent) modelInfo(settings *config.Config, route provider.Route) string 
 	return out.String()
 }
 
-// Fetches the online model catalog again and forgets the model lists kept for the session's provider, so the next listing reads them anew
+// Fetches the online model catalog again and forgets the model lists kept for the session's provider, so the next listing reads them again
 func (a *Agent) RefreshModels(ctx context.Context, id string) error {
 	r, err := a.run(id)
 	if err != nil {

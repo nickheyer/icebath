@@ -47,7 +47,7 @@ func (c *catalog) setNamed(name string) *toolsv1.Set {
 	return nil
 }
 
-// Toolsets the page lists under their heading: those made of others, shipped and the person's own, and any with something wrong
+// Toolsets the page lists under their heading: those made of others, shipped and the user's own, and any with something wrong
 func (c *catalog) composites() []*toolsv1.Set {
 	var out []*toolsv1.Set
 	for _, set := range c.sets {
@@ -58,7 +58,7 @@ func (c *catalog) composites() []*toolsv1.Set {
 	return out
 }
 
-// Cells of a place's row: its title, and what it starts from with how many tools it gets, marked when a person changed it
+// Cells of a place's row: its title, and what it starts from with how many tools it gets, marked when a user changed it
 func (c *catalog) placeCells(place *toolsv1.Place) []string {
 	t := c.kit.Env.Theme
 	said := strs.Count(len(place.GetTools()), "tool") + " from " + place.GetBase()
@@ -71,7 +71,7 @@ func (c *catalog) placeCells(place *toolsv1.Place) []string {
 	return []string{place.GetTitle(), render.Dim(t.Glyphs.Forward, t), said}
 }
 
-// Whether a person changed what the place gets
+// Whether a user changed what the place gets
 func changed(place *toolsv1.Place) bool {
 	return place.GetBase() != place.GetBundle() || len(place.GetOn()) > 0 || len(place.GetOff()) > 0
 }
@@ -85,7 +85,7 @@ func (c *catalog) placeDetail(place *toolsv1.Place) []string {
 		lines[len(lines)-1] = fmt.Sprintf("Starts from %s, in place of %s, which it comes with.", place.GetBase(), place.GetBundle())
 	}
 	if !place.GetOpen() {
-		lines = append(lines, "Takes nothing else: no toolset of a plugin or a server is added.")
+		lines = append(lines, "Nothing else is added, including plugin and server toolsets.")
 	}
 	if on := place.GetOn(); len(on) > 0 {
 		lines = append(lines, "Turned on here: "+strings.Join(on, ", ")+".")
@@ -126,7 +126,7 @@ func (c *catalog) setDetail(set *toolsv1.Set) []string {
 	case set.GetOff():
 		lines = append(lines, "Off on every place until you turn it on there.")
 	case set.GetLoose():
-		lines = append(lines, "A toolset of a plugin or a server, which every place that takes those gets without being named.")
+		lines = append(lines, "A plugin or server toolset. Places that accept those get it automatically.")
 	}
 	for _, problem := range set.GetProblems() {
 		lines = append(lines, render.Warm(problem, t))
@@ -134,7 +134,7 @@ func (c *catalog) setDetail(set *toolsv1.Set) []string {
 	return lines
 }
 
-// Opens the settings that hold the person's own toolsets, where one is made, changed or removed
+// Opens the settings that hold the user's own toolsets, where one is made, changed or removed
 func (c *catalog) ownSets() tea.Cmd {
 	return c.kit.Open(configapp.Settings, profile.Join(c.profile, toolsconfig.Toolsets))
 }
@@ -146,14 +146,14 @@ type spotLine struct {
 }
 
 // Opens the page of a place: every toolset with whether the place gets it, enter turning it on or off there and edit starting the place
-// from it, then every tool the place holds with where it comes from; remove puts the place back as shipped
+// from it, then every tool the place holds with where it comes from. Remove puts the place back as shipped
 func (c *catalog) placePage(name string) tea.Cmd {
 	t := c.kit.Env.Theme
 	var lines []spotLine
 	var shown [][]string
 	var view *cards.List
 	view = cards.NewList(c.kit.Env, cards.ListSpec{
-		Title:   "Tools of " + c.placeTitle(name),
+		Title:   c.placeTitle(name) + " tools",
 		Glyph:   t.Glyphs.Tools,
 		Key:     Screen + ":" + PlaceOf + name,
 		Context: cards.HubContext,
@@ -230,7 +230,7 @@ func (c *catalog) placePage(name string) tea.Cmd {
 	return c.hub.Push(view)
 }
 
-// What a person calls the place of the name, the name itself when it is not known
+// What a user calls the place of the name, the name itself when it is not known
 func (c *catalog) placeTitle(name string) string {
 	if place := c.spot(name); place != nil {
 		return place.GetTitle()
@@ -272,7 +272,7 @@ func (c *catalog) gets(name string, set *toolsv1.Set) bool {
 	return true
 }
 
-// Cells of a row of a place's page: a toolset with On, Off or how many of its tools the place holds; a tool with its title
+// Cells of a row of a place's page: a toolset with On, Off or how many of its tools the place holds. A tool with its title
 func (c *catalog) spotCells(name string, l spotLine) []string {
 	t := c.kit.Env.Theme
 	if l.tool != nil {

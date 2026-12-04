@@ -118,7 +118,7 @@ func kind(v any) string {
 	return "dict"
 }
 
-// JSON text of the record: UTF-8, else UTF-16 by its byte order mark
+// JSON text of the record: UTF-8, otherwise UTF-16 by its byte order mark
 func recordText(raw []byte) (string, error) {
 	if utf8.Valid(raw) {
 		return strings.TrimPrefix(string(raw), "\uFEFF"), nil
@@ -250,7 +250,7 @@ func vscodeCredential(env environment, lib msal) (*vscode, error) {
 	return c, nil
 }
 
-// Token through the broker, whose library is installed on first use; a failure lets the chain go on
+// Token through the broker, whose library is installed on first use. A failure lets the chain go on
 func (c *vscode) token(ctx context.Context, scopes []string) (token, error) {
 	if c.why != "" {
 		return token{}, &unavailable{c.why}
@@ -353,7 +353,7 @@ type brokerOptions struct {
 	inChain bool
 }
 
-// Broker sign-in: the token the application keeps for the record's account, else the broker's
+// Broker sign-in: the token the application keeps for the record's account, otherwise the broker's
 type brokered struct {
 	opts      brokerOptions
 	env       environment
@@ -798,7 +798,7 @@ func decorated(scopes []string) []string {
 	return append(append([]string{}, scopes...), "offline_access", "openid", "profile")
 }
 
-// A token kept for the account that is fresh, else the broker's renewal for a broker account, else the account's refresh token
+// A token kept for the account that is fresh, otherwise the broker's renewal for a broker account, otherwise the account's refresh token
 func (app *public) silent(ctx context.Context, scopes []string, account cachedAccount) (map[string]any, error) {
 	now := time.Now().Unix()
 	var kept map[string]any
@@ -901,14 +901,14 @@ func (app *public) post(ctx context.Context, form url.Values, headers map[string
 	return data, err
 }
 
-// One interactive sign-in: its prompt and how long it may wait for the person
+// One interactive sign-in: its prompt and how long it may wait for the user
 type interactiveRequest struct {
 	scopes  []string
 	prompt  string
 	timeout time.Duration
 }
 
-// Interactive sign-in through the broker when it is on, else the browser on a loopback redirect
+// Interactive sign-in through the broker when it is on, otherwise the browser on a loopback redirect
 func (app *public) interactive(ctx context.Context, req interactiveRequest) (map[string]any, error) {
 	if app.broker != nil {
 		response, err := app.viaBroker(ctx, req)
@@ -920,7 +920,7 @@ func (app *public) interactive(ctx context.Context, req interactiveRequest) (map
 	return app.viaBrowser(ctx, req)
 }
 
-// Broker sign-in in the order the OIDC prompt values ask: silently for none, else with the account picker
+// Broker sign-in in the order the OIDC prompt values ask: silently for none, otherwise with the account picker
 func (app *public) viaBroker(ctx context.Context, req interactiveRequest) (map[string]any, error) {
 	authority := "https://" + app.instance + "/" + app.tenant
 	if req.prompt == "none" || req.prompt == "" {
@@ -969,7 +969,7 @@ func (app *public) brokerParams(authority string, scopes []string) (*msalruntime
 	return params, nil
 }
 
-// Broker sign-in, silent or parented on the console window, else the desktop's
+// Broker sign-in, silent or parented on the console window, otherwise the desktop's
 func (app *public) brokerSignIn(ctx context.Context, authority string, req interactiveRequest, interactively bool) (map[string]any, error) {
 	params, err := app.brokerParams(authority, req.scopes)
 	if err != nil {

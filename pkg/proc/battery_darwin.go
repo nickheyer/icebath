@@ -12,7 +12,7 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-// The internal battery as IOKit's power sources describe it, read without cgo, else as pmset, which every macOS has, tells it; and
+// The internal battery as IOKit's power sources describe it, read without cgo, otherwise as pmset, which every macOS has, tells it; and
 // whether Low Power Mode is on. None on a Mac without one
 func readBattery() (Battery, bool) {
 	b, has, read := iokitBattery()
@@ -25,7 +25,7 @@ func readBattery() (Battery, bool) {
 	return b, has
 }
 
-// What pmset says of the internal batteries: the property lists of pmset -g ps -xml, IOKit's own keys, else the lines of pmset -g batt
+// What pmset says of the internal batteries: the property lists of pmset -g ps -xml, IOKit's own keys, otherwise the lines of pmset -g batt
 func pmsetRead() (Battery, bool) {
 	if b, has, read := pmsetSources(pmset("-g", "ps", "-xml")); read {
 		return b, has
@@ -99,7 +99,7 @@ var powerFrameworks = sync.OnceValues(func() (powerCalls, bool) {
 	return calls, true
 })
 
-// The first internal battery of IOKit's power sources and how many there are; read false when IOKit could not be asked, so pmset is
+// The first internal battery of IOKit's power sources and how many there are. Read false when IOKit could not be asked, so pmset is
 func iokitBattery() (b Battery, has, read bool) {
 	defer func() {
 		if recover() != nil {

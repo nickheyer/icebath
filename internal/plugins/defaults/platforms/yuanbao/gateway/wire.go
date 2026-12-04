@@ -348,7 +348,7 @@ func decodeJSONPush(data []byte) (push, bool) {
 	return out, out.From != "" || len(out.Body) > 0 || out.Command != ""
 }
 
-// One message of a chat record a person passed on
+// One message of a chat record a user passed on
 type forwarded struct {
 	Sender string
 	Plain  string
@@ -366,7 +366,7 @@ type forwardedMedia struct {
 	Size                int64
 }
 
-// Reads a chat record a person passed on, false for one of another kind than a list of messages
+// Reads a chat record a user passed on, false for one of another kind than a list of messages
 func decodeForwarded(data []byte) ([]forwarded, bool) {
 	f, ok := parse(data)
 	if !ok || f.number(1) != 1 {

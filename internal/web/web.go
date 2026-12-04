@@ -147,7 +147,7 @@ type Backend struct {
 	Title string
 	// What it is and what it needs
 	About string
-	// Settings a person sets to use it, such as its key and its address
+	// Settings a user sets to use it, such as its key and its address
 	Settings []string
 	Plans    []Plan
 	// Search returns the answer, or an error that stops the call. A backend that cannot search leaves it nil
@@ -242,7 +242,7 @@ func (r snapshot) Backends(cfg *config.Config) []Backend {
 	return r.backends
 }
 
-// Whether a backend is set up, asked once for the settings given and answered again from then on; asked each time for any other settings
+// Whether a backend is set up, asked once for the settings given and answered again from then on. Asked each time for any other settings
 func askedOnce(cfg *config.Config, ready func(cfg *config.Config) bool) func(cfg *config.Config) bool {
 	answer := sync.OnceValue(func() bool { return ready(cfg) })
 	return func(asked *config.Config) bool {
@@ -264,7 +264,7 @@ func (r *Registry) Backend(cfg *config.Config, name string) (Backend, bool) {
 	return Backend{}, false
 }
 
-// Reader of document files of the first backend that can read them, when hosted reading is on; nil when none can
+// Reader of document files of the first backend that can read them, when hosted reading is on. nil when none can
 func (r *Registry) Parse(cfg *config.Config) func(ctx context.Context, data []byte, filename string) (string, error) {
 	if !cfg.GetBool(webconfig.HostedParsing) {
 		return nil
@@ -279,8 +279,8 @@ func (r *Registry) Parse(cfg *config.Config) func(ctx context.Context, data []by
 	return nil
 }
 
-// Name of the backend that serves the capability: the one pinned for it, else the one chosen for both, else the first set up, else a
-// free one, else the fallback. Empty when there is none at all
+// Name of the backend that serves the capability: the one pinned for it, otherwise the one chosen for both, otherwise the first set up,
+// otherwise a free one, otherwise the fallback. Empty when there is none at all
 func (r *Registry) Choice(cfg *config.Config, capability Capability) string {
 	if name := r.Settled(cfg, capability); name != "" {
 		return name
@@ -296,8 +296,8 @@ func (r *Registry) Choice(cfg *config.Config, capability Capability) string {
 	return ""
 }
 
-// Name of the backend the settings or what is set up give the capability: the one pinned for it, else the one chosen for both, else on
-// Automatic the first set up. Empty when it is left to the free ring
+// Name of the backend the settings or what is set up give the capability: the one pinned for it, otherwise the one chosen for both,
+// otherwise on Automatic the first set up. Empty when it is left to the free ring
 func (r *Registry) Settled(cfg *config.Config, capability Capability) string {
 	if chosen := r.Named(cfg, capability); chosen != "" {
 		return chosen
@@ -334,8 +334,8 @@ func (r *Registry) free(cfg *config.Config) string {
 	return ""
 }
 
-// Backend that answers the capability when it is asked for by what is set up rather than by name: the one chosen when it serves it, else
-// on Automatic the only one set up, else the first set up by rank, else on Free or Automatic a free one
+// Backend that answers the capability when it is asked for by what is set up rather than by name: the one chosen when it serves it,
+// otherwise on Automatic the only one set up, otherwise the first set up by rank, otherwise on Free or Automatic a free one
 func (r *Registry) Active(cfg *config.Config, capability Capability) (Backend, bool) {
 	if chosen := r.Named(cfg, capability); chosen != "" {
 		if backend, ok := r.Backend(cfg, chosen); ok && backend.serves(capability) {
@@ -461,7 +461,7 @@ func pin(capability Capability) string {
 	return webconfig.ExtractBackend
 }
 
-// Backend a web backend setting names, lower cased; empty for Free, Automatic or an empty pin
+// Backend a web backend setting names, lower cased. Empty for Free, Automatic or an empty pin
 func Chosen(cfg *config.Config, key string) string {
 	switch name := normal(cfg.GetString(key)); name {
 	case webconfig.Free, webconfig.Auto:
@@ -539,7 +539,7 @@ func New(cfg *config.Config) *Web {
 		var options []config.Option
 		if capability == "" {
 			options = []config.Option{{Value: webconfig.Free, Title: "Free", About: w.FreeAbout(values)},
-				{Value: webconfig.Auto, Title: "Automatic", About: "The first service you have a key for, else Free"}}
+				{Value: webconfig.Auto, Title: "Automatic", About: "The first service you have a key for, otherwise Free"}}
 		}
 		for _, backend := range w.Backends(values) {
 			if capability == "" || backend.serves(Capability(capability)) {

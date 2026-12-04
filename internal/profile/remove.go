@@ -20,7 +20,7 @@ type Done struct {
 	Path string
 	// Name the profile has now, or the name the default profile shows
 	Name string
-	// What was done besides the act itself, and what failed, each a sentence; the act stands all the same, and every terminal tries what
+	// What was done besides the act itself, and what failed, each a sentence. The act stands all the same, and every terminal tries what
 	// failed again as it follows the act and at its next start
 	Done, Failed []string
 	// Why a delete failed once nothing could stop it
@@ -169,7 +169,7 @@ func (p *Profiles) Rename(old, renamed string, by Asking) (Done, error) {
 		if !slices.Contains(history, oldCanon) {
 			history = append(history, oldCanon)
 		}
-		// The history only tells; a rename it could not record is no failure
+		// The history only tells. A rename it could not record is no failure
 		WriteMeta(newDir, MetaUpdate{PreviousNames: &history})
 		if p.Start() == oldCanon {
 			if err := p.config.Use(newCanon); err != nil {
@@ -203,7 +203,7 @@ func (p *Profiles) displayName(name string) (Done, error) {
 		cleaned = ""
 	}
 	if n := utf8.RuneCountInString(cleaned); n > 64 {
-		return Done{}, &ValueError{fmt.Sprintf("The name is %s long, and the most it can be is 64.", strs.Counted(float64(n), "characters"))}
+		return Done{}, &ValueError{fmt.Sprintf("The name is %s long, and the maximum is 64.", strs.Counted(float64(n), "characters"))}
 	}
 	dir := p.Dir(Default)
 	if err := WriteMeta(dir, MetaUpdate{DisplayName: &cleaned}); err != nil {

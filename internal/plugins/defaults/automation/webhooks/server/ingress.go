@@ -82,11 +82,11 @@ func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, 
 	switch {
 	case hook.Problem != "":
 		// A route the settings declare that does not read takes nothing until the settings are put right, which its sender may wait for
-		return refuse(hook.Name, event, http.StatusServiceUnavailable, "The route is declared in the settings and does not read: "+hook.Problem)
+		return refuse(hook.Name, event, http.StatusServiceUnavailable, "The route is declared in the settings and is invalid: "+hook.Problem)
 	case hook.Disabled:
 		return refuse(hook.Name, event, http.StatusForbidden, "The webhook is off.")
 	case hook.Unsigned && !s.loopback():
-		return refuse(hook.Name, event, http.StatusForbidden, "Unsigned events are taken only while the listener takes events from this computer alone.")
+		return refuse(hook.Name, event, http.StatusForbidden, "Unsigned events are only accepted while the listener only accepts local events.")
 	case !hook.Unsigned:
 		verdict, err := verify(cfg.Profile(), hook, header, body)
 		if err != nil {
@@ -174,7 +174,7 @@ func (s *Service) take(ctx context.Context, cfg *config.Config, hook *Hook, head
 	case hook.DeliverOnly:
 		return s.deliverOnly(ctx, arrived)
 	case hook.Coalesce != nil && s.groups.add(arrived):
-		return answered{code: http.StatusAccepted, status: statusCoalesced, reason: "Waiting for more events of the same thing."}
+		return answered{code: http.StatusAccepted, status: statusCoalesced, reason: "Waiting for more events in the same group."}
 	}
 	run, err := s.dispatch(arrived, arrived.prompt)
 	if err != nil {
@@ -201,7 +201,7 @@ func (s *Service) addresses(cfg *config.Config, hook *Hook, payload any, event s
 		if strings.Contains(rest, "{") {
 			rest = strings.TrimSpace(fill(rest, payload, event, ""))
 			if rest == "" || unfilled(rest) || strings.ContainsAny(rest, ", \t\r\n") {
-				return "", fmt.Errorf("The event does not fill in %s of the webhook's place %s.", kind, address)
+				return "", fmt.Errorf("The event does not fill in the %s destination %s for the webhook.", kind, address)
 			}
 			address = kind + ":" + rest
 		}
@@ -319,7 +319,7 @@ func (s *Service) settled(event *arrival, count int, superseded []string) {
 	run, err := s.dispatch(event, coalescedPrompt(event.prompt, count))
 	for _, entry := range superseded {
 		journal.update(ctx, entry, func(r *Received) {
-			r.Status, r.Reason = statusIgnored, "A newer event of the same thing took its place."
+			r.Status, r.Reason = statusIgnored, "A newer event in the same group replaced it."
 			if err != nil {
 				r.Status, r.Reason = statusFailed, "The group of events it was in could not run."
 			}
@@ -335,7 +335,7 @@ func (s *Service) settled(event *arrival, count int, superseded []string) {
 }
 
 // Lets go of the events waiting in groups of the profile, every profile's when empty, each kept as failed so its sender may send it again,
-// the events the newest took the place of with it: as icebath stops, or before the profile's folder moves or goes
+// the events the newest replaced with it: as icebath stops, or before the profile's folder moves or goes
 func (s *Service) drop(profile, why string) {
 	s.groups.stop(profile, func(event *arrival, superseded []string) {
 		journal := journalOf(event.cfg)

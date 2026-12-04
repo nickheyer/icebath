@@ -16,8 +16,8 @@ type written struct {
 	FilesDeleted  []string `json:"files_deleted"`
 }
 
-// Files the write of a call landed in, as its result says: those it modified, made and deleted, both ends of a move, else the one it
-// resolved, else the paths the call names; none for a tool that writes no paths or a result that is no success. Paths are as the tool
+// Files the write of a call landed in, as its result says: those it modified, made and deleted, both ends of a move, otherwise the one it
+// resolved, otherwise the paths the call names. None for a tool that writes no paths or a result that is no success. Paths are as the tool
 // gave them
 func Landed(def Def, call *Call, result string) []string {
 	if def.Paths == nil || call.Args == nil {

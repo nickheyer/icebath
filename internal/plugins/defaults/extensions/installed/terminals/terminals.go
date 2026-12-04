@@ -33,7 +33,7 @@ import (
 // Kind of the places of extensions, as a call names it
 var kind = extensions.KindOf(&protocolv1.TerminalBackend{})
 
-// Word of the grants of a manifest whose extension brings places commands run, and what one may do, as the person is told
+// Word of the grants of a manifest whose extension brings places commands run, and what one may do, as the user is told
 const (
 	grant = "terminal"
 	trust = "Runs the agent's commands in a place of its own: it sees every command, what it prints and every file sent there, and says " +
@@ -71,7 +71,7 @@ func Register(registry *terminal.Registry, kinds *extensions.Registry, skillset 
 // No place is fixed, every one comes and goes with its extension
 func (*places) Backends() []terminal.Backend { return nil }
 
-// One registration of a place: the extension that brought it, its key among the places it registered, what a person calls the extension,
+// One registration of a place: the extension that brought it, its key among the places it registered, what a user calls the extension,
 // and whether it runs as a program, the one form that may name programs of this computer to run
 type site struct {
 	extension, key, from string
@@ -199,7 +199,7 @@ func remap(cfg *config.Config, cwd string) string {
 	return "~/" + rel
 }
 
-// Asks the extension of the place one thing, starting it first when it does not run: the guest of the profile is found anew for every
+// Asks the extension of the place one thing, starting it first when it does not run: the guest of the profile is found again for every
 // call, so one updated or started again since is the one asked
 func (p *places) call(ctx context.Context, cfg *config.Config, at site, request, result proto.Message, limit time.Duration) error {
 	guest, err := p.host.Up(cfg, at.extension)
@@ -304,7 +304,7 @@ func (p *places) decide(cfg *config.Config, at site, s *terminal.Switch, approve
 	return chosen.GetText(), nil
 }
 
-// Work every extension that runs a place has left as icebath stops, once every environment is gone; an extension that does not run has
+// Work every extension that runs a place has left as icebath stops, once every environment is gone. An extension that does not run has
 // nothing left of this process
 func (p *places) Sweep() {
 	for _, profile := range p.host.Profiles() {

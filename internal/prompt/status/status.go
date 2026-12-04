@@ -71,7 +71,7 @@ func (h hearing) Heard(_ context.Context, found prompt.Found) {
 	}
 }
 
-// How many findings of injected instructions this process heard of the profile asked about, by kind; in the full report the newest one by
+// How many findings of injected instructions this process heard of the profile asked about, by kind. In the full report the newest one by
 // one, what each came from, what was found and what was done, never the text
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	t := r.tally

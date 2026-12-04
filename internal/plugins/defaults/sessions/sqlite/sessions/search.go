@@ -208,7 +208,7 @@ func (s *store) search(ctx context.Context, r *sessionsv1.SearchRequest) ([]*ses
 		hits, err := s.scanAll(ctx, db, query, limit, r)
 		return hits, "like_scan", err
 	}
-	// The trigram index serves only once its backfill is done; until then CJK words are scanned for
+	// The trigram index serves only once its backfill is done. Until then CJK words are scanned for
 	_, _, filling, err := progressOf(ctx, db, trigramBackfill)
 	if err != nil {
 		return nil, "", err
@@ -222,7 +222,7 @@ func (s *store) search(ctx context.Context, r *sessionsv1.SearchRequest) ([]*ses
 	bigram := s.bigram.Load() && !pairing
 	if hasCJK(query) {
 		raw := strings.TrimSpace(strings.Trim(dropStars(query), `"`))
-		// Its hits are the messages other than tool output; with none, the routes after it look at tool output too
+		// Its hits are the messages other than tool output. With none, the routes after it look at tool output too
 		if bigram && !lone(raw) {
 			if hits, ok, err := s.pairs(ctx, db, raw, order, limit, r); err != nil || ok && len(hits) > 0 {
 				return hits, "bigram", err
@@ -419,7 +419,7 @@ func (s *store) scanAll(ctx context.Context, db *sql.DB, query string, limit int
 
 // Matches of a scan of the messages for the conditions, in the order given. A scan in the order of time, when walk says it is, walks every
 // message by time and stops once it found enough, as long as the sessions of the profile hold at least half of every message stored, so a
-// common word is found among the newest at once; else it reads the messages of the profile's sessions alone and sorts what matched
+// common word is found among the newest at once. Else it reads the messages of the profile's sessions alone and sorts what matched
 func (s *store) like(ctx context.Context, db *sql.DB, anchor string, where []string, args []any, order string, walk bool, limit int,
 	r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, error) {
 	where, args = searchWhere(where, args, r)

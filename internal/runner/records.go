@@ -99,7 +99,7 @@ func (r *Runner) save(run *Run) {
 	// A run of a profile deleted meanwhile, such as one that ended as the delete stopped it, is not kept: the write would make the
 	// profile's folder again
 	if !r.config.Exists(record.Profile) {
-		log.Debug().Str("run", record.ID).Str("profile", record.Profile).Msg("A run of a profile that is gone was not kept")
+		log.Debug().Str("run", record.ID).Str("profile", record.Profile).Msg("A run for a removed profile was not saved")
 		return
 	}
 	path := r.endedPath(record.Profile, record.ID)
@@ -204,7 +204,7 @@ type recordFile struct {
 	facts        facts
 }
 
-// A run as a file held it when read, and the file as it was then; false for a file that does not read as a run
+// A run as a file held it when read, and the file as it was then. false for a file that does not read as a run
 type reading struct {
 	file   recordFile
 	record Record
@@ -303,7 +303,7 @@ func (k *readings) forget(path string) {
 	}
 }
 
-// The run a file of the profile's folder keeps; false for one that does not read, or whose id is not the name of its file, so no record
+// The run a file of the profile's folder keeps. false for one that does not read, or whose id is not the name of its file, so no record
 // names files outside the folder of runs to stop or remove
 func readRecord(path string) (Record, bool) {
 	data, err := os.ReadFile(path)

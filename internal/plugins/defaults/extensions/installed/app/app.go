@@ -22,7 +22,7 @@ func (v *views) Views() []toolsapp.View {
 }
 
 // The text an extension's tool handed back as its content: the result of an MCP tool it holds as JSON by its blocks, any other JSON as
-// structured content, any other text as its lines; a failure as the sentence that says why, the content it gave under it
+// structured content, any other text as its lines. A failure as the sentence that says why, the content it gave under it
 func (v *views) result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	result := content(call)
 	if call.Failed && !result.IsError {

@@ -71,7 +71,7 @@ func addressCheck(typed string) string {
 // Sets Bitwarden up in steps: the access token, the region, the address of a server of your own, then a project picked from those the
 // token sees, the region and the project in use first in hand. Its secrets are fetched once before anything is kept
 func (b *bitwarden) setup(p *secretsapp.Page, source *secretsv1.Source) tea.Cmd {
-	// The steps open over the view that asked for them, unless the person left that view while Bitwarden was read
+	// The steps open over the view that asked for them, unless the user left that view while Bitwarden was read
 	asking := p.Hub.Top()
 	p.Hub.Busy("Reading Bitwarden...")
 	return tui.Call(p.Hub, func() (*bitwardenv1.StateResponse, error) {
@@ -98,7 +98,7 @@ func (b *bitwarden) steps(p *secretsapp.Page, source *secretsv1.Source, state *b
 		regions := []tui.Choice{
 			{ID: us, Title: "US cloud", Detail: "vault.bitwarden.com"},
 			{ID: "eu", Title: "EU cloud", Detail: "vault.bitwarden.eu"},
-			{ID: own, Title: "Your own server", Detail: "A Bitwarden server you run"},
+			{ID: own, Title: "Self-hosted", Detail: "A Bitwarden server you run"},
 		}
 		return f.Pick("Where your Bitwarden account is.", regions, current, func(choice tui.Choice) tea.Cmd {
 			switch choice.ID {
@@ -121,9 +121,9 @@ func (b *bitwarden) steps(p *secretsapp.Page, source *secretsv1.Source, state *b
 	})
 }
 
-// Asks Bitwarden which projects the token sees on the server, then which one is loaded; a refusal is said and the job stays on its step
+// Asks Bitwarden which projects the token sees on the server, then which one is loaded. A refusal is said and the job stays on its step
 func (b *bitwarden) projects(p *secretsapp.Page, f *tui.Flow, state *bitwardenv1.StateResponse, token, server string) tea.Cmd {
-	// The projects come as the next step of the job, unless the person left the job while Bitwarden was asked
+	// The projects come as the next step of the job, unless the user left the job while Bitwarden was asked
 	asking := p.Hub.Top()
 	p.Hub.Busy("Asking Bitwarden which projects the token sees...")
 	return tui.Call(p.Hub, func() (*bitwardenv1.ProjectsResponse, error) {

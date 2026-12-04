@@ -2,7 +2,7 @@ package provider
 
 import "strings"
 
-// Page Microsoft publishes the prices of the models Foundry sells on; the figures below are read from the meters of the Azure Retail Prices
+// Page Microsoft publishes the prices of the models Foundry sells on. The figures below are read from the meters of the Azure Retail Prices
 // API (prices.azure.com/api/retail/prices: service Foundry Models, products Azure OpenAI GPT5, Azure OpenAI GPT6, Azure OpenAI and Azure
 // OpenAI PP FT GPT4s), whose text the page shows
 const azurePublished = "https://azure.microsoft.com/en-us/pricing/details/azure-openai/"
@@ -10,7 +10,7 @@ const azurePublished = "https://azure.microsoft.com/en-us/pricing/details/azure-
 // Input tokens past which a request bills at the long context prices: "For each model, Azure OpenAI uses the same input-token threshold
 // between short-context and long-context pricing as OpenAI" (learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/
 // models-sold-directly-by-azure), "Short context: ≤272K input tokens. Long context: >272K input tokens." (developers.openai.com/api/docs/
-// pricing), and the pricing page's own rows "GPT-5.4 (<272k context length) Global"; all fetched Dec 1, 2026
+// pricing), and the pricing page's own rows "GPT-5.4 (<272k context length) Global". All fetched Dec 1, 2026
 const azureLong = 272000
 
 // Prices Microsoft lists for the OpenAI models of a Global standard deployment, by the model's id: the meters "<model> inp Gl", "cd inp
@@ -93,13 +93,13 @@ func azureLonger(short, long Price) Price {
 
 // Deployments of Foundry the prices are billed at, beside Global standard, whose are the ones listed
 const (
-	AzureGlobal = ""
+	AzureGlobal = "global_standard"
 	AzureZoneUS = "data_zone_us"
 	AzureZoneEU = "data_zone_eu"
 )
 
 // Share of the Global standard prices a deployment of the type bills at: every meter of a Data Zone deployment in the United States is 1.1
-// times its Global one; in the European Union so are those of GPT-4.1 and GPT-5, and those of GPT-6 are 1.2 times (the Azure Retail Prices
+// times its Global one. In the European Union so are those of GPT-4.1 and GPT-5, and those of GPT-6 are 1.2 times (the Azure Retail Prices
 // API, the rows of eastus2 and westeurope, Dec 1, 2026). Empty for Global standard
 func AzureShare(deployment, model string) string {
 	switch deployment {

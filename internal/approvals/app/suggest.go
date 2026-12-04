@@ -14,45 +14,42 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// How much of the approval history the suggestions read, as the server reads it when asked nothing
+// Defaults for how much approval history the suggestions read. They match the server's defaults.
 const (
 	readDays   = 90
 	readLeast  = 2
 	readAtMost = 20
 )
 
-// One of the numbers the suggestions are read with: its name, what it is, the line under its field, the least it takes and its value now
+// reading is one number the suggestions are read with: its name, description, help line, minimum and current value. An optional reading is
+// 0 while empty.
 type reading struct {
 	title, about, help string
 	least              int
 	value              *int
 	said               func(n int) string
+	empty              bool
 }
 
-// The commands your approval history suggests, the most approved first, enter letting the one in hand run without asking after a
-// question; under them the three numbers they are read with, each changed in a field of its own
+// suggest lists the commands your approval history suggests, most approved first. Enter allows the selected one after a confirmation. Below
+// them are the three numbers used to read the history, each editable in its own field.
 func (p *page) suggest() tea.Cmd {
 	t := p.kit.Env.Theme
 	days, least, most := readDays, readLeast, readAtMost
 	readings := []reading{
-		{"History", "How far back your approvals are read.", "A number of days. 0 reads every approval so far.", 0, &days,
-			func(n int) string {
-				if n == 0 {
-					return "Every approval"
-				}
-				return strs.Count(n, "day")
-			}},
+		{"History", "How far back your approvals are read.", "A number of days. Leave empty to read the whole history.", 1, &days,
+			func(n int) string { return strs.Count(n, "day") }, true},
 		{"Threshold", "How many times you approved a command before it is suggested.", "A number of times.", 1, &least,
-			func(n int) string { return strs.Count(n, "approval") }},
+			func(n int) string { return strs.Count(n, "approval") }, false},
 		{"Limit", "The most commands suggested at once.", "A number of commands.", 1, &most,
-			func(n int) string { return strs.Count(n, "suggestion") }},
+			func(n int) string { return strs.Count(n, "suggestion") }, false},
 	}
 	var (
 		result *approvalsv1.SuggestResponse
 		loaded bool
 		err    error
 		list   *cards.List
-		// Count of the reads asked for, the one whose answer was taken last, and the one the hub says it waits for, zero for none
+		// asked counts reads requested, heard is the last read answered, and told is the read the hub is waiting on (0 when idle).
 		asked, heard, told uint64
 	)
 	proposals := func() []*approvalsv1.Proposal { return result.GetProposals() }
@@ -68,8 +65,8 @@ func (p *page) suggest() tea.Cmd {
 		}
 		return &readings[i]
 	}
-	// Reads the suggestions with the numbers as they are now. An answer that comes after the answer to a read asked later is dropped, so the
-	// suggestions shown are always those of the numbers asked last
+	// read fetches the suggestions with the current numbers. A stale answer that arrives after a newer one is dropped, so the list always
+	// matches the latest numbers.
 	read := func() tea.Cmd {
 		asked++
 		ask := asked
@@ -78,7 +75,7 @@ func (p *page) suggest() tea.Cmd {
 		return tui.Async(func() func() tea.Cmd {
 			response, failure := p.service.Suggest(p.kit.Env.Ctx, request)
 			return func() tea.Cmd {
-				// The note that says the history is read again goes once it answers, a note saying what came of other work meanwhile kept
+				// The "reading again" note clears once this read answers. A note from other work in the meantime is kept.
 				if told > 0 && ask >= told {
 					told = 0
 					if p.hub.Waiting() {
@@ -98,7 +95,7 @@ func (p *page) suggest() tea.Cmd {
 			}
 		})
 	}
-	// Reads the suggestions again at the person's asking, the hub saying so while the suggestions shown are those read before
+	// load rereads the suggestions on request. The hub shows a busy note while the previous suggestions stay on screen.
 	load := func() tea.Cmd {
 		p.hub.Busy("Reading your approval history...")
 		cmd := read()
@@ -125,7 +122,7 @@ func (p *page) suggest() tea.Cmd {
 		},
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Yield:   []int{2},
-		// Nothing shows until the history is first read, the list saying it loads beside a spinner meanwhile
+		// Nothing shows until the first read finishes. Until then the list shows a spinner.
 		Rows: func() [][]string {
 			if !loaded {
 				return nil
@@ -140,7 +137,12 @@ func (p *page) suggest() tea.Cmd {
 					render.Dim(example, t)})
 			}
 			for _, r := range readings {
-				rows = append(rows, []string{r.title, "", r.said(*r.value)})
+				// A number left empty shows as nothing
+				said := ""
+				if !r.empty || *r.value != 0 {
+					said = r.said(*r.value)
+				}
+				rows = append(rows, []string{r.title, "", said})
 			}
 			return rows
 		},
@@ -160,7 +162,7 @@ func (p *page) suggest() tea.Cmd {
 			}
 			covers := "Allowing it lets every command that matches run without asking."
 			if proposal.GetKind() == "class" {
-				covers = "Allowing it lets every action of this risky kind run without asking."
+				covers = "Allowing it lets this kind of risky action run without asking."
 			}
 			out := []string{covers}
 			if len(proposal.GetClasses()) > 0 {
@@ -204,7 +206,7 @@ func (p *page) suggest() tea.Cmd {
 						if len(response.GetAdded()) == 0 {
 							return p.hub.Say(pattern+" is allowed already.", cards.NoteInfo)
 						}
-						// The suggestions are read again under the note that says what was allowed, which a note of their reading would replace
+						// The suggestions are reread under the note that says what was allowed. A separate "reading" note would replace it.
 						return tea.Batch(p.hub.Done(pattern+" now runs without asking."), read(), p.load(nil))
 					})
 				})
@@ -218,10 +220,18 @@ func (p *page) suggest() tea.Cmd {
 	return tea.Batch(p.hub.Push(list), read())
 }
 
-// Asks for one of the numbers the suggestions are read with, then reads them again
+// reread asks for one of the suggestion numbers, then rereads the suggestions. An optional number opens empty while unset, and an empty
+// answer keeps it unset.
 func (p *page) reread(r *reading, load func() tea.Cmd) tea.Cmd {
-	field := cards.Field{Label: r.title, Kind: cards.FieldNumber, Value: strconv.Itoa(*r.value), Select: true, Help: r.about + "\n" + r.help,
+	value := strconv.Itoa(*r.value)
+	if r.empty && *r.value == 0 {
+		value = ""
+	}
+	field := cards.Field{Label: r.title, Kind: cards.FieldNumber, Value: value, Select: true, Help: r.about + "\n" + r.help,
 		Check: func(typed string) string {
+			if r.empty && strings.TrimSpace(typed) == "" {
+				return ""
+			}
 			n, err := strconv.Atoi(strings.TrimSpace(typed))
 			switch {
 			case err != nil:
@@ -231,9 +241,14 @@ func (p *page) reread(r *reading, load func() tea.Cmd) tea.Cmd {
 			}
 			return ""
 		}}
-	return p.kit.Ask(p.hub, r.title, field, "Refresh", func(typed string) tea.Cmd {
+	done := func(typed string) tea.Cmd {
+		// An empty answer is 0, which reads the whole history
 		n, _ := strconv.Atoi(typed)
 		*r.value = n
 		return load()
-	})
+	}
+	if r.empty {
+		return p.kit.AskAny(p.hub, r.title, field, "Refresh", done)
+	}
+	return p.kit.Ask(p.hub, r.title, field, "Refresh", done)
 }

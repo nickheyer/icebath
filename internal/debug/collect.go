@@ -39,7 +39,7 @@ type Bundle struct {
 	Profile string
 }
 
-// Collects the debug report of the profile of the settings, kept by its token for the share that uploads it exactly as the person read it:
+// Collects the debug report of the profile of the settings, kept by its token for the share that uploads it exactly as the user read it:
 // when and of what it is, the setup summary, the end of each log a feature keeps, lines of each as the log or the lines given say, the
 // settings' count for none; and, unless the report alone is asked for, each log a feature shares whole, as much of its end as the settings
 // say. Every part has every secret in it masked, the profile's own wherever they stand
@@ -61,7 +61,7 @@ func (d *Debug) Collect(ctx context.Context, cfg *config.Config, lines int, alon
 			count = lines
 		}
 		end, err := tail(log.Path, whole)
-		// The records of icebath's own logs read as lines a person reads, every other line as it is
+		// The records of icebath's own logs read as lines a user reads, every other line as it is
 		end = logs.Readable(end)
 		fmt.Fprintf(&report, "\n--- %s, %s, last %s ---\n", log.Title, filepath.Base(log.Path), strs.Count(count, "line"))
 		switch {
@@ -77,7 +77,7 @@ func (d *Debug) Collect(ctx context.Context, cfg *config.Config, lines int, alon
 		}
 		report.WriteString(last(end, count))
 		if log.Whole && !alone {
-			parts = append(parts, Part{Title: log.Title, Text: fmt.Sprintf("icebath log %s of the profile %s, made %s, its last %s\n\n%s",
+			parts = append(parts, Part{Title: log.Title, Text: fmt.Sprintf("icebath log %s for the profile %s, made %s, last %s\n\n%s",
 				filepath.Base(log.Path), cfg.Profile(), now.Format(time.RFC3339), strs.Size(float64(len(end))), end)})
 		}
 	}
@@ -137,7 +137,7 @@ func last(text string, count int) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// The report collected under the token, taken out so it is shared once; false when none is kept, as one older than a while is not
+// The report collected under the token, taken out so it is shared once. false when none is kept, as one older than a while is not
 func (d *Debug) take(token string) (Bundle, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

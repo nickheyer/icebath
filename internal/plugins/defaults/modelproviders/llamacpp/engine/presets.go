@@ -35,7 +35,7 @@ const (
 )
 
 // What the server is told of one model: the window it gets, whether its weights spill to the computer's memory, the layers on the graphics,
-// or why it is refused; and the keys of its section in order
+// or why it is refused. And the keys of its section in order
 type Preset struct {
 	ID      string `json:"model_id"`
 	Window  int    `json:"window"`
@@ -125,7 +125,8 @@ func (e *Engine) setWindow(model string, window int) {
 	}
 }
 
-// Window a model is asked to launch with: the settings' for every model, else the one it grew to, else none, which leaves it to the policy
+// Window a model is asked to launch with: the settings' for every model, otherwise the one it grew to, otherwise none, which leaves it to
+// the policy
 func (e *Engine) asked(model string) int {
 	if window := e.config.GetInt(llamacppconfig.Context); window > 0 {
 		return window
@@ -291,7 +292,7 @@ func (e *Engine) drafting(model Model) (bool, int64) {
 	return entry.MTP || e.companion(entry.MTPHead) != "", fixed
 }
 
-// Plan of a model on the budget at the window asked for, its profile as loaded; false for one whose header does not read
+// Plan of a model on the budget at the window asked for, its profile as loaded. false for one whose header does not read
 func (e *Engine) launch(model Model, b Budget, asked int) (Plan, bool) {
 	_, profile, err := e.read(model.Path)
 	if err != nil {
@@ -322,8 +323,8 @@ func (e *Engine) Held(model Model, b Budget, window int) int64 {
 	return Footprint(plan.Profile, window, true, plan.Overhead)
 }
 
-// Window a model can grow to on the budget: the one Context size sets where it is set, the floor's on battery when saving power, else the
-// largest rung of its ladder the computer holds; 0 for one whose header does not read or that is refused
+// Window a model can grow to on the budget: the one Context size sets where it is set, the floor's on battery when saving power, otherwise
+// the largest rung of its ladder the computer holds; 0 for one whose header does not read or that is refused
 func (e *Engine) Reach(model Model, b Budget) int {
 	asked := e.config.GetInt(llamacppconfig.Context)
 	plan, ok := e.launch(model, b, asked)
@@ -411,7 +412,7 @@ func render(presets []*Preset) string {
 	return b.String()
 }
 
-// Writes the presets of every model of the folder, owner-only; the path
+// Writes the presets of every model of the folder, owner-only. The path
 func (e *Engine) writePresets(build, residents int, backend string) (string, error) {
 	presets := e.plan(residents, build, backend)
 	path := e.PresetsPath()

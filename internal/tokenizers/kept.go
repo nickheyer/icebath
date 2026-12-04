@@ -75,7 +75,7 @@ func (t *Tokenizers) Size() int64 {
 func (t *Tokenizers) Problems(k Kept) []string {
 	r, err := readRecord(k.Folder)
 	if err != nil {
-		return []string{fmt.Sprintf("The record of what was downloaded can't be read: %s.", strings.TrimSuffix(err.Error(), "."))}
+		return []string{fmt.Sprintf("The download record can't be read: %s.", strings.TrimSuffix(err.Error(), "."))}
 	}
 	return r.problems(k.Folder)
 }
@@ -84,7 +84,7 @@ func (t *Tokenizers) Problems(k Kept) []string {
 func (t *Tokenizers) Remove(k Kept) error {
 	within, err := filepath.Rel(t.Folder(), k.Folder)
 	if err != nil || within == "." || strings.HasPrefix(within, "..") {
-		return fmt.Errorf("%s is not a folder of icebath's tokenizers, so it was not removed.", k.Folder)
+		return fmt.Errorf("%s is not an icebath tokenizer folder, so it was not removed.", k.Folder)
 	}
 	if err := os.RemoveAll(k.Folder); err != nil {
 		return fmt.Errorf("The files of %s could not be removed: %w", k.Title(), err)

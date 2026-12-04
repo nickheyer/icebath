@@ -10,7 +10,7 @@ import (
 const lightLuma = 0.6
 
 // A color as an X server and the terminals write it in their answers: rgb: with 1 to 4 hex digits to each part, rgba: likewise with its
-// alpha, rgbi: with each part a number from 0 to 1, and # with 3, 6, 9 or 12 hex digits, the same count for each part; false for anything
+// alpha, rgbi: with each part a number from 0 to 1, and # with 3, 6, 9 or 12 hex digits, the same count for each part. false for anything
 // else, a part of no hex digit, of more than four, or out of its range included
 func ParseColor(spec string) (color.Color, bool) {
 	spec = strings.TrimSpace(spec)
@@ -79,7 +79,7 @@ func Lit(c color.Color) (light, ok bool) {
 }
 
 // Whether the color a terminal answered of its background or its foreground, OSC 11 or OSC 10, is light: the answer whole, as the
-// terminal sent it with its end, BEL or ST, or its body alone; false for an answer that names no color
+// terminal sent it with its end, BEL or ST, or its body alone. false for an answer that names no color
 func Answered(reply string) (light, ok bool) {
 	c, ok := ColorAnswered(reply)
 	if !ok {
@@ -88,7 +88,7 @@ func Answered(reply string) (light, ok bool) {
 	return Lit(c)
 }
 
-// The color a terminal answered of its background or its foreground, the answer whole or its body; false for one that names no color
+// The color a terminal answered of its background or its foreground, the answer whole or its body. false for one that names no color
 func ColorAnswered(reply string) (color.Color, bool) {
 	body := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(reply, "\a"), "\x1b\\"), "\x9c")
 	body = strings.TrimPrefix(body, "\x1b]")
@@ -100,7 +100,7 @@ func ColorAnswered(reply string) (color.Color, bool) {
 }
 
 // Whether the background a terminal's COLORFGBG names is light, alpha's reading: its last field the number of a color of the 16, 7 and 15
-// light, any other dark; false for a value that names none
+// light, any other dark. false for a value that names none
 func FromColorFGBG(value string) (light, ok bool) {
 	value = strings.TrimSpace(value)
 	if value == "" {

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -16,13 +15,13 @@ import (
 const (
 	// Id of the one question a command asks
 	pickQuestion = "pick"
-	// What a person picks, or writes, to have the session take the setting of new sessions again, as the commands take it
+	// What a user picks, or writes, to have the session take the setting of new sessions again, as the commands take it
 	resetPick = "reset"
-	// Most models of one provider a session offers to pick from; any other is written as the answer
+	// Most models of one provider a session offers to pick from. Any other is written as the answer
 	pickedModels = 50
 )
 
-// One thing a person may pick from the question a command asks: what the session shows, and what the command takes for it
+// One thing a user may pick from the question a command asks: what the session shows, and what the command takes for it
 type offer struct {
 	label, value string
 }
@@ -35,10 +34,10 @@ func marked(label string, now bool) string {
 	return label
 }
 
-// Asks the person the question with the offers as its choices, in place of the list a command typed bare in a chat app gives elsewhere,
-// and has then do the command with the value of the offer picked, or with what the person wrote in place of a choice where the window
-// that shows the question takes that. Only its choices answer it in a chat app, so whatever else the person writes there goes on as a
-// message and the question waits no more. False where questions wait already, which the person answers first
+// Asks the user the question with the offers as its choices, in place of the list a command typed bare in a chat app gives elsewhere,
+// and has then do the command with the value of the offer picked, or with what the user wrote in place of a choice where the window
+// that shows the question takes that. Only its choices answer it in a chat app, so whatever else the user writes there goes on as a
+// message and the question waits no more. False where questions wait already, which the user answers first
 func (a *Agent) choose(r *run, text string, offers []offer, then func(ctx context.Context, value string) (string, error)) bool {
 	labels := make([]string, len(offers))
 	for i, o := range offers {
@@ -88,7 +87,7 @@ func (a *Agent) pickedAnswer(r *run, values []string) {
 }
 
 // /model alone in a chat app: asks which of the providers of the profile that are ready answers, then which of its models, and holds the
-// session to the model picked; a provider alone goes straight to its models. What /model alone says elsewhere where nothing can be
+// session to the model picked. A provider alone goes straight to its models. What /model alone says elsewhere where nothing can be
 // picked or a question waits already
 func (a *Agent) PickModel(ctx context.Context, id string) (string, error) {
 	r, err := a.run(id)
@@ -141,11 +140,11 @@ func (a *Agent) PickModel(ctx context.Context, id string) (string, error) {
 	return "", nil
 }
 
-// Asks which model of the provider answers in the session, then how far the pick reaches, the model in use marked; false with
+// Asks which model of the provider answers in the session, then how far the pick reaches, the model in use marked. false with
 // what to do instead where the provider lists no models to pick from or a question waits already
 func (a *Agent) pickModel(ctx context.Context, r *run, instance provider.Instance, now string) (string, bool) {
 	settings := a.settings(r)
-	// The models picked for the provider, each labelled as its settings write it, else those it offers as its list was last read
+	// The models picked for the provider, each labelled as its settings write it, otherwise those it offers as its list was last read
 	ids, labels := instance.Models, instance.Listed
 	if len(ids) == 0 {
 		if route, err := a.viewing(r)(instance, ""); err == nil {
@@ -154,7 +153,7 @@ func (a *Agent) pickModel(ctx context.Context, r *run, instance provider.Instanc
 		}
 	}
 	if len(ids) == 0 {
-		return fmt.Sprintf("%s lists no models to pick from. Type /model with the name of one and --provider %s.", instance.Label(),
+		return fmt.Sprintf("%s has no model list. Type /model with a model name and --provider %s.", instance.Label(),
 			instance.ID), false
 	}
 	offers := make([]offer, 0, min(len(ids), pickedModels))
@@ -189,10 +188,10 @@ func (a *Agent) PickEffort(ctx context.Context, id string) (string, error) {
 	}
 	now := a.ownEffort(r)
 	var offers []offer
-	for _, level := range provider.EffortOptions(config.Option{})[1:] {
+	for _, level := range provider.EffortChoices() {
 		offers = append(offers, offer{label: marked(level.Title, level.Value == now), value: level.Value})
 	}
-	offers = append(offers, offer{label: marked("The effort of new sessions", now == ""), value: resetPick},
+	offers = append(offers, offer{label: marked("Reset", now == ""), value: resetPick},
 		offer{label: "This model in every session...", value: modelPick})
 	text := "Reasoning effort is " + a.shownEffort(r) + " in this session. Pick how hard the model thinks."
 	if !a.choose(r, text, offers, func(ctx context.Context, value string) (string, error) {
@@ -206,11 +205,11 @@ func (a *Agent) PickEffort(ctx context.Context, id string) (string, error) {
 	return "", nil
 }
 
-// What a person picks to set the effort of the model in use in every session of the profile, which no effort's word can be
+// What a user picks to set the effort of the model in use in every session of the profile, which no effort's word can be
 const modelPick = ":model"
 
 // Asks how hard the model the session runs on thinks in every session of the profile, each level of the ladder and the profile's Reasoning
-// effort among the choices, and sets the one picked; what to say instead where a question waits already
+// effort among the choices, and sets the one picked. What to say instead where a question waits already
 func (a *Agent) pickModelEffort(r *run) string {
 	model, now := a.effortModel(r, false), a.modelEffort(r)
 	if model == "" {
@@ -220,8 +219,8 @@ func (a *Agent) pickModelEffort(r *run) string {
 	for _, level := range provider.LadderOptions() {
 		offers = append(offers, offer{label: marked(level.Title, level.Value == now), value: level.Value})
 	}
-	offers = append(offers, offer{label: marked("Follow Reasoning effort", now == ""), value: resetPick})
-	if !a.choose(r, "Pick how hard "+model+" thinks in every session of the profile.", offers, func(ctx context.Context, value string) (string, error) {
+	offers = append(offers, offer{label: marked("Reset", now == ""), value: resetPick})
+	if !a.choose(r, "Pick the reasoning effort for "+model+" in every session for the profile.", offers, func(ctx context.Context, value string) (string, error) {
 		return a.SetModelEffort(ctx, r.sessionID(), value, value == resetPick)
 	}) {
 		return "Answer the question that waits in this session first, then type /reasoning --model with a level."
@@ -246,7 +245,7 @@ func (a *Agent) PickSpeed(ctx context.Context, id string) (string, error) {
 	if len(offers) < 2 {
 		return a.SpeedNow(id)
 	}
-	offers = append(offers, offer{label: "The speed of new sessions", value: resetPick})
+	offers = append(offers, offer{label: "Reset", value: resetPick})
 	if !a.choose(r, "This session runs at "+now+" speed. Pick how fast the model answers.", offers,
 		func(ctx context.Context, value string) (string, error) {
 			return a.SetSpeed(ctx, r.sessionID(), value, value == resetPick)
@@ -265,7 +264,7 @@ func (a *Agent) PickPersonality(ctx context.Context, id string) (string, error) 
 	}
 	settings := a.settings(r)
 	now := strings.ToLower(strings.TrimSpace(settings.GetString(agentconfig.Personality)))
-	offers := []offer{{label: marked("No personality", now == ""), value: "none"}}
+	offers := []offer{{label: marked("None", now == ""), value: "none"}}
 	for _, personality := range agentprompt.Personalities(settings) {
 		offers = append(offers, offer{label: marked(personality.Name, personality.Name == now), value: personality.Name})
 	}

@@ -19,7 +19,7 @@ import (
 // What befalls the updates of an install, as the windows follow it
 type Event struct {
 	Kind string
-	// What happened, in a sentence or two a person reads
+	// What happened, in a sentence or two a user reads
 	Text string
 	// Version it concerns, such as the one found or installed
 	Version string
@@ -109,7 +109,7 @@ func (u *Updater) Attend(here *install.Presence) {
 	}()
 }
 
-// Stops the work of the updates, waiting for it; an update going on in this process ends with what it was doing undone where it can be
+// Stops the work of the updates, waiting for it. An update going on in this process ends with what it was doing undone where it can be
 func (u *Updater) Close() error {
 	u.cancel()
 	u.group.Wait()
@@ -254,7 +254,7 @@ func (u *Updater) Follow(ctx context.Context) <-chan Event {
 	return events
 }
 
-// What was told this process last by an update of another, as an event; false when nothing was
+// What was told this process last by an update of another, as an event. false when nothing was
 func (u *Updater) Told() (Event, bool) {
 	here := u.presence()
 	if here == nil {

@@ -19,7 +19,7 @@ func Register(host *status.Status, st *setup.Setup) {
 }
 
 // How the first run of the profile stands, with icebath itself: finished, left half way, or not started, with what icebath needs that is not
-// set up; in the full report every step and how it stands
+// set up. In the full report every step and how it stands
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	plan := r.setup.Plan(ctx, cfg)
@@ -32,7 +32,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		row.Value, row.Mark = "Finished "+progress.Finished.Local().Format("2 Jan 2006"), status.Good
 	case !progress.Started.IsZero():
 		row.Value, row.Mark = "Left before its end", status.Warn
-		row.Notes = []string{"/setup goes on where it was."}
+		row.Notes = []string{"/setup continues where it stopped."}
 	default:
 		row.Value, row.Mark = "Not started", status.Off
 	}

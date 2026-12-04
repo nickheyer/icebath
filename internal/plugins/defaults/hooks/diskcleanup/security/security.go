@@ -61,7 +61,7 @@ func record(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		}}}, nil
 }
 
-// Whether disk cleanup deletes in the folders sessions work in, the person's projects, and whether a checkpoint is taken first there
+// Whether disk cleanup deletes in the folders sessions work in, the user's projects, and whether a checkpoint is taken first there
 func folders(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !cfg.GetBool(diskcleanupconfig.Enabled) || !cfg.GetBool(diskcleanupconfig.Sessions) {
 		return nil, nil

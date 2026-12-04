@@ -46,7 +46,7 @@ func (c *catalog) Models(context.Context, *config.Config, provider.Route) ([]str
 	return nil, false
 }
 
-// Models of the catalog with their metadata, read through the proxy of the profile once for each address and key; false when it can't be
+// Models of the catalog with their metadata, read through the proxy of the profile once for each address and key. false when it can't be
 // read
 func (c *catalog) read(ctx context.Context, cfg *config.Config, route provider.Route, refresh bool) ([]map[string]any, bool) {
 	base := strings.TrimRight(route.BaseURL, "/")
@@ -68,7 +68,7 @@ func (c *catalog) read(ctx context.Context, cfg *config.Config, route provider.R
 	return got.items, got.ok
 }
 
-// Models of the catalog read now, kept for the address and key; false when it can't be read, which is remembered a minute
+// Models of the catalog read now, kept for the address and key. false when it can't be read, which is remembered a minute
 func (c *catalog) fetch(ctx context.Context, cfg *config.Config, route provider.Route, base, key string) ([]map[string]any, bool) {
 	headers := map[string]string{"User-Agent": provider.UserAgent("icebath-cli")}
 	if route.APIKey != "" {
@@ -120,7 +120,7 @@ func (c *catalog) tagged(ctx context.Context, cfg *config.Config, route provider
 	return out, true
 }
 
-// Models of a surface the catalog tags, such as tts, stt, image-gen or video-gen, for the services of DeepInfra beside chat; none when it
+// Models of a surface the catalog tags, such as tts, stt, image-gen or video-gen, for the services of DeepInfra beside chat. None when it
 // can't be read
 func (c *catalog) Tagged(ctx context.Context, env *models.Env, tag string) ([]map[string]any, bool) {
 	if env.Route.Spec != deepinfraconfig.Name {
@@ -130,7 +130,7 @@ func (c *catalog) Tagged(ctx context.Context, env *models.Env, tag string) ([]ma
 	return items, true
 }
 
-// Chat models of the catalog; none when it can't be read, as it has no curated list
+// Chat models of the catalog. None when it can't be read, as it has no curated list
 func (c *catalog) Catalog(ctx context.Context, env *models.Env) (models.Catalog, bool) {
 	if env.Route.Spec != deepinfraconfig.Name {
 		return models.Catalog{}, false
@@ -143,7 +143,7 @@ func (c *catalog) Catalog(ctx context.Context, env *models.Env) (models.Catalog,
 	return models.Catalog{IDs: ids}, true
 }
 
-// First chat model the catalog tags as seeing images, for side jobs on images; none without a key or when it can't be read, as the model
+// First chat model the catalog tags as seeing images, for side jobs on images. None without a key or when it can't be read, as the model
 // DeepInfra runs side jobs on can't see
 func (c *catalog) VisionModel(ctx context.Context, env *models.Env) (string, bool) {
 	if env.Route.Spec != deepinfraconfig.Name {

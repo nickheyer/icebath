@@ -18,7 +18,7 @@ func Register(registry *status.Registry, manager *tools.Manager) {
 	registry.Register(report{manager: manager})
 }
 
-// The MCP servers of the profile: how many are connected of those on at every depth; each server with how it stands in the words of
+// The MCP servers of the profile: how many are connected of those on at every depth. Each server with how it stands in the words of
 // /mcp, its tools, the values it lacks and why it failed in the full report. Nothing connects for the report
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	servers := r.manager.Status(ask.Config)

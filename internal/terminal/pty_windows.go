@@ -79,7 +79,7 @@ func startPty(argv []string, dir string, env []string, rows, cols int) (*ptyProc
 }
 
 // Creates the process attached to the pseudo console, held until it is in a job of its own (trees_windows.go) so every process of its tree
-// is in the job from the first; where no job can be had it runs in none
+// is in the job from the first. Where no job can be had it runs in none
 func (p *ptyProc) spawn(argv []string, dir string, env []string) error {
 	attrs, err := windows.NewProcThreadAttributeList(1)
 	if err != nil {
@@ -129,7 +129,7 @@ func (p *ptyProc) spawn(argv []string, dir string, env []string) error {
 		}
 		windows.CloseHandle(job)
 	}
-	log.Debug().Int("pid", p.pid).Err(err).Msg("A command runs in no job of its own, so only the descendants it has are ended with it")
+	log.Debug().Int("pid", p.pid).Err(err).Msg("A command has no separate job object, so only its known descendants are ended with it")
 	return nil
 }
 
@@ -167,7 +167,7 @@ func (p *ptyProc) ExitStatus() *int {
 }
 
 // Ends the console's process with every process of its tree, true once the console's process is gone: the job that holds the tree ends
-// them at once, those whose parent ended included; where no job holds it, the process and the descendants it has are ended
+// them at once, those whose parent ended included. Where no job holds it, the process and the descendants it has are ended
 func (p *ptyProc) Terminate(bool) bool {
 	if endTree(p.pid, p.born) != nil {
 		if !p.Alive() {

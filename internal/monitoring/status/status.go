@@ -19,7 +19,7 @@ func Register(host *status.Status, mo *monitoring.Monitoring) {
 }
 
 // Monitoring in the section of the server: whether the export is on, where it goes and how its last sends went, each signal under it in
-// the full report; and whether the measures are served for Prometheus
+// the full report. And whether the measures are served for Prometheus
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	mo := r.monitoring
 	plan := mo.Plan()

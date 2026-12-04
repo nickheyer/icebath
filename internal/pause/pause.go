@@ -1,4 +1,4 @@
-// Package pause is the emergency stop of icebath: a stop a person puts in force over everything or over one profile, under which nothing
+// Package pause is the emergency stop of icebath: a stop a user puts in force over everything or over one profile, under which nothing
 // starts work on its own. It is kept on disk, so it outlives a restart and holds in every icebath of the settings folder within seconds,
 // with who put it in force, when and why. The host names no feature: each feature that starts work registers what it holds and how it
 // takes it up again, stops what it has going as a stop comes into force, and asks the host before it starts work
@@ -55,14 +55,14 @@ const Everything = "all"
 type Stop struct {
 	// Profile it holds, empty for a stop of every profile
 	Profile string `json:"profile,omitempty"`
-	// Who put it in force, as a person reads it, such as "you in the app" or "Alice on Telegram"; empty when not known
+	// Who put it in force, as a user reads it, such as "you in the app" or "Alice on Telegram". Empty when not known
 	By string    `json:"by,omitempty"`
 	At time.Time `json:"at"`
-	// Why, as the person who put it in force gave it; empty for none
+	// Why, as the user who put it in force gave it. Empty for none
 	Reason string `json:"reason,omitempty"`
 }
 
-// What the stop holds, as a person reads it: icebath, or the profile of the name
+// What the stop holds, as a user reads it: icebath, or the profile of the name
 func (s Stop) Scope() string {
 	if s.Profile == "" {
 		return "icebath"
@@ -91,7 +91,7 @@ func (s Stop) Since() string {
 	return said
 }
 
-// What a person who wrote to icebath while the stop holds is told, a sentence or two
+// What a user who wrote to icebath while the stop holds is told, a sentence or two
 func (s Stop) Notice() string {
 	said := "⏸️ " + strs.Capital(s.Scope()) + " is paused"
 	if since := s.Since(); since != "" {
@@ -100,7 +100,7 @@ func (s Stop) Notice() string {
 	return said + ". Nothing starts on its own and no message is passed on until /unpause lifts it."
 }
 
-// What a person who put the stop in force is told: what is paused and why, and what of the work going on was stopped; or, for a stop
+// What a user who put the stop in force is told: what is paused and why, and what of the work going on was stopped; or, for a stop
 // that was in force already, since when
 func Engaged(stop Stop, already, interrupted bool) string {
 	if already {
@@ -110,14 +110,14 @@ func Engaged(stop Stop, already, interrupted bool) string {
 	if stop.Reason != "" {
 		said += ", for " + stop.Reason
 	}
-	said += ". Nothing starts on its own and no message of a chat app is passed on"
+	said += ". Nothing starts automatically and chat app messages are dropped"
 	if interrupted {
-		said += ", and the replies and runs going on were stopped"
+		said += ", and running replies and runs were stopped"
 	}
 	return said + ". Jobs, webhooks, loops and the other work due meanwhile are held, and taken up once /unpause lifts it."
 }
 
-// What a person who lifted stops is told: what runs again, and the stop that still holds when one does
+// What a user who lifted stops is told: what runs again, and the stop that still holds when one does
 func Lifted(lifted []Stop, still Stop, held bool) string {
 	if len(lifted) == 0 {
 		if held {
@@ -136,7 +136,7 @@ func Lifted(lifted []Stop, still Stop, held bool) string {
 	return said
 }
 
-// One kind of work a feature holds while a stop is in force, as a person reads it
+// One kind of work a feature holds while a stop is in force, as a user reads it
 type Hold struct {
 	// What is held, such as "Scheduled jobs" or "Messages of chat apps"
 	Title string
@@ -149,7 +149,7 @@ type Hold struct {
 
 // A feature that starts work on its own, such as a scheduler, a listener or the agent's replies: what of it a stop holds
 type Registrant interface {
-	// What the feature holds of the profile of the settings while a stop is in force, each kind of work it starts on its own; read quickly
+	// What the feature holds of the profile of the settings while a stop is in force, each kind of work it starts on its own. Read quickly
 	Holds(cfg *config.Config) []Hold
 }
 
@@ -163,7 +163,7 @@ type Halter interface {
 // Registrant that takes up what it held once a stop is lifted, such as the events a listener kept meanwhile
 type Resumer interface {
 	// Takes up what the feature held of the profile the lifted stop held, every profile's for one of everything that no other stop holds
-	// still; the feature asks the host of any profile it is not sure of
+	// still. The feature asks the host of any profile it is not sure of
 	Resume(ctx context.Context, lifted Stop)
 }
 
@@ -210,7 +210,7 @@ type Pause struct {
 	config *config.Config
 
 	// Held while a stop is written or lifted here and acted on, and while the watch acts on the stops, so the watch never acts on a stop
-	// between its writing here and this process's own acting on it, whose count of what it stopped is said to the person who put it in force
+	// between its writing here and this process's own acting on it, whose count of what it stopped is said to the user who put it in force
 	settling sync.Mutex
 
 	mu sync.Mutex
@@ -253,7 +253,7 @@ func New(cfg *config.Config) *Pause {
 	return p
 }
 
-// Adds a registrant; a registry nested in the host reaches the host through Host
+// Adds a registrant. A registry nested in the host reaches the host through Host
 func (p *Pause) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = p
@@ -300,12 +300,12 @@ func readStop(path, profile string) (Stop, bool) {
 	case errors.Is(err, fs.ErrNotExist):
 		return Stop{}, false
 	case err != nil:
-		log.Warn().Str("path", path).Err(err).Msg("The file of a stop of icebath could not be read, so the stop is taken to hold")
+		log.Warn().Str("path", path).Err(err).Msg("An icebath stop file could not be read, so the stop is treated as active")
 		return Stop{Profile: profile}, true
 	}
 	var stop Stop
 	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &stop); err != nil {
-		log.Warn().Str("path", path).Err(err).Msg("The file of a stop of icebath does not read, so the stop is taken to hold")
+		log.Warn().Str("path", path).Err(err).Msg("An icebath stop file is invalid, so the stop is treated as active")
 	}
 	stop.Profile = profile
 	return stop, true
@@ -325,7 +325,7 @@ func (p *Pause) forgetAll() {
 	clear(p.read)
 }
 
-// The stop holding the profile's work, checking the stop of everything first; false when none does. An empty profile checks only the stop
+// The stop holding the profile's work, checking the stop of everything first. false when none does. An empty profile checks only the stop
 // of everything
 func (p *Pause) Paused(profile string) (Stop, bool) {
 	if stop, held := p.stop(""); held || profile == "" {
@@ -334,7 +334,7 @@ func (p *Pause) Paused(profile string) (Stop, bool) {
 	return p.stop(profile)
 }
 
-// What holds the work of the profile, the notice of its stop; empty while nothing holds it
+// What holds the work of the profile, the notice of its stop. Empty while nothing holds it
 func (p *Pause) Held(profile string) string {
 	if stop, held := p.Paused(profile); held {
 		return stop.Notice()
@@ -358,7 +358,7 @@ func (p *Pause) Stops() []Stop {
 	return stops
 }
 
-// The profile a scope word names, empty for everything: all, or a profile by its name with or without an at sign before it; an error a
+// The profile a scope word names, empty for everything: all, or a profile by its name with or without an at sign before it. An error a
 // person reads for a profile there is not
 func (p *Pause) Scope(word string) (string, error) {
 	word = strings.TrimPrefix(strings.TrimSpace(word), "@")
@@ -371,7 +371,7 @@ func (p *Pause) Scope(word string) (string, error) {
 	return word, nil
 }
 
-// Puts a stop in force over the profile, over everything for none, by who and for why as a person reads them: what holds from now on,
+// Puts a stop in force over the profile, over everything for none, by who and for why as a user reads them: what holds from now on,
 // whether a stop of the scope was in force already, whose time it keeps while it takes the new words, and how many things going on it
 // stopped, as the settings of the profile it holds say whether it stops them. Every icebath of the settings folder holds it within seconds,
 // and this one at once
@@ -434,20 +434,20 @@ func (p *Pause) Lift(ctx context.Context, scopes ...string) ([]Stop, error) {
 
 // Has the watch of every icebath of the settings folder read the stops again: the stop of everything is made and removed in the settings
 // folder itself, which changes it, and a stop of a profile in the profile's folder, so a file is made and removed in the settings folder
-// too. Two icebaths telling at once make two files of their own names; one left by a process that ended between the two is removed by the
+// too. Two icebaths telling at once make two files of their own names. One left by a process that ended between the two is removed by the
 // next watch to start or to read the stops whole
 func (p *Pause) told() {
 	f, err := os.CreateTemp(p.config.Dir(), toldPattern)
 	if err != nil {
-		log.Warn().Err(err).Msg("The other icebaths could not be told of a stop of a profile at once; they hold it as their work starts " +
-			"and stop what runs within half a minute")
+		log.Warn().Err(err).Msg("The other icebaths could not be notified about a profile stop immediately. They apply it when work starts " +
+			"and stop running work within half a minute")
 		return
 	}
 	f.Close()
 	os.Remove(f.Name())
 }
 
-// Removes the files told left in the settings folder as its process ended between making and removing them; one younger than toldLeft
+// Removes the files told left in the settings folder as its process ended between making and removing them. One younger than toldLeft
 // may be another icebath's telling under way and is left to it
 func (p *Pause) leftTold() {
 	found, _ := filepath.Glob(filepath.Join(p.config.Dir(), toldPattern))
@@ -520,7 +520,7 @@ func (p *Pause) watched() []string {
 	return paths
 }
 
-// Acts on what changed since this process last looked, as acting does; how many things going on the stops that came into force stopped
+// Acts on what changed since this process last looked, as acting does. How many things going on the stops that came into force stopped
 func (p *Pause) settle(ctx context.Context) int {
 	p.settling.Lock()
 	defer p.settling.Unlock()
@@ -528,7 +528,7 @@ func (p *Pause) settle(ctx context.Context) int {
 }
 
 // Acts on what changed since this process last looked, the settling lock held: a stop that came into force stops the work going on of its
-// scope, as the settings of its profile say, and a stop lifted has the work it held taken up; each told as it changes. How many things
+// scope, as the settings of its profile say, and a stop lifted has the work it held taken up. Each told as it changes. How many things
 // going on the stops that came into force stopped
 func (p *Pause) acting(ctx context.Context) int {
 	now := map[string]Stop{}
@@ -574,7 +574,7 @@ func (p *Pause) acting(ctx context.Context) int {
 		}
 	}
 	for _, stop := range went {
-		log.Info().Str("scope", stop.Scope()).Msg("A stop of icebath was lifted, so the work it held is taken up")
+		log.Info().Str("scope", stop.Scope()).Msg("An icebath stop was lifted, so the paused work resumes")
 		if tell != nil {
 			tell(stop, false)
 		}

@@ -40,15 +40,15 @@ func (t targets) host() *runner.Runner { return t.registry.Host() }
 
 func (t targets) Targets(*config.Config) []runner.Target {
 	return []runner.Target{
-		{Kind: "session", Title: "Session", About: "A note in a session of this profile, read when it is opened and by its next reply",
-			Rest: "id of the session", Deliver: t.note, Check: t.session},
-		{Kind: "notice", Title: "Notice", About: "A line in the session in front in a terminal on this profile, or a toast", Deliver: t.notice},
-		{Kind: "file", Title: "File", About: "Added to the end of a file of this computer", Rest: "path of the file", Deliver: t.file,
+		{Kind: "session", Title: "Session", About: "A note in one of this profile's sessions, read when the session is opened and by its next reply",
+			Rest: "session id", Deliver: t.note, Check: t.session},
+		{Kind: "notice", Title: "Notice", About: "A line in the focused session in a terminal on this profile, or a toast", Deliver: t.notice},
+		{Kind: "file", Title: "File", About: "Appended to a file on this computer", Rest: "file path", Deliver: t.file,
 			Check: t.checkFile, Keyed: true},
 		{Kind: "github", Title: "GitHub", About: "A comment on a GitHub pull request, posted with the profile's GitHub account",
 			Rest: "pull request, as owner/repo#number", Deliver: t.github, Check: t.checkPullRequest, FromEvent: true, Keyed: true},
-		{Kind: "webhook", Title: "Webhook", About: "Posted as JSON to a service's webhook, such as an incoming webhook of Teams or Slack",
-			Rest: "https address of the webhook", Deliver: t.webhook, Check: checkWebhook},
+		{Kind: "webhook", Title: "Webhook", About: "Posted as JSON to a service's webhook, such as a Teams or Slack incoming webhook",
+			Rest: "https webhook address", Deliver: t.webhook, Check: checkWebhook},
 	}
 }
 
@@ -65,7 +65,7 @@ func (t targets) owned(ctx context.Context, cfg *config.Config, id string) error
 	case err != nil:
 		return err
 	case session.GetProfile() != cfg.Profile():
-		return runner.Permanent(fmt.Errorf("The session %s is of another profile, and results go only to sessions of their own.", id))
+		return runner.Permanent(fmt.Errorf("The session %s belongs to another profile, and results can only go to sessions in the same profile.", id))
 	}
 	return nil
 }
@@ -114,7 +114,7 @@ func path(cfg *config.Config, rest string) string {
 // Refusal of a file address with no path, or of a path the tools may not write
 func (t targets) checkFile(cfg *config.Config, rest string) error {
 	if strings.TrimSpace(rest) == "" {
-		return errors.New("file needs the path of a file after it, such as file:~/digest.md.")
+		return errors.New("file needs a file path after it, such as file:~/digest.md.")
 	}
 	if refusal := t.host().Unwritable(cfg, path(cfg, rest)); refusal != "" {
 		return errors.New(strs.Full(refusal))
@@ -123,7 +123,7 @@ func (t targets) checkFile(cfg *config.Config, rest string) error {
 }
 
 // Mark of a result in what its delivery adds to a place, a line no reader shows, by which a try of a result that went already finds it
-// there; empty for a delivery of no id
+// there. Empty for a delivery of no id
 func mark(delivery runner.Delivery) string {
 	if delivery.ID == "" {
 		return ""
@@ -149,7 +149,7 @@ func holds(path, line string) bool {
 }
 
 // Adds the result to the end of the file, under a heading with the time and the mark of the result, unless the tools may not write the
-// file; a result whose mark the file holds already went there, and is not added twice
+// file. A result whose mark the file holds already went there, and is not added twice
 func (t targets) file(_ context.Context, cfg *config.Config, rest string, delivery runner.Delivery) error {
 	target := path(cfg, rest)
 	if refusal := t.host().Unwritable(cfg, target); refusal != "" {
@@ -181,7 +181,7 @@ func (t targets) file(_ context.Context, cfg *config.Config, rest string, delive
 	return errors.Join(err, f.Close())
 }
 
-// The text of the delivery under its heading in the form given, which takes the heading then the text; the text alone for a bare result
+// The text of the delivery under its heading in the form given, which takes the heading then the text. The text alone for a bare result
 func headed(delivery runner.Delivery, form string) string {
 	text := strings.TrimSpace(delivery.Text)
 	if heading := delivery.Heading(); heading != "" {

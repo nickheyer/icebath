@@ -19,7 +19,7 @@ func Register(registry *acp.Registry) {
 
 type plans struct{}
 
-// The list brings nothing a person sets on a session
+// The list brings nothing a user sets on a session
 func (plans) Options(*config.Config, *sessionsv1.Session) []acp.Option { return nil }
 
 // The steps of the list a call of the tool gave back, in its order: a step that was given up is told as done and marked so, as a plan

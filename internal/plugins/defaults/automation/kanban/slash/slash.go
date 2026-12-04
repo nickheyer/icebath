@@ -18,7 +18,7 @@ func Register(registry *slash.Registry, verbs *server.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "kanban", Usage: "[help|list|show|create|comment|complete|block|unblock|assign|boards …]",
+		{Name: "kanban", Usage: "[help|list|show|create|comment|complete|block|unblock|assign|boards ...]",
 			Help: "Manage the shared task board", Run: c.kanban},
 	}
 }

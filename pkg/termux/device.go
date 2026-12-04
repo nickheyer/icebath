@@ -114,7 +114,7 @@ var Public = []string{"libandroid.so", "libaaudio.so", "libamidi.so", "libbinder
 	"libRS.so", "libstdc++.so", "libsync.so", "libvulkan.so", "libwebviewchromium_plat_support.so", "libz.so"}
 
 // Libraries a list of public libraries names for a process of the bitness given (32 or 64): a library a line, perhaps followed by 32 or
-// 64 when it is there for one bitness alone and by nopreload; comments after #
+// 64 when it is there for one bitness alone and by nopreload. Comments after #
 func ReadPublic(r io.Reader, bits int) []string {
 	var out []string
 	scanner := bufio.NewScanner(r)

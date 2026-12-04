@@ -20,7 +20,7 @@ type checks struct {
 }
 
 // Whether a skill the hub installed holds what its guard calls dangerous, scanned again as alpha's skills audit with its deep scan does:
-// the guard learns new attacks after a skill was installed, and a skill's scripts run as the person
+// the guard learns new attacks after a skill was installed, and a skill's scripts run as the user
 func Register(host *security.Security, registry *skills.Registry) {
 	host.Register(checks{skills: registry})
 }
@@ -56,7 +56,7 @@ func (c checks) hub(ctx context.Context, cfg *config.Config) ([]security.Finding
 			continue
 		}
 		out = append(out, security.Finding{Key: name, Severity: security.High, Title: "The guard calls the skill " + name + " dangerous",
-			About: strs.Full(cmp.Or(verdict.Reason, "Its scan found what installs are refused for.")) + " " + strings.TrimSpace(verdict.Report) +
+			About: strs.Full(cmp.Or(verdict.Reason, "Its scan found content that blocks installs.")) + " " + strings.TrimSpace(verdict.Report) +
 				" The skill came from " + cmp.Or(entry.Identifier, entry.Source) + ", and the agent follows it and runs its scripts as you.",
 			Fix: "Remove the skill in /skills unless you read it and trust it."})
 	}

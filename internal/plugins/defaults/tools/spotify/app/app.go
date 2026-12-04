@@ -251,8 +251,9 @@ func (p *page) cells(r row) []string {
 		return []string{"Now playing", render.Dim(t.Glyphs.Hollow, t), itemLine(item) + render.Dim("  paused, "+progress(p.player), t)}
 	case rowVolume:
 		volume := p.player.GetDevice().GetVolume()
+		// A device that reports no volume shows none
 		if volume < 0 {
-			return []string{"Volume", "", render.Dim("Not told by the device", t)}
+			return []string{"Volume", "", ""}
 		}
 		return []string{"Volume", "", strconv.Itoa(int(volume)) + "% on " + p.player.GetDevice().GetName()}
 	case rowShuffle:
@@ -302,7 +303,7 @@ func (p *page) detail(r row, cut bool) []string {
 			if refused := p.status.GetRefused(); refused != "" {
 				lines = append(lines, render.Warm(strs.Full(refused), t))
 			}
-			return append(lines, render.Dim("Spotify signs you in through an app of your own: make one at "+spotifyconfig.Dashboard+
+			return append(lines, render.Dim("Spotify signs you in through your own app. Create one at "+spotifyconfig.Dashboard+
 				" with the Redirect address below and Web API checked, and give its Client ID below.", t))
 		}
 		var lines []string
@@ -315,7 +316,7 @@ func (p *page) detail(r row, cut bool) []string {
 		if !p.status.GetRenews() {
 			lines = append(lines, render.Warm("Sign-in cannot renew automatically.", t))
 		}
-		return append(lines, render.Dim("Enter signs in again; the remove key signs out.", t))
+		return append(lines, render.Dim("Enter signs in again, and the remove key signs out.", t))
 	case rowPlaying:
 		item := p.player.GetItem()
 		if item == nil {
@@ -476,7 +477,7 @@ func (p *page) load() tea.Cmd {
 	})
 }
 
-// Reads Spotify again every little while, while the list is in view; the list coming back into view starts it again
+// Reads Spotify again every little while, while the list is in view. The list coming back into view starts it again
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -555,8 +556,8 @@ func (p *page) signout() tea.Cmd {
 	return tui.Call(p.hub, func() (*spotifyv1.SignOutResponse, error) {
 		return p.service.SignOut(p.kit.Env.Ctx, &spotifyv1.SignOutRequest{Profile: p.profile})
 	}, func(out *spotifyv1.SignOutResponse) tea.Cmd {
-		// Signing out forgets the sign-in kept here; the access Spotify gave the app stays until the person takes it back there
-		said := "Signed out of Spotify. Spotify still lets the app of the Client ID in until you take it back at " + spotifyconfig.Apps + "."
+		// Signing out forgets the sign-in kept here. The access Spotify gave the app stays until the user takes it back there
+		said := "Signed out of Spotify. Spotify still allows the Client ID's app until you revoke it at " + spotifyconfig.Apps + "."
 		if !out.GetRemoved() {
 			said = "This profile was not signed in to Spotify."
 		}

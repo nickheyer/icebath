@@ -62,7 +62,7 @@ type Signin struct {
 	// Who signed in: the Spotify user id and the name the account shows
 	User string `json:"user_id"`
 	Name string `json:"display_name"`
-	// Why Spotify refused to renew it for good, which only a new sign-in mends; empty while it renews
+	// Why Spotify refused to renew it for good, which only a new sign-in mends. Empty while it renews
 	Refused string `json:"refused,omitempty"`
 }
 
@@ -81,7 +81,7 @@ func (s Signin) Scopes() []string {
 	return strings.Fields(cmp.Or(s.Granted, s.Asked))
 }
 
-// Name of the person signed in, as a person reads it: the name the account shows, else its user id
+// Name of the user signed in, as a user reads it: the name the account shows, otherwise its user id
 func (s Signin) Who() string {
 	return cmp.Or(strings.TrimSpace(s.Name), s.User)
 }
@@ -121,7 +121,7 @@ func Path(cfg *config.Config) string {
 	return filepath.Join(Dir(cfg), File)
 }
 
-// Permissions a sign-in of the profile asks for: those the settings name, each once, else those the tools use
+// Permissions a sign-in of the profile asks for: those the settings name, each once, otherwise those the tools use
 func Scopes(cfg *config.Config) []string {
 	var out []string
 	for _, scope := range cfg.GetStringSlice(spotifyconfig.Scopes) {
@@ -174,7 +174,7 @@ func read(path string) kept {
 	return kept{signin: signin, found: signin.Access != ""}
 }
 
-// The sign-in kept for the profile of the settings, false when it has none; read again only once its file changed
+// The sign-in kept for the profile of the settings, false when it has none. Read again only once its file changed
 func (a *Accounts) Kept(cfg *config.Config) (Signin, bool, error) {
 	path := Path(cfg)
 	k := a.files.Read(path, func() kept { return read(path) })
@@ -215,7 +215,7 @@ func refused(why string) error {
 
 // The sign-in of the profile with an access token that holds: renewed first when it is about to expire, or when it is still the token stale,
 // which Spotify just refused. Renewals of several processes take turns, a process that waited reading what the one before it kept. A
-// renewal Spotify refuses for good is kept as such, so nothing asks again until the person signs in anew
+// renewal Spotify refuses for good is kept as such, so nothing asks again until the user signs in again
 func (a *Accounts) Token(ctx context.Context, cfg *config.Config, stale string) (Signin, error) {
 	signin, found, err := a.Kept(cfg)
 	switch {
@@ -261,7 +261,7 @@ func (a *Accounts) Token(ctx context.Context, cfg *config.Config, stale string) 
 	return renewed, nil
 }
 
-// Address the sign-in is renewed at: where it was made, else where the settings say
+// Address the sign-in is renewed at: where it was made, otherwise where the settings say
 func accountsOf(cfg *config.Config, signin Signin) string {
 	if signin.Accounts != "" {
 		return strings.TrimRight(signin.Accounts, "/")
@@ -288,8 +288,8 @@ func (a *Accounts) renew(ctx context.Context, cfg *config.Config, signin Signin)
 	return made(signin, payload), nil
 }
 
-// What the token endpoint answered: the payload of a token, else why it refused or could not be reached, a refusal of the grant or the client
-// being one only a new sign-in mends
+// What the token endpoint answered: the payload of a token, otherwise why it refused or could not be reached, a refusal of the grant or the
+// client being one only a new sign-in mends
 func token(ctx context.Context, cfg *config.Config, accounts string, form url.Values, what string) (map[string]any, error) {
 	reply, err := credentials.PostForm(ctx, credentials.Client(cfg.Getenv, cfg.GetDuration(spotifyconfig.Timeout)), accounts+"/api/token", form, nil)
 	if err != nil {
@@ -318,8 +318,8 @@ func token(ctx context.Context, cfg *config.Config, accounts string, form url.Va
 	return payload, nil
 }
 
-// The sign-in after a token answer over the one before: the new access token, the refresh token Spotify gave else the one kept, the
-// permissions it granted else those kept, and when it expires
+// The sign-in after a token answer over the one before: the new access token, the refresh token Spotify gave otherwise the one kept, the
+// permissions it granted otherwise those kept, and when it expires
 func made(signin Signin, payload map[string]any) Signin {
 	now := time.Now().UTC()
 	life := defLife
@@ -334,7 +334,7 @@ func made(signin Signin, payload map[string]any) Signin {
 	return signin
 }
 
-// Forgets the sign-in of the profile and stops a sign-in running for it; whether there was one to forget
+// Forgets the sign-in of the profile and stops a sign-in running for it. Whether there was one to forget
 func (a *Accounts) SignOut(ctx context.Context, cfg *config.Config) (bool, error) {
 	a.Stop(cfg.Profile())
 	release, err := locked(ctx, cfg)
@@ -416,7 +416,7 @@ func (a *Accounts) Signed(cfg *config.Config, profiles []string) map[string]bool
 	return out
 }
 
-// When the access token of a sign-in expires, as a person reads it
+// When the access token of a sign-in expires, as a user reads it
 func Expiry(signin Signin) string {
 	if signin.Expires.IsZero() {
 		return ""

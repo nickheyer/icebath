@@ -216,7 +216,7 @@ func routed(t *testing.T) (*Gateway, *Link, *echo, *wire, *config.Config) {
 	return g, link, agent, conn, cfg
 }
 
-// A message a person wrote in a chat
+// A message a user wrote in a chat
 func wrote(chat Chat, user, text string) Message {
 	return Message{ID: "m" + user + text, Chat: chat, From: Person{ID: user, Name: "Person " + user}, Text: text, Time: time.Now()}
 }
@@ -245,7 +245,7 @@ func TestEachPersonHasTheirSession(t *testing.T) {
 	if ann == bo || talk(t, g, link, wrote(group, "u1", "again")) != ann {
 		t.Fatalf("two people in a chat talk to %s and %s", ann, bo)
 	}
-	// A thread is one session for everyone in it, unless the profile keeps people apart there too, and a direct chat is its person's
+	// A thread is one session for everyone in it, unless the profile keeps people apart there too, and a direct chat is its user's
 	shared := talk(t, g, link, wrote(thread, "u1", "hi"))
 	if shared == ann || talk(t, g, link, wrote(thread, "u2", "hi")) != shared {
 		t.Fatal("a thread is not one session")
@@ -268,7 +268,7 @@ func TestEachPersonHasTheirSession(t *testing.T) {
 		t.Fatalf("a direct chat's session: %+v, %v", session.GetPeer(), err)
 	}
 	if session, err := store.Get(g.ctx, ann); err != nil || session.GetPeer().GetUserId() != "u1" || session.GetPeer().GetChatType() != Group {
-		t.Fatalf("a person's session in a chat of several: %+v, %v", session.GetPeer(), err)
+		t.Fatalf("a user's session in a chat of several: %+v, %v", session.GetPeer(), err)
 	}
 }
 
@@ -384,7 +384,7 @@ func TestChatsGoBackToEarlierSessions(t *testing.T) {
 	if got := talk(t, g, link, wrote(mine, "u1", "/resume trip plans")); got != first {
 		t.Fatalf("the chat talks to %s, want %s", got, first)
 	}
-	if told := conn.last(); !strings.Contains(told, "This chat goes on in Trip plans.") || !strings.Contains(told, "You said the first talk") {
+	if told := conn.last(); !strings.Contains(told, "This chat continues in Trip plans.") || !strings.Contains(told, "You said the first talk") {
 		t.Fatalf("told %q", told)
 	}
 	if session, _ := store.Get(g.ctx, first); session.GetEnded() != nil {
@@ -445,12 +445,12 @@ func TestSessionsAreHandedToAChatApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := talk(t, g, link, wrote(Chat{ID: "u1", Kind: Direct}, "u1", "the chat before"))
-	if said, err := g.Handoff(g.ctx, cfg, desk.GetId(), "TestApp"); err != nil || !strings.Contains(said, "Handed over to Test App.") {
+	if said, err := g.Handoff(g.ctx, cfg, desk.GetId(), "TestApp"); err != nil || !strings.Contains(said, "Moved to Test App.") {
 		t.Fatalf("handoff said %q, %v", said, err)
 	}
 	g.handed(g.ctx, link)
 	g.handed(g.ctx, link)
-	if told := conn.last(); told != "u1 This chat goes on in Desk work, handed over from icebath. The last thing said there:\n\nHalf done." {
+	if told := conn.last(); told != "u1 This chat continues Desk work, moved here from icebath. The last thing said there:\n\nHalf done." {
 		t.Fatalf("the home chat was told %q", told)
 	}
 	if got := talk(t, g, link, wrote(Chat{ID: "u1", Kind: Direct}, "u1", "go on")); got != desk.GetId() || got == home {

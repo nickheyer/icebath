@@ -44,26 +44,26 @@ func refusal(in install.Install, cfg *config.Config) *refused {
 	b := install.Running()
 	switch {
 	case in.Program == "":
-		return &refused{Code: codeNoProgram, Words: "The program of this icebath can't be found, so it can't update itself."}
+		return &refused{Code: codeNoProgram, Words: "This icebath's program file can't be found, so it can't update itself."}
 	case in.Updating() != "":
 		return &refused{Code: codeSteward, Words: in.Updating()}
 	case cfg.ManagedSystem() != "":
-		return &refused{Code: codeManaged, Words: "The settings of this computer are kept by " + cfg.ManagedSystem() + ", which updates " +
-			"icebath too. Update it there."}
+		return &refused{Code: codeManaged, Words: "This computer's settings are managed by " + cfg.ManagedSystem() + ", which also updates " +
+			"icebath. Update it there."}
 	case in.Method == install.Loose && !b.Published():
 		return &refused{Code: codeLoose, Words: "This icebath was built from source (" + b.Shown() + ") and the checkout it was built in " +
 			"is not beside it, so it can't update itself. Build it again in your checkout, or install a release with the install script: " +
 			install.Installer()}
 	}
 	if err := writable(filepath.Dir(in.Program)); err != nil {
-		return &refused{Code: codeFolder, Words: "icebath can't write the folder of its program, " + filepath.Dir(in.Program) + " (" +
-			err.Error() + "), so it can't put a new program there. Update as the user who installed it, or install it again with the " +
+		return &refused{Code: codeFolder, Words: "icebath can't write to its program folder, " + filepath.Dir(in.Program) + " (" +
+			err.Error() + "), so it can't install a new program there. Update from the account that installed it, or install it again with the " +
 			"install script: " + install.Installer()}
 	}
 	return nil
 }
 
-// How the install updates itself: from its checkout, else from releases
+// How the install updates itself: from its checkout, otherwise from releases
 func route(in install.Install) string {
 	if in.Method == install.Checkout {
 		return routeCheckout
@@ -71,7 +71,7 @@ func route(in install.Install) string {
 	return routeRelease
 }
 
-// Whether this process may make and remove files in the folder; why not when it may not
+// Whether this process may make and remove files in the folder. Why not when it may not
 func writable(dir string) error {
 	probe, err := os.CreateTemp(dir, ".icebath-update-*")
 	if err != nil {

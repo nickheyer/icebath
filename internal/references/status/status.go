@@ -21,7 +21,7 @@ func Register(host *status.Status, rf *references.References) {
 	host.Register(report{references: rf})
 }
 
-// Whether messages attach with @ and the prefixes they read; in the full report each prefix with what attaches it, the limits, what a path
+// Whether messages attach with @ and the prefixes they read. In the full report each prefix with what attaches it, the limits, what a path
 // outside the folder needs, whether chat apps attach, and what came of the references since icebath started
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
@@ -57,12 +57,12 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		referencesconfig.OutsideNever: "Never read"}
 	chats := "May not attach with @"
 	if cfg.GetBool(referencesconfig.Chats) {
-		chats = "May attach files of the session's folder and web pages"
+		chats = "May attach web pages and files from the session's folder"
 	}
 	tally := r.references.Tally()
 	row.Rows = append(row.Rows,
 		status.Row{Label: "Per message", Value: "At most " + strs.Count(max(cfg.GetInt(referencesconfig.Max), 1), "reference")},
-		status.Row{Label: "Context usage", Value: fmt.Sprintf("Warn above %s; reject above %s", percent(cfg.Get(referencesconfig.WarnShare)),
+		status.Row{Label: "Context usage", Value: fmt.Sprintf("Warn above %s, reject above %s", percent(cfg.Get(referencesconfig.WarnShare)),
 			percent(cfg.Get(referencesconfig.RefuseShare)))},
 		status.Row{Label: "External files", Value: outside[cfg.GetString(referencesconfig.Outside)]},
 		status.Row{Label: "Chat app users", Value: chats},

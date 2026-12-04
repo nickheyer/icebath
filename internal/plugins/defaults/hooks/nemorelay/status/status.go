@@ -21,7 +21,7 @@ func Register(registry *status.Registry, rt *runtimes.Runtimes) {
 	registry.Register(report{runtimes: rt})
 }
 
-// Whether NeMo Relay runs for the profile at every depth; its runtime, its plugins, what it did since icebath started and where its
+// Whether NeMo Relay runs for the profile at every depth. Its runtime, its plugins, what it did since icebath started and where its
 // plugins file is in the full report
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	on := runtimes.On(ask.Config)
@@ -94,7 +94,7 @@ var (
 		bridge.HeldOff: status.Off, bridge.HeldUnselected: status.Off, bridge.HeldFailed: status.Bad}
 )
 
-// What the runtime is, as a person reads it
+// What the runtime is, as a user reads it
 func shown(installed packages.Standing, standing runtimes.Standing) string {
 	switch {
 	case standing.Relay != "":

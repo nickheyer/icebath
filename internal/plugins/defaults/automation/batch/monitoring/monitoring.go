@@ -29,7 +29,7 @@ type measures struct {
 }
 
 // What the batches measure of themselves: the batches and rows going on here, the rows that ended by how they ended and how long each took,
-// and the tokens and the money they took; each row as it ends is told as an event
+// and the tokens and the money they took. Each row as it ends is told as an event
 func Register(registry *monitoring.Registry, batches *server.Batches) {
 	m := &measures{batches: batches, tokens: map[[2]string]float64{}, money: map[string]float64{}}
 	registry.Register(m)
@@ -61,17 +61,17 @@ func (m *measures) Metrics() []monitoring.Metric {
 	profile := monitoring.Label{Name: "profile", Opaque: true}
 	status := monitoring.Label{Name: "status", Values: states}
 	return []monitoring.Metric{
-		{Name: "icebath.batch.running", About: "Batches going on in this icebath", Unit: "{batch}", Kind: monitoring.Gauge,
+		{Name: "icebath.batch.running", About: "Batches running in this icebath", Unit: "{batch}", Kind: monitoring.Gauge,
 			Read: func(context.Context) []monitoring.Point {
 				batches, _ := m.batches.Going()
 				return []monitoring.Point{{Value: float64(batches)}}
 			}},
-		{Name: "icebath.batch.rows.running", About: "Rows of batches going on now", Unit: "{row}", Kind: monitoring.Gauge,
+		{Name: "icebath.batch.rows.running", About: "Batch rows running now", Unit: "{row}", Kind: monitoring.Gauge,
 			Read: func(context.Context) []monitoring.Point {
 				_, rows := m.batches.Going()
 				return []monitoring.Point{{Value: float64(rows)}}
 			}},
-		{Name: "icebath.batch.rows", About: "Rows of batches that ended, by how they ended", Unit: "{row}", Kind: monitoring.Counter,
+		{Name: "icebath.batch.rows", About: "Finished batch rows, by outcome", Unit: "{row}", Kind: monitoring.Counter,
 			Labels: []monitoring.Label{profile, status}, From: ended},
 		{Name: "icebath.batch.row.duration", About: "How long the rows of batches took", Unit: "s", Kind: monitoring.Histogram,
 			Labels: []monitoring.Label{status}, From: ended, Value: "duration"},
@@ -101,7 +101,7 @@ func (m *measures) Metrics() []monitoring.Metric {
 func (*measures) Happenings() []monitoring.Happening {
 	labels := []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "status", Values: states}}
 	return []monitoring.Happening{
-		{Name: ended, About: "A row of a batch ended", Severity: monitoring.Info, Labels: labels, Values: []string{"duration", "tokens"}},
-		{Name: failed, About: "A row of a batch failed", Severity: monitoring.Warning, Labels: labels, Values: []string{"duration", "tokens"}},
+		{Name: ended, About: "A batch row finished", Severity: monitoring.Info, Labels: labels, Values: []string{"duration", "tokens"}},
+		{Name: failed, About: "A batch row failed", Severity: monitoring.Warning, Labels: labels, Values: []string{"duration", "tokens"}},
 	}
 }

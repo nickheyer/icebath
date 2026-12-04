@@ -21,11 +21,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
-// One record of a log as a person reads it: a record of icebath, or a line of another log with the lines after it that say no time
+// One record of a log as a user reads it: a record of icebath, or a line of another log with the lines after it that say no time
 type Record struct {
 	// When it was written, zero for a line that says none
 	Time time.Time
-	// How much it weighs, one of the levels; empty for a line that says none
+	// How much it weighs, one of the levels. Empty for a line that says none
 	Level   string
 	Message string
 	// Place in the code it was written from, and the part of icebath that is
@@ -45,7 +45,7 @@ type Field struct {
 // Levels of a record, the lightest first
 var weights = []string{"trace", "debug", "info", "warn", "error", "fatal", "panic"}
 
-// The level a word names in any case, such as WARNING or WRN for warn; false for a word that names none
+// The level a word names in any case, such as WARNING or WRN for warn. false for a word that names none
 func Weight(word string) (string, bool) {
 	switch strings.ToLower(strings.Trim(word, "[]:")) {
 	case "trace", "trc":
@@ -88,7 +88,7 @@ func when(text string) time.Time {
 }
 
 // Reads a line of a log: a record of icebath, or a line of another log with the time and level it says. Whether it starts a record: a record
-// of icebath, or a line that says its time; another line follows the record above it
+// of icebath, or a line that says its time. Another line follows the record above it
 func Parse(line string) (Record, bool) {
 	if record, ok := parseRecord(line); ok {
 		return record, true
@@ -109,7 +109,7 @@ func Parse(line string) (Record, bool) {
 	return record, !record.Time.IsZero()
 }
 
-// A record of icebath as a line of JSON holds it; false for a line that is none
+// A record of icebath as a line of JSON holds it. false for a line that is none
 func parseRecord(line string) (Record, bool) {
 	if !strings.HasPrefix(line, "{") {
 		return Record{}, false
@@ -154,7 +154,7 @@ func parseRecord(line string) (Record, bool) {
 	return record, true
 }
 
-// The record as a line a person reads: its time, level, session and part, then its message and fields; a line of another log as it is
+// The record as a line a user reads: its time, level, session and part, then its message and fields. A line of another log as it is
 func (r Record) Line() string {
 	if !strings.HasPrefix(r.Text, "{") {
 		return r.Text
@@ -188,7 +188,7 @@ func quoted(value string) string {
 	return value
 }
 
-// A text of log lines with each record of icebath in it as a line a person reads, every other line as it is
+// A text of log lines with each record of icebath in it as a line a user reads, every other line as it is
 func Readable(text string) string {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
@@ -213,7 +213,7 @@ type Filter struct {
 	Search string
 }
 
-// Whether the record passes the filter; one that says no time or level passes those
+// Whether the record passes the filter. One that says no time or level passes those
 func (f Filter) Pass(r Record) bool {
 	if f.Level != "" && r.Level != "" && slices.Index(weights, r.Level) < slices.Index(weights, f.Level) {
 		return false
@@ -240,7 +240,7 @@ func (f Filter) Pass(r Record) bool {
 var back = regexp.MustCompile(`^(\d+)\s*([smhdw])$`)
 
 // The time the words say records are read from: a length of time back from now, such as 30m, 2h or 1d, a day, a day and time, or a time
-// of today; an error a person reads for words that say none
+// of today. An error a user reads for words that say none
 func Since(words string, now time.Time) (time.Time, error) {
 	words = strings.ToLower(strings.TrimSpace(words))
 	if m := back.FindStringSubmatch(words); m != nil {
@@ -295,7 +295,7 @@ func Tail(paths []string, ends []int64, filter Filter, count int) ([]Record, boo
 	return all, cut
 }
 
-// The last records of one file up to the end given, the size of the file for a negative one, which pass the filter; whether more may pass
+// The last records of one file up to the end given, the size of the file for a negative one, which pass the filter. Whether more may pass
 // before them
 func tail(path string, end int64, filter Filter, count int) ([]Record, bool) {
 	f, err := logx.Open(path)

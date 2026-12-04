@@ -121,7 +121,7 @@ func newParser(links *linkTable) *parser {
 func (ps *parser) forget() { clear(ps.kept) }
 
 // Fills the frame from content, lines past the height and clusters past the width left out. A row whose text is the one it was last parsed
-// from, begun and ended with no style, link or sequence open, keeps its cells; the rest are parsed and marked changed
+// from, begun and ended with no style, link or sequence open, keeps its cells. The rest are parsed and marked changed
 func (ps *parser) parse(f *Frame, content string, w, h int) {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
 	if f.W != w || f.H != h || len(ps.lines) != h {
@@ -233,7 +233,7 @@ func (ps *parser) line(row []Cell, str string, y, w, lastX, lastY int, pen Style
 	return lastX, lastY, pen, link, rider, state
 }
 
-// Parses the whole content in one pass the way the terminal reads it, for content with a sequence running across lines; every row is marked
+// Parses the whole content in one pass the way the terminal reads it, for content with a sequence running across lines. Every row is marked
 // changed and none is kept
 func (ps *parser) whole(f *Frame, content string, w, h int) {
 	f.reset(w, h)

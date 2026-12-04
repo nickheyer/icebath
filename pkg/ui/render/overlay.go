@@ -17,7 +17,7 @@ const (
 	BottomRight
 )
 
-// Rows of the width with the stack laid over the corner, the stack cut to the rows there are; the rows given are left as they are
+// Rows of the width with the stack laid over the corner, the stack cut to the rows there are. The rows given are left as they are
 func Lay(rows, stack []string, corner Corner, width int) []string {
 	out := slices.Clone(rows)
 	stack = stack[:min(len(stack), len(out))]

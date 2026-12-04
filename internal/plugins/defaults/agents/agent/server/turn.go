@@ -36,44 +36,44 @@ import (
 type queued struct {
 	// What the model is sent
 	text string
-	// What the user typed, which the session's title and transcript show in its place; the text when empty
+	// What the user typed, which the session's title and transcript show in its place. The text when empty
 	display string
-	// Compression the user asked for, run in place of a turn; nil for a message
+	// Compression the user asked for, run in place of a turn. nil for a message
 	compact *compactJob
 	// Images the message hands the model, such as those a subagent's task must see
 	media []*sessionsv1.Media
-	// Id the chat app the person wrote in knows the message by, which a message they take back there is found by; empty for one typed in a
+	// Id the chat app the user wrote in knows the message by, which a message they take back there is found by. Empty for one typed in a
 	// window
 	platform string
-	// A notice the session was given, such as a background result, rather than a message the person sent
+	// A notice the session was given, such as a background result, rather than a message the user sent
 	notice bool
-	// The person spoke the message in voice mode, so its turn runs on the voice mode model
+	// The user spoke the message in voice mode, so its turn runs on the voice mode model
 	voice bool
 	// Record of the message in the store until its turn settles, empty for one never recorded
 	admission string
-	// Kept from the transcript the person sees, such as the prompt that continues a standing goal
+	// Kept from the transcript the user sees, such as the prompt that continues a standing goal
 	hidden bool
-	// Goes on toward the session's standing goal, so a goal paused, cleared or set anew takes it out of the queue
+	// Goes on toward the session's standing goal, so a goal paused, cleared or set again takes it out of the queue
 	goal bool
-	// Mixture of agents preset this message alone goes through, as /moa asks; empty for the session's own
+	// Mixture of agents preset this message alone goes through, as /moa asks. Empty for the session's own
 	mixture string
-	// Wraps the context the turn runs in, such as a review's, which the memory tool reads; nil for none
+	// Wraps the context the turn runs in, such as a review's, which the memory tool reads. nil for none
 	scope func(context.Context) context.Context
 	// Order among what the session was sent, and the id the queue names the message by
 	seq int
-	// Sent by a run nobody types into, such as a loop or a webhook, rather than by the person; and what that run hears of its turn, nil for
+	// Sent by a run nobody types into, such as a loop or a webhook, rather than by the user. And what that run hears of its turn, nil for
 	// none
 	auto   bool
 	ticket *ticket
-	// What the run that sent it asks of its turn alone, in a session the run did not make; nil for none
+	// What the run that sent it asks of its turn alone, in a session the run did not make. nil for none
 	wants *wants
-	// The message as the person typed it with long pastes folded into chips, which the transcript draws it from; empty when it is the text
+	// The message as the user typed it with long pastes folded into chips, which the transcript draws it from. Empty when it is the text
 	chipped string
 	// Its record in the store was settled as it left a run that was let go of, and the run it goes to records it again
 	carried bool
 	// It left a run that was let go of only because nothing kept that run, so it goes in its turn in the next run, held for nobody
 	idle bool
-	// Background delegation whose result it tells, which the ledger takes back when the session is let go of before it was read; empty for
+	// Background delegation whose result it tells, which the ledger takes back when the session is let go of before it was read. Empty for
 	// any other message
 	owed string
 }
@@ -134,13 +134,13 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	a.restore(r)
 	// A session fixed while no provider could be found has the provider fixed that this turn finds, never looked for again
 	a.fixLate(ctx, r)
-	// A model the person picked for their next reply alone holds for a reply they started, the session's own coming back as it ends
+	// A model the user picked for their next reply alone holds for a reply they started, the session's own coming back as it ends
 	if a.takeOnce(ctx, r, r.subagent() == nil && !q.notice && !q.auto && !q.hidden) {
 		defer a.endOnce(ctx, r)
 	}
 	settings := a.settings(r)
 	surface := platformOf(session)
-	// Whatever fires inside the turn names it; its hooks hear how it ended, however it ended
+	// Whatever fires inside the turn names it. Its hooks hear how it ended, however it ended
 	ctx, th := a.beginTurn(ctx, r, settings, session, surface, q.text)
 	defer func() { a.endTurn(ctx, r, settings, th, err) }()
 	env := &tools.Env{Cwd: session.GetDirectory(), Config: settings, OneShot: r.oneshot, Client: r.shell(), Platform: surface,
@@ -174,8 +174,9 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	}()
 	c := r.subagent()
 	if c != nil {
-		// A subagent's tools work for the session that delegated, whose surface and chat app they see; nobody answers its questions or prompts,
-		// its background news go to the parent as the settings allow, and guidance it is sent has a long tool hand its work to the background
+		// A subagent's tools work for the session that delegated, whose surface and chat app they see. Nobody answers its questions or
+		// prompts, its background news go to the parent as the settings allow, and guidance it is sent has a long tool hand its work to the
+		// background
 		env.Platform, env.Peer, env.Delegated, env.Clarify, env.Notify = c.platform, c.peer, c.delegated(), nil, c.notice
 		asking.Answer = c.answer
 	}
@@ -186,10 +187,10 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	}
 	// A preloaded skill may install a missing program, so the session's approvals ask you first
 	ctx = packages.WithConsent(ctx, tools.ConsentOf(env))
-	// The message is stored whatever becomes of the turn, so it can be sent again once what stopped it is fixed; the note of skills that
+	// The message is stored whatever becomes of the turn, so it can be sent again once what stopped it is fixed. The note of skills that
 	// changed goes with it when the prompt could be built
 	stored := false
-	// The text the model is sent, with what the @ references the person wrote attached, and what each of them attached
+	// The text the model is sent, with what the @ references the user wrote attached, and what each of them attached
 	told, attachments := q.text, []*sessionsv1.Attachment(nil)
 	keep := func(note string) error {
 		if q.text == "" || stored {
@@ -242,8 +243,8 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		byName[def.Name] = def
 	}
 	shape := shaping{surface: surface, focus: focus}
-	// The prompt as the turn starts takes what telling the focus found of the session's folder, so the folder is looked at once; one built
-	// again later in the turn looks at it anew
+	// The prompt as the turn starts takes what telling the focus found of the session's folder, so the folder is looked at once. One built
+	// again later in the turn looks at it again
 	starting := shape
 	starting.coding = coding
 	built, penv, err := a.system(ctx, r, settings, session, primaryInstance, primary, definitions, starting)
@@ -271,18 +272,18 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		// replies, what a language server found late in edits of an earlier turn, then the skills that changed go with the message
 		notes := append(append([]string{extra, r.screenNote(), a.takeNotes(r.sessionID())}, a.tools.Notes(ctx, r.sessionID(), time.Time{})...),
 			note)
-		// The install's very first message a person writes goes with the note that has the agent say hello (firstrun.go), and files of the
+		// The install's very first message a user writes goes with the note that has the agent say hello (firstrun.go), and files of the
 		// folder a checkpoint put back since the last turn are told (restored.go)
 		notes = append(notes, a.firstContact(ctx, store, r, q, session, history), a.restoredNote(r, settings, session))
 		note = strings.Join(slices.DeleteFunc(notes, func(n string) bool { return strings.TrimSpace(n) == "" }), "\n\n")
 	}
-	// What the @ references the person wrote attach goes with the message; one whose references take more of the model's window than the
+	// What the @ references the user wrote attach goes with the message. One whose references take more of the model's window than the
 	// settings let a message take is kept as written and not sent
 	if told, attachments, err = a.refer(ctx, r, settings, session, env, route, q); err != nil {
 		return errors.Join(keep(note), err)
 	}
 	defer a.referSteers(ctx, r, settings, session, env, route)()
-	// A person's message to a model whose tokenizer is not here asks before it downloads, its tokens estimated until then
+	// A user's message to a model whose tokenizer is not here asks before it downloads, its tokens estimated until then
 	if c == nil && q.text != "" && !q.hidden && !q.notice && a.tokenizers != nil && env.Gate != nil {
 		a.tokenizers.Offer(ctx, settings, route, r.sessionID(), func(ctx context.Context, key, what, about string) error {
 			return env.Gate(ctx, tools.Gate{Key: key, Description: what, Target: about})
@@ -295,7 +296,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		message, preview := titleParts(q.display, q.text)
 		a.title(ctx, r, store, env.Aux, route, message, preview)
 	}
-	// A turn the person spoke runs on the voice mode model and effort, the session's own route put back however it ends
+	// A turn the user spoke runs on the voice mode model and effort, the session's own route put back however it ends
 	if q.voice {
 		a.speakTurn(ctx, r, settings, env.Aux, route, func(voice provider.Route) int {
 			history, err := store.Messages(ctx, r.sessionID(), sessions.Model)
@@ -320,7 +321,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	if budget > 0 {
 		deadline = started.Add(budget)
 	}
-	// The first request of a turn the person started says so, the provider counting it as theirs; one that goes on toward a goal, or that
+	// The first request of a turn the user started says so, the provider counting it as theirs. One that goes on toward a goal, or that
 	// another hidden prompt of the session's own starts, is not
 	personal := c == nil && !q.notice && !q.auto && !q.hidden
 	warned, wrapped := false, false
@@ -344,7 +345,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	searching := a.searching(settings, byName)
 	var strike vetted
 	r.begin()
-	// The window of automatic and first reply speed opens for a reply the person waits on, and closes for any other
+	// The window of automatic and first reply speed opens for a reply the user waits on, and closes for any other
 	a.beginFast(ctx, r, settings, personal)
 	a.sweep(settings)
 	// How long the session lay idle before this turn, for the compaction of a session resumed after a pause
@@ -353,7 +354,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		idle = time.Since(updated.AsTime())
 	}
 	fresh := true
-	// A reply cut short is continued within the turn; what came of it is kept as the reply when the turn ends before it is whole
+	// A reply cut short is continued within the turn. What came of it is kept as the reply when the turn ends before it is whole
 	var cont continuation
 	defer func() {
 		if err == nil || len(cont.parts) == 0 {
@@ -384,14 +385,14 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			}
 			return a.summarize(ctx, r, store, settings, env, session, built, definitions, limit, searching, deadline)
 		}
-		// Guidance that came since the last step is read at this one, after the reply it came during is whole; guidance at the step limit
+		// Guidance that came since the last step is read at this one, after the reply it came during is whole. Guidance at the step limit
 		// is the next message instead, which the summary asked for could not act on
 		if len(cont.parts) == 0 {
 			delivered, err := a.steered(store, r)
 			if err != nil {
 				return err
 			}
-			// An answer held for guidance the person took back before it was read stands as the reply
+			// An answer held for guidance the user took back before it was read stands as the reply
 			if awaiting && !delivered {
 				th.final = cmp.Or(th.final, interim)
 				return nil
@@ -582,7 +583,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 				return err
 			}
 			log.Info().Str("session", r.sessionID()).Str("model", route.Model).
-				Msgf("The model left its reply unfinished; asking it to go on (%d/%d)", unfinished, unfinishedRetries)
+				Msgf("The model left its reply unfinished, asking it to continue (%d/%d)", unfinished, unfinishedRetries)
 			continue
 		}
 		if len(reply.GetToolCalls()) == 0 {
@@ -699,7 +700,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	}
 }
 
-// Asks the model, retrying where that can help; a failure retries cannot fix, or that outlasts them, moves the session to the next model
+// Asks the model, retrying where that can help. A failure retries cannot fix, or that outlasts them, moves the session to the next model
 // of its fallback chain and asks that one. Gives the reply and the route that gave it
 func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instance provider.Instance, route provider.Route,
 	build func(provider.Instance, provider.Route) *provider.Request) (*provider.Response, provider.Route, error) {
@@ -768,7 +769,7 @@ func failureLabel(err error, exhausted bool) string {
 }
 
 // Streams one reply, retried after a failure retrying can fix while nothing of it streamed, a stream that broke after part of the reply came
-// given back cut at its length so the turn goes on from it; whether the failure outlasted every retry. The request hooks hear each attempt,
+// given back cut at its length so the turn goes on from it. Whether the failure outlasted every retry. The request hooks hear each attempt,
 // the stream observers each piece, and the plugins that classify failures each failure
 func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, spec provider.Spec, request *provider.Request) (*provider.Response, bool,
 	error) {
@@ -873,7 +874,7 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, sp
 			return nil, true, &exhausted{failure: failure, label: a.providerTitle(settings, route.Provider), tries: tries, resets: resets,
 				dropping: dropping(failure), alone: len(a.chain(settings)) == 0}
 		}
-		// A limit that lifts long after every retry could wait fails at once, so a fallback takes over or the person hears when it lifts
+		// A limit that lifts long after every retry could wait fails at once, so a fallback takes over or the user hears when it lifts
 		if limited && failure.RetryAfter > 2*retryAfterCap {
 			return giveUp(attempt + 1)
 		}
@@ -898,8 +899,8 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, sp
 // Longest wait a provider's Retry-After is followed for
 const retryAfterCap = 600 * time.Second
 
-// Wait before the next try of a failed request: what the provider asked, within the cap, else two seconds doubling with each try up to a
-// minute, with up to half of it again at random so retries of many sessions spread out
+// Wait before the next try of a failed request: what the provider asked, within the cap, otherwise two seconds doubling with each try up to
+// a minute, with up to half of it again at random so retries of many sessions spread out
 func retryWait(failure *provider.APIError, attempt int) time.Duration {
 	if failure.RetryAfter > 0 {
 		return min(failure.RetryAfter, retryAfterCap)
@@ -914,7 +915,7 @@ func retryWait(failure *provider.APIError, attempt int) time.Duration {
 func (a *Agent) summarize(ctx context.Context, r *run, store sessions.Store, settings *config.Config, env *tools.Env, session *sessionsv1.Session,
 	built *system, definitions []map[string]any, limit int, searching string, deadline time.Time) error {
 	// The one line where the reply stopped. The count is the limit in force for the run, a subagent's own in a subagent
-	a.tell(r, fmt.Sprintf("The reply stopped at its limit of %s. Send a message to go on.", strs.Count(limit, "step")))
+	a.tell(r, fmt.Sprintf("The reply stopped at its limit of %s. Send a message to continue.", strs.Count(limit, "step")))
 	if th := turningOf(ctx); th != nil {
 		th.exit = "budget_exhausted"
 	}
@@ -946,7 +947,7 @@ func (a *Agent) summarize(ctx context.Context, r *run, store sessions.Store, set
 	for range 2 {
 		response, _, err := a.outlast(ctx, r, settings, instance, route, deadline, false, func(instance provider.Instance,
 			route provider.Route) *provider.Request {
-			// The responses and messages wires are asked with no tools at all, as the request says; chat completions keeps the turn's
+			// The responses and messages wires are asked with no tools at all, as the request says. Chat completions keeps the turn's
 			offer := definitions
 			if route.Mode == provider.ModeCodexResponses || route.Mode == provider.ModeAnthropicMessages {
 				offer = nil
@@ -1035,10 +1036,10 @@ func capDelegations(calls []*sessionsv1.ToolCall, limit int) []*sessionsv1.ToolC
 }
 
 // What keeps the turn going when the model answers without calls, empty to end it, and the finish reason of the answer it holds back: a
-// registrant holding the turn open until the session did what its work owes, such as a board worker that must hand its task back; else
-// the problems a language server found late in the turn's edits, waited for a few seconds, three times at most; else, the turn having
-// changed code with no fresh passing check of it, the nudge to check it first, twice at most; else a hook's own reason to send the agent
-// back, as often as the tools allow
+// registrant holding the turn open until the session did what its work owes, such as a board worker that must hand its task back; else the
+// problems a language server found late in the turn's edits, waited for a few seconds, three times at most; else, the turn having changed
+// code with no fresh passing check of it, the nudge to check it first, twice at most. Otherwise a hook's own reason to send the agent back,
+// as often as the tools allow
 func (a *Agent) stopGate(ctx context.Context, r *run, env *tools.Env, settings *config.Config, final string,
 	verdicts, nudges, hooked, held *int) (string, string) {
 	_, route, _ := a.currentBy(r, a.viewing(r))
@@ -1058,7 +1059,7 @@ func (a *Agent) stopGate(ctx context.Context, r *run, env *tools.Env, settings *
 	r.mu.Lock()
 	edited := slices.Sorted(slices.Values(r.edited))
 	r.mu.Unlock()
-	// A turn that changed nothing, and an answer that asks the person something, are never sent back to check: the person answers first
+	// A turn that changed nothing, and an answer that asks the user something, are never sent back to check: the user answers first
 	if len(edited) == 0 || asksPerson(final) {
 		return "", ""
 	}
@@ -1081,14 +1082,14 @@ func (a *Agent) stopGate(ctx context.Context, r *run, env *tools.Env, settings *
 	return nudge, verifyHookContinue
 }
 
-// Whether an answer ends asking the person something: its last line, past any closing marks, ends on a question mark
+// Whether an answer ends asking the user something: its last line, past any closing marks, ends on a question mark
 func asksPerson(final string) bool {
 	lines := strings.Split(strings.TrimSpace(thinkBlocks.ReplaceAllString(final, "")), "\n")
 	last := strings.TrimRight(strings.TrimSpace(lines[len(lines)-1]), "*_`\"')]” ")
 	return strings.HasSuffix(last, "?") || strings.HasSuffix(last, "？")
 }
 
-// Backend the turn's web_search tool searches with, for a provider whose own search can stand in for it; none when the turn offers no
+// Backend the turn's web_search tool searches with, for a provider whose own search can stand in for it. None when the turn offers no
 // web_search
 func (a *Agent) searching(settings *config.Config, offered map[string]tools.Def) string {
 	if _, ok := offered["web_search"]; !ok || a.web == nil {
@@ -1101,7 +1102,7 @@ func (a *Agent) searching(settings *config.Config, offered map[string]tools.Def)
 	return backend.Name
 }
 
-// Surface the session is shown on, whose hints its prompt carries: the one that has it now, else where it was started, the terminal UI
+// Surface the session is shown on, whose hints its prompt carries: the one that has it now, otherwise where it was started, the terminal UI
 // when nothing says
 func platformOf(session *sessionsv1.Session) string {
 	return cmp.Or(surfaceOf(session), "tui")

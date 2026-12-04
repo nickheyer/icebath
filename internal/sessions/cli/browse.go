@@ -64,7 +64,7 @@ func addBrowse(parent *cobra.Command, at func(*cobra.Command) *run) {
 				r.print("No session was opened.")
 				return nil
 			}
-			r.print("Opening the session " + chosen + "…")
+			r.print("Opening the session " + chosen + "...")
 			return openApp(r.ctx(), r.conn, r.app, chosen)
 		}}
 	command.Flags().StringVar(&sourceFlag, "source", "", "Only sessions from this source, such as cli or telegram")
@@ -72,7 +72,7 @@ func addBrowse(parent *cobra.Command, at func(*cobra.Command) *run) {
 	parent.AddCommand(command)
 }
 
-// Label a session is listed by: its title, else what it started with, else the start of its id
+// Label a session is listed by: its title, otherwise what it started with, otherwise the start of its id
 func label(s *sessionsv1.Session) string {
 	return cmp.Or(s.GetTitle(), cmp.Or(s.GetPreview(), strs.Head(s.GetId(), 18)))
 }
@@ -166,7 +166,7 @@ func (p *picker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			p.confirming = false
 			if key == "y" || key == "Y" {
 				session := p.rows[p.cursor]
-				p.flash = "Deleting the session…"
+				p.flash = "Deleting the session..."
 				return p, func() tea.Msg { return removed{id: session.GetId(), err: p.delete(session)} }
 			}
 			break

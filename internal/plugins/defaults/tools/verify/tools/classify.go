@@ -59,7 +59,7 @@ type segment struct {
 	operator string
 }
 
-// Top level commands of a shell line with the operators between them, quotes and escapes respected; none for a line that can't be read so
+// Top level commands of a shell line with the operators between them, quotes and escapes respected. None for a line that can't be read so
 func segments(command string, posix bool) []segment {
 	type piece struct{ raw, operator string }
 	var pieces []piece
@@ -211,7 +211,7 @@ func ownStatus(segs []segment, at, code int, pipeline []int) (int, bool) {
 	return 0, false
 }
 
-// Words of a canonical command with leading ./ taken off; none when it can't be split
+// Words of a canonical command with leading ./ taken off. None when it can't be split
 func canonicalWords(canonical string) []string {
 	words, err := strs.Shell(canonical)
 	if err != nil {
@@ -242,7 +242,7 @@ func optionWidth(word string, flags, valued []string) int {
 	return 0
 }
 
-// Index of the command a wrapper at the index runs; false unless it runs one keeping its status
+// Index of the command a wrapper at the index runs. false unless it runs one keeping its status
 func skipWrapper(words []string, i int) (int, bool) {
 	options := wrappers[words[i]]
 	timeout := words[i] == "timeout"
@@ -356,7 +356,7 @@ type match struct {
 	known     bool
 }
 
-// First canonical command a segment of the line runs; with attributed set only one whose own status the shell proves
+// First canonical command a segment of the line runs. With attributed set only one whose own status the shell proves
 func findCanonical(command string, canonicals []string, code int, pipeline []int, attributed bool) *match {
 	segs := segments(command, true)
 	for _, canonical := range canonicals {

@@ -29,7 +29,7 @@ func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftove
 		if !fsx.Exists(folder) || fsx.Inside(folder, cfg.ProfileDir(name)) || fsx.Inside(folder, cfg.Dir()) {
 			continue
 		}
-		out = append(out, uninstall.Leftover{Title: "Trajectories of " + name, Where: folder, Part: uninstall.Data, Profile: name,
+		out = append(out, uninstall.Leftover{Title: name + " trajectories", Where: folder, Part: uninstall.Data, Profile: name,
 			Paths: []string{folder}})
 	}
 	return out

@@ -52,7 +52,7 @@ func (c checks) keep(cfg *config.Config) func(ctx context.Context) (string, erro
 }
 
 // Whether the subscriptions the features of the profile keep can be made and their notifications taken: the app, the address, the API
-// that serves it, the sources allowed, what Graph refused and the subscriptions that ended; nothing for a profile that keeps none
+// that serves it, the sources allowed, what Graph refused and the subscriptions that ended. Nothing for a profile that keeps none
 func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !c.graph.Used(cfg) {
 		return nil, nil
@@ -101,7 +101,7 @@ func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.F
 		if s.Missed() {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Microsoft could not deliver some notifications of " +
 				strs.Filled(s.Title, s.Owner), Detail: s.Resource + ", told " + s.MissedAt.Local().Format(time.DateTime),
-				Fix: "What changed around then reached no feature: look for it where it happened. The subscription goes on.",
+				Fix: "Changes from around that time were not delivered. Check the resource directly. The subscription is still active.",
 				Key: "missed:" + s.Owner})
 		}
 		if s.Live() {
@@ -112,8 +112,8 @@ func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.F
 		if said == "" {
 			said = "It ended:"
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A subscription of " + strs.Filled(s.Title, s.Owner) + " does not tell of " +
-			s.Resource + " now", Detail: said + " " + s.ID, Fix: "Repair makes it again now; the keeper does within minutes.",
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The " + strs.Filled(s.Title, s.Owner) + " subscription for " +
+			s.Resource + " is not active", Detail: said + " " + s.ID, Fix: "Repair recreates it now. Otherwise the keeper recreates it within minutes.",
 			Key: "ended:" + s.Owner, Repair: c.keep(cfg)})
 	}
 	if looked := c.graph.Looked(cfg); time.Since(looked) > unkept && len(c.graph.Wants(cfg)) > 0 {
@@ -121,13 +121,13 @@ func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.F
 		if !looked.IsZero() {
 			detail = "Last look " + looked.Local().Format(time.DateTime)
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Nothing looked after the subscriptions of Microsoft Graph lately",
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The Microsoft Graph subscriptions have not been checked recently",
 			Detail: detail,
 			Fix:    "Start icebath server, or bring the service up with /services up msgraph. Repair looks now.", Key: "unkept",
 			Repair: c.keep(cfg)})
 	}
 	if len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Microsoft Graph tells of what the features of the profile subscribe to",
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The profile's Microsoft Graph subscriptions are active",
 			Detail: strs.Count(live, "subscription") + " live"})
 	}
 	return out, nil
@@ -145,7 +145,7 @@ func (c checks) reach(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 	}
 	if _, err := client.Token(ctx, true); err != nil {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "Microsoft does not sign the app in", Detail: doctor.Said(err), Key: "token",
-			Fix: "Check the app id, the client secret and the organisation under Microsoft Graph, or those of the Teams chat app."}}, nil
+			Fix: "Check the app id, the client secret and the organisation under Microsoft Graph, or in the Teams chat app settings."}}, nil
 	}
 	address := c.graph.Address(cfg)
 	if !strings.HasPrefix(address, "https://") {
@@ -167,10 +167,10 @@ func (c checks) reach(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 		// The receiver takes notifications from the networks Allowed sources names alone, which this computer is not among
 		return []doctor.Finding{{Status: doctor.Note, Text: "The address Microsoft posts to answers, and refuses this computer",
 			Detail: address + " answered " + http.StatusText(status) + ", as a receiver whose Allowed sources leave this computer out does",
-			Key:    "refused", Fix: "Nothing to do while Allowed sources names the networks Microsoft posts from. To check the address from " +
+			Key:    "refused", Fix: "No action is needed if Allowed sources lists Microsoft's networks. To check the address from " +
 				"here, add this computer's address to Allowed sources for a moment."}}, nil
 	case status != http.StatusOK || strings.TrimSpace(string(body)) != probe:
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The address Microsoft posts to is not the receiver of this profile",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Microsoft's notification address is not this profile's receiver",
 			Detail: address + " answered " + http.StatusText(status), Key: "elsewhere",
 			Fix: "Point it at icebath server, with /p/" + cfg.Profile() + "/api/msgraph/notify after its address."}}, nil
 	}

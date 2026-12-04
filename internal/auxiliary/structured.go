@@ -31,14 +31,14 @@ const quotedAnswer = 300
 // Body of a code fence an answer may hold its JSON in
 var fence = regexp.MustCompile("(?s)```[A-Za-z0-9_-]*\\s*(.*?)```")
 
-// An answer that is not the JSON its schema asks for, even once it was sent back to be mended, said in words; another route may answer
+// An answer that is not the JSON its schema asks for, even once it was sent back to be mended, said in words. Another route may answer
 // it as asked
 type Unshaped struct{ Text string }
 
 func (e *Unshaped) Error() string { return e.Text }
 
 // Messages of a request for structured output on a route that takes no format of its own: what the answer must be, told at the end of the
-// system message, or in one put first when there is none; the messages given left as they are
+// system message, or in one put first when there is none. The messages given left as they are
 func instructed(messages []*sessionsv1.Message, format *provider.Format) []*sessionsv1.Message {
 	shape, _ := json.MarshalIndent(format.Schema, "", "  ")
 	named := ""
@@ -65,7 +65,7 @@ func mending(why string, format *provider.Format) string {
 }
 
 // The first whole JSON value of an answer: the answer itself, the body of a code fence, or the value that starts at its first brace or
-// bracket, words after it dropped; false when it holds none
+// bracket, words after it dropped. false when it holds none
 func jsonIn(text string) (json.RawMessage, bool) {
 	text = strings.TrimSpace(text)
 	if json.Valid([]byte(text)) {
@@ -85,16 +85,16 @@ func jsonIn(text string) (json.RawMessage, bool) {
 	return nil, false
 }
 
-// What an answer of a request for structured output comes to: its JSON when it fits the schema; why it does not, which the model is told
-// as it is asked to mend it; or an error in words that ends the request, for a refusal of the model or an answer cut at its cap, or broken
+// What an answer of a request for structured output comes to: its JSON when it fits the schema. Why it does not, which the model is told
+// as it is asked to mend it. Or an error in words that ends the request, for a refusal of the model or an answer cut at its cap, or broken
 // off, before its JSON ended
 func judged(response *provider.Response, text string, most int, shape map[string]any) (string, string, error) {
 	if response.FinishReason == "content_filter" {
 		said := strs.Line(text)
 		if said == "" {
-			return "", "", errors.New("The model refused to answer and gave no reason.")
+			return "", "", errors.New("The model refused to answer without a reason.")
 		}
-		return "", "", errors.New("The model refused to answer: " + strs.Full(strs.Fit(said, quotedAnswer, "…")))
+		return "", "", errors.New("The model refused to answer: " + strs.Full(strs.Fit(said, quotedAnswer, "...")))
 	}
 	raw, found := jsonIn(text)
 	why := ""
@@ -102,11 +102,11 @@ func judged(response *provider.Response, text string, most int, shape map[string
 	case !found && strs.Line(text) == "":
 		why = "it is empty"
 	case !found:
-		why = "it holds no JSON value: " + strs.Fit(strs.Line(text), quotedAnswer, "…")
+		why = "it has no JSON value: " + strs.Fit(strs.Line(text), quotedAnswer, "...")
 	default:
 		var value any
 		if err := json.Unmarshal(raw, &value); err != nil {
-			why = "its JSON does not read: " + err.Error()
+			why = "its JSON is invalid: " + err.Error()
 		} else if misfit := schema.Misfit(shape, value); misfit != "" {
 			why = "it does not fit the schema: " + misfit
 		}
@@ -125,8 +125,8 @@ func judged(response *provider.Response, text string, most int, shape map[string
 }
 
 // Makes sure a request for structured output was answered as asked: the JSON read out of the answer, words and code fences around it
-// dropped, and checked against the schema; an answer that is no JSON or does not fit sent back once with why, one that still is not an
-// *Unshaped error; a refusal or an answer cut before its JSON ended an error in words. The answer's text is the JSON alone, and its usage
+// dropped, and checked against the schema. An answer that is no JSON or does not fit sent back once with why, one that still is not an
+// *Unshaped error. A refusal or an answer cut before its JSON ended an error in words. The answer's text is the JSON alone, and its usage
 // what both calls took
 func (c *Client) shaped(ctx context.Context, task Task, client provider.Client, call *provider.Request, request Request, response *provider.Response,
 	out Answer, window, stall time.Duration) (Answer, error) {
@@ -176,20 +176,20 @@ type Picture struct {
 	Data []byte
 }
 
-// Media of the pictures a call hands a helper model, each told what it is from its bytes where it says nothing; refused in words when one
+// Media of the pictures a call hands a helper model, each told what it is from its bytes where it says nothing. Refused in words when one
 // is empty or no picture, or when there are more of them, or more bytes of them, than one call takes
 func Pictured(pictures []Picture) ([]*sessionsv1.Media, error) {
 	if len(pictures) > MostImages {
-		return nil, fmt.Errorf("The call hands %d pictures, more than the %d one call takes.", len(pictures), MostImages)
+		return nil, fmt.Errorf("The call has %d pictures, more than the limit of %d.", len(pictures), MostImages)
 	}
 	var out []*sessionsv1.Media
 	total := 0
 	for i, picture := range pictures {
 		if len(picture.Data) == 0 {
-			return nil, fmt.Errorf("Picture %d of the call holds nothing.", i+1)
+			return nil, fmt.Errorf("Picture %d is empty.", i+1)
 		}
 		if total += len(picture.Data); total > MostImageBytes {
-			return nil, fmt.Errorf("The pictures of the call hold more than %d MB, the most one call hands the model.", MostImageBytes>>20)
+			return nil, fmt.Errorf("The pictures total more than the %d MB limit per call.", MostImageBytes>>20)
 		}
 		sniffed := http.DetectContentType(picture.Data)
 		mime := strings.ToLower(strings.TrimSpace(picture.Mime))
@@ -198,10 +198,10 @@ func Pictured(pictures []Picture) ([]*sessionsv1.Media, error) {
 		}
 		switch {
 		case !strings.HasPrefix(mime, "image/"):
-			return nil, fmt.Errorf("Picture %d of the call is of the type %s. Hand pictures as image/png, image/jpeg and the like.", i+1,
+			return nil, fmt.Errorf("Picture %d has the type %s. Send pictures as image/png, image/jpeg or similar.", i+1,
 				strs.Head(mime, 64))
 		case strings.HasPrefix(sniffed, "text/") && mime != "image/svg+xml":
-			return nil, fmt.Errorf("Picture %d of the call is said to be %s but holds text, not a picture.", i+1, mime)
+			return nil, fmt.Errorf("Picture %d is declared as %s but contains text, not a picture.", i+1, mime)
 		}
 		out = append(out, &sessionsv1.Media{MimeType: mime, Data: picture.Data})
 	}

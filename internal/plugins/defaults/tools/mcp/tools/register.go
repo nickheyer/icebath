@@ -59,7 +59,7 @@ type utility struct {
 	title, about string
 	properties   map[string]any
 	required     []string
-	// It changes something of the profile or at the server, such as a subscription; the others only read
+	// It changes something of the profile or at the server, such as a subscription. The others only read
 	writes bool
 }
 
@@ -68,9 +68,9 @@ var utilities = []utility{
 		about: "List what the %s server offers to read", properties: map[string]any{}},
 	{key: "read_resource", family: "resources", description: "Read a resource by URI from MCP server '%s'", title: "Read resource",
 		about:      "Read something that the %s server offers",
-		properties: map[string]any{"uri": map[string]any{"type": "string", "description": "URI of the resource to read"}}, required: []string{"uri"}},
+		properties: map[string]any{"uri": map[string]any{"type": "string", "description": "The resource's URI"}}, required: []string{"uri"}},
 	{key: "list_prompts", family: "prompts", description: "List available prompts from MCP server '%s'", title: "List prompts",
-		about: "List the ready-made prompts of the %s server", properties: map[string]any{}},
+		about: "List the %s server's ready-made prompts", properties: map[string]any{}},
 	{key: "get_prompt", family: "prompts", description: "Get a prompt by name from MCP server '%s'", title: "Get prompt",
 		about: "Get a ready-made prompt from the %s server", properties: map[string]any{
 			"name":      map[string]any{"type": "string", "description": "Name of the prompt to retrieve"},
@@ -80,7 +80,7 @@ var utilities = []utility{
 		title: "List events", about: "List what the %s server can tell of as it happens", properties: map[string]any{}},
 	{key: subscribe, family: "events", description: "Subscribe to an event from MCP server '%s': each occurrence starts a new agent run with " +
 		"your instructions and delivers its result to the chosen target", title: "Subscribe to an event",
-		about: "Run your instructions each time the %s server tells of an event", writes: true, properties: map[string]any{
+		about: "Run your instructions each time the %s server sends an event", writes: true, properties: map[string]any{
 			"name":            map[string]any{"type": "string", "description": "Event type name from list_event_types"},
 			"arguments":       map[string]any{"type": "object", "description": "Subscription arguments matching the event's inputSchema", "properties": map[string]any{}, "additionalProperties": true},
 			"instructions":    map[string]any{"type": "string", "description": "What to do each time the event arrives (up to 2000 characters)"},
@@ -88,13 +88,13 @@ var utilities = []utility{
 			"deliver_chat_id": map[string]any{"type": "string", "description": "Optional chat id on the deliver platform"},
 		}, required: []string{"name"}},
 	{key: unsubscribe, family: "events", description: "Cancel a subscription to an event from MCP server '%s'", title: "Unsubscribe from an event",
-		about: "Stop a subscription to an event of the %s server", writes: true, properties: map[string]any{
+		about: "Stop a subscription to a %s server event", writes: true, properties: map[string]any{
 			"name":      map[string]any{"type": "string", "description": "Event type name"},
 			"arguments": map[string]any{"type": "object", "description": "The same arguments the subscription was made with", "properties": map[string]any{}, "additionalProperties": true},
 		}, required: []string{"name"}},
 }
 
-// Utility tools a server gets: those its settings leave on and, once it answered the handshake, it advertises; those of events while its
+// Utility tools a server gets: those its settings leave on and, once it answered the handshake, it advertises. Those of events while its
 // settings opt in to them, which no handshake advertises
 func utilityKeys(s *spec, result *mcp.InitializeResult) []string {
 	var keys []string
@@ -172,7 +172,7 @@ type candidate struct {
 	def     tools.Def
 }
 
-// Tools of every server of the profile, built again when something changed; a name two servers map to goes to the first by name
+// Tools of every server of the profile, built again when something changed. A name two servers map to goes to the first by name
 func (p *pool) definitions() []tools.Def {
 	version := p.version.Load()
 	p.defsMu.Lock()
@@ -209,7 +209,7 @@ func (p *pool) definitions() []tools.Def {
 	return defs
 }
 
-// How many tools a server offers the model, as they were counted when the tools of the profile were last built, else counted now for a
+// How many tools a server offers the model, as they were counted when the tools of the profile were last built, otherwise counted now for a
 // server that came after
 func (p *pool) toolsOf(srv *server) int {
 	p.definitions()
@@ -260,7 +260,7 @@ func (p *pool) serverDefs(srv *server) []tools.Def {
 			defs = append(defs, c.def)
 		case len(natives) == 1 && c.utility:
 			log.Info().Str("server", s.Name).Str("tool", c.name).
-				Msg("MCP generated utility shadowed by the server's own tool of that name, so the server's is kept")
+				Msg("MCP generated utility shadowed by the server's own tool with that name, so the server's tool is kept")
 		case len(natives) == 1:
 			defs = append(defs, c.def)
 		case c.origin == group[0].origin:
@@ -310,7 +310,7 @@ func (p *pool) toolDef(srv *server, s *spec, t *mcp.Tool) tools.Def {
 	if s.Trust == TrustUntrusted && !t.ReadOnly() {
 		def.Risks = []string{trustKey(s.Name, t.Name)}
 	}
-	// A server a person says runs code has its tools go with the terminal, as the code tools of icebath do
+	// A server a user says runs code has its tools go with the terminal, as the code tools of icebath do
 	if s.RunsCode {
 		def.Runs = tools.RunsCode
 	}
@@ -348,7 +348,7 @@ func (p *pool) utilityDef(srv *server, s *spec, u utility) tools.Def {
 	return def
 }
 
-// Name of a server's tool a person reads: the title the server gives it, else its name with its underscores and dashes as spaces and a
+// Name of a server's tool a user reads: the title the server gives it, otherwise its name with its underscores and dashes as spaces and a
 // capital first letter
 func toolTitle(t *mcp.Tool) string {
 	if label := t.Label(); label != t.Name {
@@ -362,7 +362,7 @@ func toolTitle(t *mcp.Tool) string {
 }
 
 // What a server's tool lets the agent do, as the server itself says it: the first line of its description without hidden tags, its
-// trailing period dropped; for a tool the server describes not at all, its name and the server's
+// trailing period dropped. For a tool the server describes not at all, its name and the server's
 func toolAbout(s *spec, t *mcp.Tool) string {
 	first, _, _ := strings.Cut(strings.TrimSpace(stripTags(t.Description)), "\n")
 	if first = strings.TrimSuffix(strs.Line(first), "."); first != "" {
@@ -396,7 +396,7 @@ func (p *pool) lacks(name string) func(env *tools.Env) string {
 		case env != nil && env.Config != nil && safe(env.Config):
 			return "icebath was started in safe mode, which keeps MCP servers away."
 		case env != nil && env.Config != nil && p.loan != nil && !p.lends(env.Config, env.Cwd):
-			return "The " + name + " MCP server serves only the sessions of the folder it was lent for."
+			return "The " + name + " MCP server only serves sessions in its shared folder."
 		}
 		p.mu.Lock()
 		srv := p.servers[name]
@@ -408,7 +408,7 @@ func (p *pool) lacks(name string) func(env *tools.Env) string {
 	}
 }
 
-// Why the server can't serve its tools now, a sentence: why it failed, or that it is still connecting or stopped; empty while it can
+// Why the server can't serve its tools now, a sentence: why it failed, or that it is still connecting or stopped. Empty while it can
 func (s *server) unready() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -416,7 +416,7 @@ func (s *server) unready() string {
 	case s.session != nil || s.state == stateRecycled || s.state == stateLazy:
 		return ""
 	case s.state == stateParked && s.err != nil:
-		return "The " + s.name + " MCP server failed and is tried again later: " + strs.Fit(strs.Line(s.err.Error()), 200, "…") + "."
+		return "The " + s.name + " MCP server failed and is tried again later: " + strs.Fit(strs.Line(s.err.Error()), 200, "...") + "."
 	case s.state == stateParked:
 		return "The " + s.name + " MCP server failed and is tried again later."
 	case s.state == stateStopped:

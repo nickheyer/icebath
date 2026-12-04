@@ -174,13 +174,13 @@ func bindingJSON(b binding) string {
 }
 
 // Setup of the terminal of an editor of the VS Code family: alpha's bindings put into its keybindings.json between the marks, right after
-// the list opens, the person's comments and entries left as they are; refused for a file that holds no list, and for a key the person bound
+// the list opens, the user's comments and entries left as they are. Refused for a file that holds no list, and for a key the user bound
 // to something else in the terminal
 func editorPlan(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
 	dir := editorDir(editors[t.ID], sys)
 	if dir == "" {
-		plan.Refused = "icebath can't tell where " + t.Name + " keeps its settings here, as APPDATA is not set."
+		plan.Refused = "icebath can't tell where " + t.Name + " keeps its settings here because APPDATA is not set."
 		return plan
 	}
 	file := filepath.Join(dir, "keybindings.json")
@@ -193,7 +193,7 @@ func editorPlan(t Terminal, sys System) Plan {
 	stripped := strings.TrimSpace(stripComments(content))
 	var entries []json.RawMessage
 	if stripped != "" && (json.Unmarshal([]byte(stripped), &entries) != nil || !strings.HasPrefix(stripped, "[")) {
-		plan.Refused = file + " holds no list of keybindings, so icebath left it as it is. Mend it in " + t.Name + ", then run /terminal-setup again."
+		plan.Refused = file + " is not a keybindings list, so icebath did not change it. Fix it in " + t.Name + ", then run /terminal-setup again."
 		return plan
 	}
 	var held []binding
@@ -242,7 +242,7 @@ func editorPlan(t Terminal, sys System) Plan {
 		after = "[" + entriesBlock(lines, false) + "\n]\n"
 	}
 	plan.Changes = []Change{rewrite(file, before, []byte(after), sys.Now, plan.Missing)}
-	plan.Notes = append(plan.Notes, "Open a new terminal in "+t.Name+", or restart it, for the keys to take hold.")
+	plan.Notes = append(plan.Notes, "Open a new terminal in "+t.Name+", or restart it, for the keys to take effect.")
 	return plan
 }
 
@@ -250,12 +250,12 @@ func editorPlan(t Terminal, sys System) Plan {
 func editorUndo(t Terminal, sys System) Plan {
 	dir := editorDir(editors[t.ID], sys)
 	if dir == "" {
-		return Plan{Terminal: t, Refused: "icebath can't tell where " + t.Name + " keeps its settings here, as APPDATA is not set."}
+		return Plan{Terminal: t, Refused: "icebath can't tell where " + t.Name + " keeps its settings here because APPDATA is not set."}
 	}
 	return undoFile(t, sys, filepath.Join(dir, "keybindings.json"))
 }
 
-// Undo of what the setup added to a file of text between its marks, the file backed up first; a note when it added nothing there
+// Undo of what the setup added to a file of text between its marks, the file backed up first. A note when it added nothing there
 func undoFile(t Terminal, sys System, file string) Plan {
 	plan := Plan{Terminal: t}
 	before, err := read(sys, file)

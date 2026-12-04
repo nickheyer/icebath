@@ -85,13 +85,13 @@ var pathHoles = []string{"file", "filename", "folder", "path"}
 // The hole of a path that takes a folder alone
 const folderHole = "folder"
 
-// What fills the holes of every command's usage that name a path as a person completes a line
+// What fills the holes of every command's usage that name a path as a user completes a line
 type paths struct{}
 
 func (paths) Commands(*config.Config) []slash.Command { return nil }
 
 // The entries of the folder the word typed names whose names start as its last part does: from the folder the session works in, from the
-// home with ~, or whole; folders first, each ending with a slash so taking one lists it next, and folders alone for a hole of a folder
+// home with ~, or whole. Folders first, each ending with a slash so taking one lists it next, and folders alone for a hole of a folder
 func (paths) Fill(_ context.Context, ask slash.Ask) ([]slash.Value, bool) {
 	hole := strings.ToLower(ask.Hole)
 	if !slices.Contains(pathHoles, hole) {

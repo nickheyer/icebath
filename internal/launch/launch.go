@@ -24,7 +24,7 @@ func WithFolder(ctx context.Context, dir string) context.Context {
 	return context.WithValue(ctx, folderKey{}, dir)
 }
 
-// Folder the launch works in: the one WithFolder set, else the process's working folder; empty when neither can be read
+// Folder the launch works in: the one WithFolder set, otherwise the process's working folder. Empty when neither can be read
 func Folder(ctx context.Context) string {
 	if dir, ok := ctx.Value(folderKey{}).(string); ok && dir != "" {
 		return dir
@@ -41,7 +41,7 @@ type Flag struct {
 	// Spellings, such as -w and --worktree
 	Names []string
 	Help  string
-	// What the value it takes names, such as "names", for a flag given as -s NAME or --skills=NAME, as often as wanted; empty for a flag
+	// What the value it takes names, such as "names", for a flag given as -s NAME or --skills=NAME, as often as wanted. Empty for a flag
 	// that takes none
 	Value string
 }
@@ -55,7 +55,7 @@ func (g Given) Has(name string) bool {
 	return ok
 }
 
-// Values the flag was given, each comma separated list split and blanks left out; none when it was not given
+// Values the flag was given, each comma separated list split and blanks left out. None when it was not given
 func (g Given) Values(name string) []string {
 	var out []string
 	for _, value := range g[name] {
@@ -114,7 +114,7 @@ func (r *Registry) Around(ctx context.Context, conn *connect.Client, given Given
 }
 
 // Takes the registered flags out of a launch of the app, a command line that starts with a flag or is empty, by their first spelling, a
-// flag that takes a value with the word after it or what follows its = sign; any other command line as it is, none taken
+// flag that takes a value with the word after it or what follows its = sign. Any other command line as it is, none taken
 func (r *Registry) Take(args []string) ([]string, Given) {
 	given := Given{}
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -161,7 +161,7 @@ func WithGiven(ctx context.Context, given Given) context.Context {
 	return context.WithValue(ctx, givenKey{}, given)
 }
 
-// Flags of the launch the context carries, by their first spelling; none when it carries none
+// Flags of the launch the context carries, by their first spelling. None when it carries none
 func From(ctx context.Context) Given {
 	given, _ := ctx.Value(givenKey{}).(Given)
 	return given
@@ -187,7 +187,7 @@ func (l *Launch) Signaled(ctx context.Context, kill func()) {
 	context.AfterFunc(ctx, func() { l.watchdog(2*l.config.GetDuration(launchconfig.ExitWatchdog), true, kill) })
 }
 
-// Ends the process should its cleanup, which begins now, still run after the exit watchdog; kill ends the commands it started first
+// Ends the process should its cleanup, which begins now, still run after the exit watchdog. Kill ends the commands it started first
 func (l *Launch) Cleaning(kill func()) {
 	l.cleaning.Store(true)
 	l.watchdog(l.config.GetDuration(launchconfig.ExitWatchdog), false, kill)
@@ -202,7 +202,7 @@ func (l *Launch) watchdog(after time.Duration, signaled bool, kill func()) {
 			return
 		}
 		log.Warn().
-			Msgf("Exit watchdog fired after %.0fs — forcing process exit (a cleanup step or non-daemon thread is wedged).", after.Seconds())
+			Msgf("Exit watchdog fired after %.0fs, forcing process exit (a cleanup step or non-daemon thread is wedged).", after.Seconds())
 		kill()
 		os.Exit(0)
 	})

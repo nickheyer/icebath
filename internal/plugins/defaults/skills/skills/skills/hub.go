@@ -68,7 +68,7 @@ func (h *Hub) Sources(*config.Config) []skills.Source {
 }
 
 // Variables of a command run for a skill on this machine: the child environment of the profile's commands, from the toolchain of the client
-// of the session named when one is; none before the terminal host is up
+// of the session named when one is. None before the terminal host is up
 func (h *Hub) Environment(cfg *config.Config, session string) map[string]string {
 	host := h.terminal.Host()
 	switch {
@@ -86,7 +86,7 @@ func (h *Hub) Which(name string, variables map[string]string) string {
 	return packages.Which(name, variables[path])
 }
 
-// Backend the commands of the profile of the settings run on when it is off this machine, by name; none for this machine
+// Backend the commands of the profile of the settings run on when it is off this machine, by name. None for this machine
 func (h *Hub) Remote(cfg *config.Config) string {
 	name := strings.ToLower(strings.TrimSpace(cfg.GetString(terminalconfig.Backend)))
 	for _, backend := range h.terminal.Of(cfg) {
@@ -154,7 +154,7 @@ type reach struct {
 }
 
 // Environment of a program the hub runs for the profile, such as gh or a scanner: the profile's own as its commands get it, without the
-// credentials commands may not see; none before the terminal host is up
+// credentials commands may not see. None before the terminal host is up
 func (r *run) environ() map[string]string {
 	return r.hub.Environment(r.cfg, "")
 }
@@ -201,7 +201,7 @@ func (r *run) ensure() error {
 	return nil
 }
 
-// Adds a line to the hub's audit log, masked and written as every log of icebath is; a failed write is only logged
+// Adds a line to the hub's audit log, masked and written as every log of icebath is. A failed write is only logged
 func (r *run) audit(action, name, source, trust, verdict, extra string) {
 	line := strings.Join([]string{time.Now().UTC().Format("2006-01-02T15:04:05Z"), action, name, source + ":" + trust, verdict}, " ")
 	if extra != "" {
@@ -316,7 +316,7 @@ var redirects = map[int]bool{301: true, 302: true, 303: true, 307: true, 308: tr
 // Redirects a guarded GET follows
 const maxRedirects = 5
 
-// Whether a URL may be fetched: a public address and no rule of the website blocklist; every one outside a profile, whose fixed
+// Whether a URL may be fetched: a public address and no rule of the website blocklist. Every one outside a profile, whose fixed
 // registries are all a listing asks
 func (r *reach) allowed(raw string) bool {
 	if r.cfg == nil {
@@ -377,7 +377,7 @@ func (r *reach) fetch(ctx context.Context, raw string) ([]byte, bool) {
 // Seconds an entry of the index cache stays fresh
 const cacheTTL = time.Hour
 
-// Value the index cache holds under the key, read into v when written within the time given; false on a miss, always without a cache
+// Value the index cache holds under the key, read into v when written within the time given. false on a miss, always without a cache
 func (r *reach) cached(key string, ttl time.Duration, v any) bool {
 	if r.cache == "" {
 		return false
@@ -391,7 +391,7 @@ func (r *reach) cached(key string, ttl time.Duration, v any) bool {
 	return err == nil && json.Unmarshal(data, v) == nil
 }
 
-// Keeps a value in the index cache, with the file beside it that keeps search tools out of the hub's folder; nothing without a cache
+// Keeps a value in the index cache, with the file beside it that keeps search tools out of the hub's folder. Nothing without a cache
 func (r *reach) keep(key string, v any) {
 	if r.cache == "" {
 		return

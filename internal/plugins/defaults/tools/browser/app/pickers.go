@@ -24,15 +24,13 @@ func held(ask tui.Ask, key string) string {
 	return text
 }
 
-// Hands back the value picked: the text as YAML, null for what is in effect when nothing is picked
+// Hands back the value picked, as YAML
 func done(ask tui.Ask, key, value string) tea.Cmd {
-	if value == "" {
-		return ask.Done(map[string]string{key: "null"})
-	}
 	return ask.Done(map[string]string{key: strconv.Quote(value)})
 }
 
-// Picker of the browser program: the bundled Chromium, each Chromium browser installed on this computer, or a program typed
+// Picker of the browser program: each Chromium browser installed on this computer, or a program typed. The empty key leaves it unset,
+// which runs the bundled Chromium
 func pickProgram(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserServiceClient, ask tui.Ask) tea.Cmd {
 	key := cmp.Or(ask.Key, browserconfig.ExecutablePath)
 	hub.Busy("Looking for the browsers on this computer...")
@@ -40,10 +38,7 @@ func pickProgram(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserS
 		return service.Installed(kit.Env.Ctx, &browserv1.InstalledRequest{})
 	}, func(response *browserv1.InstalledResponse) tea.Cmd {
 		hub.Quiet()
-		choices := []tui.Choice{{ID: "", Title: "Bundled Chromium", Detail: "The Chromium that icebath downloads"}}
-		if len(ask.First) > 0 {
-			choices[0].Title = ask.First[0].Title
-		}
+		var choices []tui.Choice
 		for _, program := range response.GetPrograms() {
 			choices = append(choices, tui.Choice{ID: program.GetPath(), Title: program.GetTitle(), Detail: program.GetPath()})
 		}
@@ -53,25 +48,22 @@ func pickProgram(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserS
 				return done(ask, key, choice.ID)
 			}
 			field := cards.Field{Label: "Program", Value: held(ask, key), Path: cards.PathProgram,
-				Help: "The whole path of a Chromium browser program."}
+				Help: "The full path to a Chromium browser program."}
 			return kit.Ask(hub, "Program", field, "Save", func(text string) tea.Cmd { return done(ask, key, text) })
 		})
 	})
 }
 
-// Picker of the profile of your own browser the agent copies: the one it used last, or one of its profiles by the name it shows
+// Picker of the profile of your own browser the agent copies, by the name the browser shows. The empty key leaves it unset, which
+// copies the profile the browser used last
 func pickProfile(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserServiceClient, ask tui.Ask) tea.Cmd {
 	key := cmp.Or(ask.Key, browserconfig.RealProfilePin)
-	hub.Busy("Reading the profiles of your browser...")
+	hub.Busy("Reading your browser's profiles...")
 	return tui.Call(hub, func() (*browserv1.InstalledResponse, error) {
 		return service.Installed(kit.Env.Ctx, &browserv1.InstalledRequest{})
 	}, func(response *browserv1.InstalledResponse) tea.Cmd {
 		hub.Quiet()
-		first := "Last one used"
-		if len(ask.First) > 0 {
-			first = ask.First[0].Title
-		}
-		choices := []tui.Choice{{ID: "", Title: first, Detail: "The profile your browser used last"}}
+		var choices []tui.Choice
 		for _, p := range response.GetProfiles() {
 			detail := p.GetFolder()
 			if p.GetLast() {
@@ -82,11 +74,11 @@ func pickProfile(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserS
 		intro := ask.Intro
 		switch browser := response.GetBrowser(); {
 		case browser == "":
-			intro = append(intro, "Your default browser is none that icebath can copy a profile of.")
+			intro = append(intro, "icebath can't copy profiles from your default browser.")
 		case len(response.GetProfiles()) == 0:
 			intro = append(intro, browser+" has no profiles on this computer yet.")
 		default:
-			intro = append(intro, "Profiles of "+browser+", your default browser.")
+			intro = append(intro, "Profiles in "+browser+", your default browser.")
 		}
 		return kit.PickAsked(hub, ask, cmp.Or(ask.Title, "Source"), intro, "choose", choices, held(ask, key), func(choice tui.Choice) tea.Cmd {
 			return done(ask, key, choice.ID)

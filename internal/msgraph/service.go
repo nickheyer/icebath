@@ -80,9 +80,9 @@ func (g *Graph) pass(ctx context.Context) time.Time {
 		release()
 		switch {
 		case err != nil && ctx.Err() == nil:
-			log.Warn().Err(err).Str("profile", name).Msg("The subscriptions of Microsoft Graph could not be looked after")
+			log.Warn().Err(err).Str("profile", name).Msg("The Microsoft Graph subscriptions could not be maintained")
 		case len(upkept.Problems) > 0:
-			log.Warn().Strs("problems", upkept.Problems).Str("profile", name).Msg("Some subscriptions of Microsoft Graph were not kept")
+			log.Warn().Strs("problems", upkept.Problems).Str("profile", name).Msg("Some Microsoft Graph subscriptions could not be maintained")
 		}
 		if err != nil || len(upkept.Problems) > 0 {
 			soon(time.Now().Add(keepEvery))

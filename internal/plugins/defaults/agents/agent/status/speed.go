@@ -23,7 +23,7 @@ func speedRow(cfg *config.Config, speed string, slowed []server.Slowed) status.R
 	case speed == provider.SpeedAuto:
 		row.Value += ", fast for " + strs.Span(window) + " after each message"
 	case speed == provider.SpeedCold:
-		row.Value += ", fast for " + strs.Span(window) + " on the first reply of a session"
+		row.Value += ", fast for " + strs.Span(window) + " on a session's first reply"
 	}
 	for _, s := range slowed {
 		row.Mark = status.Warn

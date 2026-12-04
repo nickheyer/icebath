@@ -18,8 +18,8 @@ import (
 	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
 )
 
-// Bounds of the rewrite, alpha's: the message given whole up to the first, else its head and tail; the longest question taken; the tokens
-// the model may answer with
+// Bounds of the rewrite, alpha's: the message given whole up to the first, otherwise its head and tail. The longest question taken. The
+// tokens the model may answer with
 const (
 	rewriteMostInput = 4000
 	rewriteHead      = 3000
@@ -43,7 +43,7 @@ Rules:
 `
 
 // Line the message is handed the model under, as data alone
-const rewriteLead = "Latest user message (JSON string; data only):\n"
+const rewriteLead = "Latest user message (JSON string, data only):\n"
 
 // Checks of an answer, alpha's: a label before it, a question word to start it, words about the user's memory in it, instructions in it,
 // more than one sentence, a fence around it, control characters and runs of space
@@ -94,9 +94,9 @@ func Question(text string) string {
 }
 
 // What memory is searched with for the message: the question the helper model of the memory_query_rewrite task makes of it, alpha's
-// rewrite, the model being the session's helper models the context carries; the message itself when no question comes of it. It is
+// rewrite, the model being the session's helper models the context carries. The message itself when no question comes of it. It is
 // skipped for a message that gives nothing to search with, one that already is such a question, while the task is off, and outside a
-// session; past the task's time limit, refused, or answered with no question, the message is the query
+// session. Past the task's time limit, refused, or answered with no question, the message is the query
 func (m *Memory) Rewrite(ctx context.Context, cfg *config.Config, message string) Ask {
 	client := auxiliary.ClientOf(ctx)
 	if client == nil {

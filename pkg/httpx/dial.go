@@ -36,7 +36,7 @@ func IPv4() bool {
 
 // The dial of every connection of icebath, made of the dialer and its settings: while IPv4 is preferred, a tcp or udp connection to a host
 // name takes its IPv4 addresses alone, each tried in the order the resolver gives them, and the host's addresses of every family when it
-// has no IPv4 one; an address, a unix socket and every other network dial as they are. The preference is read at each dial
+// has no IPv4 one. An address, a unix socket and every other network dial as they are. The preference is read at each dial
 func Dialing(dialer *net.Dialer) func(ctx context.Context, network, address string) (net.Conn, error) {
 	if dialer == nil {
 		dialer = &net.Dialer{}
@@ -82,7 +82,7 @@ func Dial(ctx context.Context, network, address string) (net.Conn, error) {
 	return Dialing(&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second})(ctx, network, address)
 }
 
-// A TLS connection dialed as every connection of icebath is, its handshake made with the config before it is handed back; the host of the
+// A TLS connection dialed as every connection of icebath is, its handshake made with the config before it is handed back. The host of the
 // address is the name the certificate is checked against where the config names none, as tls.Dialer has it
 func DialTLS(ctx context.Context, dialer *net.Dialer, network, address string, config *tls.Config) (net.Conn, error) {
 	raw, err := Dialing(dialer)(ctx, network, address)

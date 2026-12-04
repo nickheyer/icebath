@@ -48,8 +48,8 @@ func (oauth) Credential(account credentials.Account) (credentials.Credential, bo
 		Expires: credentials.JWTExpiry(token), Identity: credentials.Identity(token)}, true
 }
 
-// Address of xAI's inference API for a Grok bearer of the provider: ICEBATH_XAI_BASE_URL, else the provider's base URL, kept only when it is
-// HTTPS on x.ai so the bearer never leaves xAI. One refused is told as the provider's settings write it
+// Address of xAI's inference API for a Grok bearer of the provider: ICEBATH_XAI_BASE_URL, otherwise the provider's base URL, kept only when
+// it is HTTPS on x.ai so the bearer never leaves xAI. One refused is told as the provider's settings write it
 func Inference(instance provider.Instance, fields interface {
 	LookupEnv(name string) (string, bool)
 }) string {
@@ -185,7 +185,7 @@ func endpoint(raw, field string) error {
 		strconv.Quote(parsed.Hostname()), relogin), "xai_discovery_invalid", false)
 }
 
-// Renews a Grok sign-in at its token endpoint through the proxy of the environment, discovering it when none is kept; the old refresh
+// Renews a Grok sign-in at its token endpoint through the proxy of the environment, discovering it when none is kept. The old refresh
 // token stays when none rotates in
 func Refresh(ctx context.Context, env httpx.Env, refresh, tokenEndpoint string, wait time.Duration) (Tokens, error) {
 	if strings.TrimSpace(refresh) == "" {

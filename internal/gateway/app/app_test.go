@@ -59,7 +59,7 @@ func TestRowsOfTheChatApps(t *testing.T) {
 	for _, a := range p.rows {
 		names, headings = append(names, a.GetName()), append(headings, heading(a))
 	}
-	// The apps that wait on the person come first, then those turned on, then those turned off, each in the order the apps come
+	// The apps that wait on the user come first, then those turned on, then those turned off, each in the order the apps come
 	if want := []string{"drum", "lantern", "smoke", "pigeon", "horn", "bell", "flag"}; !slices.Equal(names, want) {
 		t.Fatalf("the apps are listed as %q", names)
 	}
@@ -90,12 +90,12 @@ func TestRowsOfTheChatApps(t *testing.T) {
 	if detail := p.detail(tried); len(detail) != 1 || !strings.Contains(detail[0], "The token was refused.") {
 		t.Errorf("an app that failed with no try ahead is told of as %q", detail)
 	}
-	// What a connection waits on the person for stands first, and is all the row says
+	// What a connection waits on the user for stands first, and is all the row says
 	if cells := p.read(row("lantern")); cells[1] != "Waits for you" || cells[2] != "Enter the code 1234 on your phone." {
-		t.Errorf("an app that waits on the person shows as %q", cells)
+		t.Errorf("an app that waits on the user shows as %q", cells)
 	}
 	if detail := p.detail(row("lantern")); detail[0] != "Enter the code 1234 on your phone." {
-		t.Errorf("an app that waits on the person is told of as %q", detail)
+		t.Errorf("an app that waits on the user is told of as %q", detail)
 	}
 	// An app that is turned off says nothing of what its connection once said
 	if cells := p.read(row("flag")); cells[1] != "Off" || cells[2] != "Messages by flag" {

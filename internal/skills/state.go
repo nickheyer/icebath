@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// An app a skill can be turned off in alone: the name a session's surface has, what a person calls it, and the other surfaces of its
+// An app a skill can be turned off in alone: the name a session's surface has, what a user calls it, and the other surfaces of its
 // sessions, such as a one-shot run of the command line
 type Surface struct {
 	Name, Title string
@@ -32,7 +32,7 @@ func appOf(surface string) string {
 	return surface
 }
 
-// The apps as the names a table of them may hold, each with what a person calls it
+// The apps as the names a table of them may hold, each with what a user calls it
 func SurfaceOptions() []config.Option {
 	options := make([]config.Option, len(Surfaces))
 	for i, surface := range Surfaces {
@@ -76,7 +76,7 @@ func (s *Scope) Standing(surface string) Standing {
 }
 
 // State of a skill, by the name it loads by and the name its file gives: always on for one the agent's instructions point at, off when it
-// is off in every app, off in this app when it is off in the app alone, else on. The one function that says how a skill stands
+// is off in every app, off in this app when it is off in the app alone, otherwise on. The one function that says how a skill stands
 func (st Standing) State(load, name string) string {
 	switch {
 	case Essential[load]:
@@ -100,7 +100,7 @@ func CategoryState(on, total int) string {
 	return fmt.Sprintf("%d of %d on", on, total)
 }
 
-// Category as a person reads it: the folder's name in words, Other for none
+// Category as a user reads it: the folder's name in words, Other for none
 func CategoryTitle(category string) string {
 	if category == "" {
 		return "Other"
@@ -124,7 +124,7 @@ var spellings = map[string]string{
 	"llms": "LLMs", "macos": "macOS", "mcp": "MCP", "ml": "ML", "mlops": "MLOps", "pdf": "PDF", "sql": "SQL", "ui": "UI", "ux": "UX",
 }
 
-// What a category of skills holds, as the DESCRIPTION.md of its folder says in the first skills folder that has one; empty when none does
+// What a category of skills holds, as the DESCRIPTION.md of its folder says in the first skills folder that has one. Empty when none does
 func (s *Scope) CategoryAbout(category string) string {
 	return s.CategoryAbouts()(category)
 }
@@ -148,11 +148,11 @@ func (s *Scope) CategoryAbouts() func(category string) string {
 
 // Refusal of a skill that can't be turned off
 func alwaysOn(name string) error {
-	return fmt.Errorf("%s is always on, because the agent's instructions point at it.", name)
+	return fmt.Errorf("%s is always on because the agent's instructions rely on it.", name)
 }
 
 // Keeps the skills turned off in every app, or in the app alone, each once and in order: what turning skills on or off and every write of
-// the settings a person asks for end in. A skill that is always on, and an app icebath does not know, are refused
+// the settings a user asks for end in. A skill that is always on, and an app icebath does not know, are refused
 func (s *Scope) KeepOff(names []string, surface string) error {
 	set := map[string]bool{}
 	for _, name := range names {
@@ -179,7 +179,7 @@ func (s *Scope) KeepOff(names []string, surface string) error {
 	default:
 		err = s.Config.Set(skillsconfig.PlatformDisabled+"."+surface, list)
 	}
-	// The catalogs hold which skills are off; what was read of the skill folders does not, and stays
+	// The catalogs hold which skills are off. What was read of the skill folders does not, and stays
 	s.registry.forgetCatalogs()
 	return err
 }
@@ -193,7 +193,7 @@ func unknownApp(surface string) error {
 	return fmt.Errorf("A skill can't be turned off in “%s” alone. The apps are %s.", surface, strs.And(names))
 }
 
-// Turns skills on or off for the agent, in every app or in the app alone; the names that changed. Turning off a skill that is always on is
+// Turns skills on or off for the agent, in every app or in the app alone. The names that changed. Turning off a skill that is always on is
 // refused
 func (s *Scope) SetDisabled(names []string, enabled bool, surface string) ([]string, error) {
 	if surface != "" && !known(surface) {
@@ -248,7 +248,7 @@ func listed(value any) []string {
 	return nil
 }
 
-// Takes every write a person asks for of the skills that are off, in every app or in one, and of the trusted projects, so the page, the
+// Takes every write a user asks for of the skills that are off, in every app or in one, and of the trusted projects, so the page, the
 // commands and the settings service end in the same functions and refuse the same values
 func (r *Registry) Guard(cfg *config.Config) {
 	cfg.Guard(skillsconfig.Disabled, config.Guard{
@@ -297,7 +297,7 @@ func (r *Registry) checkApps(_ *config.Config, key string, value any) error {
 	return nil
 }
 
-// Makes a write a person asked for of a key under the table of skills off in one app through the one function that keeps them
+// Makes a write a user asked for of a key under the table of skills off in one app through the one function that keeps them
 func (r *Registry) writeApps(cfg *config.Config, key string, value any) (bool, error) {
 	if err := r.checkApps(cfg, key, value); err != nil {
 		return true, err
@@ -321,7 +321,7 @@ func (r *Registry) checkTrusted(cfg *config.Config, _ string, value any) error {
 	return err
 }
 
-// Makes a write a person asked for of the trusted projects through the one function that keeps them
+// Makes a write a user asked for of the trusted projects through the one function that keeps them
 func (r *Registry) writeTrusted(cfg *config.Config, _ string, value any) (bool, error) {
 	if value == nil {
 		return true, r.Scope(cfg, "").KeepTrusted(nil)

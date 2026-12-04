@@ -32,7 +32,7 @@ type Offer struct {
 	Target    string    `json:"target,omitempty"`
 	Published time.Time `json:"published,omitzero"`
 	Page      string    `json:"page,omitempty"`
-	// An update would put it in place, moving back doing so; commits it has that this build lacks, -1 when not known
+	// An update would put it in place, moving back doing so. Commits it has that this build lacks, -1 when not known
 	Moves bool `json:"moves"`
 	Back  bool `json:"back,omitempty"`
 	Ahead int  `json:"ahead"`
@@ -46,7 +46,7 @@ func (o Offer) Newer() bool {
 	return o.Failure == "" && o.Version != "" && o.Moves && !o.Back
 }
 
-// What the offer says, a sentence or two a person reads
+// What the offer says, a sentence or two a user reads
 func (o Offer) Said() string {
 	switch {
 	case o.Failure != "":
@@ -91,7 +91,7 @@ func lastOffer() (Offer, bool) {
 	return o, true
 }
 
-// Looks for a newer version of the install's channel now, keeping what it found for the windows and the next looks; an install that does
+// Looks for a newer version of the install's channel now, keeping what it found for the windows and the next looks. An install that does
 // not update itself looks for the newest stable release and says what updates it
 func (u *Updater) Check(ctx context.Context) (Offer, error) {
 	in, b := install.Current(), install.Running()
@@ -143,7 +143,7 @@ func (u *Updater) checkRefused(ctx context.Context, in install.Install, b instal
 }
 
 // Looks for a newer version when the settings let it and the last look is old enough: a day or what the settings say after one that
-// worked, an hour after one that failed; one process of the install looks at a time, the others reading what it found; none while On
+// worked, an hour after one that failed. One process of the install looks at a time, the others reading what it found. None while On
 // battery holds downloads
 func (u *Updater) lookIfDue(ctx context.Context) {
 	if !u.config.GetBool(updatesconfig.Check) {

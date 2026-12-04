@@ -46,7 +46,7 @@ var codes = map[string]connect.Code{relay.CodeNoBot: connect.CodeNotFound, relay
 	relay.CodeTaken: connect.CodeAlreadyExists, relay.CodeInvalid: connect.CodeInvalidArgument,
 	relay.CodeRefused: connect.CodeFailedPrecondition, relay.CodeClosed: connect.CodeUnavailable, relay.CodeBusy: connect.CodeUnavailable}
 
-// The error as the service answers it: a refusal of the bots under the code of its kind, in its own words; anything else as it is
+// The error as the service answers it: a refusal of the bots under the code of its kind, in its own words. Anything else as it is
 func failure(err error) error {
 	if err == nil {
 		return nil
@@ -60,7 +60,7 @@ func failure(err error) error {
 	return err
 }
 
-// Who asks as the request names them: the profile it names, else the one its window works on, else the one in use
+// Who asks as the request names them: the profile it names, otherwise the one its window works on, otherwise the one in use
 func (s *service) from(ctx context.Context, profile string) (From, error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {

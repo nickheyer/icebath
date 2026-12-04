@@ -133,7 +133,7 @@ func (a *API) load(cfg *config.Config) *kept {
 	if out.Responses == nil {
 		out.Responses = map[string]*answered{}
 	}
-	// An answer kept for a request sent again is kept a day, after which the same request is one to answer anew
+	// An answer kept for a request sent again is kept a day, after which the same request is one to answer again
 	for name, found := range out.Replays {
 		if time.Since(found.At) > replayKept {
 			delete(out.Replays, name)

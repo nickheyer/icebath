@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Jobs of one profile, kept in cron/jobs.json of its folder, which a distribution of the profile ships; each change is made under a lock
+// Jobs of one profile, kept in cron/jobs.json of its folder, which a distribution of the profile ships. Each change is made under a lock
 // of the file so the scheduler of one icebath and the screens of another don't lose each other's changes
 type Store struct {
 	dir string
@@ -45,7 +45,7 @@ func (s *Store) lock(ctx context.Context) (func(), error) {
 	return fsx.Lock(ctx, filepath.Join(s.dir, ".jobs.lock"), lockWait)
 }
 
-// Jobs as the file holds them, none when there is no file, each job the caller's own; the file read again only once it changed
+// Jobs as the file holds them, none when there is no file, each job the caller's own. The file read again only once it changed
 func (s *Store) Load() ([]*Job, error) {
 	path := s.path()
 	version, settled := fsx.Settled(path)
@@ -219,14 +219,14 @@ func (s *Store) Update(ctx context.Context, id string, change func(job *Job) err
 }
 
 func errGone(ref string) error {
-	return fmt.Errorf("There is no job %s. Open the list of jobs to see those there are.", ref)
+	return fmt.Errorf("There is no job %s. Open the job list to see the jobs.", ref)
 }
 
 // The job an id, the start of an id or a name names
 func Find(jobs []*Job, ref string) (*Job, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
-		return nil, errors.New("Name a job by its id or its name.")
+		return nil, errors.New("Give a job id or name.")
 	}
 	for _, job := range jobs {
 		if job.ID == ref {
@@ -249,7 +249,7 @@ func Find(jobs []*Job, ref string) (*Job, error) {
 	for i, job := range hits {
 		ids[i] = job.ID
 	}
-	return nil, fmt.Errorf("%s names %d jobs: %s. Name one by its id.", ref, len(hits), strs.And(ids))
+	return nil, fmt.Errorf("%s matches %d jobs: %s. Use an id.", ref, len(hits), strs.And(ids))
 }
 
 // Folder of the outputs of a job's runs
@@ -402,7 +402,7 @@ func (s *Store) notesSection(ctx context.Context, id string) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("## Notepad of the job\nThese notes stay from one run of the job to the next. Change one with the cronjob tool, action " +
+	b.WriteString("## Job notepad\nThese notes persist between this job's runs. Change one with the cronjob tool, action " +
 		"note, giving its key and value. An empty value removes the note.\n\n")
 	for _, key := range slices.Sorted(maps.Keys(notes)) {
 		fmt.Fprintf(&b, "- %s: %s\n", key, notes[key])

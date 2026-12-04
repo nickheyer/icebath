@@ -144,7 +144,7 @@ func (c checks) installed(ctx context.Context, cfg *config.Config) ([]doctor.Fin
 	return out, nil
 }
 
-// Whether the GitHub token the profile has is accepted, which the skills hub and the agent's GitHub work use; without one GitHub answers
+// Whether the GitHub token the profile has is accepted, which the skills hub and the agent's GitHub work use. Without one GitHub answers
 // sixty requests an hour
 func github(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	variable, token := "", ""

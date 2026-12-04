@@ -45,9 +45,9 @@ var stillPhrases = []string{"still on it", "still working through it", "this is 
 
 // How an answer to a message sent while the agent works begins and ends, by what became of the message
 var ackWords = map[string][2]string{
-	TakenQueued:   {"⏳ Queued for after this reply", ". Your message is answered once the work under way is done."},
-	TakenSteered:  {"⏩ Steered into the reply under way", ". The agent reads your message at its next step."},
-	TakenStopping: {"⚡ Stopping the reply under way", ". Your message is answered next."},
+	TakenQueued:   {"⏳ Queued for after this reply", ". Your message is answered after the current reply."},
+	TakenSteered:  {"⏩ Steered into the current reply", ". The agent reads your message at its next step."},
+	TakenStopping: {"⚡ Stopping the current reply", ". Your message is answered next."},
 }
 
 // What the reply under way does, as the notices of a long reply and the answers to messages sent meanwhile tell it
@@ -86,14 +86,14 @@ func (l *Link) ThinkingWords() string {
 	return strings.TrimSpace(gatewayconfig.ShownText(l.Config, l.Platform.Name, gatewayconfig.LeafTypingText))
 }
 
-// Most phrases of the person's own the notice that a long reply still runs takes, and the longest each may be, as alpha bounds them
+// Most phrases of the user's own the notice that a long reply still runs takes, and the longest each may be, as alpha bounds them
 const (
 	stillMost    = 80
 	stillLongest = 160
 )
 
-// Phrases the notice that a long reply still runs says one of: the person's own set for the app, else those set for every app, each once,
-// with icebath's unless Only your words says theirs alone; icebath's where the person set none
+// Phrases the notice that a long reply still runs says one of: the user's own set for the app, otherwise those set for every app, each
+// once, with icebath's unless Only your words says theirs alone. Icebath's where the user set none
 func (l *Link) stills() []string {
 	given := gatewayconfig.ShownList(l.Config, l.Platform.Name, gatewayconfig.LeafStill)
 	var own []string
@@ -180,7 +180,7 @@ func (g *Gateway) beat(ctx context.Context, link *Link, r *route, w *work, mode 
 	}
 }
 
-// Shows the notice that the reply still runs: in its message where it was posted and the app changes messages, else in a new one
+// Shows the notice that the reply still runs: in its message where it was posted and the app changes messages, otherwise in a new one
 func (g *Gateway) still(ctx context.Context, link *Link, r *route, w *work, id, text string) {
 	conn, err := link.connection()
 	if err != nil {
@@ -251,7 +251,7 @@ func (g *Gateway) unwork(ctx context.Context, f *follow, ended bool) {
 }
 
 // Keeps which tool calls of the reply under way still run, and shows the one that started last on the app's line of what the bot does,
-// as the profile's status line asks; the line goes once the call ends
+// as the profile's status line asks. The line goes once the call ends
 func (g *Gateway) doing(ctx context.Context, f *follow, calls []Call) {
 	w := f.work
 	if w == nil || !f.replying {
@@ -285,7 +285,7 @@ func (g *Gateway) doing(ctx context.Context, f *follow, calls []Call) {
 			if subject := def.SubjectOf(call.Arguments); mode == gatewayconfig.StatusFull && subject != "" {
 				phrase += ": " + subject
 			}
-			phrase = strs.Fit(phrase, statusShown-1, "") + "…"
+			phrase = strs.Fit(phrase, statusShown-3, "") + "..."
 		}
 		if err := liner.ShowStatus(ctx, f.route.chat(), phrase); err != nil {
 			link.Log().Debug().Err(err).Msg("The app's line of what the bot does could not be changed")
@@ -309,7 +309,7 @@ func (g *Gateway) paced(f *follow, event Event) {
 	w.step, w.steps, w.asked, w.served = event.Step, event.Steps, event.Model, event.Served
 }
 
-// How far the reply got in words, "iteration 3/90", or "iteration 3" where its model calls have no limit; empty before the first.
+// How far the reply got in words, "iteration 3/90", or "iteration 3" where its model calls have no limit. Empty before the first.
 // Called with the work held
 func (w *work) iteration() string {
 	switch {
@@ -330,7 +330,7 @@ func (g *Gateway) busied(f *follow, activity string) {
 	}
 }
 
-// Answers a message the person sent while the agent worked on a reply with what became of it, as the profile's settings say: where the
+// Answers a message the user sent while the agent worked on a reply with what became of it, as the profile's settings say: where the
 // profile answers such messages at all, one that steers the reply only where the app's setting answers those, at most once in 30
 // seconds, with how long the reply ran, how far it got against its limit and the tool it runs where the app's setting asks for that
 // detail. The tip the agent gives with it is told the first time an answer goes on the profile, and never again
@@ -374,7 +374,7 @@ func (g *Gateway) acked(ctx context.Context, f *follow, taken, tip string) {
 	if tip != "" && !link.Config.GetBool(gatewayconfig.BusyTipped) {
 		text += "\n\n" + tip
 		if err := link.Config.Change(gatewayconfig.BusyTipped, true); err != nil {
-			link.Log().Debug().Err(err).Msg("That the tip of a busy answer was told could not be kept")
+			link.Log().Debug().Err(err).Msg("The busy tip's shown-once record could not be saved")
 		}
 	}
 	g.tell(ctx, link, f.route, text)
@@ -530,7 +530,7 @@ func took(length time.Duration) string {
 	return fmt.Sprintf("%dm%02ds", seconds/60, seconds%60)
 }
 
-// The folder the chat's session works in, the home folder written as a tilde; empty where it can't be told
+// The folder the chat's session works in, the home folder written as a tilde. Empty where it can't be told
 func (g *Gateway) folder(ctx context.Context, link *Link, r *route) string {
 	store, err := g.store(link.Config)
 	if err != nil {
@@ -575,7 +575,7 @@ func (g *Gateway) Footer(ctx context.Context, cfg *config.Config, session, argum
 	if err := link.Config.Change(key, on); err != nil {
 		return "", fmt.Errorf("The line under each answer in %s was not changed. %s", title, strs.Full(err.Error()))
 	}
-	said := fmt.Sprintf("The line under each answer in %s is %s now. It holds from the next message on.", title, onOff(on))
+	said := fmt.Sprintf("The footer under each answer in %s is now %s, starting with the next message.", title, onOff(on))
 	// What the line will give that is known before a reply, such as the folder of the session
 	if line := g.footer(ctx, &follow{link: link, route: r}); on && line != "" {
 		said += " Such as: " + line

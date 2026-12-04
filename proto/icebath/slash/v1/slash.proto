@@ -31,10 +31,10 @@ message Command {
 message ListRequest {
   // Profile whose commands are listed, the one in use when empty
   string profile = 1;
-  // App the commands are listed for, such as tui, whose own turned off commands are left out; those of every app when empty
+  // App the commands are listed for, such as tui, whose own turned off commands are left out. Those of every app when empty
   string surface = 2;
   // Folder the session the commands are listed for works in: a command of a project, such as one an extension the project keeps brings,
-  // is listed only for a folder in that project; none of them when empty
+  // is listed only for a folder in that project. None of them when empty
   string folder = 3;
 }
 
@@ -64,7 +64,7 @@ message CompleteResponse {
 
 // One row a slash line offers
 message Offer {
-  // Text that replaces the line from the place given; none for a row that only tells, such as what a hole takes
+  // Text that replaces the line from the place given. None for a row that only tells, such as what a hole takes
   string text = 1;
   // What the row shows
   string shown = 2;

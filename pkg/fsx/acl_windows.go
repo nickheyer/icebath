@@ -64,7 +64,7 @@ func finalPath(h windows.Handle) (string, error) {
 }
 
 // Whether the access list gives the user every right on the entry, and for a folder on what comes to be in it: an allowing entry of the
-// user, not only for what is inside, inherited by files and folders for a folder; no list at all lets anyone do anything
+// user, not only for what is inside, inherited by files and folders for a folder. No list at all lets anyone do anything
 func holds(dacl *windows.ACL, user *windows.SID, dir bool) (bool, error) {
 	if dacl == nil {
 		return true, nil
@@ -90,7 +90,7 @@ func holds(dacl *windows.ACL, user *windows.SID, dir bool) (bool, error) {
 	return false, nil
 }
 
-// What the repair sees of one entry: what it is, its names, where the system places it and whether the user already holds it; why it
+// What the repair sees of one entry: what it is, its names, where the system places it and whether the user already holds it. Why it
 // could not be looked at when it could not
 func look(path string, user *windows.SID) Seen {
 	seen := Seen{Path: path}
@@ -179,8 +179,8 @@ func Survey(root string, most int) (string, []Seen, error) {
 }
 
 // Gives the user full control of the entry, inherited by what comes to be in a folder, through the entry itself: refused for a link or a
-// junction, a file of other names, or one the system places elsewhere than expected (empty expects nothing); nothing for an entry the
-// user holds already. The access list keeps every entry it had and its inheritance; only the user's grant is added, never one to anyone
+// junction, a file of other names, or one the system places elsewhere than expected (empty expects nothing). Nothing for an entry the
+// user holds already. The access list keeps every entry it had and its inheritance. Only the user's grant is added, never one to anyone
 // else. Where Windows refuses the native write, icacls makes the same grant, for an entry with no link below it
 func give(path string, dir, bounded bool, expected string, user *windows.SID) error {
 	h, err := openEntry(path, windows.READ_CONTROL|windows.WRITE_DAC|windows.FILE_READ_ATTRIBUTES)
@@ -269,7 +269,7 @@ func writeDACL(h windows.Handle, path string, dacl *windows.ACL, what windows.SE
 }
 
 // Gives the user of this process back the entry an elevated run left to the administrators, as give does, inherited by what comes to be in
-// a folder; nothing where the process is not elevated or the user holds it already
+// a folder. Nothing where the process is not elevated or the user holds it already
 func Give(path string) error {
 	if !Elevated() {
 		return nil
@@ -345,7 +345,7 @@ func RepairTree(root string) (Repair, error) {
 }
 
 // Gives the file or folder an access list of its own that inherits nothing: its owner, the administrators and the system may do anything
-// with it, nobody else anything, every user of this computer still reading and running it when readable; for a folder what is in it the
+// with it, nobody else anything, every user of this computer still reading and running it when readable. For a folder what is in it the
 // same, carried down its tree
 func Protect(path string, dir, readable bool) error {
 	inheritance := uint32(windows.NO_INHERITANCE)

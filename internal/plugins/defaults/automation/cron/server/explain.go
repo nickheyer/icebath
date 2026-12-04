@@ -15,7 +15,7 @@ type Explained struct {
 	Meaning string
 	// Its next fires, in the zone it is read in
 	Next []time.Time
-	// What to know of the fires shown, such as that H takes its value from the job's id once the job is made; empty for nothing
+	// What to know of the fires shown, such as that H takes its value from the job's id once the job is made. Empty for nothing
 	Note string
 }
 
@@ -35,7 +35,7 @@ func Explain(s Schedule, zone *time.Location, count int) Explained {
 		case hashed && s.Hash == "":
 			out.Note = "H takes its value from the job's id once the job is made, so the times here are an example."
 		case random:
-			out.Note = "R draws anew for each run, so the times here are one draw."
+			out.Note = "R draws again for each run, so the times here are one draw."
 		}
 	case KindInterval:
 		out.Meaning = "Every " + strs.Span(s.Every) + ", counted from each run."
@@ -57,7 +57,7 @@ func Explain(s Schedule, zone *time.Location, count int) Explained {
 	return out
 }
 
-// What the job's schedule means and its next three fires, read in the job's zone, else the profile's
+// What the job's schedule means and its next three fires, read in the job's zone, otherwise the profile's
 func ExplainJob(cfg *config.Config, job *Job) Explained {
 	return Explain(job.Schedule, jobZone(job, zone(cfg)), 3)
 }

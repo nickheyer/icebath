@@ -33,7 +33,7 @@ type Restoring struct {
 	Common bool
 	// The one profile asked for is written back under this name, as a new profile or over the one of that name
 	As string
-	// The person confirmed restoring a backup another installation signed, or none signed
+	// The user confirmed restoring a backup another installation signed, or none signed
 	Trust bool
 	// The windows working on the profiles may go on while their files are written over
 	Others bool
@@ -61,7 +61,7 @@ type Outcome struct {
 	Windows int
 }
 
-// Refusal of a backup signed by another installation or by none, until the person says to restore it all the same
+// Refusal of a backup signed by another installation or by none, until the user says to restore it all the same
 type UntrustedError struct {
 	Signer Signer
 	Key    string
@@ -69,11 +69,11 @@ type UntrustedError struct {
 
 func (e *UntrustedError) Error() string {
 	if e.Signer == Unsigned {
-		return "This backup is not signed, so nothing tells who made it or that it is as it was made. Restore it only if you know where it " +
-			"came from, and say so to go on."
+		return "This backup is not signed, so its origin and integrity can't be verified. Restore it only if you know where it " +
+			"came from, and confirm to continue."
 	}
-	return "Another installation signed this backup, with the key " + e.Key + ". Restore it only if you made it there, and say so to go " +
-		"on; add the key to Trusted keys in /settings to restore its backups without asking."
+	return "Another installation signed this backup with the key " + e.Key + ". Restore it only if you made it there, and confirm to " +
+		"continue. Add the key to Trusted keys in /settings to restore its backups without asking."
 }
 
 // One member a restore writes, and where
@@ -116,7 +116,7 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 	out := Outcome{Manifest: m, Signer: signer}
 	switch {
 	case signer == Forged:
-		return out, errors.New("The signature of this backup does not hold: its manifest changed after it was signed, so nothing was restored.")
+		return out, errors.New("This backup's signature is invalid. Its manifest changed after signing, so nothing was restored.")
 	case signer < Trusted && !r.Trust:
 		return out, &UntrustedError{Signer: signer, Key: m.Key}
 	}
@@ -126,10 +126,10 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 	}
 	out.Scope, out.Kept = scope, kept
 	if len(writes) == 0 {
-		return out, errors.New("The backup holds nothing of what was asked, so nothing was restored.")
+		return out, errors.New("The backup contains none of the requested parts, so nothing was restored.")
 	}
 	// Every member is read whole and found as it was taken before anything is written
-	progress("Checking the backup…", 0, len(writes))
+	progress("Checking the backup...", 0, len(writes))
 	scratch, err := os.MkdirTemp("", "icebath-restore-check-")
 	if err != nil {
 		return out, err
@@ -172,7 +172,7 @@ func (b *Backup) writings(m *Manifest, r Restoring) ([]writing, []string, Scope,
 	asked := r.Profiles
 	switch {
 	case r.Common && (r.Alone || !m.Holds(sharedPart)):
-		return nil, nil, Scope{}, errors.New("The backup holds nothing every profile shares.")
+		return nil, nil, Scope{}, errors.New("The backup contains no shared data.")
 	case r.Common:
 		asked = nil
 	case len(asked) == 0:
@@ -180,13 +180,13 @@ func (b *Backup) writings(m *Manifest, r Restoring) ([]writing, []string, Scope,
 	}
 	for _, name := range asked {
 		if !slices.Contains(held, name) {
-			return nil, nil, Scope{}, fmt.Errorf("The backup holds no profile named %s. It holds %s.", name, strs.Or(held))
+			return nil, nil, Scope{}, fmt.Errorf("The backup has no profile named %s. It has %s.", name, strs.Or(held))
 		}
 	}
 	as := strings.TrimSpace(r.As)
 	if as != "" {
 		if len(asked) != 1 {
-			return nil, nil, Scope{}, errors.New("Name one profile of the backup to write back under another name.")
+			return nil, nil, Scope{}, errors.New("Pick one profile from the backup to restore under another name.")
 		}
 		if !config.Named(as) {
 			return nil, nil, Scope{}, fmt.Errorf("%q can't be the name of a profile. Use lower case letters, digits, dashes and underscores.", as)
@@ -317,14 +317,14 @@ func existing(dir string) string {
 // Writes the members back while the profiles are held: a snapshot of what it writes over first, the features that hold their files let
 // go of them, every member written, then every icebath of this computer told to take them up again
 func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []writing, scope Scope, progress Progress, out *Outcome) error {
-	progress("Taking a snapshot of what the restore writes over…", -1, -1)
+	progress("Taking a snapshot of what the restore writes over...", -1, -1)
 	undo, err := b.snapshot(ctx, "before restoring "+m.ID, ByRestore, scope)
 	if err != nil {
 		return fmt.Errorf("A snapshot of what the restore writes over could not be taken, so nothing was restored: %s", strs.Sentence(err.Error()))
 	}
 	out.Undo = undo
 	if err := b.release(scope); err != nil {
-		log.Warn().Err(err).Msg("A feature could not let go of its files before a restore; it takes them up again after it")
+		log.Warn().Err(err).Msg("A feature could not release its files before a restore. It reloads them afterwards")
 	}
 	defer func() {
 		b.restored(scope)
@@ -355,7 +355,7 @@ func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []
 	after := b.counts(ctx, writes)
 	for name, was := range before {
 		if now, ok := after[name]; ok && now.n < was.n {
-			out.Fewer = append(out.Fewer, fmt.Sprintf("%s holds %s now, %s before.", name, strs.Count(int(now.n), strs.Singular(now.what)),
+			out.Fewer = append(out.Fewer, fmt.Sprintf("%s has %s now, %s before.", name, strs.Count(int(now.n), strs.Singular(now.what)),
 				strs.Thousands(was.n)))
 		}
 	}
@@ -393,7 +393,7 @@ func (b *Backup) counts(ctx context.Context, writes []writing) map[string]tally 
 	return out
 }
 
-// Writes one member over its place, empty when it went, else why it did not: a database into the file in use through SQLite, a link
+// Writes one member over its place, empty when it went, otherwise why it did not: a database into the file in use through SQLite, a link
 // when it stays in its part or the backup is trusted, a file a backup without keys holds without its credentials with those of the file
 // in use put back, any other file through a file beside it that takes its place
 func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare bool) string {
@@ -474,8 +474,8 @@ func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare b
 	return ""
 }
 
-// Permissions a file written back gets: those of the file it replaces when there is one, else those it had, never more than its owner
-// may write; credentials for their owner alone
+// Permissions a file written back gets: those of the file it replaces when there is one, otherwise those it had, never more than its owner
+// may write. Credentials for their owner alone
 func mode(w writing) fs.FileMode {
 	if kindOf(w.entry.Kind) == Secret {
 		return 0o600

@@ -34,7 +34,7 @@ type options struct {
 	network bool
 	asUser  bool
 	extra   []string
-	// A container is found again and reused rather than made anew
+	// A container is found again and reused rather than made again
 	reuse  bool
 	shm    string
 	shared string
@@ -115,7 +115,7 @@ func pinned(cfg *config.Config) bool {
 
 // Text items of a list setting as they read for use: the list kept in the file, or the JSON list its variable holds or the items its text
 // splits into by the setting's Split. Words, when given, learn each item as the settings write it. A value that is no list is refused as
-// the settings write it, so no container is made on the default in its place; an item that is no text is left out and said so in the log,
+// the settings write it, so no container is made on the default in its place. An item that is no text is left out and said so in the log,
 // as it is written
 func list(cfg *config.Config, key string, words terminal.Said) ([]string, error) {
 	if err := untaken(cfg, key); err != nil {

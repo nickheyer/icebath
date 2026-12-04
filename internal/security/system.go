@@ -44,8 +44,8 @@ func root(context.Context, *config.Config) ([]Finding, error) {
 	if terminal.InContainer() {
 		finding.Severity = Medium
 		finding.About = "The agent's commands run with every right inside this container, so a prompt that tricks the agent can change " +
-			"everything in it and anything of the computer the container was given."
-		finding.Fix = "Run the container as an ordinary user, such as with --user, and give it no folder of the computer it does not need."
+			"everything in it and every host folder mounted into it."
+		finding.Fix = "Run the container as an ordinary user, such as with --user, and mount only the host folders it needs."
 	}
 	return []Finding{finding}, nil
 }
@@ -75,7 +75,7 @@ func sshd(ctx context.Context, _ *config.Config) ([]Finding, error) {
 	}
 	setup := sshSetup{values: map[string]string{}}
 	if err := setup.read(path, 0); err != nil {
-		return nil, fmt.Errorf("The settings of the SSH server could not be read: %w", err)
+		return nil, fmt.Errorf("The SSH server settings could not be read: %w", err)
 	}
 	if !setup.reached(ctx) {
 		return nil, nil
@@ -86,14 +86,14 @@ func sshd(ctx context.Context, _ *config.Config) ([]Finding, error) {
 	if !passwords && !keyboard {
 		return nil, nil
 	}
-	finding := Finding{Severity: Medium, Title: "The SSH server of this computer takes passwords",
+	finding := Finding{Severity: Medium, Title: "This computer's SSH server accepts passwords",
 		About: "Anyone who reaches the computer can try password after password until one works, and an SSH sign-in reaches everything " +
 			"icebath keeps, its keys too.",
 		Fix: "Sign in with SSH keys and set PasswordAuthentication no and KbdInteractiveAuthentication no in " + path +
 			", then restart the SSH server."}
 	if setup.value("PermitRootLogin", "prohibit-password") == "yes" {
 		finding.Severity = High
-		finding.Title = "The SSH server of this computer lets root sign in with a password"
+		finding.Title = "This computer's SSH server lets root sign in with a password"
 		finding.Fix += " Set PermitRootLogin no as well."
 	}
 	return []Finding{finding}, nil
@@ -187,17 +187,17 @@ func volume(_ context.Context, cfg *config.Config) ([]Finding, error) {
 	if !terminal.InContainer() || mounted(cfg.Dir()) {
 		return nil, nil
 	}
-	return []Finding{{Severity: Low, Title: "The data of icebath is lost when its container is made again",
+	return []Finding{{Severity: Low, Title: "icebath's data is lost when its container is recreated",
 		About: "icebath runs in a container whose own files hold " + cfg.Dir() + ", so its sessions, memory, skills and keys go with the " +
 			"container, and keys set up again by hand tend to end up in places others read.",
-		Fix: "Mount a folder of the computer or a volume over " + cfg.Dir() + " when you start the container."}}, nil
+		Fix: "Mount a host folder or a volume over " + cfg.Dir() + " when you start the container."}}, nil
 }
 
 // Whether others can change the icebath program, or put another program in its place, which then runs as whoever starts icebath
 func program(context.Context, *config.Config) ([]Finding, error) {
 	path, err := os.Executable()
 	if err != nil {
-		return nil, fmt.Errorf("The program file of icebath could not be found: %w", err)
+		return nil, fmt.Errorf("The icebath program file could not be found: %w", err)
 	}
 	return Swappable(path, "", "the icebath program")
 }

@@ -9,7 +9,7 @@ import (
 )
 
 // Tools of the request shaped for the route: those whose names the kind keeps for its own sent under other names, and Moonshot models given
-// the schema subset they take; with the names sent mapped to their own
+// the schema subset they take. With the names sent mapped to their own
 func (c *client) tools(p *prepared, tools []map[string]any) ([]map[string]any, map[string]string) {
 	if len(tools) == 0 {
 		return nil, nil
@@ -62,7 +62,7 @@ var (
 	scalarSchemas = []string{"string", "integer", "number", "boolean"}
 )
 
-// Parameters of a tool in the subset of JSON schema Moonshot takes, an object always; the original left as it was
+// Parameters of a tool in the subset of JSON schema Moonshot takes, an object always. The original left as it was
 func moonshotParameters(parameters any) map[string]any {
 	object, ok := transport.DeepCopy(parameters).(map[string]any)
 	if !ok {
@@ -176,7 +176,7 @@ func moonshotRequired(node map[string]any) map[string]any {
 	return node
 }
 
-// Type of a node that has none, told from what it holds: an object, an array, its enum values, else a string
+// Type of a node that has none, told from what it holds: an object, an array, its enum values, otherwise a string
 func moonshotType(node map[string]any) {
 	if list, ok := node["type"].([]any); ok {
 		concrete := "string"

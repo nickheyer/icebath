@@ -24,7 +24,7 @@ if [ "$wait" -gt 0 ] 2>/dev/null; then
 	done
 fi
 {
-	printf 'What the uninstall of icebath removed once icebath ended, %s\n' "$(date)"
+	printf 'icebath uninstall cleanup, %s\n' "$(date)"
 	for item in "$@"; do
 		path=${item#*:}
 		case $item in

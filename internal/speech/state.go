@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// State words of a service, the same on every page and in every sentence; Needs and a program, such as Needs espeak-ng, besides
+// State words of a service, the same on every page and in every sentence. Needs and a program, such as Needs espeak-ng, besides
 const (
 	InUse        = "In use"
 	Ready        = "Ready"
@@ -45,7 +45,7 @@ const (
 	LacksService
 )
 
-// What keeps a part of voice from working: what is wrong in a person's words, and the kind of thing that fixes it
+// What keeps a part of voice from working: what is wrong in a user's words, and the kind of thing that fixes it
 type Hindrance struct {
 	// A clause, such as Local Whisper is not installed
 	Cause string
@@ -134,7 +134,7 @@ func (j *Job) RecognizerStanding(ctx context.Context, r Recognizer) Standing {
 }
 
 // How long the programs and Python sets a reading of how services stand looked up serve the readings after it, such as the second of the
-// two a page of Voice makes on every read; short, as a person may install one while the page is open
+// two a page of Voice makes on every read; short, as a user may install one while the page is open
 const foundFor = 2 * time.Second
 
 // Answers looked up at most once each, by key, one asked for while it is being looked up waited for
@@ -176,7 +176,8 @@ type recent struct {
 	pythons               *lookups[bool]
 }
 
-// Lookups kept a moment: those held when they were looked up with the same value less than foundFor ago, else new ones held in their place
+// Lookups kept a moment: those held when they were looked up with the same value less than foundFor ago, otherwise new ones held in their
+// place
 func kept[V any](r *recent, held **lookups[V], with string) *lookups[V] {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -208,8 +209,8 @@ type survey struct {
 }
 
 // The one answer to how a service stands: what its setup lacks first, a Python set not installed or a program of the system, then whether
-// it says it can run, and when it can't, what its setup says it takes: an API key, a sign-in, what it names it needs, else a build for this
-// computer
+// it says it can run, and when it can't, what its setup says it takes: an API key, a sign-in, what it names it needs, otherwise a build for
+// this computer
 func (j *Job) standing(o offer) Standing {
 	hinder := func(state, cause string, lack Lack) Standing {
 		return Standing{State: state, Hindrance: &Hindrance{Cause: o.title + " " + cause, Lack: lack, Service: o.name}}

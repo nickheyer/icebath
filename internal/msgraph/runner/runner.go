@@ -24,7 +24,7 @@ func (keeper) Sources() []runner.Source {
 
 func (keeper) Service() runner.Service {
 	return runner.Service{Name: "msgraph", Title: "Microsoft Graph",
-		About: "Keeps the subscriptions of Microsoft Graph made and renewed for every feature that asks for them"}
+		About: "Creates and renews the Microsoft Graph subscriptions that features request"}
 }
 
 func (k keeper) Start(ctx context.Context, _ *runner.Runner) error {

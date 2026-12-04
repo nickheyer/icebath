@@ -125,7 +125,7 @@ func (m *Monitoring) take(n int) []Told {
 }
 
 // Has the events of the features and the warnings and errors of the log told from now on wait to be sent, each as it says, up to most of
-// them; what waits that is no longer to be sent is dropped
+// them. What waits that is no longer to be sent is dropped
 func (m *Monitoring) taken(events, logs bool, most int) {
 	m.most.Store(int64(max(most, 1)))
 	was, wasLogs := m.taking.Swap(events), m.diagnosing.Swap(logs)

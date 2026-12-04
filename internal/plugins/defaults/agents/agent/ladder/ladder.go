@@ -56,7 +56,7 @@ type Bounds struct {
 	Tries int
 	// Longest it waits in all, no bound when zero
 	Total time.Duration
-	// Moment by which a wait must have ended, such as the time limit of a reply or of a run; none when zero
+	// Moment by which a wait must have ended, such as the time limit of a reply or of a run. None when zero
 	Until time.Time
 }
 
@@ -87,8 +87,9 @@ func (l *Ladder) Most() int {
 }
 
 // Wait before the next try after the failure, counted as taken, or why the ladder stops. A reset the provider gave is waited whole, and
-// stops the ladder when it ends later than the wait in all or the time limit allow; else the waits go 15 seconds, 30, then a minute each,
-// each up to a fifth longer at random, shortened to what is left of the wait in all and of the time limit, and none shorter than 5 seconds
+// stops the ladder when it ends later than the wait in all or the time limit allow. Otherwise the waits go 15 seconds, 30, then a minute
+// each, each up to a fifth longer at random, shortened to what is left of the wait in all and of the time limit, and none shorter than 5
+// seconds
 func (l *Ladder) Next(failure Failure, reset time.Duration, now time.Time) (time.Duration, Stop) {
 	switch {
 	case failure == Never:

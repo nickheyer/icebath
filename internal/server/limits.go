@@ -13,7 +13,7 @@ type Limits struct {
 	Files, FilesMost int64
 	// Files Open files asks for, zero for none, and those the process started with
 	FilesAsked, FilesBefore int64
-	// Why the files could not be raised to what was asked, in a sentence; empty when they were or nothing was asked
+	// Why the files could not be raised to what was asked, in a sentence. Empty when they were or nothing was asked
 	FilesWhy string
 	// The process holds the allocator of glibc, which the C code it runs takes its memory from, and the most arenas that allocator makes as
 	// it was capped, zero where it was not
@@ -21,7 +21,7 @@ type Limits struct {
 	Arenas int
 	// What gave the cap: the setting, or MALLOC_ARENA_MAX
 	ArenasBy string
-	// Why the arenas were not capped as asked, in a sentence; empty when they were or nothing was asked
+	// Why the arenas were not capped as asked, in a sentence. Empty when they were or nothing was asked
 	ArenasWhy string
 }
 
@@ -52,11 +52,11 @@ func (s *Server) Limit() {
 		log.Warn().Msg(limits.ArenasWhy)
 	}
 	if limits.Arenas > 0 {
-		log.Debug().Int("arenas", limits.Arenas).Str("by", limits.ArenasBy).Msg("The arenas of the allocator of glibc are capped")
+		log.Debug().Int("arenas", limits.Arenas).Str("by", limits.ArenasBy).Msg("The glibc allocator arenas are capped")
 	}
 }
 
-// What the system lets this process have of what the settings ask, as Limit left it; the zero Limits before it ran
+// What the system lets this process have of what the settings ask, as Limit left it. The zero Limits before it ran
 func (s *Server) Limits() Limits {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -204,7 +204,7 @@ func (c *client) recover(p *prepared, err error, fn provider.StreamFunc) (bool, 
 	return false, false
 }
 
-// One streamed attempt: the reply, whether any of it reached the person, and the error that ended it
+// One streamed attempt: the reply, whether any of it reached the user, and the error that ended it
 func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, bool, error) {
 	address, payload, err := p.target(true)
 	if err != nil {

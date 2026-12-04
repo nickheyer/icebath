@@ -10,7 +10,7 @@ import (
 // Host family of the Copilot API: the individual, business and enterprise subdomains
 const copilotHost = "githubcopilot.com"
 
-// Hosts whose first request of a turn the person started says so in x-initiator, and GitHub Models' free tier
+// Hosts whose first request of a turn the user started says so in x-initiator, and GitHub Models' free tier
 var (
 	initiatorHosts = []string{"api.githubcopilot.com", "models.github.ai"}
 	freeTierHost   = "models.inference.ai.azure.com"
@@ -57,7 +57,7 @@ func copilot(base string) bool {
 	return provider.BaseHostMatches(base, copilotHost)
 }
 
-// Copilot's own id of a model: its alias, else the form the account's catalog lists, else the id without its vendor
+// Copilot's own id of a model: its alias, otherwise the form the account's catalog lists, otherwise the id without its vendor
 func Native(model string, catalog []string) string {
 	raw := strings.TrimSpace(model)
 	if raw == "" {
@@ -107,7 +107,7 @@ func Efforts(model string) []string {
 	return nil
 }
 
-// Effort of the ask on the model's list: the nearest weaker listed level, else medium or the first listed
+// Effort of the ask on the model's list: the nearest weaker listed level, otherwise medium or the first listed
 func clampEffort(effort string, supported []string) string {
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	if effort == "" {
@@ -141,7 +141,7 @@ func reasoningPayload(call *provider.Call) map[string]any {
 	return map[string]any{"effort": clampEffort(call.Ask.Effort, call.Thinking.Efforts)}
 }
 
-// Pictures marked as such, and the first request of a turn the person started marked as theirs, on Copilot's hosts
+// Pictures marked as such, and the first request of a turn the user started marked as theirs, on Copilot's hosts
 func headers(call *provider.Call) map[string]string {
 	h := map[string]string{}
 	if call.Images && copilot(call.Route.BaseURL) {

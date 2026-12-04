@@ -172,7 +172,7 @@ func checkpointPath(cfg *config.Config, key string) string {
 	return filepath.Join(checkpointsDir(cfg), key+".json")
 }
 
-// Writes the running jobs of the profile this process runs to its own checkpoint, which no other process writes; nothing for a process
+// Writes the running jobs of the profile this process runs to its own checkpoint, which no other process writes. Nothing for a process
 // that has no record, whose jobs no other process could tell from a live one's
 func (r *Jobs) checkpoint(cfg *config.Config) {
 	if cfg == nil {
@@ -319,6 +319,6 @@ func (r *Jobs) adopt(cfg *config.Config, path string) {
 	// The jobs are this process's now, kept in its own checkpoint before the gone process's goes
 	r.checkpoint(cfg)
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		log.Debug().Err(err).Msg("Failed to remove the checkpoint of a process that is gone")
+		log.Debug().Err(err).Msg("Failed to remove an exited process's checkpoint")
 	}
 }

@@ -25,7 +25,7 @@ func access(path string) error {
 	return nil
 }
 
-// Volume serial number and file index of the file, which tell one file from another put in its place; zeros when it can't be opened
+// Volume serial number and file index of the file, which tell one file from another put in its place. Zeros when it can't be opened
 func identity(path string, _ fs.FileInfo) (uint64, uint64) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {

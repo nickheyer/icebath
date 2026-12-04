@@ -12,14 +12,14 @@ import (
 // How long the pointer stays worth a look after it last moved
 const pointerFor = 4 * time.Second
 
-// Whether the pet is at rest in the mood and may look at something: idle, waiting on the person, or reviewing; the other moods keep their
+// Whether the pet is at rest in the mood and may look at something: idle, waiting on the user, or reviewing. The other moods keep their
 // own moves
 func lookable(state pet.State) bool {
 	return state == pet.Idle || state == pet.Waiting || state == pet.Review
 }
 
 // Frame of Look the head shows this beat, -1 for the moves of the mood: while the pet may look and its sheet holds the ways it looks, a
-// step toward what is worth a look, through Rest to the frame facing front when that lies over the pet itself; once nothing is, a step
+// step toward what is worth a look, through Rest to the frame facing front when that lies over the pet itself. Once nothing is, a step
 // back toward Rest and then the moves of the mood again. A mood with moves of its own ends a look at once, and a sheet of the first layout
 // never looks
 func (c *companion) turn(state pet.State, a tui.Activity, doing bool) int {
@@ -52,8 +52,8 @@ func (c *companion) turn(state pet.State, a tui.Activity, doing bool) int {
 }
 
 // Direction from the pet toward what is worth a look now, pet.Front for what lies over the pet itself, false for nothing or a pet not
-// drawn: the pointer while it moved lately, else the approval or the question that waits, else a toast that shows, else where the session
-// does what it does, as the window says
+// drawn: the pointer while it moved lately, otherwise the approval or the question that waits, otherwise a toast that shows, otherwise
+// where the session does what it does, as the window says
 func (c *companion) lookAt(a tui.Activity, doing bool) (int, bool) {
 	l := c.shown
 	if !c.seat.ok || !c.inset.shown || l == nil {

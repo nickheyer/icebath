@@ -24,7 +24,7 @@ const long = 2 * time.Minute
 
 func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
-		{Name: "migrate.unfinished", Title: "Imports of other agents", Area: doctor.AreaSettings, Order: 60, Run: c.unfinished},
+		{Name: "migrate.unfinished", Title: "Imports from other agents", Area: doctor.AreaSettings, Order: 60, Run: c.unfinished},
 		{Name: "migrate.changed", Title: "Setups brought in", Area: doctor.AreaSettings, Order: 61, Limit: long, Run: c.changed},
 	}
 }
@@ -52,12 +52,12 @@ func (c checks) unfinished(ctx context.Context, cfg *config.Config) ([]doctor.Fi
 			Key:    imp.ID, Repair: c.again(cfg, imp)})
 	}
 	if len(out) == 0 && len(record.Imports) > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Every import of other agents finished"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Every import from another agent finished"})
 	}
 	return out, nil
 }
 
-// Setups brought in that changed at their source since, which Repair brings in again as the person asked of them then
+// Setups brought in that changed at their source since, which Repair brings in again as the user asked of them then
 func (c checks) changed(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	standings, err := c.migrate.Standings(ctx, cfg)
 	if err != nil {
@@ -74,14 +74,14 @@ func (c checks) changed(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 			text := imp.Title + " changed since it was brought in"
 			fix := "/migrate again " + imp.Source + " brings in what changed there and is untouched here."
 			if standing.Edited > 0 {
-				fix += " What changed here too stays as it is; the Migrate page settles it."
+				fix += " Local changes are kept. Resolve them on the Migrate page."
 			}
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: text, Detail: counted(standing), Fix: fix,
 				Key: imp.Source + ":" + imp.Place, Repair: c.again(cfg, imp)})
 		}
 	}
 	if len(out) == 0 && len(standings) > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Every setup brought in is as it was"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Every imported setup is unchanged"})
 	}
 	return out, nil
 }

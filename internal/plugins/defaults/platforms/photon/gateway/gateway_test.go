@@ -346,7 +346,7 @@ func TestPhotonSignIn(t *testing.T) {
 	}
 	t.Cleanup(func() { conn.Close() })
 	if first := <-heard.Told; !strings.Contains(first, "https://app.photon.codes/device") || !strings.Contains(first, "ABCD-1234") {
-		t.Errorf("the person was told %q", first)
+		t.Errorf("the user was told %q", first)
 	}
 	select {
 	case with := <-started:
@@ -363,7 +363,7 @@ func TestPhotonSignIn(t *testing.T) {
 	if json.Unmarshal(raw, &kept) != nil || kept != (project{ID: "spec1", Secret: "MADE-SECRET", Dashboard: "dash1", Line: "+15559990000"}) {
 		t.Errorf("the project is kept as %s", raw)
 	}
-	// The person's number is named to the project, and they are told which line to text first
+	// The user's number is named to the project, and they are told which line to text first
 	for deadline := time.After(10 * time.Second); ; {
 		select {
 		case said := <-heard.Told:
@@ -371,10 +371,10 @@ func TestPhotonSignIn(t *testing.T) {
 				continue
 			}
 			if !strings.Contains(said, "text +15559990000 once from +15551234567") {
-				t.Errorf("the person was told %q", said)
+				t.Errorf("the user was told %q", said)
 			}
 		case <-deadline:
-			t.Fatal("the person was never told which line to text")
+			t.Fatal("the user was never told which line to text")
 		}
 		break
 	}
@@ -428,7 +428,7 @@ func TestPhotonProgram(t *testing.T) {
 }
 
 // The program is really started, with a script of the test's own in the place of Node: it is handed the project and a token of its
-// own, says which port it listens on, is started anew when it ends saying its connection to Photon stayed broken, and ends with the
+// own, says which port it listens on, is started again when it ends saying its connection to Photon stayed broken, and ends with the
 // connection
 func TestPhotonStarts(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -440,7 +440,7 @@ func TestPhotonStarts(t *testing.T) {
 	port := strconv.Itoa(program.server.Listener.Addr().(*net.TCPAddr).Port)
 	dir := t.TempDir()
 	seen, script := filepath.Join(dir, "seen"), filepath.Join(dir, "node")
-	// The first one started ends as a program does whose connection to Photon stayed broken; the next one stays until what it reads
+	// The first one started ends as a program does whose connection to Photon stayed broken. The next one stays until what it reads
 	// from ends
 	source := "#!/bin/sh\ncase \"$1\" in *index.mjs) ;; *) echo \"$1\" >> '" + seen + ".patched'; exit 0 ;; esac\n" +
 		"echo \"$PHOTON_PROJECT_ID $PHOTON_PROJECT_SECRET $PHOTON_SIDECAR_TOKEN $PHOTON_SIDECAR_PORT $PHOTON_SIDECAR_WATCH_STDIN $PHOTON_READ_RECEIPTS\" >> '" + seen + "'\n" +
@@ -473,7 +473,7 @@ func TestPhotonStarts(t *testing.T) {
 	for deadline := time.Now().Add(20 * time.Second); len(starts()) < 2; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			conn.Close()
-			t.Fatalf("the program was not started anew after it ended; it was started as %q", starts())
+			t.Fatalf("the program was not started again after it ended; it was started as %q", starts())
 		}
 	}
 	// What arrives is read from the program that runs now
@@ -488,7 +488,7 @@ func TestPhotonStarts(t *testing.T) {
 		}
 	}
 	if sent != nil {
-		t.Errorf("nothing could be sent through the program that was started anew: %v", sent)
+		t.Errorf("nothing could be sent through the program that was started again: %v", sent)
 	}
 	conn.Close()
 	select {
@@ -501,7 +501,7 @@ func TestPhotonStarts(t *testing.T) {
 		t.Errorf("the program was started with %q", first)
 	}
 	if len(second) != 6 || second[2] == first[2] {
-		t.Errorf("the program started anew got the token of the one before: %q", second)
+		t.Errorf("the program started again got the token of the one before: %q", second)
 	}
 	program.mu.Lock()
 	defer program.mu.Unlock()

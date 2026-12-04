@@ -155,7 +155,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Profile a command acts for: the one its --profile names, else none, which the server takes as the profile of the window the command
+// Profile a command acts for: the one its --profile names, otherwise none, which the server takes as the profile of the window the command
 // comes from, the one -p picked
 func named(_ *cobra.Command, flag string) string {
 	return flag

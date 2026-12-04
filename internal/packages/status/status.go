@@ -23,7 +23,7 @@ func Register(host *status.Status, pk *packages.Packages) {
 }
 
 // The programs and Python sets icebath installs for its features, in the full report: how many the profile uses, then each installed one
-// with its version, those behind their pin and those broken; the commands linked onto PATH, the programs the image pins, and on a phone
+// with its version, those behind their pin and those broken. The commands linked onto PATH, the programs the image pins, and on a phone
 // the programs from Termux's repository
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
@@ -83,7 +83,7 @@ func termuxRow(closures []packages.Closure) status.Row {
 		item := status.Row{Label: c.Name, Value: c.Version + ", " + strs.Count(len(c.Taken), "package") + " taken, " +
 			strs.Count(len(c.Linked), "library") + " of Termux linked"}
 		if len(c.Foreign) > 0 {
-			item.Value += ", " + strs.Count(len(c.Foreign), "file") + " for another processor left aside"
+			item.Value += ", " + strs.Count(len(c.Foreign), "file") + " for another processor skipped"
 		}
 		switch {
 		case c.Broken != "":

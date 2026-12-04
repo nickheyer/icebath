@@ -108,7 +108,7 @@ func (s services) drawCodex(ctx context.Context, job *generation.Job, request ge
 }
 
 // Data URL of a source the edits endpoint takes: a URL fetched under the private address rules, a data URL decoded and checked, a file of
-// this machine read; at most 25 MB of a picture type it takes
+// this machine read. At most 25 MB of a picture type it takes
 func codexInput(ctx context.Context, job *generation.Job, source string) (string, error) {
 	source = strings.TrimSpace(source)
 	lower := strings.ToLower(source)
@@ -156,7 +156,7 @@ func codexInput(ctx context.Context, job *generation.Job, source string) (string
 	return generation.DataURL(kind, data), nil
 }
 
-// Posts to images/edits when there are pictures, images/generations otherwise, through the proxy of the environment; the reply, the
+// Posts to images/edits when there are pictures, images/generations otherwise, through the proxy of the environment. The reply, the
 // backend's id of the request and the status of a failed one
 func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body map[string]any, images []any) (map[string]any, string, int, error) {
 	path := "images/generations"
@@ -207,7 +207,7 @@ func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body ma
 	return reply, strings.Join(response.Header.Values("x-codex-imagegen-request-id"), ", "), 0, nil
 }
 
-// Message of an error body clipped, else the body clipped
+// Message of an error body clipped, otherwise the body clipped
 func summary(raw []byte) string {
 	var reply struct {
 		Error struct {

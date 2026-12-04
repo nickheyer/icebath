@@ -130,7 +130,7 @@ func (s *service) Create(ctx context.Context, request *backupv1.CreateRequest, o
 	return nil
 }
 
-// Path of the backup a request names: a snapshot by its id, else an archive by its path or name
+// Path of the backup a request names: a snapshot by its id, otherwise an archive by its path or name
 func (s *service) source(path, id string) (string, error) {
 	if id != "" {
 		return s.backup.FindSnapshot(id)
@@ -269,7 +269,7 @@ func (s *service) Check(ctx context.Context, request *backupv1.CheckRequest, out
 	if request.GetMend() {
 		found, err = s.backup.Mend(ctx, func(line string) { events.progress(line, -1, -1) })
 	} else {
-		events.progress("Checking every database…", -1, -1)
+		events.progress("Checking every database...", -1, -1)
 		found, err = s.backup.Check(ctx)
 	}
 	if err != nil {

@@ -44,7 +44,7 @@ func (c checks) export(context.Context, *config.Config) ([]doctor.Finding, error
 	}
 	if issue := mo.KeyIssue(); issue != "" {
 		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The ids sent to the collector change at every start", Detail: issue,
-			Fix: "Make the monitoring folder of the settings folder writable by the user icebath runs as.", Key: "key"})
+			Fix: "Make the monitoring folder in the settings folder writable by icebath's user.", Key: "key"})
 	}
 	for _, sent := range mo.Sends() {
 		switch {
@@ -55,7 +55,7 @@ func (c checks) export(context.Context, *config.Config) ([]doctor.Finding, error
 		case sent.Refused > 0:
 			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The collector refused some of the " + sent.Signal,
 				Detail: strs.Number(float64(sent.Refused)) + " refused since this process started",
-				Fix:    "Read the log of the collector for why it refuses them.", Key: "refused." + sent.Signal})
+				Fix:    "Check the collector's log for the reason.", Key: "refused." + sent.Signal})
 		}
 	}
 	if _, dropped := mo.Queued(); dropped > 0 {
@@ -116,8 +116,8 @@ func (c checks) scrape(context.Context, *config.Config) ([]doctor.Finding, error
 				return "Made the token, kept as " + monitoringconfig.TokenVariable + ". Copy it in /monitoring.", nil
 			}}}, nil
 	case len(token) < 16:
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The token of /metrics is too short to let anyone in",
-			Fix: "Set " + monitoringconfig.TokenVariable + " to 16 characters or more in the .env of the profile the server runs on.",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The /metrics token is too short, so every request is refused",
+			Fix: "Set " + monitoringconfig.TokenVariable + " to 16 characters or more in the server profile's .env.",
 			Key: "short"}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Good, Text: "The measures are served for Prometheus to whoever gives the token"}}, nil

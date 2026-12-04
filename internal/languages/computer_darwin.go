@@ -23,3 +23,6 @@ func system() string {
 	}
 	return ""
 }
+
+// macOS tells its languages through a program alone
+func direct() string { return "" }

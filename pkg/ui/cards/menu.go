@@ -49,7 +49,7 @@ type Menu struct {
 	view, want string
 	// Whether the page in view has the keys
 	inside bool
-	// The person came straight to one job and did nothing else in the menu since
+	// The user came straight to one job and did nothing else in the menu since
 	direct bool
 	shown  bool
 	w, h   int
@@ -115,7 +115,7 @@ func (m *Menu) wide() bool {
 	return w >= menuWide
 }
 
-// Brings the page of the area into view, building it when it was not; inside gives the page the keys, else the areas keep them
+// Brings the page of the area into view, building it when it was not. Inside gives the page the keys, otherwise the areas keep them
 func (m *Menu) Go(id string, inside bool) tea.Cmd {
 	cmd := m.areas.PopTo(m.spec.Areas)
 	if l := m.spec.Areas; l.Query() != "" {
@@ -176,13 +176,13 @@ func (m *Menu) DropOthers() tea.Cmd {
 // Page of the area as built, nil before it was
 func (m *Menu) Page(id string) *Hub { return m.pages[id] }
 
-// Says the person came straight to one job; cleared the moment they do anything else in the menu (move in the areas, open another view)
+// Says the user came straight to one job. Cleared the moment they do anything else in the menu (move in the areas, open another view)
 func (m *Menu) Direct() { m.direct = true }
 
 // Page in view, nil for none
 func (m *Menu) page() *Hub { return m.pages[m.view] }
 
-// Pane that has the keys: the page in view once given them, else the areas
+// Pane that has the keys: the page in view once given them, otherwise the areas
 func (m *Menu) keyed() *Hub {
 	if page := m.page(); m.inside && page != nil {
 		return page
@@ -303,7 +303,7 @@ func (m *Menu) holder(c wm.Card) *Hub {
 // Reports whether the card is one of the menu's hubs or a view stacked on one
 func (m *Menu) Holds(c wm.Card) bool { return m.holder(c) != nil }
 
-// Coming on screen tells the areas and every page built that they show; leaving it tells them all they closed
+// Coming on screen tells the areas and every page built that they show. Leaving it tells them all they closed
 func (m *Menu) focus(on bool) tea.Cmd {
 	m.shown = on
 	cmds := []tea.Cmd{m.send(m.areas, wm.FocusMsg{Focused: on})}
@@ -351,7 +351,7 @@ func (m *Menu) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 }
 
 // Hands the pointer to the pane under it, moved to that pane's own columns. A click in the pane that does not have the keys gives it the
-// keys first; the pointer doing anything else there is left alone
+// keys first. The pointer doing anything else there is left alone
 func (m *Menu) mouse(msg tea.MouseMsg) tea.Cmd {
 	if m.split == 0 {
 		return m.toKeyed(msg)
@@ -502,8 +502,8 @@ func (m *Menu) Back() bool {
 	return false
 }
 
-// The areas down the left of a wide menu that is not searched, a rule, then the page in view; else the pane that has the keys alone. The
-// row in hand is lit where the keys are and only marked in the other pane
+// The areas down the left of a wide menu that is not searched, a rule, then the page in view. Otherwise the pane that has the keys alone.
+// The row in hand is lit where the keys are and only marked in the other pane
 func (m *Menu) View(w, h int) string {
 	m.w, m.h = w, h
 	page := m.page()

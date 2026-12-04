@@ -18,8 +18,8 @@ const arenaMax = -8
 const arenasMost = 1<<31 - 1
 
 // Caps the arenas the allocator of glibc makes for this process, where the process holds that allocator: at what MALLOC_ARENA_MAX or the
-// arena tunable of GLIBC_TUNABLES says when one was set after the process started, else at the setting. One the process started with is
-// glibc's own to read, which it did, so it is said and left as it is
+// arena tunable of GLIBC_TUNABLES says when one was set after the process started, otherwise at the setting. One the process started with
+// is glibc's own to read, which it did, so it is said and left as it is
 func capArenas(setting int, limits *Limits) {
 	if version, err := purego.Dlsym(purego.RTLD_DEFAULT, "gnu_get_libc_version"); err != nil || version == 0 {
 		return
@@ -47,7 +47,7 @@ func capArenas(setting int, limits *Limits) {
 	if set {
 		count, ok := arenaCount(now)
 		if !ok {
-			limits.ArenasWhy = "MALLOC_ARENA_MAX holds " + strconv.Quote(now) + ", which is no count of arenas, so the arenas of glibc are not capped."
+			limits.ArenasWhy = "MALLOC_ARENA_MAX is " + strconv.Quote(now) + ", which is not an arena count, so glibc's arenas are not capped."
 			return
 		}
 		asked, by = count, byVariable
@@ -58,7 +58,7 @@ func capArenas(setting int, limits *Limits) {
 	// Both are C ints, the parameter a negative one, handed over as the registers take them
 	param, count := int32(arenaMax), int32(asked)
 	if done, _, _ := purego.SyscallN(mallopt, uintptr(param), uintptr(count)); int32(done) == 0 {
-		limits.ArenasWhy = "glibc refused to cap the arenas of its allocator at " + strconv.Itoa(asked) + "."
+		limits.ArenasWhy = "glibc refused to cap its allocator arenas at " + strconv.Itoa(asked) + "."
 		return
 	}
 	limits.Arenas, limits.ArenasBy = asked, by
@@ -85,7 +85,7 @@ func arenaCount(value string) (int, bool) {
 	return int(n), true
 }
 
-// Variables the process started with, as the kernel kept them; nil where they can't be read
+// Variables the process started with, as the kernel kept them. nil where they can't be read
 func startEnviron() map[string]string {
 	data, err := os.ReadFile("/proc/self/environ")
 	if err != nil {

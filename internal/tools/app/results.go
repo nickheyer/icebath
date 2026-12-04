@@ -17,7 +17,7 @@ import (
 // Rows of a failure that show without being unfolded, the sentence that heads them aside
 const failureOpen = 6
 
-// Reads the JSON value the result starts with into the value, past the notes the agent added after it; false when the result holds none,
+// Reads the JSON value the result starts with into the value, past the notes the agent added after it. false when the result holds none,
 // such as one cut short
 func (c Call) Decode(into any) bool {
 	text := strings.TrimSpace(tools.Unwrapped(c.Result))
@@ -27,13 +27,13 @@ func (c Call) Decode(into any) bool {
 	return json.NewDecoder(strings.NewReader(text)).Decode(into) == nil
 }
 
-// Reads the arguments the model gave the call into the value; false when they are no JSON object
+// Reads the arguments the model gave the call into the value. false when they are no JSON object
 func (c Call) Args(into any) bool {
 	return json.Unmarshal([]byte(cmp.Or(strings.TrimSpace(c.Arguments), "{}")), into) == nil
 }
 
 // Rows of text as a window shows them: escape sequences gone, each line as a program that drew over it with carriage returns left it, tabs
-// as spaces, blank lines at its ends dropped; none for blank text
+// as spaces, blank lines at its ends dropped. None for blank text
 func Text(text string) []string {
 	lines := strings.Split(ansi.Strip(strings.ReplaceAll(text, "\r\n", "\n")), "\n")
 	for i, line := range lines {
@@ -62,7 +62,7 @@ func Clip(rows []string, keep int, look theme.Theme) []string {
 	return append(slices.Clone(rows[:keep]), render.Dim(strs.Count(len(rows)-keep, "more line"), look))
 }
 
-// Rows of notes the tool added for the model that the person should read too, such as a warning, in the accent tone
+// Rows of notes the tool added for the model that the user should read too, such as a warning, in the accent tone
 func Notes(look theme.Theme, notes ...string) []string {
 	var rows []string
 	for _, note := range notes {
@@ -73,10 +73,10 @@ func Notes(look theme.Theme, notes ...string) []string {
 	return rows
 }
 
-// A failed call as the sentence that says why, the lines after the first under it: what the tool told the person of it in Display, else the
-// error its result names, else the message it gives, else its text when that is no JSON. A call that did not fail, whose result its view
-// could not read, reads as where the result went when it was saved to a file for being too long, else as what the tool showed, else as its
-// text when that is no JSON; nil when nothing of it is for a person to read
+// A failed call as the sentence that says why, the lines after the first under it: what the tool told the user of it in Display, otherwise
+// the error its result names, otherwise the message it gives, otherwise its text when that is no JSON. A call that did not fail, whose
+// result its view could not read, reads as where the result went when it was saved to a file for being too long, otherwise as what the tool
+// showed, otherwise as its text when that is no JSON. nil when nothing of it is for a person to read
 func Failure(call Call, look theme.Theme) *Shown {
 	if !call.Failed {
 		return unread(call, look)
@@ -92,7 +92,7 @@ func Failure(call Call, look theme.Theme) *Shown {
 	return &Shown{Head: render.Bad(strs.Full(lines[0]), look), Rows: rows, Open: len(rows) <= failureOpen}
 }
 
-// Why a call failed in words: what the tool told the person of it, else what its result says, read out of the JSON the error is given in
+// Why a call failed in words: what the tool told the user of it, otherwise what its result says, read out of the JSON the error is given in
 func reason(call Call) string {
 	if display := strings.TrimSpace(call.Display); display != "" && !structured(display) && !strings.HasPrefix(display, "data:") {
 		return display
@@ -117,8 +117,8 @@ func reason(call Call) string {
 	return ""
 }
 
-// What an error value says: a text as it is, the text an error object gives under the names APIs give it, else the object's fields in
-// words; empty for none
+// What an error value says: a text as it is, the text an error object gives under the names APIs give it, otherwise the object's fields in
+// words. Empty for none
 func said(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -157,8 +157,8 @@ func structured(text string) bool {
 	return text != "" && (text[0] == '{' || text[0] == '[')
 }
 
-// What the tool showed the person in place of its result when it is text, for a view that shows nothing else of it: its first line the
-// head and the rest under it; nil for none
+// What the tool showed the user in place of its result when it is text, for a view that shows nothing else of it: its first line the
+// head and the rest under it. nil for none
 func Displayed(call Call, look theme.Theme) *Shown {
 	display := strings.TrimSpace(call.Display)
 	if display == "" || structured(display) || strings.HasPrefix(display, "data:") {
@@ -191,7 +191,7 @@ func unread(call Call, look theme.Theme) *Shown {
 	return &Shown{Head: render.Dim(strs.Count(len(lines), "line"), look), Rows: lines, Open: len(lines) <= contentOpen}
 }
 
-// A result saved to a file for being too long for the session, as where it went; nil for a result kept whole, or one whose tool showed the
+// A result saved to a file for being too long for the session, as where it went. nil for a result kept whole, or one whose tool showed the
 // person something of its own in its place
 func Saved(call Call, look theme.Theme) *Shown {
 	if call.Display != "" {

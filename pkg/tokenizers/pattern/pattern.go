@@ -248,12 +248,12 @@ func translateClass(cls string, fold bool) (string, error) {
 		case strings.HasPrefix(body[i:], "[:"):
 			end := strings.Index(body[i:], ":]")
 			if end < 0 {
-				return "", fmt.Errorf("pattern: class %s opens a bracket name it never closes", cls)
+				return "", fmt.Errorf("pattern: class %s has an unclosed bracket name", cls)
 			}
 			name := body[i+2 : i+end]
 			set, ok := posixSets[strings.TrimPrefix(name, "^")]
 			if !ok {
-				return "", fmt.Errorf("pattern: class %s names the bracket set %q", cls, name)
+				return "", fmt.Errorf("pattern: class %s uses the unknown bracket set %q", cls, name)
 			}
 			if strings.HasPrefix(name, "^") || strings.HasPrefix(set, "^") {
 				if complement != "" {

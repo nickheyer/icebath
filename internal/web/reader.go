@@ -12,7 +12,7 @@ import (
 // budget of the tool, the whole text of a longer one saved where the agent can read it. A registrant that only reads pages implements
 // Backends returning nil
 type Reader interface {
-	// Pages of the URLs in the order asked, for the session of the profile of the settings, empty for none; an error when the reading
+	// Pages of the URLs in the order asked, for the session of the profile of the settings, empty for none. An error when the reading
 	// failed as a whole, a page that could not be read saying why itself
 	Fetch(ctx context.Context, cfg *config.Config, session string, urls []string) ([]*Page, error)
 }

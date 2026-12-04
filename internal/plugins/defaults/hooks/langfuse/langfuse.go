@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/uninstall"
 )
 
-// Langfuse: the sessions of a profile traced to a Langfuse project the person owns, once they set its keys and turned it on: a trace per
+// Langfuse: the sessions of a profile traced to a Langfuse project the user owns, once they set its keys and turned it on: a trace per
 // turn, a generation per model call, an observation per tool call, subagent and helper call, sent in the background by a service of the
 // runner from what the hook points tell
 func Register(registries *plugins.Registries) {

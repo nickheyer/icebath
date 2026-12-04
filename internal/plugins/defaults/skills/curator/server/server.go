@@ -62,7 +62,7 @@ func described(run Run) *curatorv1.Run {
 	return out
 }
 
-// Refusal of a change the curator could not make, its words as a person reads them
+// Refusal of a change the curator could not make, its words as a user reads them
 func refused(err error) error {
 	if errors.Is(err, ErrNoRun) {
 		return connect.NewError(connect.CodeNotFound, err.Error())
@@ -98,7 +98,7 @@ func (s *service) State(ctx context.Context, request *curatorv1.StateRequest) (*
 	return response, nil
 }
 
-// Starts a run in the background and tells each step of it while the client listens; a client that goes away leaves the run going on to
+// Starts a run in the background and tells each step of it while the client listens. A client that goes away leaves the run going on to
 // its end
 func (s *service) Run(ctx context.Context, request *curatorv1.RunRequest, out curatorv1connect.CuratorServiceRunServerStream) error {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
@@ -117,7 +117,7 @@ func (s *service) Run(ctx context.Context, request *curatorv1.RunRequest, out cu
 		default:
 		}
 	}
-	// Whether the client went away: the end of a run it left is told to the person on the profile, as that of a run nobody watched
+	// Whether the client went away: the end of a run it left is told to the user on the profile, as that of a run nobody watched
 	var listening sync.Mutex
 	gone := false
 	heard := func(run Run, err error) bool {

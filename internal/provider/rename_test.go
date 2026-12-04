@@ -20,7 +20,7 @@ import (
 )
 
 // A profile with providers of the test's kind and the settings that name them as other plugins' do: the limits by provider and the
-// thresholds by model and provider, a setting that picks a provider and one that picks an account beside it; with the path of its
+// thresholds by model and provider, a setting that picks a provider and one that picks an account beside it. With the path of its
 // config.yaml
 func naming(t *testing.T) (*config.Config, *provider.Provider, string) {
 	t.Helper()
@@ -216,7 +216,7 @@ func TestRenameCarriesDottedModels(t *testing.T) {
 	if got := slices.Sorted(maps.Keys(thresholds)); !slices.Equal(got, []string{"other:a1", "work:a1", "work:a1.5"}) {
 		t.Fatalf("the thresholds are of %v", got)
 	}
-	// The entry a key can name is renamed in place, comment and all; the one with a dot in its name goes with it in a write of the table
+	// The entry a key can name is renamed in place, comment and all. The one with a dot in its name goes with it in a write of the table
 	if text := reread(t, path); !strings.Contains(text, "# the first model\n      work:a1: 0.4\n") || strings.Contains(text, "acme:") {
 		t.Fatalf("renamed, the file reads\n%s", text)
 	}

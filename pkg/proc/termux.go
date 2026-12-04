@@ -20,7 +20,7 @@ func Android() bool {
 	return runtime.GOOS == "android" || Termux()
 }
 
-// Folder of Termux's programs, libraries and settings, PREFIX in its shells; empty outside Termux
+// Folder of Termux's programs, libraries and settings, PREFIX in its shells. Empty outside Termux
 func TermuxPrefix() string {
 	if !Termux() {
 		return ""
@@ -31,8 +31,8 @@ func TermuxPrefix() string {
 	return termuxPrefix
 }
 
-// The plain shell of the system that runs a command line: Termux's on Termux and Android's elsewhere on Android, which keeps no /bin, else
-// /bin/sh. A program of Go starts others by the system call, never through the libc Termux preloads to send /bin/sh to its own
+// The plain shell of the system that runs a command line: Termux's on Termux and Android's elsewhere on Android, which keeps no /bin,
+// otherwise /bin/sh. A program of Go starts others by the system call, never through the libc Termux preloads to send /bin/sh to its own
 func Shell() string {
 	if prefix := TermuxPrefix(); prefix != "" {
 		if sh := filepath.Join(prefix, "bin", "sh"); executable(sh) {

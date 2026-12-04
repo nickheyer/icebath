@@ -14,13 +14,13 @@ import (
 const (
 	// Pause after the last move of a picture placed by position before it is drawn, so scrolling and streaming never send it every frame
 	pictureSettle = 120 * time.Millisecond
-	// Pause after the screen was erased whole before the pictures it held are drawn again, past the frame that wrote it anew
+	// Pause after the screen was erased whole before the pictures it held are drawn again, past the frame that wrote it again
 	pictureRepaint = 60 * time.Millisecond
 )
 
 // The pictures the terminal places by screen position as the frames show them (alpha's placedimages.go made the kit's, for every card):
 // where the last frame shows each, which of those are drawn, the count of the layouts that moved, the frame they were last looked for in,
-// and whether the window is being left. A card draws the rows of its pictures anywhere; what survived the composing of a frame is placed,
+// and whether the window is being left. A card draws the rows of its pictures anywhere. What survived the composing of a frame is placed,
 // what left is taken down at once, what came is drawn once the frames hold still
 type stage struct {
 	kit     *Kit
@@ -34,11 +34,11 @@ type stage struct {
 // Time to draw the pictures of a layout that held still since it moved, and to draw them again after the screen was erased whole
 type placeMsg struct{ gen int }
 
-// The screen was erased whole and written anew, which takes the pictures placed by position with it
+// The screen was erased whole and written again, which takes the pictures placed by position with it
 type erasedMsg struct{}
 
 // Looks for the pictures placed by position in a frame just composed: a picture whose box held still shows its frame at once, which moves
-// an animation on; once the boxes moved, what left is taken down now and what came is drawn once they hold still. A model with no stage,
+// an animation on. Once the boxes moved, what left is taken down now and what came is drawn once they hold still. A model with no stage,
 // as one made of a window manager alone, looks for none
 func (s *stage) frame(lines []uv.Line, serial uint64) {
 	if s == nil || s.closed || serial == s.seen {
@@ -105,7 +105,7 @@ func (s *stage) place(gen int) {
 }
 
 // Takes what the screen being erased took with it as gone, a kitty placement it may have kept taken down, and draws every picture wanted
-// again once the frame that wrote the screen anew is out
+// again once the frame that wrote the screen again is out
 func (s *stage) erased() {
 	if s.closed {
 		return
@@ -119,7 +119,7 @@ func (s *stage) erased() {
 	s.after(pictureRepaint)
 }
 
-// Takes every picture off the screen and has the terminal let go of every image, as the window is left; nothing is drawn after it
+// Takes every picture off the screen and has the terminal let go of every image, as the window is left. Nothing is drawn after it
 func (s *stage) close() {
 	if s == nil || s.closed {
 		return

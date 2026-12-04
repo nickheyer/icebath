@@ -105,8 +105,8 @@ func decoded(text string) ([]byte, error) {
 	return out, nil
 }
 
-// Downloads the file a link serves and keeps it as an attachment of the task, under the name given, else the title, else the last part of
-// the link's path
+// Downloads the file a link serves and keeps it as an attachment of the task, under the name given, otherwise the title, otherwise the last
+// part of the link's path
 func (r registrant) attachURL(ctx context.Context, c *call) (string, error) {
 	id, err := c.task(noTask)
 	if err != nil {
@@ -180,9 +180,9 @@ func download(ctx context.Context, cfg *config.Config, address string) ([]byte, 
 		}
 		switch scheme := strings.ToLower(parsed.Scheme); {
 		case scheme == "":
-			return nil, "", refused("kanban_attach_url: the URL has no scheme; only http/https are allowed")
+			return nil, "", refused("kanban_attach_url: the URL has no scheme, and only http/https are allowed")
 		case scheme != "http" && scheme != "https":
-			return nil, "", refused(fmt.Sprintf("kanban_attach_url: unsupported URL scheme %s; only http/https are allowed", scheme))
+			return nil, "", refused(fmt.Sprintf("kanban_attach_url: unsupported URL scheme %s, only http/https are allowed", scheme))
 		case !web.SafeURL(cfg, current):
 			return nil, "", refused("kanban_attach_url: URL blocked by SSRF protection (private/internal address): " + current)
 		}
@@ -195,7 +195,7 @@ func download(ctx context.Context, cfg *config.Config, address string) ([]byte, 
 				return nil, "", err
 			}
 			// The host alone is logged, as the rest of a link may carry a key
-			log.Warn().Str("host", parsed.Host).Err(err).Msg("A file of a link could not be downloaded for a task")
+			log.Warn().Str("host", parsed.Host).Err(err).Msg("A linked file could not be downloaded for a task")
 			return nil, "", refused(fmt.Sprintf("kanban_attach_url: failed to fetch %s: %s", address, err.Error()))
 		}
 		if next == "" {
@@ -207,7 +207,7 @@ func download(ctx context.Context, cfg *config.Config, address string) ([]byte, 
 }
 
 // One request of a download: the body and the type the server gives it, or the address a redirect points at. Each phase may go 30 seconds
-// with the server sending nothing; an error that is no refusal says in plain words why the hop failed
+// with the server sending nothing. An error that is no refusal says in plain words why the hop failed
 func hop(ctx context.Context, client *http.Client, address string) ([]byte, string, string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -286,8 +286,8 @@ func hop(ctx context.Context, client *http.Client, address string) ([]byte, stri
 	return data, strings.TrimSpace(served), "", nil
 }
 
-// Why a hop could not reach the server or read its answer, in plain words: a name that does not resolve, what the system said, else the
-// error itself
+// Why a hop could not reach the server or read its answer, in plain words: a name that does not resolve, what the system said, otherwise
+// the error itself
 func unreached(err error) error {
 	if dns, ok := errors.AsType[*net.DNSError](err); ok {
 		return errors.New("the host name " + dns.Name + " does not resolve")
@@ -371,7 +371,7 @@ func (r registrant) guarded(cfg *config.Config, path string) string {
 		above := filepath.Dir(filepath.Dir(candidate))
 		for _, root := range roots {
 			if strings.EqualFold(above, root) {
-				return fmt.Sprintf("Access denied: %s is the file of a task board and is read through the kanban tools and /kanban alone.",
+				return fmt.Sprintf("Access denied: %s is a task board file and can only be read through the kanban tools and /kanban.",
 					path)
 			}
 		}

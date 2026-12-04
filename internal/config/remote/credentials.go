@@ -27,7 +27,7 @@ const (
 // Variables that decide which bearer goes to which plane, besides the one choosing Remote Config: a secret store may not supply them
 var CredentialEnv = []string{URLEnv, InstanceEnv, TokenURLEnv, ClientIDEnv, ClientSecretEnv, ScopeEnv}
 
-// No credential for the plane could be had; Retryable false when only a change of the settings helps
+// No credential for the plane could be had. Retryable false when only a change of the settings helps
 type CredentialError struct {
 	Message   string
 	Retryable bool

@@ -120,9 +120,9 @@ func (c *capturer) walk(v any, depth int, said, parse bool) any {
 	return c.walk(decoded, depth, said, parse)
 }
 
-// Text a session said as the mode lets it leave: its size alone, else masked by icebath's redaction of what leaves the computer, or with
-// the profile's own secrets alone masked, then cut to size. Text that holds JSON is read as such when asked; a data address of an image is
-// its media
+// Text a session said as the mode lets it leave: its size alone, otherwise masked by icebath's redaction of what leaves the computer, or
+// with the profile's own secrets alone masked, then cut to size. Text that holds JSON is read as such when asked. A data address of an
+// image is its media
 func (c *capturer) text(text string, depth int, parse bool) any {
 	if c.mode == langfuseconfig.CaptureMetadata {
 		return map[string]any{"omitted": true, "type": "text", "chars": utf8.RuneCountInString(text)}
@@ -150,8 +150,8 @@ func (c *capturer) cut(text string) string {
 	return string([]rune(text)[:c.chars]) + fmt.Sprintf("... [truncated %d chars]", over)
 }
 
-// A map: a file read shortened to the lines of its start and end, media in the shapes models take written as references, else its keys
-// in order, at most fifty, each value walked one level down; in masked text a value of a key that names a secret is never sent
+// A map: a file read shortened to the lines of its start and end, media in the shapes models take written as references, otherwise its keys
+// in order, at most fifty, each value walked one level down. In masked text a value of a key that names a secret is never sent
 func (c *capturer) object(v map[string]any, depth int, said bool) any {
 	if said {
 		if shortened, ok := shorten(v, "", nil); ok {
@@ -205,7 +205,7 @@ func (c *capturer) list(v []any, depth int, said bool) any {
 }
 
 // Media in the shapes models and their clients take, written as a reference with its upload kept: a block of a type base64 or media with
-// its kind and data, or inline data with its kind; false for a map that holds none
+// its kind and data, or inline data with its kind. false for a map that holds none
 func (c *capturer) embedded(v map[string]any) (any, bool) {
 	kind, _ := v["type"].(string)
 	data, isText := v["data"].(string)
@@ -253,7 +253,7 @@ func referenced(text string) bool {
 	return strings.HasPrefix(text, "@@@langfuseMedia:") && strings.HasSuffix(text, "@@@")
 }
 
-// Media as what is sent says it: a reference to it in Langfuse's media, its upload kept for once the batch went; said by its kind and size
+// Media as what is sent says it: a reference to it in Langfuse's media, its upload kept for once the batch went. Said by its kind and size
 // where the mode keeps content back or the profile sends no media
 func (c *capturer) reference(mime string, data []byte, source string) any {
 	if c.mode == langfuseconfig.CaptureMetadata || !c.media || len(data) == 0 || mime == "" {
@@ -293,7 +293,7 @@ func dataURI(text string) (string, []byte, bool) {
 	return parts[0], raw, true
 }
 
-// The JSON object or list text holds, the text after it kept as a hint or trailing text of it; false for text that holds none
+// The JSON object or list text holds, the text after it kept as a hint or trailing text of it. false for text that holds none
 func decodeJSON(text string) (any, bool) {
 	stripped := strings.TrimSpace(text)
 	if len(stripped) < 2 || stripped[0] != '{' && stripped[0] != '[' {
@@ -338,7 +338,7 @@ func (c *capturer) tool(out toolOutput) any {
 }
 
 // A file read as a trace shows it, as alpha shortened it: the path, offset and limit asked for, the lines returned with the first and last
-// of them shown and the rest counted, its facts, and the base64 of an image said by its length; false for a value that is no file read
+// of them shown and the rest counted, its facts, and the base64 of an image said by its length. false for a value that is no file read
 func shorten(value map[string]any, tool string, args map[string]any) (map[string]any, bool) {
 	text, isText := value["content"].(string)
 	if !isText || truthy(value["error"]) {

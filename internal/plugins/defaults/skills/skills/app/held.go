@@ -16,7 +16,7 @@ import (
 // Word of /skills that opens the writes waiting for approval
 const heldArg = "pending"
 
-// Who asked for a held write, as a person reads it
+// Who asked for a held write, as a user reads it
 func whoAsked(name string) string {
 	switch name {
 	case "background_review":
@@ -98,7 +98,7 @@ func (s *screen) heldPage() tea.Cmd {
 			return tea.Batch(s.hub.Done(response.GetMessage()), load(), s.reload())
 		})
 	}
-	// Opens the operations in the person's editor, saves what they changed, then asks whether to apply it now
+	// Opens the operations in the user's editor, saves what they changed, then asks whether to apply it now
 	change := func(w *skillsv1.Waiting) tea.Cmd {
 		return tui.EditText(s.kit.Env.Ctx, "change-"+w.GetId()+".json", w.GetOperations(), func(edited string, err error) tea.Cmd {
 			switch {

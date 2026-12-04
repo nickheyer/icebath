@@ -132,7 +132,7 @@ type Egress struct {
 	secrets  *secrets.Registry
 	mu       sync.Mutex
 	nonces   map[string]string
-	// What each program said of its version, by its path; the text each section of a proxy.yaml sets, and the tokens a mappings.json
+	// What each program said of its version, by its path. The text each section of a proxy.yaml sets, and the tokens a mappings.json
 	// holds, by the path of the file. Each is kept with the version its file had when it was read, only when that file was settled, and
 	// read again once it changed
 	versions map[string]stamped[string]
@@ -182,12 +182,12 @@ const LogFile = "iron-proxy.log"
 // Name of the file in the folder of the proxy that the proxy writes the audit of its requests to
 const AuditFile = "audit.log"
 
-// The iron-proxy program: on the search path, else in the package store, else installed now when asked and the profile allows it
+// The iron-proxy program: on the search path, otherwise in the package store, otherwise installed now when asked and the profile allows it
 func (e *Egress) Find(ctx context.Context, cfg *config.Config, install bool) string {
 	return e.packages.Host().Program(ctx, cfg, ironpackages.IronProxy, "iron-proxy", install)
 }
 
-// Installs the pinned program as a person asked, its entry hashed again and repaired, and answers it
+// Installs the pinned program as a user asked, its entry hashed again and repaired, and answers it
 func (e *Egress) Install(ctx context.Context, cfg *config.Config) (string, error) {
 	binary, err := e.packages.Host().Provide(ctx, cfg, ironpackages.IronProxy)
 	if err != nil {
@@ -199,7 +199,7 @@ func (e *Egress) Install(ctx context.Context, cfg *config.Config) (string, error
 	return binary, nil
 }
 
-// What the program says of its version, kept by its path while the file there stays as it was; empty when it says nothing
+// What the program says of its version, kept by its path while the file there stays as it was. Empty when it says nothing
 func (e *Egress) Version(ctx context.Context, binary string) string {
 	version, settled := fsx.Settled(binary)
 	e.mu.Lock()
@@ -283,7 +283,7 @@ func (e *Egress) Authority(ctx context.Context, cfg *config.Config, force bool) 
 	return crt, key, nil
 }
 
-// Opaque token with a prefix a person recognizes and 128 random bits in hex
+// Opaque token with a prefix a user recognizes and 128 random bits in hex
 func Mint(prefix string) string {
 	return prefix + "-" + strs.Random(16)
 }
@@ -349,7 +349,7 @@ func (e *Egress) configListen(path, section string, keys ...string) (string, int
 }
 
 // Text each section of the proxy.yaml at the path sets, by section and key, read again only once the file's version changed, and on each
-// read while it changed a moment ago; none when it is missing or does not read
+// read while it changed a moment ago. None when it is missing or does not read
 func (e *Egress) sections(path string) map[string]map[string]string {
 	version, settled := fsx.Settled(path)
 	if version == "" {
@@ -393,7 +393,7 @@ func (e *Egress) sections(path string) map[string]map[string]string {
 	return sections
 }
 
-// Where the daemon listens for sandboxes: what proxy.yaml says, else loopback on the default port
+// Where the daemon listens for sandboxes: what proxy.yaml says, otherwise loopback on the default port
 func (e *Egress) target(cfg *config.Config) (string, int) {
 	if host, port, ok := e.configListen(e.configPath(cfg), "proxy", "tunnel_listen", "http_listen"); ok {
 		return host, port
@@ -448,7 +448,7 @@ func (e *Egress) Reload(ctx context.Context, cfg *config.Config) error {
 	return fmt.Errorf("iron-proxy answered the reload with the unexpected status %d.", response.StatusCode)
 }
 
-// Where the daemon listens by default: the Docker bridge on Linux, so sandboxes reach it, else loopback; never every interface
+// Where the daemon listens by default: the Docker bridge on Linux, so sandboxes reach it, otherwise loopback. Never every interface
 func (e *Egress) defaultListen(ctx context.Context, port int) string {
 	if runtime.GOOS == "linux" {
 		if bridge := bridgeAddress(ctx); bridge != "" {
@@ -509,7 +509,7 @@ type Plan struct {
 	DenySet bool
 }
 
-// proxy.yaml: the allowlist of hosts, the token swaps, the listeners and the certificate; the real keys come from the daemon's own
+// proxy.yaml: the allowlist of hosts, the token swaps, the listeners and the certificate. The real keys come from the daemon's own
 // environment, never this file
 func (e *Egress) Build(ctx context.Context, plan Plan) map[string]any {
 	port := cmpPort(plan.Port)
@@ -623,7 +623,7 @@ func (e *Egress) WriteMappings(cfg *config.Config, mappings []Mapping) (string, 
 }
 
 // Tokens of mappings.json, none when it can't be read: read again only once the file's version changed, and on each read while it changed
-// a moment ago, so a token taken out never maps on; each call given lists of its own
+// a moment ago, so a token taken out never maps on. Each call given lists of its own
 func (e *Egress) Mappings(cfg *config.Config) []Mapping {
 	path := e.mappingsPath(cfg)
 	version, settled := fsx.Settled(path)
@@ -734,7 +734,7 @@ func Uncovered(cfg *config.Config, names []string) []string {
 	return out
 }
 
-// Discovered mappings with the tokens of those there were kept, their hosts refreshed; a rotation mints every token anew
+// Discovered mappings with the tokens of those there were kept, their hosts refreshed. A rotation mints every token again
 func Merge(existing, discovered []Mapping, rotate bool) []Mapping {
 	kept := map[string]Mapping{}
 	if !rotate {
@@ -752,7 +752,7 @@ func Merge(existing, discovered []Mapping, rotate bool) []Mapping {
 	return out
 }
 
-// Copies mappings.json beside itself before a rotation, so the tokens can be recovered by hand; empty when there is none to copy
+// Copies mappings.json beside itself before a rotation, so the tokens can be recovered by hand. Empty when there is none to copy
 func (e *Egress) Backup(cfg *config.Config) (string, error) {
 	source := e.mappingsPath(cfg)
 	if !fsx.IsFile(source) {
@@ -879,7 +879,7 @@ type Start struct {
 	Bitwarden, Fallback bool
 }
 
-// Starts iron-proxy as a daemon of its own session with proxy.yaml, nothing done while one runs; the context ending stops the wait for it
+// Starts iron-proxy as a daemon of its own session with proxy.yaml, nothing done while one runs. The context ending stops the wait for it
 func (e *Egress) Start(ctx context.Context, cfg *config.Config, start Start) (Status, error) {
 	if pid := e.pid(cfg); pid != 0 && e.alive(cfg, pid) {
 		return e.Status(ctx, cfg), nil
@@ -1045,7 +1045,7 @@ func shortfall(fallback bool, text, warning string) error {
 	return nil
 }
 
-// Overwrites the needed keys with values fetched from Bitwarden now, uncached; only the mapped names go in
+// Overwrites the needed keys with values fetched from Bitwarden now, uncached. Only the mapped names go in
 func (e *Egress) refresh(ctx context.Context, cfg *config.Config, env map[string]string, needed map[string]bool, fallback bool) error {
 	host := e.secrets.Host()
 	source, ok := host.Source(cfg, Bitwarden)
@@ -1191,7 +1191,7 @@ func spawn(cfg *config.Config, binary, path string, env map[string]string, logPa
 	return cmd, nil
 }
 
-// Terminates a child this process started, killing it after the grace; exited closes once the one wait on it returned
+// Terminates a child this process started, killing it after the grace. Exited closes once the one wait on it returned
 func stopChild(cmd *exec.Cmd, exited <-chan struct{}, grace time.Duration) {
 	if cmd.Process == nil || terminate(cmd.Process) != nil {
 		return

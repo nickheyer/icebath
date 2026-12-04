@@ -141,7 +141,7 @@
   few: "%s أسطر"
   many: "%s سطرًا"
   other: "%s سطر"
-"%s message put aside ⟨plural⟩ %s messages put aside":
+"%s stashed message ⟨plural⟩ %s stashed messages":
   zero: "%s رسالة محفوظة جانبًا"
   one: "رسالة واحدة محفوظة جانبًا"
   two: "رسالتان محفوظتان جانبًا"
@@ -159,9 +159,9 @@
   few: "قبل %s أيام"
   many: "قبل %s يومًا"
   other: "قبل %s يوم"
-"Deleted the message put aside: %s": "حُذفت الرسالة المحفوظة جانبًا: %s"
-"No message is put aside.": "لا توجد رسالة محفوظة جانبًا."
-"Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
+"Deleted the stashed message: %s": "حُذفت الرسالة المحفوظة جانبًا: %s"
+"No stashed messages.": "لا توجد رسالة محفوظة جانبًا."
+"Deleted %s stashed message. ⟨plural⟩ Deleted %s stashed messages.":
   zero: "حُذفت %s رسالة محفوظة جانبًا."
   one: "حُذفت رسالة واحدة محفوظة جانبًا."
   two: "حُذفت رسالتان محفوظتان جانبًا."
@@ -169,7 +169,7 @@
   many: "حُذفت %s رسالة محفوظة جانبًا."
   other: "حُذفت %s رسالة محفوظة جانبًا."
 "%s brings back: %s": "%s يستعيد: %s"
-"%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
+"%[1]s browses %[2]s stashed message ⟨plural⟩ %[1]s browses %[2]s stashed messages":
   zero: "%[1]s يتصفح %[2]s رسالة محفوظة جانبًا"
   one: "%[1]s يتصفح رسالة واحدة محفوظة جانبًا"
   two: "%[1]s يتصفح رسالتين محفوظتين جانبًا"
@@ -219,7 +219,7 @@
 "%s is done.": "اكتمل %s."
 "Press %s again to quit.": "اضغط %s مرة أخرى للخروج."
 "icebath has been suspended. Run `fg` to bring icebath back.": "تم تعليق icebath. شغّل `fg` لإعادة icebath."
-"Replies under way wait until then.": "تنتظر الردود الجارية حتى ذلك الحين."
+"Replies in progress wait until then.": "تنتظر الردود الجارية حتى ذلك الحين."
 "Suspending to the shell is not supported on Windows.": "التعليق إلى الصدفة غير مدعوم على Windows."
 "%s session ⟨plural⟩ %s sessions":
   zero: "%s جلسة"
@@ -229,7 +229,7 @@
   many: "%s جلسة"
   other: "%s جلسة"
 "The desktop clipboard is unavailable.": "لا يمكن الوصول إلى أي حافظة لسطح المكتب من هذه الطرفية."
-"The image is %s; the limit is %s.": "حجمه %s، أكبر من %s المسموح بها للصورة."
+"The image is %s, and the limit is %s.": "حجمه %s، أكبر من %s المسموح بها للصورة."
 "Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "ليس صورة يستطيع النموذج قراءتها، مثل PNG أو JPEG أو GIF أو WebP أو BMP أو TIFF."
 "The image is %s by %s pixels and exceeds the pixel limit.": "أبعاده %s × %s بكسل، أكبر مما يُسمح به للصورة."
 "Could not read the image.": "تعذّرت قراءته كصورة."

@@ -19,7 +19,7 @@ func Register(host *status.Status, st *state.State) {
 
 // The server terminals on the profile use, and why this terminal uses its own when that server did not answer
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
-	row := status.Row{Label: "Server", Value: "Each terminal's own"}
+	row := status.Row{Label: "Server", Value: "Local to each terminal"}
 	backend, err := r.state.Backend(ask.Config.Profile())
 	switch {
 	case err != nil:

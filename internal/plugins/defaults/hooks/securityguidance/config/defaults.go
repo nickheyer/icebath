@@ -4,7 +4,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Registers the settings of security guidance, the rules a person may leave out being those rules gives
+// Registers the settings of security guidance, the rules a user may leave out being those rules gives
 func Register(cfg *config.Config, rules func() []config.Option) {
 	cfg.Register(config.Sections{{
 		Key:   Key,

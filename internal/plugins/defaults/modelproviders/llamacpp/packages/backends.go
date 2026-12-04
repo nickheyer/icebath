@@ -30,13 +30,13 @@ func (b Build) infix(toolkit string) string {
 type Backend struct {
 	// Word the settings and commands name it by, and its package
 	Name, Package string
-	// What a person calls it, and what it runs models on
+	// What a user calls it, and what it runs models on
 	Title, About string
 	// It runs models on a graphics processor, so a start that finds none is a start that failed
 	GPU bool
 	// Builds by target
 	Builds map[string]Build
-	// System library it loads that the computer must have, by the name Library looks for; empty for none
+	// System library it loads that the computer must have, by the name Library looks for. Empty for none
 	Needs string
 }
 
@@ -249,7 +249,7 @@ func missing(library string) string {
 	return "A library it needs is missing."
 }
 
-// A target as a person reads it
+// A target as a user reads it
 func Words(target string) string {
 	switch target {
 	case "win32-x64":

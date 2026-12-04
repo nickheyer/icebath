@@ -86,13 +86,13 @@ func every(leave ...string) []string {
 	return out
 }
 
-// Where Claude Code keeps its settings as the profile's environment names it: CLAUDE_CONFIG_DIR, else .claude in the home folder
+// Where Claude Code keeps its settings as the profile's environment names it: CLAUDE_CONFIG_DIR, otherwise .claude in the home folder
 func folder(cfg *config.Config) string {
 	return fsx.ExpandFrom(cmp.Or(strings.TrimSpace(cfg.Getenv("CLAUDE_CONFIG_DIR")), filepath.Join("~", ".claude")), cfg.Getenv)
 }
 
-// File of Claude Code's state beside its settings: .claude.json in its folder when CLAUDE_CONFIG_DIR moved it there, else in the folder
-// above it, the home folder
+// File of Claude Code's state beside its settings: .claude.json in its folder when CLAUDE_CONFIG_DIR moved it there, otherwise in the
+// folder above it, the home folder
 func state(dir string) string {
 	if inside := filepath.Join(dir, ".claude.json"); fsx.IsFile(inside) {
 		return inside
@@ -133,7 +133,7 @@ func (r *reading) left(text string) {
 	r.setup.Left = append(r.setup.Left, text)
 }
 
-// Where a value of its settings comes from, as a person reads it
+// Where a value of its settings comes from, as a user reads it
 func (r *reading) from(names ...string) string {
 	return fsx.Tilde(r.settingsPath) + ", " + strings.Join(names, ".")
 }

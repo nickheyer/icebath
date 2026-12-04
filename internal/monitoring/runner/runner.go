@@ -25,7 +25,7 @@ func (exporting) Sources() []runner.Source {
 
 // Stops within the time the last send of what is left takes, and a little more
 func (exporting) Service() runner.Service {
-	return runner.Service{Name: "monitoring", Title: "Monitoring", About: "Sends how icebath stands to the collector set up in /monitoring",
+	return runner.Service{Name: "monitoring", Title: "Monitoring", About: "Sends metrics and events to the collector set up in /monitoring",
 		Limit: 10 * time.Second}
 }
 

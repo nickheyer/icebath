@@ -40,7 +40,7 @@ type service struct {
 	credentials *credentials.Credentials
 	models      *models.Models
 	// What was last found on this computer for a kind of provider of a profile, and when, so the list of kinds does not look again for
-	// what it just learned; and the looks under way, each ending as its channel closes, so a kind is looked for once at a time
+	// what it just learned. And the looks under way, each ending as its channel closes, so a kind is looked for once at a time
 	mu      sync.Mutex
 	found   map[string]finding
 	looking map[string]chan struct{}
@@ -102,8 +102,8 @@ func (s *service) List(ctx context.Context, request *providerv1.ListRequest) (*p
 }
 
 // Provider as a listing shows it: whether it is ready by the one test every screen and the agent use and why not, the account and the
-// credential that requests go out with now, the credential found outside its accounts, and each account; each credential read once in the
-// look given. Every setting it shows is as the person wrote it, every ${NAME} kept, so a page that saves one back keeps its references
+// credential that requests go out with now, the credential found outside its accounts, and each account. Each credential read once in the
+// look given. Every setting it shows is as the user wrote it, every ${NAME} kept, so a page that saves one back keeps its references
 func (s *service) message(cfg *config.Config, instance provider.Instance, wired map[provider.APIMode]provider.Factory,
 	look *credentials.Look) *providerv1.Provider {
 	spec := instance.Spec
@@ -162,7 +162,7 @@ func (s *service) message(cfg *config.Config, instance provider.Instance, wired 
 	return message
 }
 
-// Address requests to the provider go to as a person reads it: the one its credential names, else its own, each as the settings it was
+// Address requests to the provider go to as a user reads it: the one its credential names, otherwise its own, each as the settings it was
 // read from write it
 func shownAddress(instance provider.Instance, credential credentials.Credential) string {
 	if credential.BaseURL != "" {
@@ -303,7 +303,7 @@ func (s *service) instance(ctx context.Context, profile, name string) (provider.
 	return instance, nil
 }
 
-// Models the provider offers with what is known of each: their windows, prices and what they can do; with why it gave no list of its own
+// Models the provider offers with what is known of each: their windows, prices and what they can do. With why it gave no list of its own
 // when it gave none. Refused while the provider is not ready, saying why
 func (s *service) Models(ctx context.Context, request *providerv1.ModelsRequest) (*providerv1.ModelsResponse, error) {
 	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
@@ -338,7 +338,7 @@ func (s *service) Models(ctx context.Context, request *providerv1.ModelsRequest)
 	case catalog.Unlisted != nil:
 		response.Unlisted = catalog.Unlisted.Reason(instance.Label())
 	case len(catalog.IDs) == 0:
-		response.Unlisted = instance.Label() + " gives no list of its models that icebath can read."
+		response.Unlisted = instance.Label() + " has no readable model list."
 	}
 	for _, id := range catalog.IDs {
 		model := route
@@ -347,7 +347,7 @@ func (s *service) Models(ctx context.Context, request *providerv1.ModelsRequest)
 		if caps, ok := s.models.Capabilities(cfg, model, false); ok {
 			detail.Context, detail.MaxOutput, detail.Reasoning = int64(caps.Context), int64(caps.MaxOutput), caps.Reasoning
 		}
-		// Efforts the model takes: those its kind declares, else those the provider's listing names
+		// Efforts the model takes: those its kind declares, otherwise those the provider's listing names
 		if instance.Spec.Efforts != nil {
 			if efforts, ok := instance.Spec.Efforts(ctx, id); ok {
 				detail.Efforts = efforts
@@ -391,7 +391,7 @@ func (s *service) Usage(ctx context.Context, request *providerv1.UsageRequest) (
 			}
 		}
 		if name == "" {
-			return nil, connect.NewError(connect.CodeNotFound, "No connected provider of the profile "+cfg.Profile()+" can say how much its account may still use.")
+			return nil, connect.NewError(connect.CodeNotFound, "No connected provider in the profile "+cfg.Profile()+" reports remaining usage.")
 		}
 	}
 	instance, err := s.instance(ctx, request.GetProfile(), name)
@@ -501,7 +501,7 @@ func (s *service) Connect(ctx context.Context, request *providerv1.ConnectReques
 	if !slices.Contains(instance.Accounts, name) {
 		return nil, connect.NewError(connect.CodeInternal, "The account was kept, but icebath can't read it back.")
 	}
-	// The sign-in of another program is read where the server runs, with the account's own environment, which may not be where the person
+	// The sign-in of another program is read where the server runs, with the account's own environment, which may not be where the user
 	// asked for it: an account that would use one the server does not find is not kept, the provider put back as it was
 	look := s.credentials.Look()
 	if program, _ := fields[providerconfig.Program].(string); strings.TrimSpace(program) != "" {

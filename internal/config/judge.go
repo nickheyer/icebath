@@ -115,7 +115,7 @@ const (
 var SplitNames = []string{"words", "names", "lines", "arguments"}
 
 // SplitNamed returns the Split that a word of SplitNames names, in any case, and whether it names one. No word at all names SplitWords,
-// the default; any other word names none, and SplitWords stands in for it.
+// the default. Any other word names none, and SplitWords stands in for it.
 func SplitNamed(word string) (Split, bool) {
 	switch strings.ToLower(strings.TrimSpace(word)) {
 	case "", "words":

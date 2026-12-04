@@ -565,7 +565,8 @@ func (p *Palette) onRow(y int) bool {
 	return y >= 0 && y < p.limit() && ok
 }
 
-// Scrolls the list by d rows under a still pointer at row y, the highlight staying on the row under it, else on the nearest match in view
+// Scrolls the list by d rows under a still pointer at row y, the highlight staying on the row under it, otherwise on the nearest match in
+// view
 func (p *Palette) scroll(d, y int) {
 	if len(p.matches) == 0 {
 		return
@@ -613,7 +614,7 @@ func (p *Palette) reveal() {
 	p.top = min(max(p.top, 0), max(len(p.lines)-limit, 0))
 }
 
-// Runs the selected item, dismissing itself unless the item showed another overlay; with no row it only goes
+// Runs the selected item, dismissing itself unless the item showed another overlay. With no row it only goes
 func (p *Palette) pick() tea.Cmd {
 	if len(p.items) == 0 {
 		return RequestDismissOf(p)
@@ -937,7 +938,7 @@ func (m *Model) appCommands() []Command {
 	return m.commandSource()
 }
 
-// Command with the id among the app's commands as asked for once, else among the manager's own, without joining the two lists
+// Command with the id among the app's commands as asked for once, otherwise among the manager's own, without joining the two lists
 func (m *Model) commandOf(app []Command, id string) (Command, bool) {
 	if c, ok := commandIn(app, id); ok {
 		return c, true

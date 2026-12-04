@@ -102,7 +102,7 @@ func (c *chats) open() tea.Cmd {
 	if c.ask.Of == "" {
 		return c.typed(c.current())
 	}
-	// The chats come as a list over the view that asked for them, unless the person left that view while they were read
+	// The chats come as a list over the view that asked for them, unless the user left that view while they were read
 	asking := c.hub.Top()
 	c.hub.Busy("Reading the chats...")
 	return tui.Call(c.hub, func() (*gatewayv1.ChatsResponse, error) {
@@ -114,7 +114,7 @@ func (c *chats) open() tea.Cmd {
 		if c.hub.Top() != asking {
 			return nil
 		}
-		choices := append([]tui.Choice{}, c.ask.First...)
+		var choices []tui.Choice
 		for _, chat := range listed.GetChats() {
 			detail := chat.GetAddress()
 			if chat.GetHome() {
@@ -123,7 +123,7 @@ func (c *chats) open() tea.Cmd {
 			choices = append(choices, tui.Choice{ID: chat.GetAddress(), Title: cmp.Or(chat.GetTitle(), chat.GetAddress()), Detail: detail,
 				Group: "Chats"})
 		}
-		choices = append(choices, tui.Choice{ID: typedChat, Title: "Another chat", Detail: "Type the id of the chat", Group: "Chats"})
+		choices = append(choices, tui.Choice{ID: typedChat, Title: "Other chat", Detail: "Type a chat id", Group: "Chats"})
 		current := c.current()
 		return c.kit.PickAsked(c.hub, c.ask, cmp.Or(c.ask.Title, "Chat"), c.ask.Intro, cmp.Or(c.ask.Verb, "Choose"), choices, current,
 			func(choice tui.Choice) tea.Cmd {
@@ -182,7 +182,7 @@ type page struct {
 	chains   uint64
 }
 
-// Whether the app waits on the person: it tells them something, it failed, or it is turned on and lacks what it needs
+// Whether the app waits on the user: it tells them something, it failed, or it is turned on and lacks what it needs
 func waits(a *gatewayv1.App) bool {
 	switch a.GetState() {
 	case gatewayv1.State_STATE_OFF:
@@ -320,7 +320,7 @@ func (p *page) take(apps []*gatewayv1.App, err error) bool {
 }
 
 // Cells of the rows: made again only once what the reads found changed, the style changed or the clock moved on what the detail of an app
-// says, else the very cells made before, which the list takes as rows that did not change
+// says, otherwise the very cells made before, which the list takes as rows that did not change
 func (p *page) table() [][]string {
 	look, clock := p.kit.Env.Theme.ID(), p.clock()
 	d := &p.drawn
@@ -392,7 +392,7 @@ func (p *page) unwatch() tea.Cmd {
 	return nil
 }
 
-// Rows once the apps are read: those that wait on the person, those turned on, then those turned off, each in the order the apps come
+// Rows once the apps are read: those that wait on the user, those turned on, then those turned off, each in the order the apps come
 func (p *page) order() []*gatewayv1.App {
 	if !p.loaded || p.err != nil {
 		return nil
@@ -547,13 +547,13 @@ func (p *page) use(a *gatewayv1.App) tea.Cmd {
 	case gatewayv1.State_STATE_OFF, gatewayv1.State_STATE_INCOMPLETE:
 		return p.settings(a)
 	}
-	// An app that needs a program installs it, once the person agrees
+	// An app that needs a program installs it, once the user agrees
 	if program := a.GetNeeds(); program != "" {
 		p.list.Confirm(cards.Question{Text: "Install " + program + "? " + a.GetTitle() + " connects once it is installed.", Verb: "Install"},
 			func() tea.Cmd { return p.install(a) })
 		return p.hub.PopTo(p.list)
 	}
-	// An app that lacks a switch turns it on, once the person agrees
+	// An app that lacks a switch turns it on, once the user agrees
 	if remedy := a.GetRemedy(); remedy != nil {
 		p.list.Confirm(cards.Question{Text: remedy.GetAsk(), Verb: "Enable"}, func() tea.Cmd { return p.remedy(a) })
 		return p.hub.PopTo(p.list)

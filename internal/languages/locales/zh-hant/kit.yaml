@@ -96,7 +96,7 @@
 "%[1]s, %[2]s": "%[1]s，%[2]s"
 "%s line ⟨plural⟩ %s lines":
   other: "%s 行"
-"%s message put aside ⟨plural⟩ %s messages put aside":
+"%s stashed message ⟨plural⟩ %s stashed messages":
   other: "已暫存 %s 則訊息"
 "just now": "剛剛"
 "%ss ago": "%s 秒前"
@@ -104,12 +104,12 @@
 "%sh ago": "%s 小時前"
 "%s day ago ⟨plural⟩ %s days ago":
   other: "%s 天前"
-"Deleted the message put aside: %s": "已刪除暫存的訊息：%s"
-"No message is put aside.": "沒有暫存的訊息。"
-"Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
+"Deleted the stashed message: %s": "已刪除暫存的訊息：%s"
+"No stashed messages.": "沒有暫存的訊息。"
+"Deleted %s stashed message. ⟨plural⟩ Deleted %s stashed messages.":
   other: "已刪除 %s 則暫存的訊息。"
 "%s brings back: %s": "%s 叫回：%s"
-"%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
+"%[1]s browses %[2]s stashed message ⟨plural⟩ %[1]s browses %[2]s stashed messages":
   other: "按 %[1]s 瀏覽 %[2]s 則暫存的訊息"
 "(images only)": "（僅圖片）"
 "%s up": "%s 向上"
@@ -149,12 +149,12 @@
 "%s is done.": "%s 已完成。"
 "Press %s again to quit.": "再按一次 %s 離開。"
 "icebath has been suspended. Run `fg` to bring icebath back.": "icebath 已暫停。執行 `fg` 可讓 icebath 回來。"
-"Replies under way wait until then.": "進行中的回覆會等到那時。"
+"Replies in progress wait until then.": "進行中的回覆會等到那時。"
 "Suspending to the shell is not supported on Windows.": "Windows 不支援暫停到 shell。"
 "%s session ⟨plural⟩ %s sessions":
   other: "%s 個工作階段"
 "The desktop clipboard is unavailable.": "從此終端機無法存取桌面剪貼簿。"
-"The image is %s; the limit is %s.": "大小為 %s，超過圖片允許的 %s。"
+"The image is %s, and the limit is %s.": "大小為 %s，超過圖片允許的 %s。"
 "Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "這不是模型能讀取的圖片，例如 PNG、JPEG、GIF、WebP、BMP 或 TIFF。"
 "The image is %s by %s pixels and exceeds the pixel limit.": "尺寸為 %s × %s 像素，超過圖片允許的大小。"
 "Could not read the image.": "無法將其當作圖片讀取。"

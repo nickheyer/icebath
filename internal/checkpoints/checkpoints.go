@@ -117,7 +117,7 @@ func referenced(cfg *config.Config, keys ...string) map[string]string {
 	return said
 }
 
-// Words of the limit under the key as a person is told them: as the settings write it when they name a variable, the words given else
+// Words of the limit under the key as a user is told them: as the settings write it when they name a variable, the words given else
 func (s *Store) told(key, words string) string {
 	if written, ok := s.said[key]; ok {
 		return written

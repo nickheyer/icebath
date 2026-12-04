@@ -45,7 +45,7 @@ func (p *page) placePage(name string) tea.Cmd {
 	// A view opened over the page, whose change the service is read again for once it closes
 	opened := false
 	view = cards.NewList(p.kit.Env, cards.ListSpec{
-		// Back on top once a view over it closed, it reads the browser again, which an option changed there may have changed; the options
+		// Back on top once a view over it closed, it reads the browser again, which an option changed there may have changed. The options
 		// are kept as they were changed, so they are not read again
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !opened || p.hub.Top() != view {
@@ -85,7 +85,7 @@ func (p *page) placePage(name string) tea.Cmd {
 			case r.key != nil:
 				return []string{r.key.GetDescription(), render.Dim("The same key serves other features too, so it is kept with them.", t)}
 			}
-			return []string{"Settings of " + place.GetTitle() + " that few people change."}
+			return []string{"Advanced " + place.GetTitle() + " settings."}
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, place.GetTitle()+" is no longer there.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -187,7 +187,7 @@ func (p *page) placeRows(name string) ([]placeRow, []string) {
 	return rows, advanced
 }
 
-// Options of a service, those of its own section alone, and the cells of the row of its advanced ones with what it opens; the advanced
+// Options of a service, those of its own section alone, and the cells of the row of its advanced ones with what it opens. The advanced
 // ones in place, no row, while they are few
 func (p *page) placeOptions(name string) (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	place := p.place(name)
@@ -239,7 +239,7 @@ func (p *page) use(name string) tea.Cmd {
 }
 
 // Picker of where pages open: this computer, the cloud services and the browsers holding pages of their own, each with how it stands. One
-// that is ready is chosen; one that needs a key opens its page, where the key is set
+// that is ready is chosen. One that needs a key opens its page, where the key is set
 func pickPlace(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserServiceClient, ask tui.Ask) tea.Cmd {
 	hub.Busy("Reading where pages can open...")
 	return tui.Call(hub, func() (*browserv1.ServicesResponse, error) {

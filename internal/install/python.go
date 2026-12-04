@@ -18,7 +18,7 @@ const (
 	pypiFiles = "icebath_cli"
 )
 
-// Programs that install a wheel, as a person names them
+// Programs that install a wheel, as a user names them
 const (
 	pipx   = "pipx"
 	uvTool = "uv tool"
@@ -42,14 +42,14 @@ type python struct {
 	record, version string
 	// Program that installed it: pipx, uv as a tool or into an environment, or pip
 	tool string
-	// The environment is a virtual one, else the user's own or the system's
+	// The environment is a virtual one, otherwise the user's own or the system's
 	venv, user bool
 	// Version of Python of the environment, such as 3.12; empty when it names none
 	python string
 }
 
 // The Python environment whose record names the program, false for a program no wheel installed: the environment whose scripts folder the
-// program is in, else, for a copy pipx or uv made in its folder on PATH, the environment of pipx or uv whose program it is a copy of
+// program is in, otherwise, for a copy pipx or uv made in its folder on PATH, the environment of pipx or uv whose program it is a copy of
 func pythonOf(exe string) (python, bool) {
 	if exe == "" {
 		return python{}, false
@@ -114,7 +114,7 @@ func lists(info, site, exe string) bool {
 	return false
 }
 
-// Version of Python of the environment, as its site folder, its own folder or its pyvenv.cfg names it; empty when none does
+// Version of Python of the environment, as its site folder, its own folder or its pyvenv.cfg names it. Empty when none does
 func pythonVersion(prefix, site string) string {
 	if m := libPython.FindStringSubmatch(filepath.Base(filepath.Dir(site))); m != nil {
 		return m[1]
@@ -135,7 +135,7 @@ func pythonVersion(prefix, site string) string {
 	return ""
 }
 
-// Program that installed the wheel: pipx and uv by the folders they keep their environments in, else the installer pip's record names
+// Program that installed the wheel: pipx and uv by the folders they keep their environments in, otherwise the installer pip's record names
 func installer(prefix, info string) string {
 	slashed := strings.ToLower(filepath.ToSlash(prefix))
 	switch {
@@ -229,7 +229,7 @@ func sameBytes(a, b string) bool {
 	return err == nil && one == two
 }
 
-// Command that runs the pip of the environment, as a person types it: its own Python for a virtual one, the Python of its version for the
+// Command that runs the pip of the environment, as a user types it: its own Python for a virtual one, the Python of its version for the
 // user's or the system's
 func (p python) pipCommand() string {
 	switch {

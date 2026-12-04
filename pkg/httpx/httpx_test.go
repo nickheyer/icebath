@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// What went wrong at an address is said without the address or the URL, so the address can be said beside it as a person wrote it
+// What went wrong at an address is said without the address or the URL, so the address can be said beside it as a user wrote it
 func TestUnaddressed(t *testing.T) {
 	const at = "10.1.2.3:8644"
 	addr, err := net.ResolveTCPAddr("tcp", at)

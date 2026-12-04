@@ -189,7 +189,7 @@ func (s *streamed) end(result migrate.Result, err error) error {
 	case s.err != nil:
 		return s.err
 	case err != nil && errors.Is(err, context.Canceled):
-		return connect.NewError(connect.CodeCanceled, "It was stopped before it finished; what came in before stays in the record.")
+		return connect.NewError(connect.CodeCanceled, "It was stopped before it finished. Items already imported stay in the record.")
 	case err != nil:
 		return refused(err)
 	}

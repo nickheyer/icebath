@@ -47,7 +47,7 @@ type Record struct {
 	Digest    string    `json:"digest,omitempty"`
 	Installed time.Time `json:"installed"`
 	Updated   time.Time `json:"updated,omitzero"`
-	// What it reached when the person agreed to it
+	// What it reached when the user agreed to it
 	Reach Reach `json:"reach"`
 }
 
@@ -61,7 +61,7 @@ type Extension struct {
 	On bool
 	// Why it can't load, empty when it can
 	Problem string
-	// Root of the project whose folder it comes from, the sessions working there alone getting what it adds; empty for one of the
+	// Root of the project whose folder it comes from, the sessions working there alone getting what it adds. Empty for one of the
 	// profile's extensions folder
 	Place string
 	// Its own data folder and log where they are not those of its name in the profile's folders, as for an extension of a project or one
@@ -111,7 +111,7 @@ func Short(id string) string {
 	return id
 }
 
-// Title a person knows the extension by
+// Title a user knows the extension by
 func (e *Extension) Title() string {
 	if e.Manifest != nil {
 		return cmp.Or(e.Manifest.Title, e.Manifest.Name, e.Name)
@@ -140,7 +140,7 @@ func (h *Extensions) Installed(cfg *config.Config) []*Extension {
 }
 
 // Every extension of the profile's extensions folder, by name, with whether the profile turned each on when on says so. Whether each is on
-// is read through one reading of the settings, whose sections are made once for every extension rather than once for each; the sections of
+// is read through one reading of the settings, whose sections are made once for every extension rather than once for each. The sections of
 // the extensions' own settings are made without it, as making them is what reading a setting does
 func (h *Extensions) installed(cfg *config.Config, on bool) []*Extension {
 	folder := Folder(cfg)
@@ -200,7 +200,7 @@ func (h *Extensions) read(cfg *config.Config, name string) *Extension {
 	e.Manifest = manifest
 	switch {
 	case manifest.Name != name:
-		e.Problem = fmt.Sprintf("Its folder is called %s but its manifest names it %s.", name, manifest.Name)
+		e.Problem = fmt.Sprintf("Its folder is called %s but its manifest says %s.", name, manifest.Name)
 	case manifest.Code() && !slices.Contains(h.Forms(), manifest.Runtime):
 		e.Problem = fmt.Sprintf("It runs as %s, which this build of icebath can't run.", manifest.Runtime)
 	case Older(manifest.Icebath):
@@ -281,7 +281,7 @@ func removeFolder(cfg *config.Config, name string) error {
 	return os.RemoveAll(filepath.Join(Folder(cfg), name))
 }
 
-// Whether the version of icebath an extension needs is newer than this one; a build that says no version is never older
+// Whether the version of icebath an extension needs is newer than this one. A build that says no version is never older
 func Older(needs string) bool {
 	needs = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(needs), ">="))
 	version := provider.Version()
@@ -351,7 +351,7 @@ func (f *folders) forget(dir string) {
 }
 
 // How the files a reading of an extension's folder looks at stand: the version of each, or that it is not there, and whether every one is
-// settled. The folder's own version moves when a file is added to it or goes from it, a folder of styles' when a style is; the reading
+// settled. The folder's own version moves when a file is added to it or goes from it, a folder of styles' when a style is. The reading
 // takes only the names of what those folders hold, and the contents of the files named here
 func folderStamp(dir string) (string, bool) {
 	var b strings.Builder
@@ -431,7 +431,7 @@ type fileMade[T any] struct {
 	made  T
 }
 
-// What parse made of the file at the path as it stands, made again only when the file changed since, with how the file stands; false when
+// What parse made of the file at the path as it stands, made again only when the file changed since, with how the file stands. false when
 // the file can't be read, nil info when it is not there. What parse answers is kept when the file was settled and stood still while it was
 // read
 func (b *byFile[T]) read(path string, parse func(data []byte) T) (T, fs.FileInfo, bool) {

@@ -35,7 +35,7 @@ const (
 	formAttempts = 3
 )
 
-// Answers a server asking the person for input: form fields as questions to the session whose call runs, a link to open as a question
+// Answers a server asking the user for input: form fields as questions to the session whose call runs, a link to open as a question
 // to accept it, nothing at all where no one can be asked
 type elicitor struct {
 	server *server
@@ -111,7 +111,7 @@ func order(props map[string]any, written []string) []string {
 	return append(out, rest...)
 }
 
-// Asks the person of the call running, accept or decline; decline where no one can be asked, cancel when they dismissed it or time ran out
+// Asks the user of the call running, accept or decline. Decline where no one can be asked, cancel when they dismissed it or time ran out
 func (e *elicitor) ask(ctx context.Context, message, detail string) string {
 	base, env := e.server.callContext(ctx)
 	if env == nil || env.Clarify == nil {
@@ -202,7 +202,7 @@ func formFields(params *mcp.ElicitParams) ([]*formField, *mcp.RPCError) {
 				f.choices, f.consts = titled(options)
 			}
 			if len(f.choices) == 0 {
-				return nil, invalid("array property %q of requestedSchema offers no enum items", name)
+				return nil, invalid("array property %q in requestedSchema has no enum items", name)
 			}
 			f.multi = true
 		default:
@@ -395,7 +395,7 @@ func format(kind, text string) string {
 	return ""
 }
 
-// Asks every field of a form, a few at a time, a field refused asked again; then the answers shown for the person to send or not
+// Asks every field of a form, a few at a time, a field refused asked again. Then the answers shown for the user to send or not
 func (e *elicitor) form(ctx context.Context, message string, fields []*formField) (*mcp.ElicitResult, *mcp.RPCError) {
 	base, env := e.server.callContext(ctx)
 	name := e.server.name
@@ -529,7 +529,7 @@ func linkText(u *url.URL, server string) string {
 		lines = append(lines, fmt.Sprintf("⚠ The link puts a user name before the site, so the site it really opens is %s.", ascii))
 	}
 	if u.Scheme == "http" && !httpx.Loopback(ascii) {
-		lines = append(lines, "⚠ The link is not encrypted, as it starts with http://.")
+		lines = append(lines, "⚠ The link is not encrypted (it starts with http://).")
 	}
 	return strings.Join(append(lines, "Accept, then finish the step on that page. What you enter there goes to the site and never through icebath."), "\n")
 }
@@ -546,7 +546,7 @@ func (e *elicitor) Complete(id string) {
 		return
 	}
 	close(done)
-	log.Info().Str("server", e.server.name).Str("id", strs.Head(id, 80)).Msg("MCP server reports a browser step of an elicitation finished")
+	log.Info().Str("server", e.server.name).Str("id", strs.Head(id, 80)).Msg("MCP server reports that an elicitation's browser step finished")
 }
 
 func (e *elicitor) Done(id string) <-chan struct{} {

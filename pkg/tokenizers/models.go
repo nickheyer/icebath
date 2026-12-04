@@ -106,14 +106,14 @@ func (m *bpe) setMerges(pairs [][2]string) error {
 		a, okA := m.ids[pair[0]]
 		b, okB := m.ids[pair[1]]
 		if !okA || !okB {
-			return fmt.Errorf("tokenizers: merge %d joins %q and %q, which the vocabulary does not hold", rank, pair[0], pair[1])
+			return fmt.Errorf("tokenizers: merge %d joins %q and %q, which are not both in the vocabulary", rank, pair[0], pair[1])
 		}
 		if len(pair[1]) < skip {
 			return fmt.Errorf("tokenizers: merge %d joins %q, shorter than the continuing prefix", rank, pair[1])
 		}
 		joined, ok := m.ids[pair[0]+pair[1][skip:]]
 		if !ok {
-			return fmt.Errorf("tokenizers: merge %d forms %q, which the vocabulary does not hold", rank, pair[0]+pair[1][skip:])
+			return fmt.Errorf("tokenizers: merge %d forms %q, which is not in the vocabulary", rank, pair[0]+pair[1][skip:])
 		}
 		m.merges[[2]int{a, b}] = [2]int{rank, joined}
 	}
@@ -358,7 +358,7 @@ type unigram struct {
 
 func newUnigram(tokens []string, scores []float64, unk int, byteFallback bool) (*unigram, error) {
 	if unk >= len(tokens) {
-		return nil, fmt.Errorf("tokenizers: the unknown id %d is past the %d tokens of the vocabulary", unk, len(tokens))
+		return nil, fmt.Errorf("tokenizers: the unknown id %d is outside the vocabulary's %d tokens", unk, len(tokens))
 	}
 	m := &unigram{tokens: tokens, scores: scores, ids: make(map[string]int, len(tokens)), edges: make(map[uint32]int32, len(tokens)*3),
 		ends: []int32{-1}, unk: unk, minScore: math.Inf(1), byteFallback: byteFallback}
@@ -437,7 +437,7 @@ func (m *unigram) segment(word string) ([][2]int, error) {
 			target := &best[at+size]
 			if score := unkScore + here; target.start < 0 || score > target.score {
 				if m.unk < 0 {
-					return nil, fmt.Errorf("tokenizers: %q needs the unknown token and the vocabulary names none", word)
+					return nil, fmt.Errorf("tokenizers: %q needs the unknown token, and the vocabulary does not define one", word)
 				}
 				*target = pathNode{m.unk, score, at}
 			}
@@ -505,7 +505,7 @@ next:
 			}
 		}
 		if m.unk < 0 {
-			return nil, fmt.Errorf("tokenizers: %q is not in the vocabulary, which names no unknown token", s)
+			return nil, fmt.Errorf("tokenizers: %q is not in the vocabulary, which has no unknown token", s)
 		}
 		out = append(out, tok{m.unk, part[0], part[1]})
 	}

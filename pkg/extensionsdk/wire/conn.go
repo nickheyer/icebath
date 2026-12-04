@@ -45,7 +45,7 @@ func CauseOf(ctx context.Context) int64 {
 	return 0
 }
 
-// Context of the call of this side the request served under ctx was asked as part of, as its cause names it; nil for a request asked on its
+// Context of the call of this side the request served under ctx was asked as part of, as its cause names it. nil for a request asked on its
 // own, or once that call ended
 func Cause(ctx context.Context) context.Context {
 	if s, ok := ctx.Value(servingKey{}).(serving); ok {

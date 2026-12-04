@@ -42,14 +42,14 @@ func (v *Verbs) Share(ctx context.Context, from From, id, peer string) (room.Sha
 	if copied, ok, err := v.copyOf(ctx, id, false); err != nil {
 		return room.Share{}, err
 	} else if ok {
-		return room.Share{}, refuse(room.ErrReplica, "Only %s, the home of the room, shares it.", copied.Label)
+		return room.Share{}, refuse(room.ErrReplica, "Only %s, the room's host, can share it.", copied.Label)
 	}
 	found, err := v.own(ctx, id, false)
 	if err != nil {
 		return room.Share{}, err
 	}
 	if v.peers == nil {
-		return room.Share{}, refuse(room.ErrInvalid, "This icebath reaches no peers, so the room can't be shared.")
+		return room.Share{}, refuse(room.ErrInvalid, "This icebath has no peer support, so the room can't be shared.")
 	}
 	target, err := v.peers.Target(v.config.In(from.Profile), strings.TrimSpace(peer))
 	if err != nil {
@@ -69,7 +69,7 @@ func (v *Verbs) Unshare(ctx context.Context, from From, id, peer string) (room.S
 	if copied, ok, err := v.copyOf(ctx, id, false); err != nil {
 		return room.Share{}, err
 	} else if ok {
-		return room.Share{}, refuse(room.ErrReplica, "Only %s, the home of the room, shares it.", copied.Label)
+		return room.Share{}, refuse(room.ErrReplica, "Only %s, the room's host, can share it.", copied.Label)
 	}
 	found, err := v.store.Room(ctx, id, true)
 	if err != nil {
@@ -111,7 +111,7 @@ type Promoted struct {
 
 // Continues the copy kept here as a room this icebath hosts, at the epoch after the one its home hosted it at, for the reason given: its
 // log as kept, members of this computer seated as such and the others reached through the peers here, and the changes queued on the copy
-// made here as the person here. The home gives the room up as soon as it learns of it, at the next sync it makes
+// made here as the user here. The home gives the room up as soon as it learns of it, at the next sync it makes
 func (v *Verbs) Promote(ctx context.Context, from From, id, reason string) (Promoted, error) {
 	copied, ok, err := v.copyOf(ctx, id, false)
 	if err != nil {
@@ -122,7 +122,7 @@ func (v *Verbs) Promote(ctx context.Context, from From, id, reason string) (Prom
 	}
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		reason = copied.Label + ", the home of the room, is gone."
+		reason = copied.Label + ", the room's host, is gone."
 	}
 	// What was queued for the home, with the files of its messages, is read before the copy goes
 	ops, err := v.store.Outbox(ctx, copied.Room.ID)
@@ -168,13 +168,13 @@ func (v *Verbs) Promote(ctx context.Context, from From, id, reason string) (Prom
 		out.Applied++
 	}
 	if err := v.store.ClearOutbox(ctx, promoted.ID); err != nil {
-		log.Warn().Str("room", promoted.ID).Err(err).Msg("The changes queued on a copy that was continued here could not be let go")
+		log.Warn().Str("room", promoted.ID).Err(err).Msg("The queued changes on a promoted room copy could not be cleared")
 	}
 	v.runtime.Wake()
 	return out, nil
 }
 
-// Makes a change queued on a copy, once the room is hosted here, as the person here
+// Makes a change queued on a copy, once the room is hosted here, as the user here
 func (v *Verbs) replay(ctx context.Context, from From, found room.Room, op room.Op, uploads []room.Uploaded) error {
 	if op.Op == room.OpSend {
 		var said queuedSend
@@ -205,7 +205,7 @@ func (v *Verbs) replay(ctx context.Context, from From, found room.Room, op room.
 	case room.OpContinue:
 		_, err = v.Continue(ctx, from, found.ID, change.Discussion)
 	case room.OpApprove, room.OpRetry, room.OpDiscard:
-		// What a reply of the home waited on is not this icebath's: the replies start afresh here
+		// What a reply of the home waited on is not this icebath's: the replies start again here
 	case room.OpDisband:
 		_, _, err = v.Disband(ctx, from, found.ID)
 	}

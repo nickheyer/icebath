@@ -31,10 +31,10 @@ func (c checks) use(ctx context.Context, cfg *config.Config) ([]doctor.Finding, 
 	said := lang.Of(ctx)
 	written := strings.TrimSpace(cfg.GetString(languagesconfig.Use))
 	if written != "" && c.languages.Chosen(cfg) == "" {
-		return []doctor.Finding{{Status: doctor.Warn, Text: said.T("The language the settings name is not one icebath has"),
+		return []doctor.Finding{{Status: doctor.Warn, Text: said.T("The configured language is not available"),
 			Detail: written, Fix: said.T("Pick a language in /language, or reset Language."), Key: "unknown"}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: said.T("icebath speaks %s to the people of this profile",
+	return []doctor.Finding{{Status: doctor.Good, Text: said.T("icebath speaks %s to this profile's users",
 		c.languages.For(cfg).Endonym()), Key: "spoken"}}, nil
 }
 
@@ -45,11 +45,11 @@ func (c checks) catalogs(ctx context.Context, cfg *config.Config) ([]doctor.Find
 	var findings []doctor.Finding
 	for _, problem := range c.languages.Problems(cfg) {
 		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: said.Say(problem.Text), Detail: said.Say(problem.Where),
-			Fix: said.T("Correct the catalog, or remove what it says wrongly: icebath says the English of those texts meanwhile."),
+			Fix: said.T("Fix the catalog or remove the bad entries. icebath uses English for those texts meanwhile."),
 			Key: problem.Language + ":" + problem.Where.String() + ":" + problem.Text.String()})
 	}
 	if len(findings) == 0 {
-		return []doctor.Finding{{Status: doctor.Good, Text: said.T("Every catalog of the profile reads and keeps the placeholders of its English"),
+		return []doctor.Finding{{Status: doctor.Good, Text: said.T("Every profile catalog is readable and keeps the English placeholders"),
 			Key: "whole"}}, nil
 	}
 	return findings, nil

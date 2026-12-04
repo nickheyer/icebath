@@ -16,7 +16,7 @@ import (
 // Id editors know the option by that says when the agent asks before it changes a file
 const editsOption = "edit_approval_policy"
 
-// The file tools ask before they change a file as the person says in their editor: the way a session works there, which the session
+// The file tools ask before they change a file as the user says in their editor: the way a session works there, which the session
 // keeps among its own settings
 func Register(registry *acp.Registry) {
 	registry.Register(edits{host: registry.Host()})

@@ -13,7 +13,7 @@ const Shortest = 45 * time.Minute
 const unlisted = 4230 * time.Minute
 
 // Longest lifetimes Graph gives subscriptions of each kind of resource, as its documentation of the subscription resource lists them, the
-// first of the list whose words the resource holds deciding; words are matched against the resource in lower case with slashes around it
+// first of the list whose words the resource holds deciding. Words are matched against the resource in lower case with slashes around it
 var lifetimes = []struct {
 	words []string
 	limit time.Duration
@@ -38,7 +38,7 @@ var lifetimes = []struct {
 	{[]string{"/users", "/groups", "/me", "/directory", "/devices", "/applications", "/serviceprincipals"}, 41760 * time.Minute},
 }
 
-// Longest a subscription of the resource may last, as Graph's table has it; with resource data, an Outlook message, event or contact
+// Longest a subscription of the resource may last, as Graph's table has it. With resource data, an Outlook message, event or contact
 // lasts a day at most
 func Longest(resource string, data bool) time.Duration {
 	lowered := "/" + strings.Trim(plainResource(resource), "/") + "/"

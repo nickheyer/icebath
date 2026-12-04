@@ -94,7 +94,7 @@ func UsageOf(message *providerv1.AccountUsage) *AccountUsage {
 	return u
 }
 
-// Lines of the reading: bars under the plan's name for a plan sold by its windows, else each window's share left and when it resets
+// Lines of the reading: bars under the plan's name for a plan sold by its windows, otherwise each window's share left and when it resets
 func (u *AccountUsage) Lines(markdown bool) []string {
 	if u == nil {
 		return nil
@@ -201,7 +201,7 @@ func PercentUsed(fraction float64) string {
 	return fmt.Sprintf("%d%%", points/100)
 }
 
-// When a window starts over, as resets in a length of time in words; resets soon once that is under a minute
+// When a window starts over, as resets in a length of time in words. Resets soon once that is under a minute
 func ResetsIn(at, now time.Time) string {
 	left := at.Sub(now)
 	if left < time.Minute {

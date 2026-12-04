@@ -23,13 +23,13 @@ const swarmRoot = "Kanban Swarm v1 planning/root card. This card is completed im
 // What the verifier and the synthesizer of a swarm are told to do
 const (
 	swarmVerify = "Review every worker handoff and blackboard update. Gate the swarm: complete only with metadata {\"gate\": \"pass\"} " +
-		"when evidence is sufficient; otherwise block with exact missing work."
+		"when evidence is sufficient. Otherwise block with exact missing work."
 	swarmSynthesize = "Synthesize the verified worker outputs into the final deliverable. Do not start until the verifier has passed " +
 		"the gate."
 )
 
 // Summary the root of a swarm is completed with, once the tasks under it are laid out
-const swarmPlanned = "Swarm topology planned; root remains the shared blackboard."
+const swarmPlanned = "Swarm topology planned. Root remains the shared blackboard."
 
 // What a swarm is made of
 type SwarmSpec struct {
@@ -62,7 +62,7 @@ type Swarm struct {
 }
 
 // Lays out a swarm in one write: a root that is the swarm's blackboard, a task of each worker under it, a verifier that waits on every
-// worker and gates their work, a synthesizer that waits on the verifier, and how they are laid out posted on the root; then completes the
+// worker and gates their work, a synthesizer that waits on the verifier, and how they are laid out posted on the root. Then completes the
 // root so the workers start. A key that laid out a swarm before gives that swarm back as its root's blackboard says it was laid out, its
 // root completed when it still waits
 func (s *Store) Swarm(ctx context.Context, spec SwarmSpec) (Swarm, error) {
@@ -73,9 +73,9 @@ func (s *Store) Swarm(ctx context.Context, spec SwarmSpec) (Swarm, error) {
 	case goal == "":
 		return Swarm{}, errors.New("A swarm needs a goal.")
 	case spec.Verifier == "":
-		return Swarm{}, errors.New("A swarm needs the profile of its verifier.")
+		return Swarm{}, errors.New("A swarm needs a verifier profile.")
 	case spec.Synthesizer == "":
-		return Swarm{}, errors.New("A swarm needs the profile of its synthesizer.")
+		return Swarm{}, errors.New("A swarm needs a synthesizer profile.")
 	case len(spec.Workers) == 0:
 		return Swarm{}, errors.New("A swarm needs at least one worker.")
 	}
@@ -85,7 +85,7 @@ func (s *Store) Swarm(ctx context.Context, spec SwarmSpec) (Swarm, error) {
 		spec.Workers[i].Profile = strings.ToLower(strings.TrimSpace(spec.Workers[i].Profile))
 		switch who := spec.Workers[i].Profile; {
 		case who == "":
-			return Swarm{}, fmt.Errorf("Worker %d of the swarm names no profile.", i+1)
+			return Swarm{}, fmt.Errorf("Swarm worker %d has no profile.", i+1)
 		case strings.TrimSpace(spec.Workers[i].Title) == "":
 			return Swarm{}, fmt.Errorf("Worker %d of the swarm has no title.", i+1)
 		case !slices.Contains(profiles, who):
@@ -98,7 +98,7 @@ func (s *Store) Swarm(ctx context.Context, spec SwarmSpec) (Swarm, error) {
 		}
 	}
 	createdBy := cmp.Or(strings.TrimSpace(spec.CreatedBy), "swarm-orchestrator")
-	// The project of the swarm is found once, before the write, and every task of the swarm is linked to it; a key that laid out a swarm
+	// The project of the swarm is found once, before the write, and every task of the swarm is linked to it. A key that laid out a swarm
 	// before finds that swarm whatever its project would be now, its root's workspace and project taken as they are
 	place, err := s.projectFor(ctx, Spec{Workspace: spec.Workspace, Assignee: createdBy, Project: spec.Project, Unlinked: spec.Unlinked})
 	if err != nil {
@@ -145,7 +145,7 @@ func (t *tx) layOut(ctx context.Context, spec SwarmSpec, place Spec, goal, creat
 	id, waits := root.Task.ID, root.Task.Status == Blocked
 	if root.Existing {
 		if root.Task.Role != RoleRoot {
-			return Swarm{}, false, fmt.Errorf("The key %s names the task %s, which is no swarm's root. Give the swarm another key.",
+			return Swarm{}, false, fmt.Errorf("The key %s belongs to the task %s, which is not a swarm root. Give the swarm another key.",
 				spec.Key, id)
 		}
 		comments, err := rowsOf(ctx, t, scanComment, `SELECT `+commentColumns+` FROM task_comments WHERE task_id = ? ORDER BY id`, id)
@@ -241,7 +241,7 @@ func (s *Store) Post(ctx context.Context, root, author, key string, value any) e
 	root, author, key = strings.TrimSpace(root), strings.TrimSpace(author), strings.TrimSpace(key)
 	switch {
 	case root == "":
-		return errors.New("A blackboard update needs the root task of its swarm.")
+		return errors.New("A blackboard update needs its swarm's root task.")
 	case author == "":
 		return errors.New("A blackboard update needs the name of who posts it.")
 	case key == "":
@@ -265,7 +265,7 @@ func blackboardUpdate(key string, value any) (string, error) {
 }
 
 // What the blackboard of the swarm's root holds: the newest value of every key its updates posted, read oldest first so a later one wins,
-// and under _authors who posted each; comments that are no update, or no update that reads, are left out
+// and under _authors who posted each. Comments that are no update, or no update that reads, are left out
 func (s *Store) Blackboard(ctx context.Context, root string) (map[string]any, error) {
 	if _, err := s.Task(ctx, root); err != nil {
 		return nil, err

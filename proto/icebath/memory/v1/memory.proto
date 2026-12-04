@@ -27,7 +27,7 @@ service MemoryService {
 
 message StateRequest {
   string profile = 1;
-  // Whether a person reads the writes waiting now, which Doctor counts as the queue looked at
+  // Whether a user reads the writes waiting now, which Doctor counts as the queue looked at
   bool looked = 2;
 }
 
@@ -40,10 +40,10 @@ message Target {
   int64 used = 4;
   int64 limit = 5;
   bool enabled = 6;
-  // Name of the file as a person reads it, and what it holds
+  // Name of the file as a user reads it, and what it holds
   string title = 7;
   string about = 8;
-  // When each entry was written, by its place in entries; the Unix epoch for one whose writing no record holds
+  // When each entry was written, by its place in entries. The Unix epoch for one whose writing no record holds
   repeated google.protobuf.Timestamp written = 9;
 }
 
@@ -73,7 +73,7 @@ message Service {
   string lacks = 5;
   repeated string settings = 6;
   repeated string tools = 7;
-  // Package of the program it runs, which installs from Programs; empty for none
+  // Package of the program it runs, which installs from Programs. Empty for none
   string program = 8;
 }
 
@@ -111,7 +111,7 @@ message PendingRequest {
 }
 
 message ChangeResponse {
-  // What became of it, as a person reads it
+  // What became of it, as a user reads it
   string message = 1;
 }
 
@@ -147,14 +147,14 @@ message Category {
 // One thing that happened on the journey, a mark on its timeline
 message JourneyEvent {
   google.protobuf.Timestamp at = 1;
-  // remembered, learned, changed or curated: an entry of the notes written, a skill made, a skill changed by the agent or the person, or
+  // remembered, learned, changed or curated: an entry of the notes written, a skill made, a skill changed by the agent or the user, or
   // the curator's work on a skill
   string kind = 2;
   // Node it is of, empty for a skill the journey no longer holds
   string node = 3;
   // Name of the skill, or the first line of the entry
   string name = 4;
-  // What happened, a sentence a person reads
+  // What happened, a sentence a user reads
   string what = 5;
 }
 
@@ -173,7 +173,7 @@ message NodeRequest {
 
 message NodeResponse {
   string text = 1;
-  // A skill, whose whole SKILL.md the text is, else an entry of the notes
+  // A skill, whose whole SKILL.md the text is, otherwise an entry of the notes
   bool skill = 2;
 }
 

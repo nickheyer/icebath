@@ -41,7 +41,7 @@ func (c checks) services(_ context.Context, cfg *config.Config) ([]doctor.Findin
 		switch {
 		case errors.As(err, &unregistered):
 			setting := kind.setting
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: kind.what + " name the service " + unregistered.Name + ", which no plugin brings",
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: kind.what + " use the service " + unregistered.Name + ", which no plugin provides",
 				Key: "unknown:" + string(kind.kind), Fix: "Pick a service in " + kind.page + ".",
 				Repair: func(context.Context) (string, error) {
 					return kind.what + " go to the first service set up", cfg.Set(setting, generationconfig.Auto)

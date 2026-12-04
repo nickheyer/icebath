@@ -166,7 +166,7 @@ func (e egress) setup() *cobra.Command {
 	return command
 }
 
-// Exit status of a turn that failed: its error, else a plain failure once the reason was said
+// Exit status of a turn that failed: its error, otherwise a plain failure once the reason was said
 func cmpErr(err error) error {
 	if err != nil {
 		return err
@@ -174,7 +174,7 @@ func cmpErr(err error) error {
 	return cli.Exit(1)
 }
 
-// Runs a turn of hiding the keys, printing each step as the server tells it and how it ended; whether it did what was asked
+// Runs a turn of hiding the keys, printing each step as the server tells it and how it ended. Whether it did what was asked
 func (e egress) turn(ctx context.Context, c *cli.Console, request *egressv1.TurnRequest) (bool, error) {
 	stream, err := e.service.Turn(ctx, request)
 	if err != nil {

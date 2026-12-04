@@ -13,7 +13,7 @@ import (
 
 // Gives the new name of a renamed profile to every task given to it or made by it, every run it ran and every follow of its chats and
 // sessions on the boards, each board in one write, so its tasks start as it, its next attempt goes on in the session an interrupted one
-// left and its follows are told as before; the folders boards were archived to too, so a board brought back works as it did: how many
+// left and its follows are told as before. The folders boards were archived to too, so a board brought back works as it did: how many
 // tasks and follows moved. A board that can't be opened or written is named in the error and the others move all the same
 func (b *Boards) Rename(ctx context.Context, old, renamed string) (tasks, follows int, err error) {
 	if old == "" || renamed == "" || old == renamed {
@@ -61,7 +61,7 @@ func (b *Boards) Rename(ctx context.Context, old, renamed string) (tasks, follow
 	return tasks, follows, errors.Join(errs...)
 }
 
-// Puts the new name of a profile in the place of the old in the tasks, runs and follows the querier reaches; how many tasks and follows
+// Puts the new name of a profile in the place of the old in the tasks, runs and follows the querier reaches. How many tasks and follows
 // took it
 func renameIn(ctx context.Context, q sqlitex.Querier, old, renamed string) (int, int, error) {
 	assigned, err := q.ExecContext(ctx, `UPDATE tasks SET assignee = ? WHERE assignee = ?`, renamed, old)
@@ -138,7 +138,7 @@ func (b *Boards) Unfollow(ctx context.Context, profile string) (int, error) {
 	return dropped, errors.Join(errs...)
 }
 
-// Drops the follows of the profile the querier reaches; how many
+// Drops the follows of the profile the querier reaches. How many
 func unfollowIn(ctx context.Context, q sqlitex.Querier, profile string) (int, error) {
 	gone, err := q.ExecContext(ctx, `DELETE FROM subscriptions WHERE profile = ?`, profile)
 	if err != nil {
@@ -149,7 +149,7 @@ func unfollowIn(ctx context.Context, q sqlitex.Querier, profile string) (int, er
 }
 
 // Runs the change on the file of a board archived to a folder, which no store opens: on connections of its own closed after, in one
-// transaction; nothing for a folder with no file
+// transaction. Nothing for a folder with no file
 func (b *Boards) aside(ctx context.Context, path string, change func(q sqlitex.Querier) error) error {
 	if !fsx.IsFile(path) {
 		return nil

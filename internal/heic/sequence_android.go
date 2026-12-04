@@ -23,7 +23,7 @@ func decodeWasmAll(r io.Reader) (*HEIC, error) {
 				copy(img.Pix, f)
 				out.Image = append(out.Image, img)
 
-				// Frames are display-ordered; durations pair by index (exact for constant frame rate).
+				// Frames are display-ordered. Durations pair by index (exact for constant frame rate).
 				delay := 0.0
 				if i < len(info.durations) {
 					delay = float64(info.durations[i]) / float64(info.timescale)

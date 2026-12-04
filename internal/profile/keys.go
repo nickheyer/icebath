@@ -19,7 +19,7 @@ func Unkeyed(cfg *config.Config, data []byte) []byte {
 }
 
 // A config.yaml that holds no credentials, such as one a backup without keys holds, with each credential of live put back where it holds
-// none, so writing it over live keeps the keys live has; the data as it is when either does not parse
+// none, so writing it over live keeps the keys live has. The data as it is when either does not parse
 func Rekeyed(cfg *config.Config, data, live []byte) []byte {
 	var doc yaml.Node
 	if yaml.Unmarshal(bytes.TrimPrefix(live, bom), &doc) != nil || doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 ||

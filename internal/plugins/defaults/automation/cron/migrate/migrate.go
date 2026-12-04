@@ -18,8 +18,8 @@ type landers struct {
 	scheduler *server.Scheduler
 }
 
-// Work another agent ran on a schedule, made a scheduled job of the profile through the scheduler's own checks; one the program still
-// runs waits, paused, until the person resumes it, so it never runs twice
+// Work another agent ran on a schedule, made a scheduled job of the profile through the scheduler's own checks. One the program still
+// runs waits, paused, until the user resumes it, so it never runs twice
 func Register(registry *migrate.Registry, scheduler *server.Scheduler) {
 	l := landers{scheduler: scheduler}
 	registry.Register(migrate.Landers{{Kind: migrate.Job{}.Kind(), Plan: l.plan, Land: l.land, Undo: l.undo}})
@@ -72,13 +72,13 @@ func (l landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing
 	}
 	held, err := l.named(cfg, v.Name)
 	if err != nil {
-		return migrate.Fit{State: migrate.Refused, Why: "The scheduled jobs of the profile can't be read: " + strs.Sentence(err.Error())}
+		return migrate.Fit{State: migrate.Refused, Why: "The profile's scheduled jobs can't be read: " + strs.Sentence(err.Error())}
 	}
 	fit := migrate.Fit{To: "Scheduled jobs › " + v.Name, Digest: digest(held)}
 	does := "Makes the scheduled job " + v.Name + ", " + v.Schedule
 	if v.Paused {
 		does += ", paused until you resume it"
-		fit.Note = "It stays paused so it does not run here while the other program still runs it; resume it on the Scheduled jobs page."
+		fit.Note = "It stays paused so it does not run here while the other program still runs it. Resume it on the Scheduled jobs page."
 	}
 	switch {
 	case held == nil:
@@ -200,7 +200,7 @@ func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.La
 	}
 	job := jobs[at]
 	if digest(job) != landed.Digest {
-		return "The job " + job.Name + " changed since, so it stays as it is.", nil
+		return "The job " + job.Name + " changed after the import, so it was left alone.", nil
 	}
 	if before, ok := landed.Before.(map[string]any); ok && landed.Did == migrate.Replaced {
 		prompt, _ := before["prompt"].(string)
@@ -211,13 +211,13 @@ func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.La
 		// Paused or running as it was, in the one save that sets back what the replace wrote: its prompt, schedule, skills, zone and folder
 		paused, _ := before["paused"].(bool)
 		back := server.Spec{Prompt: &prompt, Schedule: &schedule, Skills: &skills, Timezone: &zone, Workdir: &dir, Paused: &paused}
-		said := "Set the job " + job.Name + " back as it was."
-		// A job that had run all its runs is set back paused, as a schedule set anew would have it run again on its own
+		said := "Restored the job " + job.Name + "."
+		// A job that had run all its runs is set back paused, as a schedule set again would have it run again on its own
 		if done, _ := before["completed"].(bool); done {
 			why := "It had run all its runs before an import replaced it. Resume it to run it again."
 			paused = true
 			back.PausedReason = &why
-			said = "Set the job " + job.Name + " back as it was, paused, as it had run all its runs."
+			said = "Restored the job " + job.Name + " as paused because it had finished all its runs."
 		}
 		if _, err := l.scheduler.Edit(ctx, cfg, job.ID, back); err != nil {
 			return "", err

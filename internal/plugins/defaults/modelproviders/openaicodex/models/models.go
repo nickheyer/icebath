@@ -30,7 +30,7 @@ import (
 // Catalog and windows of the models a ChatGPT account reaches through Codex, as its backend lists them for the account's token
 type catalog struct {
 	mu sync.Mutex
-	// Windows and largest windows the backend listed for each token and address, and when; an empty listing is tried again sooner
+	// Windows and largest windows the backend listed for each token and address, and when. An empty listing is tried again sooner
 	listed map[string]listing
 }
 
@@ -58,20 +58,20 @@ func Register(registry *models.Registry) {
 	registry.Register(shared)
 }
 
-// Speed tiers the token's catalog lists for the model, legacy fast as priority, read through the profile's network settings; nil when the
+// Speed tiers the token's catalog lists for the model, legacy fast as priority, read through the profile's network settings. nil when the
 // catalog says nothing of them
 func Tiers(ctx context.Context, cfg *config.Config, token, base, model string) map[string]bool {
 	return shared.listing(ctx, cfg, token, base).tiers[strings.TrimSuffix(strings.TrimSpace(model), VariantSuffix)]
 }
 
-// Cyber access programs the token's catalog lists for the model, read through the profile's network settings; nil when the catalog says
+// Cyber access programs the token's catalog lists for the model, read through the profile's network settings. nil when the catalog says
 // nothing of them
 func Programs(ctx context.Context, cfg *config.Config, token, base, model string) map[string]bool {
 	return shared.listing(ctx, cfg, token, base).programs[strings.TrimSuffix(strings.TrimSpace(model), VariantSuffix)]
 }
 
-// Speed tiers an entry lists: its service_tiers' ids, else its additional_speed_tiers with fast as priority; none for an empty list, nil
-// when it lists neither or lists them malformed
+// Speed tiers an entry lists: its service_tiers' ids, otherwise its additional_speed_tiers with fast as priority. None for an empty list,
+// nil when it lists neither or lists them malformed
 func tiersOf(entry map[string]any) map[string]bool {
 	tiers, isList := entry["service_tiers"].([]any)
 	if isList && len(tiers) > 0 {
@@ -129,7 +129,7 @@ func (c *catalog) Models(context.Context, *config.Config, provider.Route) ([]str
 	return nil, false
 }
 
-// Models the backend lists for the account, else those the Codex CLI pins or last listed and the curated ones, a stand in
+// Models the backend lists for the account, otherwise those the Codex CLI pins or last listed and the curated ones, a stand in
 func (c *catalog) Catalog(ctx context.Context, env *models.Env) (models.Catalog, bool) {
 	route := env.Route
 	if route.Spec != openaicodexconfig.Name {
@@ -265,7 +265,7 @@ func verified(model string) (int, bool) {
 	return 0, false
 }
 
-// Window of the route's Codex model: what the backend lists for the account, else the fallback table; a 900k variant at its verified
+// Window of the route's Codex model: what the backend lists for the account, otherwise the fallback table. A 900k variant at its verified
 // window, capped by the largest the backend lists. A Codex proxy at an address no kind claims answers from the table, capped the same way
 func (c *catalog) ContextLength(ctx context.Context, env *models.Env) (int, bool) {
 	route := env.Route
@@ -421,7 +421,7 @@ func Entries(ctx context.Context, cfg *config.Config, token, base string) ([]any
 	return nil, nil
 }
 
-// Visible slugs the backend lists for the account, by their priority then name; none when it refuses or can't be reached
+// Visible slugs the backend lists for the account, by their priority then name. None when it refuses or can't be reached
 func fetchModels(ctx context.Context, cfg *config.Config, token, base string) []string {
 	if !Probeable(token, cmp.Or(base, openaicodexconfig.BaseURL)) {
 		return nil
@@ -464,7 +464,7 @@ func ranked(entries []any) []string {
 	return strs.Unique(out)
 }
 
-// Folder of the Codex CLI: CODEX_HOME of the profile's environment, else .codex in the home folder
+// Folder of the Codex CLI: CODEX_HOME of the profile's environment, otherwise .codex in the home folder
 func codexHome(cfg *config.Config) string {
 	if explicit := strings.TrimSpace(cfg.Getenv("CODEX_HOME")); explicit != "" {
 		return fsx.ExpandHome(explicit)

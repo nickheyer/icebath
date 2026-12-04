@@ -18,7 +18,7 @@ func Register(registry *slash.Slash, verbs *doctorserver.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "doctor", Usage: doctorserver.Usage,
-		Help: "Check this install of icebath, say what is wrong and repair what can be repaired", Run: c.doctor}}
+		Help: "Check this icebath install and repair what can be repaired", Run: c.doctor}}
 }
 
 // Runs the words after /doctor on the profile of the session they were typed in. Words not understood answer with what they take, which

@@ -44,7 +44,7 @@ func (specs) Specs() []provider.Spec {
 	}}
 }
 
-// Claude on Vertex is served only by Anthropic's publisher endpoint, over the Anthropic Messages API; every other model by the OpenAI
+// Claude on Vertex is served only by Anthropic's publisher endpoint, over the Anthropic Messages API. Every other model by the OpenAI
 // compatible one
 func mode(model string) provider.APIMode {
 	if strings.Contains(strings.ToLower(model), "claude") {

@@ -31,7 +31,7 @@ type Project struct {
 	Description string `json:"description,omitempty"`
 	// Short mark shown before its name, such as an emoji, empty for none
 	Icon string `json:"icon,omitempty"`
-	// Main folder first, then the others in the order they were added; never empty
+	// Main folder first, then the others in the order they were added. Never empty
 	Folders []Folder  `json:"folders"`
 	Created time.Time `json:"created_at"`
 	// Hidden from the lists and holding no session until it is restored
@@ -55,7 +55,7 @@ func (p Project) Main() string {
 	return p.Folders[0].Path
 }
 
-// Name as a person reads it, its mark before it when it has one
+// Name as a user reads it, its mark before it when it has one
 func (p Project) Title() string {
 	if p.Icon == "" {
 		return p.Name
@@ -168,11 +168,11 @@ func (r *Registry) Hooks() Hooks {
 	}
 }
 
-// Hooks of the registrant that keeps the board of the slug, in any case, and the slug as it lists the board: an error the person reads
+// Hooks of the registrant that keeps the board of the slug, in any case, and the slug as it lists the board: an error the user reads
 // when no registrant does
 func (r *Registry) keeper(board string) (Hooks, string, error) {
 	if board = strings.TrimSpace(board); board == "" {
-		return Hooks{}, "", errors.New("Name the board of tasks by its slug.")
+		return Hooks{}, "", errors.New("Give the task board's slug.")
 	}
 	var known []string
 	var errs []error
@@ -197,9 +197,9 @@ func (r *Registry) keeper(board string) (Hooks, string, error) {
 func noBoard(board string, known []string, err error) error {
 	switch {
 	case err != nil:
-		return fmt.Errorf("The board %s was not found, as the boards of tasks could not all be read: %w", board, err)
+		return fmt.Errorf("The board %s was not found because some task boards could not be read: %w", board, err)
 	case len(known) == 0:
-		return fmt.Errorf("There is no board %s, as no board of tasks is kept here.", board)
+		return fmt.Errorf("There is no board %s. No task boards exist here.", board)
 	}
 	return fmt.Errorf("There is no board %s. The boards are %s.", board, strs.And(known))
 }
@@ -219,7 +219,7 @@ type Projects struct {
 	// project a folder is in
 	realMu sync.Mutex
 	real   map[string]realAt
-	// What hears of each session that moved to another folder, and why the tools of a profile may not read a folder; nil for nothing
+	// What hears of each session that moved to another folder, and why the tools of a profile may not read a folder. nil for nothing
 	moving func(ctx context.Context, cfg *config.Config, moved Moved)
 	guard  func(cfg *config.Config, path string) string
 }
@@ -242,7 +242,7 @@ func New(cfg *config.Config, stores *sessions.Sessions, host *terminal.Terminal)
 	return p
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (p *Projects) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = p

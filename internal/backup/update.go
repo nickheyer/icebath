@@ -23,10 +23,10 @@ type Taken struct {
 // How long the backup before an update waits for a backup or a restore going on
 const updateWait = time.Minute
 
-// Takes what the person asked for this update, or what Before an update says when mode is empty: off takes nothing, snapshot the snapshot
+// Takes what the user asked for this update, or what Before an update says when mode is empty: off takes nothing, snapshot the snapshot
 // of every profile, full the snapshot and an archive of everything in the folder of archives, keys and passwords in it as it stays on this
 // computer. A database the snapshot finds damaged is said, with whether the snapshot holds a good copy of it. Each step is said as a line
-// a person reads, say may be nil
+// a user reads, say may be nil
 func (b *Backup) BeforeUpdate(ctx context.Context, mode string, say func(line string)) Taken {
 	if say == nil {
 		say = func(string) {}
@@ -44,7 +44,7 @@ func (b *Backup) BeforeUpdate(ctx context.Context, mode string, say func(line st
 		taken.Problems = append(taken.Problems, text)
 		say(text)
 	}
-	say("Taking a snapshot of every profile…")
+	say("Taking a snapshot of every profile...")
 	err := b.exclusive(ctx, updateWait, func() error {
 		id, err := b.snapshot(ctx, "before update", ByUpdate, Scope{Shared: true})
 		taken.Snapshot = id
@@ -62,7 +62,7 @@ func (b *Backup) BeforeUpdate(ctx context.Context, mode string, say func(line st
 	if mode != backupconfig.Full {
 		return taken
 	}
-	say("Taking a full backup…")
+	say("Taking a full backup...")
 	started := time.Now()
 	var made Made
 	err = b.exclusive(ctx, updateWait, func() error {
@@ -75,7 +75,7 @@ func (b *Backup) BeforeUpdate(ctx context.Context, mode string, say func(line st
 		problem("No full backup was taken before the update: " + strs.Sentence(err.Error()) + " The update goes on without one.")
 	case made.Incomplete():
 		taken.Archive = made.Path
-		problem(fmt.Sprintf("The full backup %s holds less than it should: %s", fsx.Tilde(made.Path), problems(made.Manifest.Failed, 3)))
+		problem(fmt.Sprintf("The full backup %s is incomplete: %s", fsx.Tilde(made.Path), problems(made.Manifest.Failed, 3)))
 	default:
 		taken.Archive = made.Path
 		say(fmt.Sprintf("Saved %s (%s, %s).", fsx.Tilde(made.Path), strs.Size(float64(made.Size)), strs.Rounded(time.Since(started))))
@@ -110,7 +110,7 @@ func (b *Backup) vouch(ctx context.Context, id string, problem func(string)) {
 				d.Problem))
 			continue
 		}
-		problem(fmt.Sprintf("%s is damaged: %s The snapshot holds no good copy of it either; an older snapshot or an archive may.", d.Path,
+		problem(fmt.Sprintf("%s is damaged: %s The snapshot has no good copy either. Try an older snapshot or an archive.", d.Path,
 			d.Problem))
 	}
 }

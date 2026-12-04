@@ -61,7 +61,7 @@ type signing struct {
 	settings configv1connect.ConfigServiceClient
 	target   Target
 	way      credentials.SignIn
-	// When the sign-in started, which the spinner of its page turns from, and whether it ended; both read and written on the UI loop alone
+	// When the sign-in started, which the spinner of its page turns from, and whether it ended. Both read and written on the UI loop alone
 	since time.Time
 	ended bool
 	mu    sync.Mutex
@@ -154,7 +154,7 @@ func (s *signing) lines(w int) []string {
 	return out
 }
 
-// Opens the page as the next step of the job that started it and runs the sign-in behind it; going back from the page stops the sign-in.
+// Opens the page as the next step of the job that started it and runs the sign-in behind it. Going back from the page stops the sign-in.
 // Once it signs in, what it gave is kept and the job goes on as the target says
 func (s *signing) run() tea.Cmd {
 	ctx, cancel := context.WithCancel(s.kit.Env.Ctx)
@@ -224,7 +224,7 @@ func (s *signing) run() tea.Cmd {
 		// The provider's settings are read here, off the UI thread, before the sign-in that reads them starts
 		prompter.Settings = s.values(ctx)
 		signed, err := s.way.Run(prompter)
-		// A sign-in the person left is dropped. One that finished while they stayed is kept to the end even if they leave meanwhile, so
+		// A sign-in the user left is dropped. One that finished while they stayed is kept to the end even if they leave meanwhile, so
 		// neither a provider nor an account is left half made
 		left := ctx.Err() != nil
 		var account *providerv1.Account
@@ -253,7 +253,7 @@ func (s *signing) run() tea.Cmd {
 	}))
 }
 
-// Why a sign-in failed and what to do next, in words a person can act on
+// Why a sign-in failed and what to do next, in words a user can act on
 func failure(err error, name string) string {
 	switch {
 	case credentials.Cancelled(err):
@@ -349,7 +349,7 @@ func (s *signing) copy(hub *cards.Hub, text, what string) tea.Cmd {
 	})
 }
 
-// Settings of the provider by their names below it, as the profile has them; none for a provider not added yet
+// Settings of the provider by their names below it, as the profile has them. None for a provider not added yet
 func (s *signing) values(ctx context.Context) map[string]string {
 	values := map[string]string{}
 	if s.target.Provider.GetSection() == "" {

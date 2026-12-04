@@ -41,15 +41,15 @@ const (
 	pullBatch = 20
 )
 
-// What the service account may do with its token, and what a person's sign-in lets the agent do as them
+// What the service account may do with its token, and what a user's sign-in lets the agent do as them
 const (
 	botScopes = "https://www.googleapis.com/auth/chat.bot https://www.googleapis.com/auth/pubsub"
 	userScope = "https://www.googleapis.com/auth/chat.messages.create"
 )
 
-const hint = "You are in Google Chat. Bold, italic, struck text, code, blocks of code and links are shown; headings become bold lines " +
-	"and tables are shown as a block of plain text. Keep replies short. To send a file, put MEDIA:/absolute/path on a line of its own: " +
-	"it is sent as the person you answer once they allowed that by writing /setup-files, and a picture with a public address is " +
+const hint = "You are in Google Chat. Bold, italic, struck text, code, blocks of code and links are shown. Headings become bold lines " +
+	"and tables are shown as a block of plain text. Keep replies short. To send a file, put MEDIA:/absolute/path on its own line: " +
+	"it is sent as the user you answer once they allowed that by writing /setup-files, and a picture with a public address is " +
 	"shown without that."
 
 // Markdown as Google Chat shows it, whose links are written in angle brackets
@@ -68,7 +68,7 @@ func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:    chatconfig.Name,
 		Title:   "Google Chat",
-		About:   "A Chat app of yours in Google Workspace",
+		About:   "Your Chat app in Google Workspace",
 		Limit:   messageLimit,
 		Render:  func(markdown string) string { return markup.Render(markdown, dialect) },
 		Buttons: true,
@@ -110,11 +110,11 @@ type app struct {
 	address string
 
 	mu sync.Mutex
-	// Address of the person who wrote last in each chat, as whom a file for the chat is sent
+	// Address of the user who wrote last in each chat, as whom a file for the chat is sent
 	senders map[string]string
 	// Tokens of the people who allowed the agent to send files as them, by their addresses
 	users map[string]*wire.Token
-	// Sign-ins that were started and wait for the code Google gives the person
+	// Sign-ins that were started and wait for the code Google gives the user
 	pending map[string]signIn
 	stop    context.CancelFunc
 	done    chan struct{}
@@ -207,26 +207,26 @@ func (a *app) load(value string) error {
 	if !strings.HasPrefix(value, "{") {
 		var err error
 		if data, err = os.ReadFile(fsx.ExpandHome(value)); err != nil {
-			return fmt.Errorf("The file of the service account's key can't be read: %w. Check Service account in /settings google chat.",
+			return fmt.Errorf("The service account's key file can't be read: %w. Check Service account in /settings google chat.",
 				err)
 		}
 	}
 	if err := json.Unmarshal(data, &a.account); err != nil || a.account.Email == "" || a.account.Key == "" {
-		return errors.New("The service account's key is not the JSON Google hands out for one. Download the key again as JSON.")
+		return errors.New("The service account's key is not a Google service account JSON key. Download the key again as JSON.")
 	}
 	block, _ := pem.Decode([]byte(a.account.Key))
 	if block == nil {
-		return errors.New("The service account's key holds no private key.")
+		return errors.New("The service account's key has no private key.")
 	}
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
 		if parsed, err = x509.ParsePKCS1PrivateKey(block.Bytes); err != nil {
-			return errors.New("The private key of the service account can't be read.")
+			return errors.New("The service account's private key can't be read.")
 		}
 	}
 	key, ok := parsed.(*rsa.PrivateKey)
 	if !ok {
-		return errors.New("The private key of the service account is of a kind Google does not sign with.")
+		return errors.New("The service account's private key type is not supported for Google signing.")
 	}
 	a.key = key
 	return nil
@@ -267,7 +267,7 @@ func (a *app) call(ctx context.Context, method, address string, body, out any) e
 	return a.as(ctx, a.token, method, address, body, out)
 }
 
-// Calls Google with a token, the app's or a person's
+// Calls Google with a token, the app's or a user's
 func (a *app) as(ctx context.Context, token *wire.Token, method, address string, body, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -358,7 +358,7 @@ func (a *app) published(path string) *wire.Keys {
 // its address gets a token of Google's sign-in that names the account, and one set to name its project a token the account signed itself
 func (a *app) admit(ctx context.Context, token string) error {
 	if token == "" {
-		return errors.New("the post carries no token")
+		return errors.New("the post has no token")
 	}
 	issuer := wire.Peek(token).Text("iss")
 	if issuer == a.signer {
@@ -372,7 +372,7 @@ func (a *app) admit(ctx context.Context, token string) error {
 		return nil
 	}
 	if issuer != "https://accounts.google.com" && issuer != "accounts.google.com" {
-		return errors.New("the token is not Google's")
+		return errors.New("the token was not issued by Google")
 	}
 	claims, err := a.published("/oauth2/v3/certs").Verify(ctx, token)
 	if err != nil {
@@ -389,7 +389,7 @@ func (a *app) admit(ctx context.Context, token string) error {
 // named that Google's posts are meant for, takes none
 func (a *app) Posted(w http.ResponseWriter, r *http.Request) {
 	if a.audience == "" {
-		http.Error(w, "This app reads Google's queue and takes no posts.", http.StatusNotFound)
+		http.Error(w, "This app reads Google's queue and does not accept posts.", http.StatusNotFound)
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxPost))

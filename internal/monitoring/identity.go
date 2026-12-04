@@ -27,25 +27,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Labels a person may give every request, by the settings or OTEL_RESOURCE_ATTRIBUTES, each with what a person calls it: a label of
+// Labels a user may give every request, by the settings or OTEL_RESOURCE_ATTRIBUTES, each with what a user calls it: a label of
 // another name is never sent
 var resourceNames = []config.Option{
 	{Value: "service.name", Title: "Service name", About: "What the collector calls icebath, icebath unless given"},
-	{Value: "service.namespace", Title: "Service group", About: "A group of services icebath is one of"},
-	{Value: "deployment.environment.name", Title: "Environment", About: "Such as production or staging"},
+	{Value: "service.namespace", Title: "Service group", About: "icebath's service group"},
+	{Value: "deployment.environment.name", Title: "Environment", About: "For example production or staging"},
 	{Value: "cloud.provider", Title: "Cloud", About: "The cloud icebath runs in, such as aws or gcp"},
-	{Value: "cloud.platform", Title: "Cloud service", About: "The service of the cloud icebath runs on"},
-	{Value: "cloud.region", Title: "Cloud region", About: "Such as eu-west-1"},
+	{Value: "cloud.platform", Title: "Cloud service", About: "The cloud service that hosts icebath"},
+	{Value: "cloud.region", Title: "Cloud region", About: "For example eu-west-1"},
 	{Value: "k8s.cluster.name", Title: "Kubernetes cluster", About: "The cluster icebath runs in"},
 	{Value: "k8s.namespace.name", Title: "Kubernetes namespace", About: "The namespace icebath runs in"},
 }
 
-// Labels a person may give, as the settings offer them
+// Labels a user may give, as the settings offer them
 func labelOptions() []config.Option {
 	return slices.Clone(resourceNames)
 }
 
-// What a label a person gave may hold: words of letters, digits and the marks of names and addresses, at most 128
+// What a label a user gave may hold: words of letters, digits and the marks of names and addresses, at most 128
 var safeValue = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,128}$`)
 
 // Words whose redaction is remembered, the most of them: the words of the code that labels carry are few, and a word past these is checked
@@ -73,7 +73,7 @@ func (m *Monitoring) clean(text string) bool {
 // Bytes of the key ids are made with
 const keySize = 32
 
-// The key the ids of what a person named are made with: read from the monitoring folder of the settings folder, made there the first time;
+// The key the ids of what a user named are made with: read from the monitoring folder of the settings folder, made there the first time;
 // a key of this process alone when it can't be kept, which the doctor says
 func (m *Monitoring) secret() []byte {
 	m.mu.Lock()
@@ -85,7 +85,7 @@ func (m *Monitoring) secret() []byte {
 	return m.key
 }
 
-// Why the key can't be kept, so the ids change at every start; empty while it is kept
+// Why the key can't be kept, so the ids change at every start. Empty while it is kept
 func (m *Monitoring) KeyIssue() string {
 	m.secret()
 	m.mu.Lock()
@@ -93,7 +93,7 @@ func (m *Monitoring) KeyIssue() string {
 	return m.keyIssue
 }
 
-// The key at the path, made and written there when it is missing; one made for this process with why when it can't be read or written
+// The key at the path, made and written there when it is missing. One made for this process with why when it can't be read or written
 func loadKey(path string) ([]byte, string, bool) {
 	data, err := os.ReadFile(path)
 	if err == nil && len(data) >= keySize {
@@ -102,15 +102,15 @@ func loadKey(path string) ([]byte, string, bool) {
 	key := make([]byte, keySize)
 	rand.Read(key)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return key, "The key of the ids sent to the collector can't be read, so they change at every start: " + err.Error() + ".", true
+		return key, "The key for the ids sent to the collector can't be read, so the ids change on every start: " + err.Error() + ".", true
 	}
 	if err := fsx.Write(path, key, 0o600); err != nil {
-		return key, "The key of the ids sent to the collector can't be kept, so they change at every start: " + err.Error() + ".", true
+		return key, "The key for the ids sent to the collector can't be saved, so the ids change on every start: " + err.Error() + ".", true
 	}
 	return key, "", true
 }
 
-// The id a thing a person named leaves this computer as, such as a profile or a job: sixteen hex digits of its digest under a key that
+// The id a thing a user named leaves this computer as, such as a profile or a job: sixteen hex digits of its digest under a key that
 // never leaves, the same for the same thing on this install and saying nothing of it elsewhere
 func (m *Monitoring) Opaque(value string) string {
 	mac := hmac.New(sha256.New, m.secret())
@@ -123,7 +123,7 @@ type Attribute struct {
 	Key, Value string
 }
 
-// What every request says of the process it comes from, in the order it is sent, and the labels a person gave that are not sent, each with
+// What every request says of the process it comes from, in the order it is sent, and the labels a user gave that are not sent, each with
 // why
 func (m *Monitoring) Resource() ([]Attribute, []string) {
 	given, dropped := m.given()
@@ -154,7 +154,7 @@ func (m *Monitoring) Resource() ([]Attribute, []string) {
 }
 
 // The id of this process as the collector names it: of the install, the settings folder and the server, the same from one start to the
-// next; or of a window, which is one process and starts anew each time
+// next. Or of a window, which is one process and starts again each time
 func (m *Monitoring) Instance() string {
 	of := "instance:" + install.ID() + ":" + m.config.Dir() + ":" + string(m.Purpose())
 	if m.Purpose() != install.Server {
@@ -185,8 +185,8 @@ func supervisor() string {
 	return "none"
 }
 
-// The labels a person gave every request, by name, kept to the names allowed and values that are safe words: the settings first, then
-// OTEL_SERVICE_NAME, then OTEL_RESOURCE_ATTRIBUTES; and what was not kept, each in a sentence
+// The labels a user gave every request, by name, kept to the names allowed and values that are safe words: the settings first, then
+// OTEL_SERVICE_NAME, then OTEL_RESOURCE_ATTRIBUTES. And what was not kept, each in a sentence
 func (m *Monitoring) given() (map[string]string, []string) {
 	kept, dropped := map[string]string{}, []string{}
 	take := func(name, value, from string) {

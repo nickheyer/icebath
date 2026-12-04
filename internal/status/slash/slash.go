@@ -26,7 +26,7 @@ func Register(registry *slash.Slash, su *status.Status) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "system", Usage: usage, Help: "Show how this install stands: icebath, models, chat apps, the server and the rest", Run: c.system},
+		{Name: "system", Usage: usage, Help: "Show the install status: icebath, models, chat apps, the server and more", Run: c.system},
 	}
 }
 
@@ -95,17 +95,17 @@ func (c commands) dump(ctx context.Context, call *slash.Call, given slash.Given)
 		keys = true
 	}
 	if keys && call.Platform != app {
-		return slash.Answered("", given.Wrong("The ends of keys are shown in the terminal app alone. Send /system dump for the summary with "+
+		return slash.Answered("", given.Wrong("Key suffixes are only shown in the terminal app. Send /system dump for the summary with "+
 			"each key shown as set."))
 	}
-	said := "Paste this when you ask for help. Keys and passwords show only as set, and what else reads as a secret is masked."
+	said := "Paste this when you ask for help. Keys and passwords only show as set, and anything else that looks like a secret is masked."
 	if keys {
 		said = "Keys show by their first and last four characters, so share this only with someone you trust."
 	}
 	return "```\n" + c.status.Dump(ctx, call.Config, keys) + "```\n\n" + said, nil
 }
 
-// Names of the sections every install has, as a person types them
+// Names of the sections every install has, as a user types them
 func sections() string {
 	var names []string
 	for _, section := range status.Named() {
@@ -114,7 +114,7 @@ func sections() string {
 	return strings.Join(names, ", ")
 }
 
-// Name of the section a person typed the title of, in any case, such as chat apps for chats; among the sections of the report too, for
+// Name of the section a user typed the title of, in any case, such as chat apps for chats. Among the sections of the report too, for
 // those of a name of their own
 func titled(ctx context.Context, su *status.Status, cfg *config.Config, typed string) (string, bool) {
 	for _, section := range status.Named() {

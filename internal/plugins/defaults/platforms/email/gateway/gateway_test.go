@@ -64,11 +64,11 @@ func TestParse(t *testing.T) {
 	}
 	for _, header := range []string{"Auto-Submitted: auto-generated", "Precedence: bulk", "List-Unsubscribe: <mailto:x@y.z>"} {
 		if robot, err := parse([]byte("From: news@b.c\r\n" + header + "\r\n\r\nhi")); err != nil || !robot.automated {
-			t.Errorf("a mail with %q was taken for a person's: %v", header, err)
+			t.Errorf("a mail with %q was taken for a user's: %v", header, err)
 		}
 	}
 	if robot, _ := parse([]byte("From: no-reply@b.c\r\n\r\nhi")); !robot.automated {
-		t.Error("a mail from a no-reply address was taken for a person's")
+		t.Error("a mail from a no-reply address was taken for a user's")
 	}
 }
 

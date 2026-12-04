@@ -310,7 +310,7 @@ type entry struct {
 	button, first int
 	// Sheets the card asked to show inside its frame, the first one showing and the rest waiting behind it
 	sheets []*entry
-	// Card a sheet sits in and the card it was attached for, which may be one tab of a group; nil for any other entry
+	// Card a sheet sits in and the card it was attached for, which may be one tab of a group. nil for any other entry
 	host *entry
 	of   Card
 	// Screen columns of the line of the top edge a click fires the action of, none while it has no action
@@ -583,7 +583,7 @@ func (w *Workspace) insertLeaf(e, at *entry) {
 	target.parent, nl.parent = cut, cut
 }
 
-// Drops the leaf of e, its sibling taking the place of their cut
+// Drops the leaf of e, its sibling replacing their cut
 func (w *Workspace) removeLeaf(e *entry) {
 	n := w.tree.find(e)
 	if n == nil {

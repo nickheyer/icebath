@@ -112,7 +112,7 @@ type screen struct {
 	query  string
 	source string
 	page   int
-	// Installs staged by this page that wait for the person's yes, by the id of the staged copy
+	// Installs staged by this page that wait for the user's yes, by the id of the staged copy
 	waiting map[string]bool
 	// Renderer of the SKILL.md of the skills the page reads
 	markdown *render.Markdown
@@ -136,7 +136,8 @@ type screen struct {
 	ordered    []*skillsv1.Skill
 	fromHub    []*skillsv1.Skill
 	mine       []*skillsv1.Skill
-	// Rows of the page and their cells as last made: every skill while searched, else the categories, what the page opens and the options
+	// Rows of the page and their cells as last made: every skill while searched, otherwise the categories, what the page opens and the
+	// options
 	searched, listed cached
 	// Lists of the pages opened over the page, read again with it
 	views cards.Watched
@@ -172,7 +173,7 @@ type cached struct {
 	cells [][]string
 }
 
-// Something a row does: its name, what it holds or says, what it does, the word on its button, whether it opens a page, and the work; on a
+// Something a row does: its name, what it holds or says, what it does, the word on its button, whether it opens a page, and the work. On a
 // page that lists what it does under headings, the heading of its row
 type act struct {
 	title, value, about, verb string
@@ -450,9 +451,9 @@ func (s *screen) category(name string) *skillsv1.Category { return s.categories[
 // Skills of a category by name, in the order of their names, which the caller only reads
 func (s *screen) skillsOf(category string) []*skillsv1.Skill { return s.byCategory[category] }
 
-// Cells of the rows of the page, the rows kept in s.rows. Every skill while searched, made once for each reading and each theme; else the
-// categories, what the page opens and the options, handed back as the very cells made before while they read the same, so the list keeps
-// what it sifted, measured and painted
+// Cells of the rows of the page, the rows kept in s.rows. Every skill while searched, made once for each reading and each theme. Otherwise
+// the categories, what the page opens and the options, handed back as the very cells made before while they read the same, so the list
+// keeps what it sifted, measured and painted
 func (s *screen) pageCells(searching bool) [][]string {
 	look := s.kit.Env.Theme.ID()
 	if searching {
@@ -483,7 +484,7 @@ func (s *screen) cellsOf(rows []row) [][]string {
 }
 
 // Rows of the page once the skills are read: the categories, what the page opens, the options and the sections of options and the row of
-// the advanced ones; while searched, every skill, each with its state
+// the advanced ones. While searched, every skill, each with its state
 func (s *screen) order(searching bool) []row {
 	if !s.loaded || s.err != nil {
 		return nil

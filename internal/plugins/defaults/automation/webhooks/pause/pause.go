@@ -26,7 +26,7 @@ func Register(registry *pause.Registry, hooks *server.Service) {
 // The events of the profile kept now
 func (h held) Holds(cfg *config.Config) []pause.Hold {
 	return []pause.Hold{{Title: "Webhooks", Waiting: h.hooks.Held(cfg),
-		Resume: "Events that come meanwhile are kept as they came, and run oldest first once the stop is lifted."}}
+		Resume: "Events received in the meantime are kept and run oldest first when the stop is lifted."}}
 }
 
 // Runs the events the lifted stop held

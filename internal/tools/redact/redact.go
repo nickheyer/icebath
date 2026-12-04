@@ -122,7 +122,7 @@ func control(r rune) bool {
 	return r <= 0x1f || r == 0x7f || r >= 0x200b && r <= 0x200f || r >= 0x2028 && r <= 0x202f || r == 0x2060 || r == 0xfeff
 }
 
-// Text of a file the model reads with its secrets masked by a marker that keeps nothing of them; a file that holds secrets, such as a
+// Text of a file the model reads with its secrets masked by a marker that keeps nothing of them. A file that holds secrets, such as a
 // .env, also has the values of its secret named assignments masked
 func File(text string, secret bool) string {
 	return Text(text, secret, nonreusable)
@@ -139,7 +139,7 @@ func Short(value string) string {
 }
 
 // Text as a log file keeps it: every secret in it masked by its ends, the values of secret named assignments too, so whoever reads the log
-// can still tell which key was used and never use one; then every value the logs learned as a secret, once they are open
+// can still tell which key was used and never use one. Then every value the logs learned as a secret, once they are open
 func Logged(text string) string {
 	text = Text(text, true, Ends)
 	if mask := learned.Load(); mask != nil {
@@ -156,7 +156,7 @@ func Learned(mask func(text string) string) {
 	learned.Store(&mask)
 }
 
-// Text with its secrets masked by the mask given, Ends or one that keeps nothing; a text that holds secrets, such as a .env read or an
+// Text with its secrets masked by the mask given, Ends or one that keeps nothing. A text that holds secrets, such as a .env read or an
 // environment dump, also has the values of its secret named assignments masked
 func Text(text string, secret bool, with func(string) string) string {
 	if text == "" {
@@ -454,7 +454,7 @@ func token(value string) string {
 func nonreusable(value string) string {
 	for _, p := range prefixes {
 		if value != "" && strings.HasPrefix(value, p) {
-			return "«redacted:" + p + "…»"
+			return "«redacted:" + p + "...»"
 		}
 	}
 	return "«redacted-secret»"
@@ -828,7 +828,7 @@ func form(text string) string {
 	return strings.Join(pairs, "&")
 }
 
-// Database connection passwords and bare tokens in URL user info masked; a code file's {placeholder} password kept
+// Database connection passwords and bare tokens in URL user info masked. A code file's {placeholder} password kept
 func urlCredentials(text string, code bool) string {
 	text = dbConnection.ReplaceAllStringFunc(text, func(m string) string {
 		loc := dbConnection.FindStringSubmatchIndex(m)

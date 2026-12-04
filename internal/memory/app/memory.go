@@ -39,7 +39,7 @@ type memoryPage struct {
 	err      error
 	// Count of the reads of the state asked for, the one whose answer was taken last, and the one the hub says it waits for, zero for none
 	asked, heard, told uint64
-	// Whether the next read of the state is for a person who opened the writes waiting, which marks them looked at
+	// Whether the next read of the state is for a user who opened the writes waiting, which marks them looked at
 	looking bool
 }
 
@@ -181,7 +181,7 @@ func (p *memoryPage) rows() []memoryRow {
 	return rows
 }
 
-// Options of the area, the services' own left to their pages, and the row of the advanced ones with what it opens; the advanced ones in
+// Options of the area, the services' own left to their pages, and the row of the advanced ones with what it opens. The advanced ones in
 // place while they are few
 func (p *memoryPage) ownOptions() (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	everyday, rare := p.options.Own(memoryconfig.Key)
@@ -334,7 +334,7 @@ func (p *memoryPage) load(then func() tea.Cmd) tea.Cmd {
 			p.views.Refresh()
 			switch {
 			case err != nil && p.hub.Top() != p.root:
-				// The first view says why in place of its rows; a view over it has the reason under it
+				// The first view says why in place of its rows. A view over it has the reason under it
 				return p.hub.Fail(tui.Reason(err))
 			case then == nil || err != nil:
 				return nil
@@ -344,7 +344,7 @@ func (p *memoryPage) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Reads the state and the option rows again at the person's asking, the hub saying so until the state answers
+// Reads the state and the option rows again at the user's asking, the hub saying so until the state answers
 func (p *memoryPage) again() tea.Cmd {
 	p.hub.Busy("Reading memory again...")
 	cmd := p.load(nil)
@@ -554,7 +554,7 @@ func (p *memoryPage) waiting() tea.Cmd {
 					return nil
 				}
 				id := pending[i].GetId()
-				l.Confirm(cards.Question{Text: "Drop this change? Memory stays as it is.", Verb: "Drop", Deletes: true}, func() tea.Cmd {
+				l.Confirm(cards.Question{Text: "Drop this change? Memory stays unchanged.", Verb: "Drop", Deletes: true}, func() tea.Cmd {
 					return p.reject(id)
 				})
 				return nil
@@ -563,7 +563,7 @@ func (p *memoryPage) waiting() tea.Cmd {
 	})
 	view.ToggleDetail()
 	p.watch(view)
-	// The writes are read again as they stand, the person's look at them noted for Doctor
+	// The writes are read again as they stand, the user's look at them noted for Doctor
 	p.looking = true
 	return tea.Batch(p.hub.Push(view), p.load(nil))
 }
@@ -608,7 +608,7 @@ func (p *memoryPage) choose(name string) tea.Cmd {
 	}, func(*configv1.SetResponse) tea.Cmd {
 		note := "The agent keeps only its notes. New sessions start this way."
 		if s := p.find(name); s != nil {
-			note = s.GetTitle() + " remembers for the agent from the next session on."
+			note = s.GetTitle() + " is the agent's memory service starting with the next session."
 		}
 		return tea.Batch(p.hub.Done(note), p.load(nil), p.options.Load(nil))
 	})
@@ -695,11 +695,11 @@ func (p *memoryPage) servicePage(name string) tea.Cmd {
 			case r.install:
 				return []string{s.GetTitle() + " runs the program " + s.GetProgram() + ". Programs installs it."}
 			case r.use:
-				return []string{"Have " + s.GetTitle() + " remember for the agent beside its notes, from the next session on."}
+				return []string{"Use " + s.GetTitle() + " alongside the agent's notes, starting with the next session."}
 			case r.setting != nil:
 				return p.options.Detail(r.setting, view.Cut(i, 2))
 			}
-			return []string{"Settings of " + s.GetTitle() + " that few people change."}
+			return []string{"Advanced " + s.GetTitle() + " settings."}
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, s.GetTitle()+" is no longer there.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -766,7 +766,7 @@ func (p *memoryPage) serviceRows(name string) []serviceRow {
 	return rows
 }
 
-// Options of a service, those of its own section, and the row of its advanced ones with what it opens; in place while they are few
+// Options of a service, those of its own section, and the row of its advanced ones with what it opens. In place while they are few
 func (p *memoryPage) serviceOptions(name string) (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	section := memoryconfig.Section(name)
 	everyday, rare := p.options.Own(section)
@@ -803,7 +803,7 @@ func (p *memoryPage) use(name string) tea.Cmd {
 				}
 				return p.settings.Set(ctx, &configv1.SetRequest{Profile: p.profile, Key: memoryconfig.Service, Value: strconv.Quote(name)})
 			}, func(*configv1.SetResponse) tea.Cmd {
-				return tea.Batch(p.hub.Done(s.GetTitle()+" remembers for the agent from the next session on."), f.End(), p.load(nil),
+				return tea.Batch(p.hub.Done(s.GetTitle()+" is the agent's memory service starting with the next session."), f.End(), p.load(nil),
 					p.options.Load(nil))
 			})
 		})
@@ -837,7 +837,7 @@ func memoryPages(kit *tui.Kit, service memoryv1connect.MemoryServiceClient, name
 	return pages
 }
 
-// Who asked for a staged write, as the person reads it
+// Who asked for a staged write, as the user reads it
 func origin(name string) string {
 	if name == memory.OriginReview {
 		return "Review"

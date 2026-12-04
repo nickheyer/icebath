@@ -30,7 +30,7 @@ const DescribeTask = "profile_describer"
 type Describer struct{}
 
 func (Describer) Tasks() []auxiliary.Task {
-	return []auxiliary.Task{{Name: DescribeTask, Title: "Profile summaries", About: "The model that writes what each profile is good at", Order: 90,
+	return []auxiliary.Task{{Name: DescribeTask, Title: "Profile summaries", About: "The model that writes profile descriptions", Order: 90,
 		Timeout: 60}}
 }
 
@@ -142,7 +142,7 @@ func (s *service) Create(ctx context.Context, request *profilev1.CreateRequest) 
 		Warnings: made.Warnings, Keys: made.Keys}, nil
 }
 
-// Deletes a profile; while other terminals are on it, only once the one asking says to go ahead, and they move to the default profile
+// Deletes a profile. While other terminals are on it, only once the one asking says to go ahead, and they move to the default profile
 func (s *service) Delete(ctx context.Context, request *profilev1.DeleteRequest) (*profilev1.DeleteResponse, error) {
 	done, err := s.profiles.Delete(request.GetName(), profile.Asking{Window: server.WindowID(ctx), Others: request.GetOthers()})
 	if err != nil {
@@ -151,7 +151,7 @@ func (s *service) Delete(ctx context.Context, request *profilev1.DeleteRequest) 
 	return &profilev1.DeleteResponse{Path: done.Path, Done: done.Done, Failed: done.Failed, Failure: done.Failure, Windows: int32(done.Windows)}, nil
 }
 
-// Checks that the window that asks can be on the profile and says how it stands; the window names it from its next request on, and
+// Checks that the window that asks can be on the profile and says how it stands. The window names it from its next request on, and
 // nothing else of this server changes, whichever process the window is in
 func (s *service) Switch(ctx context.Context, request *profilev1.SwitchRequest) (*profilev1.SwitchResponse, error) {
 	if err := s.profiles.Check(request.GetName()); err != nil {
@@ -181,7 +181,7 @@ func (s *service) SetOpening(ctx context.Context, request *profilev1.SetOpeningR
 	return &profilev1.SetOpeningResponse{Profile: shown}, nil
 }
 
-// Renames a profile; while other terminals are on it, only once the one asking says to go ahead, and they follow it to the new name
+// Renames a profile. While other terminals are on it, only once the one asking says to go ahead, and they follow it to the new name
 func (s *service) Rename(ctx context.Context, request *profilev1.RenameRequest) (*profilev1.RenameResponse, error) {
 	done, err := s.profiles.Rename(request.GetOld(), request.GetNew(), profile.Asking{Window: server.WindowID(ctx), Others: request.GetOthers()})
 	if err != nil {
@@ -250,7 +250,7 @@ func (s *service) Describe(ctx context.Context, request *profilev1.DescribeReque
 	case request.GetAll() && (request.GetText() != "" || name != ""):
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Describe every profile or one of them, not both.")
 	case !request.GetAll() && name == "":
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Name the profile to describe.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Give a profile to describe.")
 	case request.GetText() != "" && request.GetAuto():
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Write the description, or have the helper model write it, not both.")
 	}

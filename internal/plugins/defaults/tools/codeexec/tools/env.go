@@ -70,7 +70,7 @@ func (r *registrant) childEnv(call *tools.Call, socket, token, dir string) map[s
 	if len(dropped) > 0 {
 		slices.Sort(dropped)
 		log.Debug().Int("count", len(dropped)).Str("names", strings.Join(dropped, ", ")).
-			Msg("execute_code: dropped non-allowlisted ICEBATH_* variables from the script's environment; pass one through the profile's " +
+			Msg("execute_code: dropped non-allowlisted ICEBATH_* variables from the script's environment. Pass one through the profile's " +
 				"passthrough variables if a script needs it")
 	}
 	if key, ok := terminal.PathKey(env); ok {
@@ -94,7 +94,7 @@ func (r *registrant) childEnv(call *tools.Call, socket, token, dir string) map[s
 func timezone(cfg *config.Config) string {
 	zone, err := cfg.Zone()
 	if err != nil {
-		log.Warn().Err(err).Msg("Ignoring a timezone no zone is named for")
+		log.Warn().Err(err).Msg("Ignoring an unknown timezone")
 	}
 	if zone == nil {
 		return ""
@@ -110,8 +110,8 @@ func mode(cfg *config.Config) string {
 	return codeconfig.Project
 }
 
-// Interpreter scripts of the session run with: in project mode the active virtualenv's or conda's, else the first usable one on the
-// session's PATH, else the package manager's own, installed when missing and the profile allows it
+// Interpreter scripts of the session run with: in project mode the active virtualenv's or conda's, otherwise the first usable one on the
+// session's PATH, otherwise the package manager's own, installed when missing and the profile allows it
 func (r *registrant) python(ctx context.Context, cfg *config.Config, env map[string]string) (string, error) {
 	if mode(cfg) == codeconfig.Project {
 		dir, names := "bin", []string{"python", "python3"}
@@ -140,8 +140,9 @@ func (r *registrant) python(ctx context.Context, cfg *config.Config, env map[str
 	return r.packages.Python(ctx, cfg, env, "execute_code runs Python scripts")
 }
 
-// Folder a script of the session runs in: the staging folder in strict mode; in project mode where the session's commands last ended,
-// else the session's folder, else the terminal's configured one, else the staging folder, never the folder the server process started in
+// Folder a script of the session runs in: the staging folder in strict mode. In project mode where the session's commands last ended,
+// otherwise the session's folder, otherwise the terminal's configured one, otherwise the staging folder, never the folder the server
+// process started in
 func (r *registrant) folder(call *tools.Call, staging string) string {
 	cfg := call.Env.Config
 	if mode(cfg) != codeconfig.Project {

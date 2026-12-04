@@ -80,7 +80,7 @@ func (p *page) open(setup bool) tea.Cmd {
 			if !p.loaded {
 				return ""
 			}
-			return tui.Waiting(p.loaded, p.err, "Nothing of icebath is on this computer to look at.")
+			return tui.Waiting(p.loaded, p.err, "No icebath install was found on this computer.")
 		},
 		Free: map[string]bool{"hub.refresh": true},
 		Hints: func(*cards.List, int) []wm.Hint {
@@ -249,7 +249,7 @@ func (p *page) setup(files []string) tea.Cmd {
 		}
 		outcome := tui.Outcome{Problems: problems, Info: !problems, Note: "Your shells are set up."}
 		if problems {
-			outcome.Note = "Some of your shells could not be set up; what went wrong is said above."
+			outcome.Note = "Some shells could not be set up. The errors are listed above."
 		}
 		if running := response.GetRunning(); running != "" {
 			outcome.Note += " " + running

@@ -56,7 +56,7 @@ func List(items ...string) Arg { return Arg{kind: "list", items: items} }
 // Items as the language lists them, the last joined by its word for or: a, b or c
 func Either(items ...string) Arg { return Arg{kind: "either", items: items} }
 
-// Items in at most the parts given: all of them when they fit, else the first ones and how many more, such as a, b and 6 more
+// Items in at most the parts given: all of them when they fit, otherwise the first ones and how many more, such as a, b and 6 more
 func ListMore(parts int, items ...string) Arg { return Arg{kind: "more", parts: parts, items: items} }
 
 // State of a switch: On or Off
@@ -245,7 +245,7 @@ func (l *Language) List(items ...string) string { return l.joined(items, false) 
 // Items listed, the last joined by the language's word for or: a, b or c
 func (l *Language) Either(items ...string) string { return l.joined(items, true) }
 
-// Items in at most the parts given: all of them when they fit, else the first ones and how many more
+// Items in at most the parts given: all of them when they fit, otherwise the first ones and how many more
 func (l *Language) ListMore(parts int, items ...string) string {
 	if len(items) <= parts || parts < 2 {
 		return l.List(items...)

@@ -26,7 +26,7 @@ type registrant struct {
 }
 
 // Registers the ledger and the tool that runs a project's recipe, the session stores and the runner telling a chat app's sessions apart
-// and the stores telling the person of a ledger file set aside: the ledger, which every run records into
+// and the stores telling the user of a ledger file set aside: the ledger, which every run records into
 func Register(registry *tools.Registry, host *terminal.Terminal, stores *sessions.Registry, runs *runner.Registry) *Ledger {
 	r := &registrant{tools: registry, ledger: newLedger(stores, runs, host), terminal: host}
 	registry.Register(r)

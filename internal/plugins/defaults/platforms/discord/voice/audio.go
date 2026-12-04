@@ -87,7 +87,7 @@ func weights() *[taps]float64 {
 	return &lowpass
 }
 
-// What a person said in a call as recognizers take it best: 16 kHz mono, the two sides of the 48 kHz stereo sound put together, what
+// What a user said in a call as recognizers take it best: 16 kHz mono, the two sides of the 48 kHz stereo sound put together, what
 // 16 kHz can't hold filtered out, and every third sample kept
 func Speech(pcm []byte) []byte {
 	frames := len(pcm) / (channels * 2)

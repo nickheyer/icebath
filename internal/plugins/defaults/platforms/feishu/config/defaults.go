@@ -31,7 +31,7 @@ func Register(cfg *config.Config) {
 			Default: true, Env: []string{"FEISHU_MEETINGS"}},
 		config.Setting{Key: Connection, Title: "Connection", About: "How to receive incoming messages.", Default: Socket,
 			Env: []string{"FEISHU_CONNECTION_MODE"}, Advanced: true, Options: config.Options(
-				config.Option{Value: Socket, Title: "Socket", About: "Persistent connection; no public URL needed"},
+				config.Option{Value: Socket, Title: "Socket", About: "Persistent connection, no public URL needed"},
 				config.Option{Value: Webhook, Title: "Webhook", About: "Receive events at a public URL"},
 			)},
 		config.Setting{Key: EncryptKey, Title: "Encryption key", About: "Key for decrypting and verifying Feishu events.",

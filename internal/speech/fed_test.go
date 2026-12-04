@@ -104,7 +104,7 @@ func TestFedCancelLetsGo(t *testing.T) {
 	fed := Feeding(context.Background(), "scribe", func(text string) { partials <- text }, func(ctx context.Context, _ []byte, _ bool) (Hearing, error) {
 		close(held)
 		<-ctx.Done()
-		// An answer that comes after the person stopped is heard by nobody
+		// An answer that comes after the user stopped is heard by nobody
 		return Hearing{Words: []Words{{Text: "too late", Final: true}}}, nil
 	}, abandoned.Done)
 	fed.Push([]byte{1})
@@ -120,7 +120,7 @@ func TestFedCancelLetsGo(t *testing.T) {
 	}
 	select {
 	case text := <-partials:
-		t.Fatalf("words after the cancel reached the person: %q", text)
+		t.Fatalf("words after the cancel reached the user: %q", text)
 	case <-time.After(100 * time.Millisecond):
 	}
 }

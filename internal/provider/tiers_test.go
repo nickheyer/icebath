@@ -10,7 +10,7 @@ import (
 )
 
 // The slow tier's word and its value on each vendor's wire, from the vendors' pages fetched on Dec 1, 2026: OpenAI's own API takes
-// service_tier flex for its GPT and o models but GPT-6.2 Astra and GPT-6.2 Sol; no other route the tree knows the value of is sent one
+// service_tier flex for its GPT and o models but GPT-6.2 Astra and GPT-6.2 Sol. No other route the tree knows the value of is sent one
 func TestSlowTierPerVendor(t *testing.T) {
 	if tier, err := provider.Tier("slow"); err != nil || tier != "flex" || !provider.StaticTier(tier) || provider.TierWord(tier) != "slow" {
 		t.Fatalf("slow is the tier %q (%v), asked with every request %v, said as %q", tier, err, provider.StaticTier(tier),
@@ -86,7 +86,7 @@ func TestTheTiersOfEachPlatform(t *testing.T) {
 	}
 }
 
-// Every shape of a tier the table writes is read back as the tier it asks, and taken out whole, a model of the person's own kept
+// Every shape of a tier the table writes is read back as the tier it asks, and taken out whole, a model of the user's own kept
 func TestTheShapesOfATier(t *testing.T) {
 	shapes := map[string]map[string]any{
 		"flex":     {"serviceTier": map[string]any{"type": "flex"}, "top_k": 3},
@@ -102,7 +102,7 @@ func TestTheShapesOfATier(t *testing.T) {
 	}
 	if left := provider.WithoutTier(map[string]any{"model": "my-deployment", "service_tier": "flex"}); left["model"] != "my-deployment" ||
 		provider.NamesTier(left) {
-		t.Errorf("a model of the person's own is let go of, or the tier kept: %v", left)
+		t.Errorf("a model of the user's own is let go of, or the tier kept: %v", left)
 	}
 	if provider.NamesTier(map[string]any{"top_k": 3}) {
 		t.Error("fields that name no tier are said to")
@@ -111,7 +111,7 @@ func TestTheShapesOfATier(t *testing.T) {
 
 // Microsoft Foundry's priority processing, priced model by model as the meters of the Azure Retail Prices API list it on Dec 1, 2026 ("PP"
 // and "pp" in their names, Global standard), each beside its standard price, never one multiple of it: the models a request asks it of by
-// the Learn page's list, and those a deployment set to priority serves it to; GPT-5.5 with no long context price; the Data Zone shares
+// the Learn page's list, and those a deployment set to priority serves it to; GPT-5.5 with no long context price. The Data Zone shares
 func TestTheFoundryPriorityTierIsPriced(t *testing.T) {
 	cases := []struct {
 		model                           string

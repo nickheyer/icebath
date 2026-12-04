@@ -104,12 +104,12 @@ type Tool struct {
 	Meta         map[string]any   `json:"_meta,omitempty"`
 }
 
-// Whether the server declares the tool read only, an exact true hint; anything else may write
+// Whether the server declares the tool read only, an exact true hint. Anything else may write
 func (t *Tool) ReadOnly() bool {
 	return t != nil && t.Annotations != nil && t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint
 }
 
-// Name shown to people: the tool's title, else its annotations' title, else its name
+// Name shown to people: the tool's title, otherwise its annotations' title, otherwise its name
 func (t *Tool) Label() string {
 	switch {
 	case t.Title != "":
@@ -193,13 +193,13 @@ func (r *CallToolResult) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Longest text of one block a person is shown of a result, and longest structured content as JSON
+// Longest text of one block a user is shown of a result, and longest structured content as JSON
 const (
 	shownText       = 24_000
 	shownStructured = 64_000
 )
 
-// Copy of the result a person reads in a session, small enough to keep with the call: each text cut to what a session shows, each image its
+// Copy of the result a user reads in a session, small enough to keep with the call: each text cut to what a session shows, each image its
 // thumbnail, an embedded resource its address and its text with its bytes left out, the structured content while it is short enough to
 // show, the metadata left out
 func (r *CallToolResult) Shown() *CallToolResult {
@@ -234,8 +234,8 @@ func (r *CallToolResult) Shown() *CallToolResult {
 	return shown
 }
 
-// Payload of a block as a person is shown it: the base64 thumbnail of a picture, which keeps the type the block gives the picture at full
-// size, none for anything else; and its size in bytes, the one given when there is one
+// Payload of a block as a user is shown it: the base64 thumbnail of a picture, which keeps the type the block gives the picture at full
+// size, none for anything else. And its size in bytes, the one given when there is one
 func picture(data, mime string, size *int64) (string, *int64) {
 	if data == "" {
 		return "", size

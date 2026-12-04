@@ -40,11 +40,11 @@ func holderPath(id string) string {
 	return filepath.Join(shared(id), "holder.json")
 }
 
-// Takes the lock of the updates of the install for the holder; while another process holds it, who that is and a nil release
+// Takes the lock of the updates of the install for the holder. While another process holds it, who that is and a nil release
 func lockUpdate(id string, h holder) (func(), *holder, error) {
 	release, free, err := fsx.TryLock(lockPath(id))
 	if err != nil {
-		return nil, nil, fmt.Errorf("The lock of the updates of this icebath can't be taken: %w", err)
+		return nil, nil, fmt.Errorf("This icebath's update lock can't be acquired: %w", err)
 	}
 	if !free {
 		other, _ := readHolder(id)

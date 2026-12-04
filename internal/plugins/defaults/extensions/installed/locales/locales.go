@@ -1,7 +1,7 @@
 // Language packs the extensions of a profile bring, handed to the languages host: the folders their manifests name, locales by convention,
 // and those their code registers, each read again once its files change. Words for a language icebath speaks are taken for texts icebath
-// carries none for alone, so no extension changes what icebath says, its approval prompts among it, in a language it speaks; a language
-// icebath does not speak is taken whole from an extension granted the kind languages, and spoken once a person picks it. Words that break
+// carries none for alone, so no extension changes what icebath says, its approval prompts among it, in a language it speaks. A language
+// icebath does not speak is taken whole from an extension granted the kind languages, and spoken once a user picks it. Words that break
 // the rules icebath's own catalogs keep, the placeholders of their English and the plural forms of their language, leave their language
 // out: an install whose manifest brings such words is refused in words, and the doctor says why of an extension already installed
 package locales
@@ -111,7 +111,7 @@ func from(title string) lang.Text {
 }
 
 // Folders of packs of the extensions of the profile that are on: those their manifests name, then those their code registered, kept
-// while the extension stays installed and on through restarts of its code; a folder outside the extension's own and its data folder
+// while the extension stays installed and on through restarts of its code. A folder outside the extension's own and its data folder
 // left out
 func (p *packs) sources(cfg *config.Config) []source {
 	registered := map[string][]extensions.Item[*protocolv1.LocalePack]{}
@@ -173,7 +173,7 @@ func (p *packs) read(s source) *made {
 }
 
 // Packs of the words of a folder, a language whose words break the rules of icebath's catalogs left out with why, and one icebath does not
-// speak left out unless the extension was granted it; the words of the others that would take the place of icebath's own left out and
+// speak left out unless the extension was granted it. The words of the others that would replace icebath's own left out and
 // counted
 func judge(words languages.Words, s source, where lang.Text) *made {
 	out := &made{refused: map[string]string{}, replaced: map[string]int{}}
@@ -264,7 +264,7 @@ func (p *packs) Packs(cfg *config.Config) []languages.Pack {
 }
 
 // The language packs of the folder of an extension about to be installed or updated, as its manifest names them: any whose words break the
-// rules of icebath's catalogs, or that brings a language icebath does not speak without the grant, refuses it in words; what each brings is
+// rules of icebath's catalogs, or that brings a language icebath does not speak without the grant, refuses it in words. What each brings is
 // said before it is installed
 func (p *packs) Examine(cfg *config.Config, manifest *extensions.Manifest, dir string) ([]string, error) {
 	if len(manifest.Locales) == 0 {

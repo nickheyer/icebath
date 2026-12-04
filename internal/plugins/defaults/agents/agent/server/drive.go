@@ -120,8 +120,8 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 		// A run that asks settings of its own of a session it did not make sends it the commands of skills alone, which run on its settings
 		// and whose messages take them for their turns: any other command acts on the session itself, beyond what its limits bound
 		if asked != nil && !command.Skill {
-			return reply, fmt.Errorf("The run has settings of its own for a session it did not make, so it may send that session the commands "+
-				"of skills alone, and /%s is not one. Send it a message instead, or have the run make a session of its own.", command.Name)
+			return reply, fmt.Errorf("The run has its own settings for a session it did not create, so it may only send that session skill "+
+				"commands, and /%s is not one. Send it a message instead, or have the run create its own session.", command.Name)
 		}
 		// The turns the command starts, such as a skill's, wait for a failing provider within what the run allows them
 		if err := a.Message(unwatching(wanting(ctx, asked), job), id, text, false, false); err != nil {
@@ -129,7 +129,7 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 		}
 		reply = d.follow(ctx, job, r, events, busy, reply)
 	} else {
-		// The run's message waits its turn behind what the person sent, and the run follows that turn alone: marks of the start and of
+		// The run's message waits its turn behind what the user sent, and the run follows that turn alone: marks of the start and of
 		// the end of the turn are put in their place among what the session publishes to the run, so it is told everything of the turn
 		// and nothing of another
 		t := newTicket()
@@ -149,7 +149,7 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 }
 
 // What a run asks of the turn of its message in a session it did not make, for that turn alone, the session's own settings left as they
-// are: settings over the session's own, among them the tools it may use, its most model calls and its model, provider and effort; and the
+// are: settings over the session's own, among them the tools it may use, its most model calls and its model, provider and effort. And the
 // skills its prompt loads
 type wants struct {
 	settings map[string]any
@@ -162,7 +162,7 @@ type wants struct {
 }
 
 // What the run asks of its turn in a session it did not make: its settings, its most model calls, its model and effort as the session's
-// own would be set, and its skills; nil when it asks nothing
+// own would be set, and its skills. nil when it asks nothing
 func (d Driver) wants(ctx context.Context, r *run, job *runs.Run) (*wants, error) {
 	a := d.Agent
 	values := maps.Clone(job.Settings)
@@ -218,7 +218,7 @@ func (d Driver) wants(ctx context.Context, r *run, job *runs.Run) (*wants, error
 // Key of a context of a run's command line, which holds what the run asks of the turns of the messages it sends the agent
 type wantsKey struct{}
 
-// The context of a run's command line, whose messages to the agent take what the run asks of their turns; the context as it is for none
+// The context of a run's command line, whose messages to the agent take what the run asks of their turns. The context as it is for none
 func wanting(ctx context.Context, w *wants) context.Context {
 	if w == nil {
 		return ctx
@@ -247,7 +247,7 @@ func (a *Agent) want(r *run, w *wants) {
 	a.changed(r)
 }
 
-// Lets go of what a run asked of the turn that ran, the session's own settings, route and fallback state in effect again; a reasoning floor
+// Lets go of what a run asked of the turn that ran, the session's own settings, route and fallback state in effect again. A reasoning floor
 // the run's route learned is kept for that route
 func (a *Agent) unwant(r *run) {
 	r.mu.Lock()
@@ -272,9 +272,9 @@ func (a *Agent) unwant(r *run) {
 	a.changed(r)
 }
 
-// Makes the session of a run: in its folder, else the folder of the session it starts from, else the folder sessions of its profile start
-// in when nothing names one, such as the main folder of the project the profile works in, under a title not yet taken, hidden from the
-// lists from the moment it is made when the run asks it, with the run's settings, its most model calls and its skills kept and the
+// Makes the session of a run: in its folder, otherwise the folder of the session it starts from, otherwise the folder sessions of its
+// profile start in when nothing names one, such as the main folder of the project the profile works in, under a title not yet taken, hidden
+// from the lists from the moment it is made when the run asks it, with the run's settings, its most model calls and its skills kept and the
 // messages of the session it starts from carried over
 func (d Driver) made(ctx context.Context, job *runs.Run) (string, error) {
 	a := d.Agent
@@ -301,7 +301,7 @@ func (d Driver) made(ctx context.Context, job *runs.Run) (string, error) {
 			return "", err
 		}
 	}
-	// A session made from another's messages is its fork; one a session started, such as a background task, is spawned by it
+	// A session made from another's messages is its fork. One a session started, such as a background task, is spawned by it
 	made := &sessionsv1.Session{Profile: job.Profile, Source: job.Source, Directory: dir, Title: title, Hidden: job.Hidden}
 	switch {
 	case from != nil:
@@ -350,7 +350,7 @@ func (d Driver) made(ctx context.Context, job *runs.Run) (string, error) {
 }
 
 // The messages of the session the model is sent, as a session made from it starts with: at most limit characters of it, the newest
-// kept and starting at a message of the person so no tool result is cut from its call; all of it for no limit
+// kept and starting at a message of the user so no tool result is cut from its call. All of it for no limit
 func forked(ctx context.Context, store sessions.Store, from string, limit int) ([]*sessionsv1.Message, error) {
 	history, err := store.Messages(ctx, from, sessions.Model)
 	if err != nil {
@@ -414,7 +414,7 @@ func (d Driver) follow(ctx context.Context, job *runs.Run, r *run, events chan *
 			return reply
 		case <-quiet:
 			// The session being idle ends the run only once nothing it published waits to be read, as a reply the command started may
-			// have run and ended meanwhile; till then it is looked at again
+			// have run and ended meanwhile. Till then it is looked at again
 			if !started && d.Idle(reply.Session) && len(events) == 0 {
 				return reply
 			}
@@ -483,7 +483,7 @@ type ticket struct {
 	// Stops its turn while it runs, nil before and after; r.mu held
 	stop context.CancelFunc
 	// Told that its turn started as it does, before the turn publishes anything, and how it ended as it does, before the session
-	// publishes anything more, for what tells the start and the end in their place among what the session publishes; nil for what reads
+	// publishes anything more, for what tells the start and the end in their place among what the session publishes. nil for what reads
 	// started and ended alone. Each called once, r.mu held
 	opened func()
 	told   func(turnEnd)
@@ -494,7 +494,7 @@ type turnEnd struct {
 	reply   string
 	err     error
 	stopped bool
-	// Kind of the provider's failure the turn ended on, empty for a turn that did not fail on its provider; the provider, and when it
+	// Kind of the provider's failure the turn ended on, empty for a turn that did not fail on its provider. The provider, and when it
 	// said it takes requests again, zero when it named no time
 	cause    string
 	provider string
@@ -549,7 +549,7 @@ func (t *ticket) end(e turnEnd) {
 }
 
 // Stops the turn of the ticket while it runs, for the cause given, which agent_loop_stopped tells the hooks, or takes its message out of
-// the queue before it does; another turn of the session is never touched
+// the queue before it does. Another turn of the session is never touched
 func (a *Agent) cancelTicket(r *run, t *ticket, cause string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -568,7 +568,7 @@ func (a *Agent) cancelTicket(r *run, t *ticket, cause string) {
 	}
 }
 
-// Follows the turn of the run's message to its end, the turns of what the person sent the session before and after it left alone: what
+// Follows the turn of the run's message to its end, the turns of what the user sent the session before and after it left alone: what
 // the session published between the marks of the start and of the end of the turn is the turn's, every bit of it told before the run is
 // over. A stop of the run stops that turn or takes the message out while it waits, and a prompt nobody answers stops it when the run is
 // unattended
@@ -613,7 +613,7 @@ func (d Driver) await(ctx context.Context, job *runs.Run, r *run, events chan *a
 			return finish(end)
 		case event, ok := <-events:
 			if !ok {
-				// The run fell behind the session; the ticket still tells how the turn starts and ends
+				// The run fell behind the session. The ticket still tells how the turn starts and ends
 				events, over = nil, t.ended
 				if !running {
 					started = t.started
@@ -763,7 +763,7 @@ func (d Driver) release(id string) {
 	}
 }
 
-// Whether the session has no reply running and none about to, what waits being held for the person; true for one the agent does not hold
+// Whether the session has no reply running and none about to, what waits being held for the user. true for one the agent does not hold
 func (d Driver) Idle(session string) bool {
 	r := d.Agent.here(session)
 	if r == nil {
@@ -816,7 +816,7 @@ func (d Driver) Note(ctx context.Context, session, text string) error {
 	}
 }
 
-// Sends the text to the reply running in the session, read at the next step of its agent and of every subagent under it; false when
+// Sends the text to the reply running in the session, read at the next step of its agent and of every subagent under it. false when
 // no reply runs there. A session this process does not hold runs no reply, so it is not taken up to be told
 func (d Driver) Steer(ctx context.Context, session, text string) (bool, error) {
 	a := d.Agent
@@ -831,7 +831,7 @@ func (d Driver) Steer(ctx context.Context, session, text string) (bool, error) {
 }
 
 // What the goal judge decides of the session's reply against a stop condition, on the session's helper model: done, blocked, or neither
-// when the reply has not met it yet; an error saying why when the judge could not be reached, so no caller takes that for a ruling
+// when the reply has not met it yet. An error saying why when the judge could not be reached, so no caller takes that for a ruling
 func (d Driver) Judge(ctx context.Context, _ *config.Config, session, condition, reply string) (runs.Verdict, error) {
 	// Judging reads the session's settings alone, so a session this process does not run is read, never taken
 	r := d.Agent.here(session)

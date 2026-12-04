@@ -36,10 +36,10 @@ func about(run *packagesv1.Run) string {
 	if names := run.GetNames(); len(names) > 0 {
 		return strs.And(names)
 	}
-	return "Every program"
+	return "All programs"
 }
 
-// Page of the past runs of the profile, newest first, read as it opens; each opens what it did. Its rows, one a run however many ran, are
+// Page of the past runs of the profile, newest first, read as it opens. Each opens what it did. Its rows, one a run however many ran, are
 // made once the runs are read and again only for another look or day, a run of today showing its time and one of another day its date
 func (p *page) history() tea.Cmd {
 	var runs []*packagesv1.Run
@@ -160,7 +160,7 @@ func (p *page) log(name, path string) tea.Cmd {
 	var lines, fitted []string
 	width := 0
 	view := cards.NewPage(p.kit.Env, cards.PageSpec{
-		Title:   "Log of " + name,
+		Title:   name + " log",
 		Key:     Screen + ":log:" + path,
 		Context: logContext,
 		Fitted:  true,

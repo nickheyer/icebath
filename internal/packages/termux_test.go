@@ -125,9 +125,9 @@ const (
 	termuxContents = "data/data/com.termux/files/usr/lib/libz.so.1 zlib\n"
 )
 
-// The mirrors of Termux's repository, asked in the order pkg asks them: the one the phone's sources name (main.sources before sources.list),
-// termux-tools' default, the origin, then the mirror or the group termux-change-repo chose, else every group, the heaviest first, dpkg's
-// kept copies of a mirror file left out
+// The mirrors of Termux's repository, asked in the order pkg asks them: the one the phone's sources name (main.sources before
+// sources.list), termux-tools' default, the origin, then the mirror or the group termux-change-repo chose, otherwise every group, the
+// heaviest first, dpkg's kept copies of a mirror file left out
 func TestTheMirrorsOfTermuxAreAskedInTheOrderPkgAsksThem(t *testing.T) {
 	one := "https://one.example/termux-main"
 	mirror := func(address string, weight int) string {
@@ -219,7 +219,7 @@ func TestTermuxsRepositoryIsReadOnlyThroughItsSignedReleaseAndItsHashes(t *testi
 	}
 	h := termuxHost(t)
 
-	// A release another key signed is passed over for the next mirror, which goes first from then on; the release taken is kept
+	// A release another key signed is passed over for the next mirror, which goes first from then on. The release taken is kept
 	served[termux.InRelease(one)] = clearsigned(t, stranger, current)
 	served[termux.InRelease(termux.Default)] = clearsigned(t, trusted, current)
 	repo, err := h.repository(target, get)
@@ -292,7 +292,7 @@ func TestTermuxsRepositoryIsReadOnlyThroughItsSignedReleaseAndItsHashes(t *testi
 		t.Fatalf("with two mirrors behind the repository reads as %+v, %v", repo, err)
 	}
 	served[termux.InRelease(termux.Upstream)] = clearsigned(t, trusted, older)
-	if _, err := h.repository(target, get); err == nil || !strings.Contains(err.Error(), "is older than the one of Mon, 01 Dec 2025 10:00:00 UTC") {
+	if _, err := h.repository(target, get); err == nil || !strings.Contains(err.Error(), "is older than the Mon, 01 Dec 2025 10:00:00 UTC release") {
 		t.Fatalf("a release older than the one read before is %v", err)
 	}
 
@@ -307,7 +307,7 @@ func TestTermuxsRepositoryIsReadOnlyThroughItsSignedReleaseAndItsHashes(t *testi
 	for _, mirror := range []string{one, termux.Default, termux.Upstream} {
 		served[termux.InRelease(mirror)] = clearsigned(t, trusted, termuxRelease("Mon, 1 Dec 2025 10:00:00 UTC", "aarch64", files))
 	}
-	if _, err := h.repository("linux-x86-bionic", get); err == nil || !strings.Contains(err.Error(), "Its release serves no packages for i686.") {
+	if _, err := h.repository("linux-x86-bionic", get); err == nil || !strings.Contains(err.Error(), "Its release has no packages for i686.") {
 		t.Fatalf("a release for other processors is %v", err)
 	}
 	if _, err := h.repository("linux-mips-bionic", get); err == nil {
@@ -327,8 +327,8 @@ func TestTermuxsRepositoryIsReadOnlyThroughItsSignedReleaseAndItsHashes(t *testi
 }
 
 // On a phone a package pins and updates to what Termux's repository serves alone, read through the index reads of the operation: a version
-// it serves is pinned, named whole, by its upstream part or not at all, any other refused in words; an update moves the pin when the
-// version moved, when an archive pinned is no longer the index's, or when no closure is pinned; dpkg's order decides what moved
+// it serves is pinned, named whole, by its upstream part or not at all, any other refused in words. An update moves the pin when the
+// version moved, when an archive pinned is no longer the index's, or when no closure is pinned. Dpkg's order decides what moved
 func TestAPhonePinsAndUpdatesOnlyWhatTermuxsRepositoryServes(t *testing.T) {
 	trusted, err := openpgp.NewEntity("Termux", "", "termux@example.org", nil)
 	if err != nil {
@@ -356,7 +356,7 @@ func TestAPhonePinsAndUpdatesOnlyWhatTermuxsRepositoryServes(t *testing.T) {
 			}
 		}
 		if _, err := h.pinTermux(cfg, python, "3.13.5", target); err == nil || !strings.Contains(err.Error(),
-			"Termux's repository serves python 3.14.10-1 alone") {
+			"Termux's repository only has python 3.14.10-1") {
 			t.Fatalf("a version the repository does not serve is pinned: %v", err)
 		}
 		locked := "3.14.10-1"
@@ -442,8 +442,8 @@ func elfFile(machine elf.Machine, needed []string, runpath string) []byte {
 }
 
 // A closure staged in its entry: every ELF file's library path rewritten to lead to the entry's lib folder, the phone's libraries linked
-// there, the record written and read back; the entry's check finds every library, leaves aside a file built for another processor, and
-// says which library went once the phone's copy is gone; a program built with no library path is refused
+// there, the record written and read back. The entry's check finds every library, leaves aside a file built for another processor, and
+// says which library went once the phone's copy is gone. A program built with no library path is refused
 func TestAClosureIsStagedRecordedAndCheckedInItsEntry(t *testing.T) {
 	prefix := termuxPhone(t, map[string]string{"lib/libandroid-support.so": "the phone's library"})
 	const target = "linux-arm64-bionic"
@@ -520,13 +520,13 @@ func TestAClosureIsStagedRecordedAndCheckedInItsEntry(t *testing.T) {
 	if _, err := readTermuxRecord(entry); err == nil {
 		t.Fatal("a damaged record reads")
 	}
-	if reason := termuxCheck(python, entry, target); !strings.Contains(reason, "its record of the closure can't be read") {
+	if reason := termuxCheck(python, entry, target); !strings.Contains(reason, "its closure record can't be read") {
 		t.Fatalf("the check of an entry with a damaged record says %q", reason)
 	}
 }
 
 // An update or a pin that moved a Termux package to a version alone leaves no entry standing at that pin, even one of that version, until
-// its install plans the closure: the entry is found only as an earlier one, and stands outdated; once the pin names the closure installed,
+// its install plans the closure: the entry is found only as an earlier one, and stands outdated. Once the pin names the closure installed,
 // the entry stands at it
 func TestAPinWithNoClosureYetLeavesNoEntryStandingAtIt(t *testing.T) {
 	termuxPhone(t, nil)

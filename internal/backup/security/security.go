@@ -46,7 +46,7 @@ func (c checks) keys(_ context.Context, cfg *config.Config) ([]security.Finding,
 	if repo := repository(folder); repo != "" && (keyed > 0 || cfg.GetBool(backupconfig.Secrets)) {
 		out = append(out, security.Finding{Key: "repository", Severity: security.High,
 			Title: "Archives with keys are kept in a git repository",
-			About: fmt.Sprintf("%s lies in the repository at %s, where an archive holding the keys of every profile could be committed and "+
+			About: fmt.Sprintf("%s is inside the repository at %s, where an archive containing every profile's keys could be committed and "+
 				"pushed with the rest.", folder, repo),
 			Fix: "Set Folder under Backups in /settings to a folder outside the repository, or turn off Keys and passwords there."})
 	}
@@ -57,8 +57,8 @@ func (c checks) keys(_ context.Context, cfg *config.Config) ([]security.Finding,
 	if above != "" {
 		out = append(out, security.Finding{Key: "replaceable", Severity: security.Medium,
 			Title: "Others can put files where the archives are kept",
-			About: fmt.Sprintf("Others may change what %s holds, so they could swap the folder of archives for one of their own. A restore "+
-				"asks before it writes back an archive another key signed, so read who signed one before you restore it.", above),
+			About: fmt.Sprintf("Others can modify %s, so they could replace the archive folder with their own. A restore "+
+				"asks before it uses an archive signed by another key, so check the signer before you restore.", above),
 			Fix: "Set Folder under Backups in /settings to a folder only you may change, such as one in your home folder."})
 	}
 	return out, nil
@@ -86,7 +86,7 @@ func (c checks) readable(context.Context, *config.Config) ([]security.Finding, e
 			return err
 		}
 		out = append(out, security.Finding{Key: key, Severity: severity, Title: "Others can " + reach.Said() + " " + what,
-			About: fmt.Sprintf("%s may %s %s, which holds the settings, sessions and keys of the profiles it backs up.", reach.Subject(),
+			About: fmt.Sprintf("%s may %s %s, which contains each backed-up profile's settings, sessions and keys.", reach.Subject(),
 				reach.Said(), path),
 			Fix: "Let only you into " + path + ".", Repairs: "Lets only you into " + path + " and everything in it.",
 			Repair: func(context.Context) (string, error) {

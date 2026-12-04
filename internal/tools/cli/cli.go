@@ -33,8 +33,8 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "tools",
 		GroupID: cli.GroupAbilities,
 		Short:   "Turn the agent's tools on or off",
-		Long: "The agent can use only the tools that are on. With no command after it, tools shows how each group of tools stands. list shows " +
-			"every tool, and enable and disable turn tools on or off, by the name of a tool or of a group.",
+		Long: "The agent can only use tools that are on. With no subcommand, tools shows each tool group's status. list shows " +
+			"every tool, and enable and disable turn tools on or off by tool name or group name.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
@@ -60,7 +60,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List tools and their enabled status",
-		Long:  "Lists every tool of the agent under its group: its name, whether it is on, and what it lacks when it is on and can't run.",
+		Long:  "Lists every agent tool by group: its name, whether it is on, and what is missing if it is on but can't run.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			response, err := service.List(cmd.Context(), &toolsv1.ListRequest{})
@@ -87,9 +87,9 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		},
 	}
 	turn := func(on bool) *cobra.Command {
-		use, short, long := "disable <tool or group>...", "Turn tools off", "Turns off the tools named, by the name of a tool or of a group."
+		use, short, long := "disable <tool or group>...", "Turn tools off", "Turns off the given tools or groups."
 		if on {
-			use, short, long = "enable <tool or group>...", "Turn tools on", "Turns on the tools named, by the name of a tool or of a group."
+			use, short, long = "enable <tool or group>...", "Turn tools on", "Turns on the given tools or groups."
 		}
 		return &cobra.Command{Use: use, Short: short, Long: long, Example: "  icebath tools disable web_search Browser", Args: cobra.MinimumNArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {

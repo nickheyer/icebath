@@ -37,7 +37,7 @@ func (u *Updater) settle(id string, in install.Install) {
 		u.note(r.ID, "The update was interrupted: "+r.Reason)
 	}
 	if err != nil {
-		log.Warn().Err(err).Msg("A swap of the program an update left part way could not be settled")
+		log.Warn().Err(err).Msg("An unfinished program swap from an update could not be completed")
 		u.note("recovery", err.Error())
 	} else if said != "" && len(marked) == 0 {
 		u.note("recovery", said)
@@ -61,7 +61,7 @@ func (u *Updater) Interrupted() (string, bool) {
 		return "", false
 	}
 	if exists(journalPath(id)) {
-		return "A swap of the program an update began did not finish.", true
+		return "An update's program swap did not finish.", true
 	}
 	for _, r := range readReceipts(u.receipts(), id) {
 		if r.Outcome == Going {
@@ -71,7 +71,7 @@ func (u *Updater) Interrupted() (string, bool) {
 	return "", false
 }
 
-// Settles now what an earlier update left part way, as the doctor's repair asks; what it did, in a sentence
+// Settles now what an earlier update left part way, as the doctor's repair asks. What it did, in a sentence
 func (u *Updater) Recover() (string, error) {
 	id := install.ID()
 	release, other, err := lockUpdate(id, holder{PID: os.Getpid(), Doing: "settling what an earlier update left", Since: time.Now()})
@@ -79,7 +79,7 @@ func (u *Updater) Recover() (string, error) {
 		return "", err
 	}
 	if other != nil {
-		return "", &refused{Code: "running", Words: "An update is going on: " + other.said()}
+		return "", &refused{Code: "running", Words: "An update is already running: " + other.said()}
 	}
 	defer release()
 	said, err := settleSwap(id)

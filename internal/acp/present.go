@@ -58,7 +58,7 @@ func arguments(raw string) map[string]any {
 	return held
 }
 
-// The arguments of a call as a person reads them, one to a line
+// The arguments of a call as a user reads them, one to a line
 func written(args map[string]any) string {
 	var out strings.Builder
 	encoder := json.NewEncoder(&out)
@@ -124,7 +124,7 @@ func placed(path, cwd string) string {
 }
 
 // The files a call of a tool is about, as the tool says which paths its calls name, from the folder the session works in, each with the
-// line the call starts at where the tool says which argument holds it; a folder, such as one a search looks through, left out
+// line the call starts at where the tool says which argument holds it. A folder, such as one a search looks through, left out
 func (a *ACP) locations(cfg *config.Config, name string, args map[string]any, cwd string) []acp.ToolCallLocation {
 	def, ok := a.tools.Def(name)
 	if !ok || def.Paths == nil {
@@ -180,7 +180,7 @@ func held(path string) (string, bool) {
 }
 
 // The changes to files a unified diff tells of, as an editor draws them, the files named from the folder the session works in. A file
-// of this computer that is still as the change left it is told whole, before and after; any other by the lines the change touched and
+// of this computer that is still as the change left it is told whole, before and after. Any other by the lines the change touched and
 // the ones around them
 func changes(text, cwd string) []acp.ToolCallContent {
 	var out []acp.ToolCallContent
@@ -220,13 +220,13 @@ func changes(text, cwd string) []acp.ToolCallContent {
 func clipped(text string, limit int) string {
 	text = strings.TrimSpace(text)
 	if letters := []rune(text); limit > 0 && len(letters) > limit {
-		text = string(letters[:limit]) + "\n… " + strs.Count(len(letters)-limit, "character") + " more"
+		text = string(letters[:limit]) + "\n... " + strs.Count(len(letters)-limit, "character") + " more"
 	}
 	return text
 }
 
-// What a person reads of a result of a tool: what the tool said they are shown in its place, unless that is data for a view rather
-// than words, else the error of a failure as a sentence, else its text
+// What a user reads of a result of a tool: what the tool said they are shown in its place, unless that is data for a view rather
+// than words, otherwise the error of a failure as a sentence, otherwise its text
 func outcome(result *sessionsv1.Message) string {
 	if shown := strings.TrimSpace(result.GetShown()); shown != "" && !strings.HasPrefix(shown, "{") && !strings.HasPrefix(shown, "[") &&
 		!strings.HasPrefix(shown, "data:") {
@@ -242,7 +242,7 @@ func outcome(result *sessionsv1.Message) string {
 }
 
 // What an editor is told once a tool gave its result: how the call ended, with the changes it made to files where it made some, the
-// image it made where it made one, and what a person reads of the result otherwise
+// image it made where it made one, and what a user reads of the result otherwise
 func (a *ACP) ended(result *sessionsv1.Message, cwd string, limit int) *acp.ToolCallUpdate {
 	update := &acp.ToolCallUpdate{ToolCallID: result.GetToolCallId(), Status: acp.ToolCompleted}
 	if result.GetFailed() {
@@ -276,7 +276,7 @@ func (a *ACP) ended(result *sessionsv1.Message, cwd string, limit int) *acp.Tool
 	return update
 }
 
-// The plan a result of a tool tells of, as the plugin of the tool reads it out of the result; nil when it tells none
+// The plan a result of a tool tells of, as the plugin of the tool reads it out of the result. nil when it tells none
 func (a *ACP) planned(result *sessionsv1.Message) *acp.Plan {
 	for _, registrant := range a.all() {
 		planner, ok := registrant.(Planner)
@@ -345,9 +345,9 @@ func (a *ACP) asked(approval Approval) acp.ToolCallUpdate {
 	return out
 }
 
-// What an editor is told of a session it loads: every message of its transcript a person is shown, in order, the calls of tools with
+// What an editor is told of a session it loads: every message of its transcript a user is shown, in order, the calls of tools with
 // what each gave back. A call that got no result is told as one that failed, unless running says it may run still, which leaves it open
-// for the session's events to end; the calls it left open
+// for the session's events to end. The calls it left open
 func (a *ACP) replay(cfg *config.Config, messages []*sessionsv1.Message, cwd string, limit int, running map[string]bool) ([]acp.SessionUpdate,
 	[]string) {
 	var out []acp.SessionUpdate

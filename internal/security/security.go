@@ -1,6 +1,6 @@
 // Package security is the security audit: what makes this installation unsafe as each feature is set up, the known flaws and malware of
-// the packages it runs, and what to do about each, which icebath puts right itself where it can. It audits when a person asks, as a server
-// starts and every while after, and tells the person what it found
+// the packages it runs, and what to do about each, which icebath puts right itself where it can. It audits when a user asks, as a server
+// starts and every while after, and tells the user what it found
 package security
 
 import (
@@ -48,7 +48,7 @@ func (s Severity) String() string {
 	return severities[s]
 }
 
-// Name of the severity with a capital, as a person reads it at the start of a line
+// Name of the severity with a capital, as a user reads it at the start of a line
 func (s Severity) Title() string {
 	return strs.Capital(s.String())
 }
@@ -60,13 +60,13 @@ func (s Severity) MarshalText() ([]byte, error) {
 func (s *Severity) UnmarshalText(text []byte) error {
 	parsed, ok := ParseSeverity(string(text))
 	if !ok {
-		return fmt.Errorf("%q is no severity.", text)
+		return fmt.Errorf("%q is not a severity.", text)
 	}
 	*s = parsed
 	return nil
 }
 
-// Severity the word names in any case, moderate being medium as OSV writes it; false for a word that names none
+// Severity the word names in any case, moderate being medium as OSV writes it. false for a word that names none
 func ParseSeverity(word string) (Severity, bool) {
 	word = strings.ToLower(strings.TrimSpace(word))
 	if word == "moderate" {
@@ -95,7 +95,7 @@ type Check struct {
 // One thing that makes the installation unsafe
 type Finding struct {
 	// Name of the finding within its check, the same from one audit to the next, such as the name of the server it is of, which a
-	// dismissal or a repair of it alone names; empty for the only finding of a check
+	// dismissal or a repair of it alone names. Empty for the only finding of a check
 	Key      string
 	Severity Severity
 	// What is unsafe, one line, sentence case, no trailing period
@@ -104,9 +104,9 @@ type Finding struct {
 	About string
 	// What to do about it, whole sentences, naming the screen or command that does it
 	Fix string
-	// What Repair does, one sentence said before it runs; empty with no Repair
+	// What Repair does, one sentence said before it runs. Empty with no Repair
 	Repairs string
-	// Puts it right when the person asks icebath to, answering what it did in a sentence; nil when only the person can
+	// Puts it right when the user asks icebath to, answering what it did in a sentence. nil when only the user can
 	Repair func(ctx context.Context) (string, error)
 }
 
@@ -114,11 +114,11 @@ type Finding struct {
 type Component struct {
 	// Ecosystem as OSV names it, such as Go, npm or PyPI, and the name and version as that ecosystem writes them
 	Ecosystem, Name, Version string
-	// What has it, as a person reads it, such as the MCP server github
+	// What has it, as a user reads it, such as the MCP server github
 	Source string
 	// The same for every profile, such as a package of icebath itself
 	Global bool
-	// What to do about a flaw of it, whole sentences; to update it to a fixed version when empty. Repairs and Repair as a finding has them
+	// What to do about a flaw of it, whole sentences. To update it to a fixed version when empty. Repairs and Repair as a finding has them
 	Fix, Repairs string
 	Repair       func(ctx context.Context) (string, error)
 }
@@ -130,7 +130,7 @@ type Registrant interface {
 
 // Registrant whose feature runs packages OSV knows. One that only brings packages implements Checks returning nil
 type Inventory interface {
-	// Packages of the profile of the settings, each with what has it; an error when they could not be listed
+	// Packages of the profile of the settings, each with what has it. An error when they could not be listed
 	Components(ctx context.Context, cfg *config.Config) ([]Component, error)
 }
 
@@ -198,14 +198,14 @@ func (r *Registry) all() []Registrant {
 }
 
 // The security audit: the checks every feature brings, the packages they run asked of OSV, the report each profile keeps of its last
-// audit, the findings a person dismissed and the repairs icebath makes when asked; and the audit of every profile as a server starts and
-// every while after, the person told what it found
+// audit, the findings a user dismissed and the repairs icebath makes when asked. And the audit of every profile as a server starts and
+// every while after, the user told what it found
 type Security struct {
 	Registry
 	config *config.Config
 
 	mu sync.Mutex
-	// What tells the person on a profile something in icebath, nil for nothing
+	// What tells the user on a profile something in icebath, nil for nothing
 	tell func(profile, text string)
 	// One audit of each profile at a time, by its name
 	audits map[string]*sync.Mutex
@@ -220,7 +220,7 @@ func New(cfg *config.Config) *Security {
 	return s
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (s *Security) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = s
@@ -228,7 +228,7 @@ func (s *Security) Register(registrant Registrant) {
 	s.Registry.Register(registrant)
 }
 
-// Has the audit tell the person on a profile what it found as a server started, such as in the session in front of a window on it
+// Has the audit tell the user on a profile what it found as a server started, such as in the session in front of a window on it
 func (s *Security) Telling(tell func(profile, text string)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -299,7 +299,7 @@ type notes struct {
 }
 
 // Says in the report what the check running in the context looked at, such as how many packages it asked about, which the report shows
-// beside it; nothing outside a check of an audit
+// beside it. Nothing outside a check of an audit
 func Looked(ctx context.Context, text string) {
 	if kept, ok := ctx.Value(noteKey{}).(*notes); ok {
 		kept.mu.Lock()
@@ -321,7 +321,7 @@ func Skipped(name string, skips []string) bool {
 }
 
 // Runs the checks of the profile of the settings: each at most so long, a few at once, one that panics or fails told as failing to look
-// and never stopping the others; one the profile or the audit skips, or that asks the network in an audit that stays on this computer,
+// and never stopping the others. One the profile or the audit skips, or that asks the network in an audit that stays on this computer,
 // left out with why
 func (s *Security) run(ctx context.Context, cfg *config.Config, checks []Check, how Audit) []looked {
 	out := make([]looked, len(checks))
@@ -332,7 +332,7 @@ func (s *Security) run(ctx context.Context, cfg *config.Config, checks []Check, 
 		out[i].check = check
 		switch {
 		case Skipped(check.Name, skips):
-			out[i].skipped = "Skipped in the settings of the audit."
+			out[i].skipped = "Skipped in the audit settings."
 			continue
 		case Skipped(check.Name, how.Skip):
 			out[i].skipped = "Left out of this audit."
@@ -365,7 +365,7 @@ func (s *Security) look(ctx context.Context, cfg *config.Config, check Check) (r
 	defer cancel()
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			log.Error().Str("check", check.Name).Str("stack", string(debug.Stack())).Msgf("A check of the security audit broke: %v", recovered)
+			log.Error().Str("check", check.Name).Str("stack", string(debug.Stack())).Msgf("A security audit check panicked: %v", recovered)
 			result.findings, result.failure = nil, fmt.Sprintf("The check broke as it looked: %v. Tell the people who make icebath.", recovered)
 		}
 		kept.mu.Lock()
@@ -417,12 +417,12 @@ func (s *Security) report(cfg *config.Config, results []looked) Report {
 	return report
 }
 
-// What a repair of the finding does, empty for one only the person can put right
+// What a repair of the finding does, empty for one only the user can put right
 func repairs(finding Finding) string {
 	if finding.Repair == nil {
 		return ""
 	}
-	return cmp.Or(strs.Full(finding.Repairs), "Puts it right.")
+	return cmp.Or(strs.Full(finding.Repairs), "Fixes it.")
 }
 
 // Id of a finding: the name of its check, and its key after a slash when it has one
@@ -442,7 +442,7 @@ type Repaired struct {
 
 // Puts right the findings of the ids that icebath can, every one it can when none is named: the checks they are of look again, each
 // repair runs one at a time as the finding stands now, and the whole audit runs again after them so the report kept says how things stand.
-// A finding of an id that no longer stands, or that only the person can put right, is told as such
+// A finding of an id that no longer stands, or that only the user can put right, is told as such
 func (s *Security) Repair(ctx context.Context, cfg *config.Config, ids []string) ([]Repaired, Report, error) {
 	unlock := s.lock(cfg.Profile())
 	checks := s.Checks(cfg)
@@ -470,10 +470,10 @@ func (s *Security) Repair(ctx context.Context, cfg *config.Config, ids []string)
 		finding, ok := standing[id]
 		switch {
 		case !ok:
-			out = append(out, Repaired{ID: id, Failure: "It no longer stands, so there was nothing to put right."})
+			out = append(out, Repaired{ID: id, Failure: "It is already resolved, so there was nothing to fix."})
 			continue
 		case finding.Repair == nil:
-			out = append(out, Repaired{ID: id, Title: finding.Title, Failure: "Only you can put this right. " + finding.Fix})
+			out = append(out, Repaired{ID: id, Title: finding.Title, Failure: "This needs a manual fix. " + finding.Fix})
 			continue
 		}
 		said, err := repair(ctx, finding)
@@ -525,7 +525,7 @@ func (s *Security) Dismiss(cfg *config.Config, ids []string, restore bool) (Repo
 	return report, save(cfg, report)
 }
 
-// The report of the last audit of the profile of the settings, the findings it dismissed since marked so; false when it was never audited
+// The report of the last audit of the profile of the settings, the findings it dismissed since marked so. false when it was never audited
 func (s *Security) Last(cfg *config.Config) (Report, bool) {
 	report, ok := load(cfg)
 	if !ok {

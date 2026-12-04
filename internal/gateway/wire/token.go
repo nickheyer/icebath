@@ -29,7 +29,7 @@ const (
 	keysAgain = time.Minute
 )
 
-// A token of a service that is good for a while: fetched when first asked for, kept until shortly before it runs out, and fetched anew
+// A token of a service that is good for a while: fetched when first asked for, kept until shortly before it runs out, and fetched again
 // then. Fetch asks the service for one and says how long it is good for
 type Token struct {
 	Fetch func(ctx context.Context) (string, time.Duration, error)
@@ -51,7 +51,7 @@ func (t *Token) Get(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if value == "" {
-		return "", errors.New("the service gave no token")
+		return "", errors.New("the service did not return a token")
 	}
 	t.value, t.until = value, time.Now().Add(max(life-early, life/2))
 	return value, nil
@@ -132,7 +132,7 @@ func (k *Keys) key(ctx context.Context, id string) (*rsa.PublicKey, error) {
 		client = http.DefaultClient
 	}
 	if err := JSON(ctx, client, http.MethodGet, k.URL, nil, nil, &published); err != nil {
-		return nil, fmt.Errorf("the keys of the service could not be read: %w", err)
+		return nil, fmt.Errorf("the service's keys could not be read: %w", err)
 	}
 	keys := map[string]*rsa.PublicKey{}
 	for _, one := range published.Keys {
@@ -159,7 +159,7 @@ func (k *Keys) key(ctx context.Context, id string) (*rsa.PublicKey, error) {
 func (k *Keys) Verify(ctx context.Context, token string) (Claims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return nil, errors.New("that is no signed token")
+		return nil, errors.New("that is not a signed token")
 	}
 	var header struct {
 		Algorithm string `json:"alg"`

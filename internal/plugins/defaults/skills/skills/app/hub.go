@@ -27,7 +27,7 @@ const hubPage = 50
 
 // Registries the skill hub searches, by the name the service takes, every one of them first
 var registries = []tui.Choice{
-	{ID: "all", Title: "Every registry", Detail: "Search them all, official skills first"},
+	{ID: "all", Title: "All", Detail: "Every registry, official skills first"},
 	{ID: "official", Title: "Official", Detail: "Skills icebath makes"},
 	{ID: "skills-sh", Title: "skills.sh"}, {ID: "well-known", Title: "Well-known sites"}, {ID: "github", Title: "GitHub", Detail: "Your sources too"},
 	{ID: "clawhub", Title: "ClawHub"}, {ID: "lobehub", Title: "LobeHub"}, {ID: "browse-sh", Title: "browse.sh"}, {ID: "nvidia", Title: "NVIDIA"},
@@ -62,7 +62,7 @@ type hubRow struct {
 }
 
 // Opens the skill hub: searching it, the registry it searches, installing a skill by name and updating your skills, then every skill the
-// registries offer a page at a time, or those a search found; enter installs one, or reads one installed already
+// registries offer a page at a time, or those a search found. Enter installs one, or reads one installed already
 func (s *screen) findSkills() tea.Cmd {
 	var (
 		page   found
@@ -301,7 +301,7 @@ func (s *screen) hubDetail(r hubRow) []string {
 	return lines
 }
 
-// Searches the registries for words typed, in the registry the page shows; nothing typed browses every skill again
+// Searches the registries for words typed, in the registry the page shows. Nothing typed browses every skill again
 func (s *screen) search(reload func() tea.Cmd) tea.Cmd {
 	field := cards.Field{ID: "query", Label: "Words", Value: s.query, Select: true, Help: "Words of a name, a description or a tag."}
 	var form *cards.Form
@@ -412,7 +412,7 @@ func (s *screen) inspectHub(identifier string, after func() tea.Cmd) tea.Cmd {
 	}, nil)
 }
 
-// What /skills inspect shows: the installed skill of the name, else the hub's
+// What /skills inspect shows: the installed skill of the name, otherwise the hub's
 func (s *screen) inspect(name string) tea.Cmd {
 	request := &skillsv1.ShowRequest{Scope: s.scope(), Name: name}
 	s.hub.Busy("Reading " + name + "...")
@@ -438,7 +438,7 @@ type wanted struct {
 	reinstall, force           bool
 }
 
-// Fetches, quarantines and scans a skill on a job page, which then offers to install it; after runs once it is installed
+// Fetches, quarantines and scans a skill on a job page, which then offers to install it. After runs once it is installed
 func (s *screen) install(identifier, name, category string, after func() tea.Cmd) tea.Cmd {
 	return s.stage(wanted{identifier: identifier, name: name, category: category}, after)
 }
@@ -464,7 +464,7 @@ func (s *screen) stage(w wanted, after func() tea.Cmd) tea.Cmd {
 		switch final.GetOutcome() {
 		case skillsv1.Outcome_OUTCOME_STAGED:
 			id := final.GetPending().GetId()
-			// The staged copy waits for the person's yes while the page of the skills shows. One staged once the page left the screen
+			// The staged copy waits for the user's yes while the page of the skills shows. One staged once the page left the screen
 			// is set aside at once, as the page closing set the others aside, and fetched and scanned again should the page show again
 			if !s.hub.Shown() {
 				s.discard(id)
@@ -495,7 +495,7 @@ func (s *screen) askName(w wanted, pending *skillsv1.Pending, after func() tea.C
 	})
 }
 
-// What a staged install says and leaves the person as its job ends, said on its page: a name to give, a skill to install, its result, or
+// What a staged install says and leaves the user as its job ends, said on its page: a name to give, a skill to install, its result, or
 // the install to run again past what stopped it when that can
 func (s *screen) staged(out tui.Output, w wanted, final *skillsv1.StageResponse, after func() tea.Cmd) tui.Outcome {
 	pending := final.GetPending()
@@ -588,15 +588,15 @@ func (s *screen) commit(w wanted, pending *skillsv1.Pending, after func() tea.Cm
 	return s.pickCategory(pending, do)
 }
 
-// Picks the folder among your skills a skill goes in: one you have, the top of the skills folder, or a new one typed
+// Picks the folder a skill is installed in: the skills folder itself, named by its path, a folder inside it, or a new one typed
 func (s *screen) pickCategory(pending *skillsv1.Pending, done func(category string) tea.Cmd) tea.Cmd {
 	const fresh = "\x00new"
-	choices := []tui.Choice{{ID: "", Title: "No folder", Detail: "At the top of your skills folder", Verb: "Install"}}
+	choices := []tui.Choice{{ID: "", Title: pending.GetSkillsDir(), Verb: "Install"}}
 	for _, category := range pending.GetCategories() {
 		choices = append(choices, tui.Choice{ID: category, Title: category, Verb: "Install"})
 	}
-	choices = append(choices, tui.Choice{ID: fresh, Title: "A new folder", Detail: "Custom folder"})
-	intro := []string{"The folder among your skills that " + pending.GetName() + " goes in."}
+	choices = append(choices, tui.Choice{ID: fresh, Title: "New folder"})
+	intro := []string{"Folder to install " + pending.GetName() + " in."}
 	return s.kit.PickFrom(s.hub, "Folder", intro, "choose", choices, pending.GetCategory(), func(choice tui.Choice) tea.Cmd {
 		if choice.ID != fresh {
 			return done(choice.ID)
@@ -607,7 +607,7 @@ func (s *screen) pickCategory(pending *skillsv1.Pending, done func(category stri
 			}
 			return ""
 		}}
-		return s.kit.Ask(s.hub, "A new folder", field, "Install", func(name string) tea.Cmd { return done(name) })
+		return s.kit.Ask(s.hub, "New folder", field, "Install", func(name string) tea.Cmd { return done(name) })
 	})
 }
 
@@ -621,7 +621,7 @@ func (s *screen) discardWaiting() tea.Cmd {
 	return nil
 }
 
-// Drops installs staged for this page's profile, off the UI loop; one the server no longer holds is gone already, and the server drops what
+// Drops installs staged for this page's profile, off the UI loop. One the server no longer holds is gone already, and the server drops what
 // is left waiting too long by itself
 func (s *screen) discard(ids ...string) {
 	if len(ids) == 0 {

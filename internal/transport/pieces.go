@@ -135,7 +135,7 @@ type Pieces struct {
 	tail  []byte
 }
 
-// Pieces of the streamed answer of the type its content type says, its compression undone; wrapped for a stream of AWS event stream
+// Pieces of the streamed answer of the type its content type says, its compression undone. Wrapped for a stream of AWS event stream
 // frames whose events carry Anthropic's events as bytes
 func NewPieces(response *http.Response, wrapped bool) (*Pieces, error) {
 	var source io.Reader = response.Body
@@ -158,7 +158,7 @@ func (p *Pieces) Tail() []byte {
 }
 
 // The next piece of the stream: its bytes as the client reads them, and its JSON, nil for a piece that carries none, such as a keepalive or
-// an error frame; the mark the stream ends on held for Tail. io.EOF once the stream ended
+// an error frame. The mark the stream ends on held for Tail. io.EOF once the stream ended
 func (p *Pieces) Next() ([]byte, json.RawMessage, error) {
 	if p.events {
 		frame, err := p.frames.Next()

@@ -72,15 +72,15 @@ const (
 const owner = "owner"
 
 const hint = "You are on Yuanbao (腾讯元宝), Tencent's assistant app. Markdown renders: code blocks, tables, bold and italic. To send a " +
-	"file, put MEDIA:/absolute/path on a line of its own: images show in the chat and other files arrive as documents, up to 50 MB. A " +
-	"sticker a person sends reads as [emoji: name]. To send a sticker, find it with yb_search_sticker and send it with yb_send_sticker, " +
+	"file, put MEDIA:/absolute/path on its own line: images show in the chat and other files arrive as documents, up to 50 MB. A " +
+	"sticker a user sends reads as [emoji: name]. To send a sticker, find it with yb_search_sticker and send it with yb_send_sticker, " +
 	"never as an image you made. In a group, write @ and a member's name to call them, as yb_query_group_members gives it."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:  yuanbaoconfig.Name,
 		Title: "Yuanbao",
-		About: "A bot of yours in Tencent Yuanbao",
+		About: "Your Tencent Yuanbao bot",
 		Limit: messageLimit,
 		Hint:  hint,
 		// The id of a group's chat has a colon in it, and Yuanbao has no threads for an address to name. A chat with one person may be
@@ -148,7 +148,7 @@ type bot struct {
 	rosters   map[string]roster
 	// Chats an answer is being written in, by their ids
 	beating map[string]*beating
-	// A chat with one person was made the home chat, which no later chat takes the place of
+	// A chat with one person was made the home chat, which no later chat replaces
 	homed bool
 	// Commands that steer the session, by every name each answers to, as the host last handed the commands of the profile
 	steering map[string]bool
@@ -308,7 +308,7 @@ func closedForGood(err error) error {
 		"there and that no other program connects it.", strs.Filled(closed.Text, fmt.Sprintf("code %d", closed.Code)))}
 }
 
-// Opens the socket and binds the bot to it with the token of its sign-in. A token Yuanbao no longer takes is asked for anew once
+// Opens the socket and binds the bot to it with the token of its sign-in. A token Yuanbao no longer takes is asked for again once
 func (b *bot) dial(ctx context.Context) (*websocket.Conn, error) {
 	for try := 0; ; try++ {
 		token, err := b.token.Get(ctx)
@@ -348,7 +348,7 @@ func (b *bot) dial(ctx context.Context) (*websocket.Conn, error) {
 			if code := answer.number(1); code != 0 || answer.text(3) == "" {
 				conn.Close()
 				if try == 0 {
-					// The token may have run out early, so the bot signs in anew
+					// The token may have run out early, so the bot signs in again
 					b.token.Drop()
 					break
 				}
@@ -590,7 +590,7 @@ func (b *bot) Group(ctx context.Context, code string) (Group, error) {
 }
 
 func (b *bot) Members(ctx context.Context, code string) ([]Member, error) {
-	// The members are asked for anew, so someone who just joined is among them
+	// The members are asked for again, so someone who just joined is among them
 	b.mu.Lock()
 	delete(b.rosters, code)
 	b.mu.Unlock()
@@ -659,7 +659,7 @@ func (b *bot) steers(text string) (string, bool) {
 	return word, word != "" && b.steering[word]
 }
 
-// Refuses a command that steers the session of a group to anyone but whoever made the bot, who alone gives those there; every other
+// Refuses a command that steers the session of a group to anyone but whoever made the bot, who alone gives those there. Every other
 // command goes on
 func (b *bot) Command(_ context.Context, said gateway.Message) (string, bool) {
 	word, steering := b.steers(said.Text)
@@ -672,7 +672,7 @@ func (b *bot) Command(_ context.Context, said gateway.Message) (string, bool) {
 }
 
 // Makes the chat the home chat, which the results of scheduled jobs go to, once someone the profile lets in writes to the bot there:
-// a group's chat while there is none, and a chat with one person in the place of a group's. No later chat takes the place of a chat
+// a group's chat while there is none, and a chat with one person in the place of a group's. No later chat replaces a chat
 // with one person
 func (b *bot) home(chat gateway.Chat, from gateway.Person) {
 	key := gatewayconfig.Home(yuanbaoconfig.Name)

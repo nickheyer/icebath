@@ -66,7 +66,7 @@ type Driver struct {
 	}
 }
 
-// The driver, which the package manager readies with Settle each time a person installs it
+// The driver, which the package manager readies with Settle each time a user installs it
 func New(host *terminal.Terminal, pm *packages.Packages, desktop *botdesktop.Desktop) *Driver {
 	return &Driver{host: host, packages: pm, Desktop: desktop}
 }
@@ -76,8 +76,8 @@ func (d *Driver) Override(cfg *config.Config) string {
 	return cfg.GetPath(cuconfig.DriverCommand)
 }
 
-// Binary of the driver as a person is told it: the profile's override as the settings write it when they name a variable in it and the
-// binary is the one it names, so nothing told shows the variable's value; the binary itself else
+// Binary of the driver as a user is told it: the profile's override as the settings write it when they name a variable in it and the
+// binary is the one it names, so nothing told shows the variable's value. The binary itself else
 func (d *Driver) Shown(cfg *config.Config, binary string) string {
 	written, ok := cfg.Written(cuconfig.DriverCommand).(string)
 	if !ok || !config.Referencing(written) || d.Override(cfg) == "" {
@@ -90,7 +90,7 @@ func (d *Driver) Shown(cfg *config.Config, binary string) string {
 }
 
 // Binary of the profile's driver: the program given or the profile's override, found on the search path of the driver's environment when
-// it is a bare name, else the managed one; empty when there is none, never installing
+// it is a bare name, otherwise the managed one. Empty when there is none, never installing
 func (d *Driver) Command(cfg *config.Config, given string) (string, error) {
 	configured := cmp.Or(strings.TrimSpace(given), d.Override(cfg))
 	if configured != "" {
@@ -144,7 +144,7 @@ func telemetry(cfg *config.Config) map[string]string {
 }
 
 // Command of this machine that runs the driver's MCP server on the profile's screen inside the terminal backend's sandbox, the screen
-// started first, and the variables of this machine it runs with, those of the profile the sandbox's client reads; nil for a screen on
+// started first, and the variables of this machine it runs with, those of the profile the sandbox's client reads. nil for a screen on
 // this machine
 func (d *Driver) Sandboxed(ctx context.Context, cfg *config.Config) ([]string, map[string]string, error) {
 	return d.Desktop.Command(ctx, cfg, []string{"cua-driver", "mcp", "--no-overlay"}, telemetry(cfg), "host cua-driver", true)
@@ -186,7 +186,7 @@ func textOf(b []byte) string {
 	return strings.ReplaceAll(strings.ReplaceAll(strings.ToValidUTF8(string(b), "�"), "\r\n", "\n"), "\r", "\n")
 }
 
-// Runs a short probe with its output captured, killed at the deadline, the negated signal number for one a signal ended; env nil runs a
+// Runs a short probe with its output captured, killed at the deadline, the negated signal number for one a signal ended. env nil runs a
 // program of this machine that acts for no profile with the variables of the machine alone
 func run(ctx context.Context, argv []string, timeout time.Duration, env map[string]string, stdin io.Reader) (*completed, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -401,7 +401,7 @@ func (d *Driver) forget() {
 	d.mu.Unlock()
 }
 
-// Where readying the driver tells the person what it does: notes and warnings, as lines of the install in their tones
+// Where readying the driver tells the user what it does: notes and warnings, as lines of the install in their tones
 type Printer struct {
 	r packages.Reporter
 }
@@ -415,7 +415,7 @@ func (p Printer) fail(message string) bool {
 	return false
 }
 
-// Last three lines of what a run printed on stderr, else stdout, each cut at 200 characters
+// Last three lines of what a run printed on stderr, otherwise stdout, each cut at 200 characters
 func (p Printer) tail(out *completed) {
 	lines := strings.Split(strings.TrimSpace(cmp.Or(out.stderr, out.stdout)), "\n")
 	for _, line := range lines[max(0, len(lines)-3):] {
@@ -425,8 +425,8 @@ func (p Printer) tail(out *completed) {
 	}
 }
 
-// Readies the driver a person installed for this computer: it must keep the contract icebath needs, then gets what its platform needs, the
-// logon task on Windows and the signed app registered with Launch Services on macOS; a failure says what is left to do
+// Readies the driver a user installed for this computer: it must keep the contract icebath needs, then gets what its platform needs, the
+// logon task on Windows and the signed app registered with Launch Services on macOS. A failure says what is left to do
 func (d *Driver) Settle(ctx context.Context, cfg *config.Config, binary string, r packages.Reporter) error {
 	p := Printer{r: r}
 	d.forget()
@@ -443,7 +443,7 @@ func (d *Driver) Settle(ctx context.Context, cfg *config.Config, binary string, 
 	if darwin {
 		app := appPath(binary)
 		if app == "" {
-			return errors.New("Computer use on macOS needs the signed CuaDriver app, and this cua-driver has none.")
+			return errors.New("Computer use on macOS needs the signed CuaDriver app, and this cua-driver is not signed.")
 		}
 		if err := d.verifyApp(ctx, cfg, app); err != nil {
 			return errors.New("The CuaDriver app could not be registered with macOS. " + strs.Full(err.Error()))
@@ -476,7 +476,7 @@ func platformNotes(p Printer) {
 	}
 }
 
-// Whether the driver's cursor overlay is hidden: the profile's choice, else on macOS, and on Linux without a Wayland session on the
+// Whether the driver's cursor overlay is hidden: the profile's choice, otherwise on macOS, and on Linux without a Wayland session on the
 // display the driver acts on
 func (d *Driver) noOverlay(cfg *config.Config) bool {
 	switch strings.ToLower(strings.TrimSpace(cfg.GetString(cuconfig.NoOverlay))) {

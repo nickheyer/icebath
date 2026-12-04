@@ -64,7 +64,7 @@ type Entry struct {
 	Modified time.Time `json:"modified"`
 	// Folder it was tracked under, which its deletion never leaves
 	Root string `json:"root"`
-	// Tool that made it, or manual for one a person tracked
+	// Tool that made it, or manual for one a user tracked
 	By      string `json:"by,omitempty"`
 	Session string `json:"session,omitempty"`
 }
@@ -102,14 +102,14 @@ type Cleanup struct {
 	running map[string]bool
 	// Audit log of each profile, open while icebath runs
 	logs map[string]*logx.File
-	// Profiles whose record did not read and came back from its copy or started anew, and when, since the process started
+	// Profiles whose record did not read and came back from its copy or started again, and when, since the process started
 	mended map[string]Mend
 }
 
 // What happened to a record that did not read
 type Mend struct {
 	At time.Time
-	// It came back from its copy, else it started anew
+	// It came back from its copy, otherwise it started again
 	Copy bool
 }
 
@@ -132,7 +132,7 @@ func LogPath(cfg *config.Config) string {
 	return filepath.Join(Dir(cfg), LogFile)
 }
 
-// Appends a stamped line to the audit log of the profile, masked as every log line is; a log that can't be written loses the line
+// Appends a stamped line to the audit log of the profile, masked as every log line is. A log that can't be written loses the line
 func (c *Cleanup) Log(cfg *config.Config, message string) {
 	path := LogPath(cfg)
 	c.mu.Lock()
@@ -168,8 +168,8 @@ func parse(data []byte) (Record, bool) {
 	return record, true
 }
 
-// The record of the profile: none for a profile that tracked nothing yet; read back from its copy when the file does not parse, else begun
-// anew, either said in the audit log and kept for the doctor
+// The record of the profile: none for a profile that tracked nothing yet. Read back from its copy when the file does not parse, otherwise
+// begun again, either said in the audit log and kept for the doctor
 func (c *Cleanup) Load(cfg *config.Config) (Record, error) {
 	path := Path(cfg)
 	data, err := os.ReadFile(path)
@@ -289,7 +289,7 @@ func measure(path string) (size int64, modified time.Time, dir bool, err error) 
 
 // Tracks the path for the profile under the category, guessed from where it lies and its name when empty: refused, with the reason in the
 // audit log, for one that is not there, lies outside every folder the cleanup may track in, or that it must never track. A path tracked
-// already is noted as icebath leaves it now. The entry, and whether it was tracked anew
+// already is noted as icebath leaves it now. The entry, and whether it was tracked again
 func (c *Cleanup) Track(ctx context.Context, cfg *config.Config, path, category, by, session, cwd string) (Entry, bool, error) {
 	if category != "" && !slices.Contains(Categories, category) {
 		c.Log(cfg, fmt.Sprintf("WARN: unknown category %q, using \"other\"", category))
@@ -340,7 +340,7 @@ func (c *Cleanup) Track(ctx context.Context, cfg *config.Config, path, category,
 }
 
 // Notes a tracked path as icebath leaves it now, after a tool of the agent wrote it again, so a later deletion knows the change was the
-// agent's; whether the path was tracked
+// agent's. Whether the path was tracked
 func (c *Cleanup) Refresh(ctx context.Context, cfg *config.Config, path string) (bool, error) {
 	resolved := fsx.Resolved(fsx.ExpandHome(path))
 	record, err := c.Load(cfg)
@@ -361,7 +361,7 @@ func (c *Cleanup) Refresh(ctx context.Context, cfg *config.Config, path string) 
 	return err == nil, err
 }
 
-// Stops tracking the path without deleting it; how many entries went
+// Stops tracking the path without deleting it. How many entries went
 func (c *Cleanup) Forget(ctx context.Context, cfg *config.Config, path string) (int, error) {
 	resolved := fsx.Resolved(fsx.ExpandHome(path))
 	removed := 0
@@ -380,7 +380,7 @@ func (c *Cleanup) Forget(ctx context.Context, cfg *config.Config, path string) (
 	return removed, nil
 }
 
-// A size as a person reads it, with one decimal in B, KB, MB, GB, TB or PB
+// A size as a user reads it, with one decimal in B, KB, MB, GB, TB or PB
 func Size(n int64) string {
 	value := float64(n)
 	for _, unit := range []string{"B", "KB", "MB", "GB", "TB"} {

@@ -32,7 +32,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 }
 
 // Each Bedrock provider of the profile: every address of AWS it calls, the runtime, the control plane and the sign-in services behind its
-// keys, resolved with FIPS and dual-stack as asked, and whether it answers; an address the person configured while FIPS is asked, and a
+// keys, resolved with FIPS and dual-stack as asked, and whether it answers. An address the user configured while FIPS is asked, and a
 // dual-stack host the proxy rules send through the proxy where the ordinary one would not go
 func (c checks) hosts(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
@@ -96,7 +96,7 @@ func (c checks) hosts(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 }
 
 // The ordinary host of the same service and region when the address is a dual-stack host that the profile's proxy rules send through the
-// proxy and the ordinary host would not be sent through it; empty otherwise
+// proxy and the ordinary host would not be sent through it. Empty otherwise
 func proxied(cfg *config.Config, at aws.Endpoint) string {
 	if at.Configured != "" || !at.Variant.DualStack {
 		return ""

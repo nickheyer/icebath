@@ -8,7 +8,7 @@ import (
 )
 
 // A cron expression as a job's schedule holds it: five fields, minute hour day month weekday, six with the seconds after them, or seven
-// with a year after those; names of months and days, ranges that wrap, steps, ? for a day field left open, L, 5L or L5, fri#2, 15W, H
+// with a year after those. Names of months and days, ranges that wrap, steps, ? for a day field left open, L, 5L or L5, fri#2, 15W, H
 // from the job's id and R drawn for each run, as alpha reads them (cron/crontab)
 type Expr = crontab.Expr
 

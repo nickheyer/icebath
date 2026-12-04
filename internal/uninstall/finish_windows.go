@@ -23,7 +23,7 @@ import (
 const finishScript = `
 [void][Console]::In.ReadToEnd()
 if ($wait -gt 0) { Wait-Process -Id $wait -Timeout 3600 -ErrorAction SilentlyContinue }
-$lines = @("What the uninstall of icebath removed once icebath ended, $(Get-Date)")
+$lines = @("icebath uninstall cleanup, $(Get-Date)")
 foreach ($path in $paths) {
 	if (-not (Test-Path -LiteralPath $path)) { $lines += "Already gone: $path"; continue }
 	$removed = $false

@@ -54,11 +54,11 @@ type Prompt struct {
 	// When it was asked, and when it stops waiting
 	Created  time.Time
 	Deadline time.Time
-	// Heading of a prompt that is no approval of a command, such as the confirmation of a slash command; empty for the usual one
+	// Heading of a prompt that is no approval of a command, such as the confirmation of a slash command. Empty for the usual one
 	Title string
-	// Changes to files the action makes, which a surface that draws changes shows as such; none for an action that changes no file
+	// Changes to files the action makes, which a surface that draws changes shows as such. None for an action that changes no file
 	Edits []tools.Edit
-	// Asked of the person for a command of theirs, such as a slash command's confirmation, which the approval and human input hooks do not
+	// Asked of the user for a command of theirs, such as a slash command's confirmation, which the approval and human input hooks do not
 	// hear of
 	quiet bool
 }
@@ -76,7 +76,7 @@ type prompt struct {
 	Prompt
 	done chan struct{}
 	once sync.Once
-	// Answer given, empty while none was, and who gave it when not the person in a window of the session
+	// Answer given, empty while none was, and who gave it when not the user in a window of the session
 	choice string
 	reason string
 	by     string
@@ -96,7 +96,7 @@ type Answer struct {
 	All bool
 	// What the user said when denying
 	Reason string
-	// Who answered when not the person in a window of the session, such as a transport and who it says answered; empty for the person
+	// Who answered when not the user in a window of the session, such as a transport and who it says answered. Empty for the user
 	By string
 }
 
@@ -171,7 +171,7 @@ func (a *Approvals) forget(id string) {
 }
 
 // Starts telling fn the prompts waiting in a session whenever they change, in any session, such as for a client answering them from
-// elsewhere; the function returned stops it
+// elsewhere. The function returned stops it
 func (a *Approvals) Observe(fn func(session string, prompts []Prompt)) (stop func()) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -295,7 +295,7 @@ func narrowest(choices []Choice, choice string) string {
 
 // How a wait for the user ended
 type outcome struct {
-	// Answer given, empty when there was none, and who gave it when not the person in a window of the session
+	// Answer given, empty when there was none, and who gave it when not the user in a window of the session
 	choice string
 	reason string
 	by     string
@@ -310,14 +310,14 @@ func (a *Approvals) watched(id string) bool {
 	return a.sessions[id] != nil && a.sessions[id].notify != nil
 }
 
-// Puts the prompt before the user and waits until they answer, the time runs out or the turn stops; an identical prompt already waiting
+// Puts the prompt before the user and waits until they answer, the time runs out or the turn stops. An identical prompt already waiting
 // is waited on instead, and its answer taken unless it was for that one time only
 func (a *Approvals) await(ctx context.Context, c Context, p Prompt) outcome {
 	return a.awaitQueued(ctx, c, p, nil)
 }
 
 // Waits on the prompt as await does, handing queued its id once it waits in the session, before anyone can answer it, so what else asks
-// it, such as a transport beside the session, answers it by that id; never called for a prompt that waits on an identical one instead
+// it, such as a transport beside the session, answers it by that id. Never called for a prompt that waits on an identical one instead
 func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued func(id string)) outcome {
 	limit := timeout(c.Config)
 	for {
@@ -353,7 +353,7 @@ func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued
 	s.queue = append(s.queue, entry)
 	notify := s.notify
 	a.mu.Unlock()
-	// The human input and approval hooks hear of the prompt put to the person and of how it ended
+	// The human input and approval hooks hear of the prompt put to the user and of how it ended
 	human, asked := humanInput(ctx, c, p), approval(ctx, c, p, c.surface())
 	a.heard(p).Fire(ctx, c.Config, human)
 	a.heard(p).Fire(ctx, c.Config, asked)
@@ -392,7 +392,7 @@ func (a *Approvals) follow(ctx context.Context, c Context, leader *prompt) (outc
 	return outcome{choice: choice, reason: reason, by: by}, false
 }
 
-// Waits on the prompt put to the person until they answer, the time runs out or the turn stops, the prompt taken off the queue after
+// Waits on the prompt put to the user until they answer, the time runs out or the turn stops, the prompt taken off the queue after
 func (a *Approvals) put(ctx context.Context, c Context, entry *prompt, limit time.Duration) outcome {
 	state := a.wait(ctx, c, entry, limit)
 	a.mu.Lock()
@@ -516,7 +516,7 @@ type Decision struct {
 	ID     string
 	Digest string
 	Choice string
-	// Who answered, as the transport knows them, such as a name or an address; empty when it can't say
+	// Who answered, as the transport knows them, such as a name or an address. Empty when it can't say
 	By string
 	// What they said denying it, empty for nothing
 	Reason string
@@ -591,7 +591,7 @@ func (a *Approvals) picked(c Context, kind string) (bool, *Transport, string, bo
 	return true, &transports[i], written, fallback
 }
 
-// Who answered through the transport, as the hooks, the log and the model's note say it: the transport, and the person it says answered
+// Who answered through the transport, as the hooks, the log and the model's note say it: the transport, and the user it says answered
 func answeredBy(transport Transport, decision Decision) string {
 	if by := strings.TrimSpace(decision.By); by != "" {
 		return cmp.Or(transport.Title, transport.Name) + ", answered by " + by
@@ -684,7 +684,7 @@ func (a *Approvals) send(ctx context.Context, c Context, p Prompt, kind string) 
 	return sent{chosen: true, choice: decision.Choice, reason: decision.Reason, by: by, failure: failure, fallback: fallback, name: written}
 }
 
-// Puts the prompt before the person in the windows of the session and through the transport at once, the first answer taken: an answer
+// Puts the prompt before the user in the windows of the session and through the transport at once, the first answer taken: an answer
 // through the transport answers the prompt waiting in the windows, and one given in a window, or none in time, takes the transport's back,
 // which it is told. A transport that can't show it leaves the prompt to the windows, and a prompt that waits on an identical one already
 // asked goes through no transport again, that one's answer taken wherever it was given
@@ -692,7 +692,7 @@ func (a *Approvals) both(ctx context.Context, c Context, p Prompt, transport Tra
 	p.ID = strs.Random(16)
 	request, err := newRequest(c, p, "transport:"+transport.Name, kind, transportLasts(c.Config))
 	if err != nil {
-		log.Warn().Msg("Could not build redacted plugin approval request, so the prompt is asked in the session alone")
+		log.Warn().Msg("Could not build redacted plugin approval request, so the prompt is asked only in the session")
 		a.tellTransported(written, "error")
 		return a.await(ctx, c, p)
 	}
@@ -732,7 +732,7 @@ func (a *Approvals) both(ctx context.Context, c Context, p Prompt, transport Tra
 		settlement = Settlement{How: SettledExpired}
 	}
 	a.tellSettled(transport, request, settlement)
-	// Each request is counted once: by why the transport failed when it did, else by how the prompt ended without it
+	// Each request is counted once: by why the transport failed when it did, otherwise by how the prompt ended without it
 	switch failed {
 	case "", "timeout", "interrupted":
 		a.tellTransported(written, settlement.How)
@@ -803,7 +803,7 @@ func (a *Approvals) invoke(ctx context.Context, transport Transport, request Req
 	return got.decision, ""
 }
 
-// Answer of a transport and who gave it: the choice, else nothing to fall back to the session, else the refusal
+// Answer of a transport and who gave it: the choice, otherwise nothing to fall back to the session, otherwise the refusal
 func (a *Approvals) transported(c Context, s sent, noun string) (string, string, *refusal) {
 	if !s.chosen {
 		return "", "", nil
@@ -813,7 +813,7 @@ func (a *Approvals) transported(c Context, s sent, noun string) (string, string,
 	}
 	if s.fallback {
 		log.Warn().Str("transport", s.name).Str("failure", s.failure).
-			Msg("Approval transport failed, so the session asks instead as the fallback says")
+			Msg("Approval transport failed, so the session asks instead, per the fallback setting")
 		return "", "", nil
 	}
 	message := fmt.Sprintf("BLOCKED: Selected approval transport failed (%s). The user has NOT consented to this %s. Do NOT retry this %s "+

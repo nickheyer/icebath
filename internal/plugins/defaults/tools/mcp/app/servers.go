@@ -121,8 +121,8 @@ func (s *servers) open(argument string) tea.Cmd {
 			return s.explain(s.shown[i], s.list.Cut(i, 2))
 		},
 		Empty: func() string { return tui.Waiting(s.loaded, s.failed, "") },
-		// Back in view, such as once a view over it closed, the list reads the servers again and follows them from then on; while the read the
-		// page opened with runs, it only follows them
+		// Back in view, such as once a view over it closed, the list reads the servers again and follows them from then on. While the read
+		// the page opened with runs, it only follows them
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !s.loaded {
 				return s.watch()
@@ -171,7 +171,7 @@ func (s *servers) open(argument string) tea.Cmd {
 }
 
 // Rows of the page: the servers set up here, those of extensions, the row that adds one, the row of every value, what is done to every
-// server while there are any, then the options and the row of the advanced ones; and the cells of that row when there is one
+// server while there are any, then the options and the row of the advanced ones. And the cells of that row when there is one
 func (s *servers) order() ([]row, []string) {
 	if !s.loaded || s.failed != nil {
 		return nil, nil
@@ -266,9 +266,9 @@ func (s *servers) explain(r row, cut bool) []string {
 	case r.server != nil:
 		return s.detail(r.server)
 	case r.add:
-		return []string{"One from the catalog, or a server of your own."}
+		return []string{"A catalog server, or your own server."}
 	case r.values:
-		return []string{"API keys and other values that the settings of your servers read as ${NAME}."}
+		return []string{"API keys and other values that your server settings read as ${NAME}."}
 	case r.act != nil:
 		return []string{r.act.about}
 	case r.setting != nil:
@@ -326,7 +326,7 @@ func (s *servers) detail(server *mcpv1.Server) []string {
 	return out
 }
 
-// Buttons for the row in hand: on a server open, turn off or on, test, remove for one of yours, and add; what a row does on any other
+// Buttons for the row in hand: on a server open, turn off or on, test, remove for one of yours, and add. What a row does on any other
 func (s *servers) hints(i int) []wm.Hint {
 	add := wm.Hint{Action: "hub.add", Label: "add"}
 	if i < 0 || i >= len(s.shown) {

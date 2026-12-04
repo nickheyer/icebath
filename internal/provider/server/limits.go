@@ -18,7 +18,7 @@ import (
 )
 
 // Limits and abilities set for the models of the profile's providers, by provider and model, the entry for every model of a provider first,
-// each as the person wrote it; with the families of models a limit may name
+// each as the user wrote it. With the families of models a limit may name
 func (s *service) Limits(ctx context.Context, request *providerv1.LimitsRequest) (*providerv1.LimitsResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -83,7 +83,7 @@ func entryOf(limit *providerv1.Limit) map[string]any {
 	return entry
 }
 
-// Sets the limits and abilities of a model of a provider, or of every model of it, each typed field checked on the way in; a limit that
+// Sets the limits and abilities of a model of a provider, or of every model of it, each typed field checked on the way in. A limit that
 // sets nothing removes the entry
 func (s *service) SetLimit(ctx context.Context, request *providerv1.SetLimitRequest) (*providerv1.SetLimitResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
@@ -129,7 +129,7 @@ func (s *service) RemoveLimit(ctx context.Context, request *providerv1.RemoveLim
 
 // Keeps the entry of the overrides of a model of a provider, the one for every model of it for no model, nil taking it away, after which
 // a provider with no entry left keeps none. The model is one name whatever it holds, as many models are named with a dot. A field the
-// entry sets as a limit shows it, which the limit leaves as it is, is kept as the person wrote it, references among them, as is a field
+// entry sets as a limit shows it, which the limit leaves as it is, is kept as the user wrote it, references among them, as is a field
 // no limit sets
 func keepLimit(cfg *config.Config, provider, model string, entry map[string]any) error {
 	name := cmp.Or(model, modelsconfig.EveryModel)
@@ -160,7 +160,7 @@ func limited(cfg *config.Config, provider, model string) bool {
 	return kept[model] != nil
 }
 
-// Lists of models of single kinds of provider, by kind, each address as the person wrote it
+// Lists of models of single kinds of provider, by kind, each address as the user wrote it
 func (s *service) Catalogs(ctx context.Context, request *providerv1.CatalogsRequest) (*providerv1.CatalogsResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -219,7 +219,7 @@ func (s *service) checkCatalog(cfg *config.Config, kind string, entry any) error
 	}
 	fields, ok := entry.(map[string]any)
 	if !ok {
-		return fmt.Errorf("The list of models of %s is given by its address alone.", spec.Label())
+		return fmt.Errorf("The model list for %s is set only by its address.", spec.Label())
 	}
 	address, _ := fields[catalogURL].(string)
 	return provider.WrittenAddress(cfg, strings.TrimSpace(address))

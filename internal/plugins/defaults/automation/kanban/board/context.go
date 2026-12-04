@@ -137,7 +137,7 @@ func (s *Store) Context(ctx context.Context, id string) (string, error) {
 		}
 		if !wrote {
 			add("## Parent task results", "_Handoffs from upstream tasks, captured when each parent completed (see age below). These are "+
-				"point-in-time snapshots, not live state — if a result drives your current work and it's not recent, re-verify against "+
+				"point-in-time snapshots, not live state. If a result drives your current work and it's not recent, re-verify against "+
 				"the source before acting on it as current._")
 			wrote = true
 		}
@@ -221,14 +221,14 @@ func contextTail[T any](items []T, limit int, noun string) ([]T, string) {
 	if omitted != 1 {
 		noun += "s"
 	}
-	return items[omitted:], fmt.Sprintf("_(%d earlier %s omitted; showing most recent %d)_", omitted, noun, limit)
+	return items[omitted:], fmt.Sprintf("_(%d earlier %s omitted, showing most recent %d)_", omitted, noun, limit)
 }
 
 // The text trimmed, cut at the limit of characters with a note of how many more there were
 func contextCap(text string, limit int) string {
 	text = strings.TrimSpace(text)
 	if count := utf8.RuneCountInString(text); count > limit {
-		return string([]rune(text)[:limit]) + fmt.Sprintf("… [truncated, %d chars omitted]", count-limit)
+		return string([]rune(text)[:limit]) + fmt.Sprintf("... [truncated, %d chars omitted]", count-limit)
 	}
 	return text
 }
@@ -245,7 +245,7 @@ func contextStamp(at, now time.Time) string {
 	return shown
 }
 
-// How long ago the time was: just now, minutes, hours or days; empty for no time
+// How long ago the time was: just now, minutes, hours or days. Empty for no time
 func contextAge(at, now time.Time) string {
 	if at.IsZero() {
 		return ""
@@ -262,7 +262,7 @@ func contextAge(at, now time.Time) string {
 	}
 }
 
-// The metadata of a run as one line of JSON, cut at the limit of a field; empty for none
+// The metadata of a run as one line of JSON, cut at the limit of a field. Empty for none
 func contextMetadata(metadata map[string]any) string {
 	if len(metadata) == 0 {
 		return ""

@@ -33,7 +33,8 @@ func (registrant) Importers() []sessions.Importer {
 	return []sessions.Importer{{Name: Name, Title: "Codex CLI", Root: root, Files: files, Owns: owns, Parse: parse}}
 }
 
-// Folder of the sessions of Codex: under the folder CODEX_HOME of the profile names, else under .codex in the home folder of the profile
+// Folder of the sessions of Codex: under the folder CODEX_HOME of the profile names, otherwise under .codex in the home folder of the
+// profile
 func root(getenv func(string) string) string {
 	return filepath.Join(fsx.ExpandFrom(cmp.Or(strings.TrimSpace(getenv("CODEX_HOME")), "~/.codex"), getenv), "sessions")
 }
@@ -82,7 +83,7 @@ func parse(path string) (*sessions.Imported, error) {
 	return f, nil
 }
 
-// Message of one response item: a message, a tool call, the output of one, or reasoning; nil for anything else
+// Message of one response item: a message, a tool call, the output of one, or reasoning. nil for anything else
 func item(payload map[string]any) *sessionsv1.Message {
 	switch transport.Text(payload["type"]) {
 	case "message":

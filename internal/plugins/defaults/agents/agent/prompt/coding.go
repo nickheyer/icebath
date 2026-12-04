@@ -77,7 +77,7 @@ type coding struct {
 	instructions string
 }
 
-// The coding posture of a session with tools in a code project: on or off by the coding mode, else by whether the working directory is
+// The coding posture of a session with tools in a code project: on or off by the coding mode, otherwise by whether the working directory is
 // in a project, on an interactive surface. The workspace snapshot is taken once per session and directory
 func posture(ctx context.Context, env *prompt.Env) coding {
 	if len(env.Tools) == 0 || env.Cwd == "" || !onCode(env) {
@@ -115,8 +115,8 @@ func posture(ctx context.Context, env *prompt.Env) coding {
 	return out
 }
 
-// Whether the coding posture is on for a session in the folder on the surface: as the coding mode says, else when the folder is in a code
-// project and the surface is an interactive one
+// Whether the coding posture is on for a session in the folder on the surface: as the coding mode says, otherwise when the folder is in a
+// code project and the surface is an interactive one
 func codingOn(settings *config.Config, surface, dir string) bool {
 	cwd := fsx.Resolved(dir)
 	switch mode := codingMode(settings.GetString(agentconfig.CodingContext)); {
@@ -133,7 +133,7 @@ func codingOn(settings *config.Config, surface, dir string) bool {
 	return root != "" && root != home() && hasCode(root)
 }
 
-// Whether the session the prompt is built for works on code: as what builds it found out already, else as the coding posture decides
+// Whether the session the prompt is built for works on code: as what builds it found out already, otherwise as the coding posture decides
 func onCode(env *prompt.Env) bool {
 	if env.Coding != nil {
 		return *env.Coding
@@ -149,7 +149,7 @@ func Coding(settings *config.Config, surface, dir string) bool {
 // Whether a session in the folder on the surface works in the coding focus posture: the coding mode is focus and the folder is a code
 // project, so tools that have nothing to do with code are left out and skills outside coding are listed by name only. With it, whether the
 // session works on code as the coding posture decides when telling the focus found that out, for a prompt built for the same folder and
-// surface to take rather than look again; nil when the coding mode alone told
+// surface to take rather than look again. nil when the coding mode alone told
 func Focusing(settings *config.Config, surface, dir string) (bool, *bool) {
 	if dir == "" || codingMode(settings.GetString(agentconfig.CodingContext)) != agentconfig.CodingFocus {
 		return false, nil

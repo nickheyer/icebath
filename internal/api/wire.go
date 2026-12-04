@@ -44,7 +44,7 @@ const replayedHeader = "Idempotency-Replayed"
 
 // Headers of every answer, which keep a browser from doing anything with it a program would not
 var guarded = [][2]string{
-	{"Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"},
+	{"Content-Security-Policy", "default-src 'none';frame-ancestors 'none'"},
 	{"Permissions-Policy", "camera=(), microphone=(), geolocation=()"},
 	{"X-Content-Type-Options", "nosniff"},
 	{"X-Frame-Options", "DENY"},
@@ -71,8 +71,8 @@ func invalid(message string, args ...any) *failure {
 
 // A request whose JSON holds a field of another kind than the route takes, such as text where a list belongs
 func unshaped() *failure {
-	return invalid("A field of the request is of another kind than the route takes, such as text where a list belongs. Send each field " +
-		"as the route takes it.")
+	return invalid("A request field has the wrong type for this route, such as a string in place of a list. Send each field " +
+		"with the documented type.")
 }
 
 // Something the request named that is not there
@@ -91,7 +91,7 @@ func Write(w http.ResponseWriter, status int, value any) {
 	w.Write(body)
 }
 
-// Answers with the failure in the shape an OpenAI client reads; any other error is the server's own
+// Answers with the failure in the shape an OpenAI client reads. Any other error is the server's own
 func fail(w http.ResponseWriter, err error) {
 	told, ok := errors.AsType[*failure](err)
 	if !ok {
@@ -110,19 +110,19 @@ func fail(w http.ResponseWriter, err error) {
 	Write(w, told.Status, map[string]any{"error": body})
 }
 
-// Reads the JSON a request carries into the value, at most as many bytes as a request may be; what it failed for is answered in the
+// Reads the JSON a request carries into the value, at most as many bytes as a request may be. What it failed for is answered in the
 // shape an OpenAI client reads
 func Decode(w http.ResponseWriter, r *http.Request, into any) error {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bodyLimit))
 	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 		return &failure{Status: http.StatusRequestEntityTooLarge, Kind: invalidRequest, Code: "request_too_large",
-			Message: "The request is larger than the " + strs.Size(bodyLimit) + " a request may be. Send less in one request."}
+			Message: "The request is over the " + strs.Size(bodyLimit) + " limit. Send less in one request."}
 	}
 	if err != nil {
 		return invalid("The body of the request could not be read. Send it again.")
 	}
 	if err := json.Unmarshal(data, into); err != nil {
-		return invalid("The body of the request is no JSON of the shape the route takes. Send its fields as a JSON object.")
+		return invalid("The request body is not JSON in the shape this route expects. Send its fields as a JSON object.")
 	}
 	return nil
 }

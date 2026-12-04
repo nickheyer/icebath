@@ -14,7 +14,7 @@ import (
 
 // A model a setting of the profile picks, as the audit and the doctor weigh what the profile uses
 type Picked struct {
-	// Where it is set, as a person finds it: the setting and its section, with the entry of a table
+	// Where it is set, as a user finds it: the setting and its section, with the entry of a table
 	Where string
 	// Key of the setting, with the name of the entry of a table after it
 	Key string

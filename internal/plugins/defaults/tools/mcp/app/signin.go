@@ -86,11 +86,11 @@ type signing struct {
 	id      string
 	link    string
 	code    string
-	// Where the browser comes back to once the person approved
+	// Where the browser comes back to once the user approved
 	redirect string
 	ended    bool
 	cancel   context.CancelFunc
-	// Run once the person closed the page before the sign-in ended
+	// Run once the user closed the page before the sign-in ended
 	stopped []func() tea.Cmd
 	// The sign-in was stopped because its page left the screen
 	halted bool
@@ -98,8 +98,8 @@ type signing struct {
 	since time.Time
 }
 
-// Signs in to a server on a page pushed on the hub, the note of the catalog for the person who installs it at its top: the link opened in
-// this computer's browser, copied, or the address the browser ended on pasted, until the server approves it or it fails; done gets the
+// Signs in to a server on a page pushed on the hub, the note of the catalog for the user who installs it at its top: the link opened in
+// this computer's browser, copied, or the address the browser ended on pasted, until the server approves it or it fails. Done gets the
 // last event, closing the page stops it, and stopped then runs, for a caller with something to take back
 func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient, request *mcpv1.LoginRequest, note string,
 	done func(event *mcpv1.LoginEvent) tea.Cmd, stopped ...func() tea.Cmd) tea.Cmd {
@@ -116,7 +116,7 @@ func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient,
 		Context: signinContext,
 		Lines: func(int) []string {
 			t := kit.Env.Theme
-			// The sign-in stopped as this page left the screen; shown again, the page says so in place of waiting for good
+			// The sign-in stopped as this page left the screen. Shown again, the page says so in place of waiting for good
 			if s.halted {
 				return []string{render.Warm("Signing in to "+s.name+" stopped when this page left the screen.", t),
 					render.Dim("Go back and sign in again.", t)}
@@ -206,7 +206,7 @@ func (s *signing) run(ctx context.Context, request *mcpv1.LoginRequest, done fun
 	for {
 		event, err := stream.Receive()
 		switch {
-		// The server ends a sign-in with how it ended; a stream that just stops left that out
+		// The server ends a sign-in with how it ended. A stream that just stops left that out
 		case errors.Is(err, io.EOF):
 			finish(&mcpv1.LoginEvent{Done: true, Error: "Sign-in ended without a result."})
 			return
@@ -230,7 +230,7 @@ func (s *signing) run(ctx context.Context, request *mcpv1.LoginRequest, done fun
 	}
 }
 
-// Stops the sign in once its page is no longer in view, such as the page of a menu whose area the person left, which nothing tells the
+// Stops the sign in once its page is no longer in view, such as the page of a menu whose area the user left, which nothing tells the
 // page: every little while until the sign-in ends it asks the page alone, so the other cards are not drawn again for it
 func (s *signing) watch(ctx context.Context) {
 	ticker := time.NewTicker(watchEvery)

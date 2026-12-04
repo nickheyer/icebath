@@ -105,7 +105,7 @@ func tlsConfig(t trust, env httpx.Env) *tls.Config {
 	raw, err := os.ReadFile(t.ca)
 	if err != nil || !pool.AppendCertsFromPEM(raw) {
 		// The file is named as its setting writes it, never with the value of a variable it names
-		shown, why := cmp.Or(t.caShown, t.ca), "it holds no certificate"
+		shown, why := cmp.Or(t.caShown, t.ca), "it has no certificates"
 		if err != nil {
 			why = strings.ReplaceAll(err.Error(), t.ca, shown)
 		}
@@ -118,12 +118,11 @@ func tlsConfig(t trust, env httpx.Env) *tls.Config {
 }
 
 // Sets the headers every request to the provider carries over those of the request: the extra headers of the transports, for the OpenAI
-// APIs that take them, then what the provider adds (its kind's variables, such as OPENAI_PROJECT_ID, and its own Headers), and the key
-// the request sticks by (Affinity: what the work it is made for names, else the scope of its session, which a summary that continues it in
-// a new session keeps) under the provider's affinity header. None
-// replaces a header icebath controls, nor the credential of a request that has one; an added header the route's credential gives another
-// value keeps the credential's. An error in words for an added header or parameter that can't be sent, which the request is refused with,
-// as the routes of such a provider are
+// APIs that take them, then what the provider adds (its kind's variables, such as OPENAI_PROJECT_ID, and its own Headers), and the key the
+// request sticks by (Affinity: what the work it is made for names, otherwise the scope of its session, which a summary that continues it in
+// a new session keeps) under the provider's affinity header. None replaces a header icebath controls, nor the credential of a request that
+// has one. An added header the route's credential gives another value keeps the credential's. An error in words for an added header or
+// parameter that can't be sent, which the request is refused with, as the routes of such a provider are
 func Extra(h http.Header, cfg *config.Config, spec provider.Spec, route provider.Route, settings config.View, affinity string, openai bool) error {
 	keyed := strings.TrimSpace(route.APIKey) != "" || route.Sign != nil
 	if headers, ok := cfg.Get(transportconfig.DefaultHeaders).(map[string]any); ok && openai {

@@ -390,7 +390,7 @@ func TestAProgramThatDoesNotAnswer(t *testing.T) {
 		}
 		return failed
 	}
-	// A program that is not signed in says so, and the person is told how to sign in
+	// A program that is not signed in says so, and the user is told how to sign in
 	fake.refuse[acp.MethodSessionNew] = acp.AuthRequired("no token")
 	_, err := c.Stream(context.Background(), request, nil)
 	if failed := failure(err); failed.Kind != provider.ErrAuth || failed.Error() != "Robot is not signed in. Run robot login in a terminal to sign in, then send the message again." {

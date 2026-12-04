@@ -215,7 +215,7 @@ func (p *providers) accountPage(of, name string) tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// What stands against the account and what to do, one line; empty while nothing does
+// What stands against the account and what to do, one line. Empty while nothing does
 func troubleOf(entry *providerv1.Provider, account *providerv1.Account) string {
 	resets := ""
 	if at := account.GetResets(); at != nil {
@@ -296,7 +296,7 @@ func actAbout(entry *providerv1.Provider, account *providerv1.Account, name stri
 	case actRename:
 		return "Give " + account.GetTitle() + " another name."
 	}
-	return "Take " + account.GetTitle() + " out of icebath, with what icebath keeps for it."
+	return "Remove " + account.GetTitle() + " and its stored data from icebath."
 }
 
 // Word on the button of a row of an account's page
@@ -380,7 +380,7 @@ func (p *providers) doAct(l *cards.List, entry *providerv1.Provider, account *pr
 	return p.removeAccount(l, entry, account)
 }
 
-// Connects an account again as a job: its key or the variable of one for a key, else its ways to sign in, then that way's step
+// Connects an account again as a job: its key or the variable of one for a key, otherwise its ways to sign in, then that way's step
 func (p *providers) reconnect(entry *providerv1.Provider, account *providerv1.Account, key bool) tea.Cmd {
 	title := "Reconnect"
 	if key {
@@ -448,7 +448,7 @@ func (p *providers) inHand(of, account string) tea.Cmd {
 }
 
 // What tells an account apart, under the provider's list of accounts: how it signs in and where its credential comes from, who it signs
-// in as, what stands against it and what the provider said, its place and the facts a person tells two accounts apart by
+// in as, what stands against it and what the provider said, its place and the facts a user tells two accounts apart by
 func (p *providers) accountFacts(entry *providerv1.Provider, account *providerv1.Account) []string {
 	t := p.kit.Env.Theme
 	var lines []string

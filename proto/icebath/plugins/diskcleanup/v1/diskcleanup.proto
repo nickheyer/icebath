@@ -44,7 +44,7 @@ message Item {
   string due = 6;
   // Why it is dropped, empty for one that is not
   string why = 7;
-  // Tool that made it, manual for one a person tracked
+  // Tool that made it, manual for one a user tracked
   string by = 8;
 }
 
@@ -56,7 +56,7 @@ message Run {
   int32 deleted = 3;
   int32 folders = 4;
   int64 freed = 5;
-  // What it left in place and stopped tracking, and why; deletions that failed
+  // What it left in place and stopped tracking, and why. Deletions that failed
   repeated string kept = 6;
   repeated string errors = 7;
 }

@@ -71,7 +71,7 @@ func (s *store) SetSystemPrompt(ctx context.Context, id, prompt string, tools []
 	return err
 }
 
-// Keeps the prompt once by its hash however many sessions send it, with the tools it was built for; an empty prompt clears it
+// Keeps the prompt once by its hash however many sessions send it, with the tools it was built for. An empty prompt clears it
 func storePrompt(ctx context.Context, q querier, id, prompt string, tools []string) error {
 	var hash, pin any
 	if prompt != "" {
@@ -164,8 +164,8 @@ func (s *store) RepairPrompts(ctx context.Context, request *sessionsv1.RepairPro
 	return out, err
 }
 
-// Stored prompts missing the guidance the tools they were built with call for, of the session the request names, else of every session of
-// its profile, else of every session
+// Stored prompts missing the guidance the tools they were built with call for, of the session the request names, otherwise of every session
+// of its profile, otherwise of every session
 func (s *store) findPrompts(ctx context.Context, request *sessionsv1.RepairPromptsRequest, expected func(tools []string) []string) (*sessionsv1.RepairPromptsResponse, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {

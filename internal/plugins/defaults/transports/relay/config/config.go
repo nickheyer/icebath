@@ -1,6 +1,6 @@
 package config
 
-// Settings of the relay, the profile's providers served over HTTP to programs of the person's that hold a key of it
+// Settings of the relay, the profile's providers served over HTTP to programs of the user's that hold a key of it
 const (
 	Key = "relay"
 	// The relay takes requests while icebath runs

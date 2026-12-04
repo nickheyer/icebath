@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// A time as C's strftime writes it under the C locale, as Python's strftime gives it and as a person writes a format such as %H:%M: %Y %y
-// %m %d %e %H %I %l %M %S %p %b %h %B %a %A %j %w %Z %z %F %T and %%, a - after the % leaving a number unpadded; any other % pair is kept
+// A time as C's strftime writes it under the C locale, as Python's strftime gives it and as a user writes a format such as %H:%M: %Y %y
+// %m %d %e %H %I %l %M %S %p %b %h %B %a %A %j %w %Z %z %F %T and %%, a - after the % leaving a number unpadded. Any other % pair is kept
 func Strftime(t time.Time, format string) string {
 	var b strings.Builder
 	for i := 0; i < len(format); i++ {

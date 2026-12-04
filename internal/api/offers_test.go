@@ -20,7 +20,7 @@ import (
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 )
 
-// The providers of the tests, as the service of the providers tells of them, and whether the models were asked for anew
+// The providers of the tests, as the service of the providers tells of them, and whether the models were asked for again
 type catalog struct {
 	refreshed bool
 }

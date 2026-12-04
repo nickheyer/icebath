@@ -25,7 +25,7 @@ type NotFound struct {
 
 func (n *NotFound) Error() string { return n.Text }
 
-// The collection of the meetings of the organizer, which an app's own access needs, else the one of Graph
+// The collection of the meetings of the organizer, which an app's own access needs, otherwise the one of Graph
 func collection(organizer string) string {
 	if organizer != "" {
 		return "/users/" + url.PathEscape(organizer) + "/onlineMeetings"
@@ -56,7 +56,7 @@ type onlineMeeting struct {
 	} `json:"participants"`
 }
 
-// Name of a participant of Graph: its own, else its identity's user's
+// Name of a participant of Graph: its own, otherwise its identity's user's
 func participantName(p map[string]any) string {
 	if name, _ := p["displayName"].(string); strings.TrimSpace(name) != "" {
 		return strings.TrimSpace(name)
@@ -79,8 +79,8 @@ func Resolve(ctx context.Context, client *msgraph.Client, ref Meeting) (Meeting,
 	id := ref.ID
 	if id != "" && transcriptID(id, "") {
 		if ref.JoinURL == "" {
-			return Meeting{}, errors.New("The notification named a transcript and no meeting, and Graph finds no meeting by a transcript's " +
-				"id. Subscribe to the transcripts of the organizer's meetings, whose notifications name the meeting.")
+			return Meeting{}, errors.New("The notification has a transcript id but no meeting, and Graph can't look up a meeting by transcript " +
+				"id. Subscribe to the organizer's meeting transcripts instead. Those notifications include the meeting.")
 		}
 		id = ""
 	}
@@ -106,7 +106,7 @@ func Resolve(ctx context.Context, client *msgraph.Client, ref Meeting) (Meeting,
 		}
 		found = listing.Value[0]
 	default:
-		return Meeting{}, errors.New("Name a meeting by its id or its join address.")
+		return Meeting{}, errors.New("Give a meeting id or join address.")
 	}
 	if found.ID == "" {
 		return Meeting{}, &NotFound{Text: "Teams has no meeting " + id + "."}
@@ -192,7 +192,7 @@ func better(a, b Artifact) bool {
 	return stamp(a).After(stamp(b))
 }
 
-// Downloads an artifact into the file: from the address Graph gave for it, else its content in Graph
+// Downloads an artifact into the file: from the address Graph gave for it, otherwise its content in Graph
 func download(ctx context.Context, client *msgraph.Client, m Meeting, a Artifact, file, accept string) error {
 	path := a.Download
 	if path == "" {
@@ -212,7 +212,7 @@ var (
 	tags    = regexp.MustCompile(`</?[^>]+>`)
 )
 
-// The lines of a WebVTT transcript as [HH:MM:SS] Speaker: text, the speaker from the voice tag Teams writes; text that is no WebVTT is
+// The lines of a WebVTT transcript as [HH:MM:SS] Speaker: text, the speaker from the voice tag Teams writes. Text that is no WebVTT is
 // kept as it is
 func readVTT(text string) string {
 	if !strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(text, string(rune(0xfeff)))), "WEBVTT") {
@@ -245,7 +245,7 @@ func readVTT(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-// The transcript Teams made of the meeting, its best one, as text; none when it has none yet or it is empty
+// The transcript Teams made of the meeting, its best one, as text. None when it has none yet or it is empty
 func Transcript(ctx context.Context, client *msgraph.Client, m Meeting, scratch string) (*Artifact, string, error) {
 	found, err := artifacts(ctx, client, m, TranscriptKind)
 	if err != nil {

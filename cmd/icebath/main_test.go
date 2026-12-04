@@ -17,12 +17,12 @@ import (
 
 // icebath is made as a process makes it, over folders of the test's own, and never started. Every feature registers into the hosts in the
 // order the process registers them, so what a registry refuses by panicking, such as a section whose key leaves the tree, a setting or a
-// check registered twice, fails here and not at a person's first start. Then every section the settings list for a new profile is kept as
+// check registered twice, fails here and not at a user's first start. Then every section the settings list for a new profile is kept as
 // it says, the window is made of the screens every feature registered, so a key of theirs the keymap can't read or a place it can't add
 // fails here too, and what the hosts hold is let go of with nothing failing, as a start that ends before anything opened lets go of it
 func TestIcebathIsMadeWhole(t *testing.T) {
 	root := t.TempDir()
-	// Nothing of the person who runs the tests is read or written: their home, the folders their desktop names, the folder of their
+	// Nothing of the user who runs the tests is read or written: their home, the folders their desktop names, the folder of their
 	// icebath and the administrator's
 	for name, folder := range map[string]string{"HOME": "home", "USERPROFILE": "home", "XDG_CONFIG_HOME": "home/config",
 		"XDG_CACHE_HOME": "home/cache", "XDG_DATA_HOME": "home/data", "XDG_STATE_HOME": "home/state", "AppData": "home/appdata",

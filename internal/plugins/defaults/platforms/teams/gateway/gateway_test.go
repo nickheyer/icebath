@@ -261,7 +261,7 @@ func TestTeams(t *testing.T) {
 		t.Errorf("a file for a group chat gave %v, want a refusal for good", err)
 	}
 
-	// In a chat with one person the file is offered, and sent once the person says yes
+	// In a chat with one person the file is offered, and sent once the user says yes
 	direct := gateway.Chat{ID: "a:direct", Kind: gateway.Direct}
 	offered, err := b.Send(ctx, direct, gateway.Outgoing{Files: []gateway.File{{Kind: gateway.Document, Name: "report.pdf", Path: report}}})
 	if err != nil {
@@ -290,7 +290,7 @@ func TestTeams(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the file a person allowed was never shown: the last post is %v", last)
+			t.Fatalf("the file a user allowed was never shown: the last post is %v", last)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

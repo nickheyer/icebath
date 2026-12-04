@@ -237,7 +237,7 @@ func (p *player) blip(frequency float64) []int16 {
 	return out
 }
 
-// Starts the thinking blips once, each one played only when allowed; silent on macOS
+// Starts the thinking blips once, each one played only when allowed. Silent on macOS
 func (p *player) think(allowed func() bool) {
 	p.mu.Lock()
 	if p.thinking != nil {
@@ -327,7 +327,7 @@ func (p *player) Stop() {
 	portaudio.Cut()
 }
 
-// Plays a file through PortAudio for WAV, else each player of this machine in turn until one plays it or Stop ends it, counted as a
+// Plays a file through PortAudio for WAV, otherwise each player of this machine in turn until one plays it or Stop ends it, counted as a
 // playback throughout
 func (p *player) Play(path string) bool {
 	p.mark(true)

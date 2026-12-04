@@ -33,21 +33,21 @@ type Instance struct {
 	Models []string
 	// The model list offers none of its models, as its Models setting says with NoModels
 	Hidden bool
-	// Its address and default model as the person wrote them, every ${NAME} kept, each beside what Spec reads it as for use; and the models
+	// Its address and default model as the user wrote them, every ${NAME} kept, each beside what Spec reads it as for use. And the models
 	// picked for it as written, item by item with Models, or for a hidden provider NoModels and the models kept for when it is listed
 	// again: what is shown of it and what a change of them starts from. Its title is only ever shown, so Spec holds it as written
 	Address, Model Written
 	Listed         []string
-	// Account in use, empty while it has none: the one the profile holds it to, else the first the way it chooses would take. The name of
-	// one of its accounts, which what acts on it names it by
+	// Account in use, empty while it has none: the one the profile holds it to, otherwise the first the way it chooses would take. The name
+	// of one of its accounts, which what acts on it names it by
 	Account string
 	// Its accounts in the order they are tried
 	Accounts []string
 	// Held to the one account named in Account
 	Pinned bool
-	// Takes turns between its accounts marked for rotation; neither this nor Pinned takes every account in order
+	// Takes turns between its accounts marked for rotation. Neither this nor Pinned takes every account in order
 	Rotate bool
-	// The address of its server is the person's to give, as its kind says before any address is given: Spec holds the address given, so
+	// The address of its server is the user's to give, as its kind says before any address is given: Spec holds the address given, so
 	// it no longer tells
 	Own bool
 	// Settings of the provider, whose writes never make it again once it is removed
@@ -72,12 +72,12 @@ func (i Instance) Launch(lookup func(name string) (string, bool)) (string, []str
 			words, err := strs.Shell(value)
 			if err != nil {
 				return command, nil, errors.New("The arguments in " + spec.ProcessArgsEnvVar + " can't be read. " + err.Error() + " Write them in " +
-					spec.ProcessArgsEnvVar + " as a shell takes them.")
+					spec.ProcessArgsEnvVar + " with shell quoting.")
 			}
 			return command, words, nil
 		}
 	}
-	// The arguments a person lists are handed over as they wrote them, each one whole
+	// The arguments a user lists are handed over as they wrote them, each one whole
 	if words := i.Settings.GetStringSlice(providerconfig.Args); len(words) > 0 {
 		return command, words, nil
 	}
@@ -93,7 +93,7 @@ func (i Instance) AccountFields(name string) config.View {
 	return i.Settings.View(providerconfig.Accounts).View(name).Within()
 }
 
-// Name an account of the provider is shown by: its title as written, else its name
+// Name an account of the provider is shown by: its title as written, otherwise its name
 func (i Instance) AccountTitle(name string) string {
 	return cmp.Or(strings.TrimSpace(i.AccountFields(name).WrittenString(providerconfig.Title)), name)
 }
@@ -123,7 +123,7 @@ func sortInstances(instances []Instance) {
 }
 
 // First provider of the profile whose kind is the one a plugin gives by the name, in the order Instances gives them, the providers of other
-// kinds left unread; false when the profile has none
+// kinds left unread. false when the profile has none
 func (r *Registry) First(cfg *config.Config, kind string) (Instance, bool) {
 	reading := cfg.Reading()
 	var found []Instance
@@ -152,7 +152,7 @@ func (r *Registry) Instance(cfg *config.Config, id string) (Instance, bool) {
 	return r.instance(cfg, cfg.Reading(), id), true
 }
 
-// Provider of the profile a person's typed text names: its id, else the first provider of the kind the text names or is an alias of.
+// Provider of the profile a user's typed text names: its id, otherwise the first provider of the kind the text names or is an alias of.
 // What takes typed text keeps the id this gives, never the text
 func (r *Registry) Named(cfg *config.Config, text string) (Instance, bool) {
 	if instance, ok := r.Instance(cfg, text); ok {
@@ -229,7 +229,7 @@ func (r *Registry) Options(cfg *config.Config) func() []config.Option {
 }
 
 // Adds a provider of the kind to the profile with the address of its server when one is given, written whole in one write: under the name
-// given, else under the key its title makes, else under the kind's name, numbered when one has it already
+// given, otherwise under the key its title makes, otherwise under the kind's name, numbered when one has it already
 func (r *Registry) Add(cfg *config.Config, kind, id, title, address string) (Instance, error) {
 	spec, ok := r.Spec(kind)
 	if !ok || spec.Hidden {
@@ -239,7 +239,7 @@ func (r *Registry) Add(cfg *config.Config, kind, id, title, address string) (Ins
 	taken := func(name string) bool { return providers(cfg).View(name).Exists() }
 	switch {
 	case id != "" && !config.Named(id):
-		return Instance{}, fmt.Errorf("%q can't name a provider. Use lower case letters, digits, dashes or underscores.", id)
+		return Instance{}, fmt.Errorf("%q is not a valid provider name. Use lower case letters, digits, dashes or underscores.", id)
 	case id != "" && taken(id):
 		return Instance{}, fmt.Errorf("The profile already has a provider named %s.", id)
 	case id == "" && title != "":
@@ -269,9 +269,9 @@ var standing = []string{providerconfig.Title, providerconfig.Priority, providerc
 // Keeps a credential in an account of the provider, written whole with the provider in one write so that no account stands without the
 // credential that makes it one. The account named takes it in place of the credential it kept and of the limits it ran into, its title,
 // place and rotation kept, and the title given when one is. With no account named, an account is made with it after the others, named as
-// the person named it, else after who signed in, else for the way it signs in: API key for a key, the program whose sign-in it uses; its
-// key made from that name by the one rule. It is the one in use when the provider had none. A variable or program the credential comes
-// from is one the provider takes from again. The account's name
+// the user named it, otherwise after who signed in, otherwise for the way it signs in: API key for a key, the program whose sign-in it
+// uses; its key made from that name by the one rule. It is the one in use when the provider had none. A variable or program the credential
+// comes from is one the provider takes from again. The account's name
 func (r *Registry) Connect(cfg *config.Config, id, name, title, identity string, fields map[string]any) (string, error) {
 	instance, ok := r.Instance(cfg, id)
 	if !ok {
@@ -322,8 +322,8 @@ func (r *Registry) Connect(cfg *config.Config, id, name, title, identity string,
 	})
 }
 
-// Name a new account takes for the way its credential signs in, when the person gave none and nobody signed in: API key for a key, the
-// program whose sign-in it uses, else the provider's name
+// Name a new account takes for the way its credential signs in, when the user gave none and nobody signed in: API key for a key, the
+// program whose sign-in it uses, otherwise the provider's name
 func wayTitle(instance Instance, fields map[string]any) string {
 	if program, _ := fields[providerconfig.Program].(string); program != "" {
 		return program
@@ -377,7 +377,7 @@ func credentialFields(instance Instance, fields map[string]any, exists bool) (ma
 			checked = strings.TrimSpace(text)
 		}
 		if name == providerconfig.KeyEnv && checked != "" && !config.EnvName(checked.(string)) {
-			return nil, fmt.Errorf("%s can't name a variable. A variable name has only letters, digits and underscores, and starts with a letter.",
+			return nil, fmt.Errorf("%s is not a valid variable name. A variable name has only letters, digits and underscores, and starts with a letter.",
 				checked)
 		}
 		if config.Truthy(checked) {
@@ -388,7 +388,7 @@ func credentialFields(instance Instance, fields map[string]any, exists bool) (ma
 	case len(out) > 0:
 		return out, nil
 	case exists:
-		return nil, fmt.Errorf("There is no API key or sign-in to keep, so the account of %s is as it was.", instance.Label())
+		return nil, fmt.Errorf("There is no API key or sign-in to save, so the %s account was not changed.", instance.Label())
 	}
 	return nil, fmt.Errorf("There is no API key or sign-in to keep, so no account of %s was made.", instance.Label())
 }
@@ -425,7 +425,7 @@ func (r *Registry) Remove(ctx context.Context, cfg *config.Config, id string) (R
 
 // Removes an account of the provider, with everything it keeps, in one write with the provider's choice of account: a provider that always
 // used it tries every account in order again, or takes turns when some of the accounts left take turns. The variable it read its key from
-// is cleared from the profile's .env too, unless another account reads it; then every setting and everything else that named the account
+// is cleared from the profile's .env too, unless another account reads it. Then every setting and everything else that named the account
 // is cleared
 func (r *Registry) RemoveAccount(ctx context.Context, cfg *config.Config, id, name string) (Removed, error) {
 	instance, ok := r.Instance(cfg, id)
@@ -489,18 +489,18 @@ func (r *Registry) linked(cfg *config.Config, variable string) bool {
 	return false
 }
 
-// Uses the account for the provider from now on: one by name, Rotation for the accounts that take turns, or none for every account in
-// order. Taking turns is refused while no account takes turns
+// Uses the account for the provider from now on: one by name, Rotation for the accounts that take turns, or Sequential or none for every
+// account in order, which is the default and so is written as no value. Taking turns is refused while no account takes turns
 func (r *Registry) UseAccount(cfg *config.Config, id, name string) error {
 	instance, ok := r.Instance(cfg, id)
 	switch {
 	case !ok:
 		return noProvider(id)
-	case name == "":
+	case name == "" || name == providerconfig.Sequential:
 		return instance.Settings.Set(providerconfig.Account, nil)
 	case name == providerconfig.Rotation:
 		if !slices.ContainsFunc(instance.Accounts, func(account string) bool { return instance.AccountFields(account).GetBool(providerconfig.InRotation) }) {
-			return fmt.Errorf("None of the accounts of %s takes turns yet. Turn on Takes turns for the accounts that should.", instance.Label())
+			return fmt.Errorf("No %s account is in rotation yet. Turn on Takes turns for the accounts to rotate.", instance.Label())
 		}
 	case !slices.Contains(instance.Accounts, name):
 		return noAccount(instance, id, name)
@@ -508,10 +508,10 @@ func (r *Registry) UseAccount(cfg *config.Config, id, name string) error {
 	return instance.Settings.Set(providerconfig.Account, name)
 }
 
-// Gives an account the name a person typed, the one rule of every rename: the name shown changes, and the key the account is kept under
+// Gives an account the name a user typed, the one rule of every rename: the name shown changes, and the key the account is kept under
 // follows it to a free key made from the name. The account is renamed in place, keeping its place, its comments and every reference in the
-// settings file; the provider's choice of account follows it when it named it, and its title is written alone. Every setting and everything
-// else that named the account by its key carries over to the new one. The key it is kept under
+// settings file. The provider's choice of account follows it when it named it, and its title is written alone. Every setting and everything
+// otherwise that named the account by its key carries over to the new one. The key it is kept under
 func (r *Registry) RenameAccount(ctx context.Context, cfg *config.Config, id, name, title string) (string, error) {
 	instance, ok := r.Instance(cfg, id)
 	title = strings.TrimSpace(title)
@@ -525,7 +525,7 @@ func (r *Registry) RenameAccount(ctx context.Context, cfg *config.Config, id, na
 	return to, r.rekeyAccount(ctx, cfg, instance, name, to, &title)
 }
 
-// Keeps an account of the provider under the key a person gave in place of its own, its title as it is, in place as RenameAccount keeps it.
+// Keeps an account of the provider under the key a user gave in place of its own, its title as it is, in place as RenameAccount keeps it.
 // Every setting and everything else that named the account carries over
 func (r *Registry) RekeyAccount(ctx context.Context, cfg *config.Config, id, name, to string) error {
 	instance, ok := r.Instance(cfg, id)
@@ -533,14 +533,14 @@ func (r *Registry) RekeyAccount(ctx context.Context, cfg *config.Config, id, nam
 	case !ok || !slices.Contains(instance.Accounts, name):
 		return noAccount(instance, id, name)
 	case !config.Named(to):
-		return fmt.Errorf("%q can't name an account. Use lower case letters, digits, dashes or underscores.", to)
+		return fmt.Errorf("%q is not a valid account name. Use lower case letters, digits, dashes or underscores.", to)
 	case to != name && slices.Contains(instance.Accounts, to):
 		return fmt.Errorf("%s has an account named %s already.", instance.Label(), to)
 	}
 	return r.rekeyAccount(ctx, cfg, instance, name, to, nil)
 }
 
-// Keeps the account under the key to, in place: its place among the accounts, its comments and every reference in it stay as the person
+// Keeps the account under the key to, in place: its place among the accounts, its comments and every reference in it stay as the user
 // wrote them. The provider's choice of account is written alone after it when it named the account, then the title when one is given.
 // Whatever can't be written puts the account back under its key. Every setting and everything else that named the account carries over
 func (r *Registry) rekeyAccount(ctx context.Context, cfg *config.Config, instance Instance, name, to string, title *string) error {
@@ -594,7 +594,7 @@ func (r *Registry) rekeyAccount(ctx context.Context, cfg *config.Config, instanc
 	return err
 }
 
-// Gives a provider the name a person typed, by the same rule: the name shown changes and the key the provider is kept under follows it,
+// Gives a provider the name a user typed, by the same rule: the name shown changes and the key the provider is kept under follows it,
 // the kind's name for no name. The provider is renamed in place, keeping its place, its comments and every reference in the settings file,
 // and its title is written alone. Every setting and everything else that named the provider carries over. Its key
 func (r *Registry) Rename(ctx context.Context, cfg *config.Config, id, title string) (string, error) {
@@ -608,7 +608,7 @@ func (r *Registry) Rename(ctx context.Context, cfg *config.Config, id, title str
 	return to, r.rekey(ctx, cfg, instance, to, &title)
 }
 
-// Keeps a provider under the key a person gave in place of its own, its title as it is, in place as Rename keeps it. Every setting and
+// Keeps a provider under the key a user gave in place of its own, its title as it is, in place as Rename keeps it. Every setting and
 // everything else that named the provider carries over
 func (r *Registry) Rekey(ctx context.Context, cfg *config.Config, id, to string) error {
 	instance, ok := r.Instance(cfg, id)
@@ -616,7 +616,7 @@ func (r *Registry) Rekey(ctx context.Context, cfg *config.Config, id, to string)
 	case !ok || instance.ID != strings.ToLower(strings.TrimSpace(id)):
 		return noProvider(id)
 	case !config.Named(to):
-		return fmt.Errorf("%q can't name a provider. Use lower case letters, digits, dashes or underscores.", to)
+		return fmt.Errorf("%q is not a valid provider name. Use lower case letters, digits, dashes or underscores.", to)
 	case to != instance.ID && providers(cfg).View(to).Exists():
 		return fmt.Errorf("The profile already has a provider named %s.", to)
 	}
@@ -624,7 +624,7 @@ func (r *Registry) Rekey(ctx context.Context, cfg *config.Config, id, to string)
 }
 
 // Keeps the provider under the key to, in place: its place among the providers, its comments, its anchor and every reference in it stay as
-// the person wrote them. The title given is written alone after it, empty taking it away; one that can't be written puts the provider back
+// the user wrote them. The title given is written alone after it, empty taking it away. One that can't be written puts the provider back
 // under its key. Every setting and everything else that named the provider carries over
 func (r *Registry) rekey(ctx context.Context, cfg *config.Config, instance Instance, to string, title *string) error {
 	all := providers(cfg)
@@ -657,7 +657,7 @@ func (r *Registry) rekey(ctx context.Context, cfg *config.Config, instance Insta
 	return err
 }
 
-// Writes the title of a provider or an account alone, empty text taking it away; nothing when it is written so already
+// Writes the title of a provider or an account alone, empty text taking it away. Nothing when it is written so already
 func retitle(fields config.View, title string) error {
 	if held, _ := fields.Stored(providerconfig.Title).(string); held == title {
 		return nil
@@ -679,7 +679,7 @@ func writable(cfg *config.Config, keys ...string) error {
 }
 
 // Moves an account of the provider to the place given from 0, the first tried, clamped to the places there are, every account's place
-// written in one write; the place it took
+// written in one write. The place it took
 func (r *Registry) MoveAccount(cfg *config.Config, id, name string, place int) (int, error) {
 	instance, ok := r.Instance(cfg, id)
 	if !ok || !slices.Contains(instance.Accounts, name) {
@@ -793,8 +793,8 @@ func (s Spec) Keyed() bool {
 }
 
 // A provider of the profile as the settings file keeps it, read without looking through any section, as sections made of the profile's
-// providers are: its key, the kind it is of with that kind's spec, the name it is shown by, and the model written for it, else the one its
-// kind starts with, else the first of the kind's own models, as the one default-model rule starts
+// providers are: its key, the kind it is of with that kind's spec, the name it is shown by, and the model written for it, otherwise the one
+// its kind starts with, otherwise the first of the kind's own models, as the one default-model rule starts
 type Kept struct {
 	ID, Kind, Label, Model string
 	Spec                   Spec
@@ -839,10 +839,10 @@ func (s sections) Sections(values *config.Config) []config.Section {
 		instance := providerconfig.Instance(p.Kind, shown(p.Spec, p.ID, ""), p.Spec.BaseURL, p.Spec.BaseURLEnv, p.Spec.DefaultModel, p.Spec.Own(),
 			titled(accounts, names))
 		out = append(out,
-			config.Section{Key: settings.Prefix(), Parent: providerconfig.Key, Title: p.Label, About: "The models, accounts and limits of this provider",
+			config.Section{Key: settings.Prefix(), Parent: providerconfig.Key, Title: p.Label, About: "This provider's models, accounts and limits",
 				Order:    (place + 1) * 10,
 				Settings: providerconfig.Under(settings.Prefix(), providerconfig.Arranged(slices.Concat(instance, providerconfig.Rotations(), p.Spec.Settings)))},
-			config.Section{Key: accounts.Prefix(), Parent: settings.Prefix(), Title: "Accounts", About: "The accounts of this provider", Order: 10},
+			config.Section{Key: accounts.Prefix(), Parent: settings.Prefix(), Title: "Accounts", About: "This provider's accounts", Order: 10},
 		)
 		for place, name := range tried(accounts, names) {
 			fields := accounts.View(name)
@@ -856,7 +856,7 @@ func (s sections) Sections(values *config.Config) []config.Section {
 	return out
 }
 
-// Name a provider is shown by: the one the person gave it, else the name of its kind, numbered as its key is when another of the kind
+// Name a provider is shown by: the one the user gave it, otherwise the name of its kind, numbered as its key is when another of the kind
 // came first, so two of one kind tell apart
 func shown(kind Spec, id, own string) string {
 	if own = strings.TrimSpace(own); own != "" {
@@ -874,7 +874,7 @@ func shown(kind Spec, id, own string) string {
 	return label + " (" + id + ")"
 }
 
-// Whether the address of a provider of the kind is the person's to give, as a server of their own's is
+// Whether the address of a provider of the kind is the user's to give, as a server of their own's is
 func (s Spec) Own() bool {
 	return s.Local || s.BaseURL == ""
 }
@@ -917,7 +917,7 @@ func AccountTitle(entry *providerv1.Provider, name string) string {
 	return name
 }
 
-// Moment a limit lifts or a sign-in ends as a person reads it: the time alone today, else the day and the time
+// Moment a limit lifts or a sign-in ends as a user reads it: the time alone today, otherwise the day and the time
 func Clock(at time.Time) string {
 	local, now := at.Local(), time.Now()
 	if local.Year() == now.Year() && local.YearDay() == now.YearDay() {

@@ -173,7 +173,7 @@ func TestQQ(t *testing.T) {
 	b := conn.(*bot)
 	// A profile without a bot asks for a code that makes one, and keeps the bot once the code was scanned
 	if told := <-heard.Told; !strings.Contains(told, "/qqbot/openclaw/connect.html?task_id=TASK") {
-		t.Errorf("the person was told %q", told)
+		t.Errorf("the user was told %q", told)
 	}
 	select {
 	case hello := <-api.hellos:
@@ -255,7 +255,7 @@ func TestQQ(t *testing.T) {
 	if _, err := b.Send(ctx, gateway.Chat{ID: "CHAN@channel", Kind: gateway.Channel}, gateway.Outgoing{Files: []gateway.File{{Name: "notes.txt", Path: file}}}); err == nil {
 		t.Error("a file was sent into a channel of a guild, where QQ takes none of a bot")
 	}
-	// A bot QQ grants no Markdown writes plain text, with the choices named in a line; and an answer too old goes on the bot's own accord
+	// A bot QQ grants no Markdown writes plain text, with the choices named in a line. And an answer too old goes on the bot's own accord
 	api.mu.Lock()
 	api.refuseMD, api.stale = true, true
 	api.mu.Unlock()

@@ -5,7 +5,7 @@ package install
 import "golang.org/x/sys/windows/registry"
 
 // The Apps and Features entry of the name WinGet wrote for a package, under the user's key or the computer's (its 64 bit view, where
-// WinGet writes): where it is, the version it says and whether it is the computer's; false when neither has it
+// WinGet writes): where it is, the version it says and whether it is the computer's. false when neither has it
 func wingetEntry(name string) (string, string, bool, bool) {
 	for _, hive := range []struct {
 		root    registry.Key

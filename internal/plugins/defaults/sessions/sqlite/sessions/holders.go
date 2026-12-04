@@ -177,7 +177,7 @@ func describeHolders(lines []string) string {
 }
 
 // Refusal of a task that would lose what another process holding the file has yet to write back: plain while a process holds it for sure,
-// which nothing goes past, a *sessions.HeldError the task's force goes past while only what the scan could not inspect may; nil when
+// which nothing goes past, a *sessions.HeldError the task's force goes past while only what the scan could not inspect may. nil when
 // nothing holds it
 func exclusive(task, path string, force bool) error {
 	holders := foreignHolders(path)

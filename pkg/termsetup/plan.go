@@ -30,7 +30,7 @@ type Terminal struct {
 }
 
 // One change of a plan: a file written whole, with what it holds before, nil for one not there, and after, copied first to its backup when
-// it was there; a program run with its arguments; or, with neither After nor Run, a file of the setup's own taken away
+// it was there. A program run with its arguments; or, with neither After nor Run, a file of the setup's own taken away
 type Change struct {
 	Path          string
 	Before, After []byte
@@ -42,17 +42,17 @@ type Change struct {
 	Gives []string
 }
 
-// What the setup of a terminal does: its changes, the keys and abilities it misses as it stands, what is said to the person, and why
+// What the setup of a terminal does: its changes, the keys and abilities it misses as it stands, what is said to the user, and why
 // nothing can be done where nothing can
 type Plan struct {
 	Terminal Terminal
 	Changes  []Change
-	// Keys and abilities the terminal does not give the app as it stands, which the changes give it; none for a terminal set up already or
+	// Keys and abilities the terminal does not give the app as it stands, which the changes give it. None for a terminal set up already or
 	// that needs nothing
 	Missing []string
-	// Sentences said to the person: what was found, what to do once the changes are made
+	// Sentences said to the user: what was found, what to do once the changes are made
 	Notes []string
-	// Why nothing is done, a sentence; empty for a plan that can be carried out
+	// Why nothing is done, a sentence. Empty for a plan that can be carried out
 	Refused string
 }
 
@@ -77,7 +77,7 @@ func (p Plan) Files() []string {
 
 // First and last line of what the setup adds to a file of text, after the mark of a comment of that file, so undo takes out exactly that
 const (
-	beginMark = "icebath: added by /terminal-setup for the keys of the terminal app"
+	beginMark = "icebath: added by /terminal-setup for the terminal app's keys"
 	endMark   = "icebath: end of what /terminal-setup added"
 )
 
@@ -135,12 +135,12 @@ func holds(text []byte) bool {
 	return strings.Contains(string(text), beginMark)
 }
 
-// A path under the home folder of the person, whatever it starts with
+// A path under the home folder of the user, whatever it starts with
 func underHome(sys System, parts ...string) string {
 	return filepath.Join(append([]string{sys.Home}, parts...)...)
 }
 
-// The folder of the settings of the person on Linux and the other systems that follow XDG: XDG_CONFIG_HOME when it names a whole path,
+// The folder of the settings of the user on Linux and the other systems that follow XDG: XDG_CONFIG_HOME when it names a whole path,
 // else .config in the home folder
 func configHome(sys System) string {
 	if dir := sys.Env("XDG_CONFIG_HOME"); filepath.IsAbs(dir) {

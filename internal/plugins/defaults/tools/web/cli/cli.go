@@ -30,7 +30,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "web",
 		GroupID: cli.GroupAbilities,
 		Short:   "Show which services search the web and read pages",
-		Long: "Lists the services that search the web and read pages for the agent, how each stands and what answers now. use picks a " +
+		Long: "Lists the services that search the web and read pages for the agent, with each service's status and the active service. use picks a " +
 			"service for searches and pages, or for one of them. use free sends both to the free services, and automatic to the first " +
 			"service you have a key for.",
 		Example: "  icebath web\n  icebath web use brave-free --for searches\n  icebath web use exa --plan free\n  icebath web automatic",
@@ -63,7 +63,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		},
 	}
 	choose.Flags().StringVar(&use, "for", "", "What the service is used for: both, searches or pages")
-	choose.Flags().StringVar(&plan, "plan", "", "Plan of the service: free, paid or auto")
+	choose.Flags().StringVar(&plan, "plan", "", "Service plan: free, paid or auto")
 	root.AddCommand(choose, &cobra.Command{
 		Use:   "automatic",
 		Short: "Select web services automatically from available credentials",
@@ -124,7 +124,7 @@ func list(cmd *cobra.Command, service webv1connect.WebServiceClient, profile str
 	return nil
 }
 
-// Profile a command acts for: the one its --profile names, else none, which the server takes as the profile of the window the command
+// Profile a command acts for: the one its --profile names, otherwise none, which the server takes as the profile of the window the command
 // comes from, the one -p picked
 func named(_ *cobra.Command, flag string) string {
 	return flag

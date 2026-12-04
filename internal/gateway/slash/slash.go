@@ -21,13 +21,13 @@ func Register(registry *slash.Slash, gw *gateway.Gateway) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "handoff", Usage: "<app>", Help: "Go on with this session in the home chat of a chat app", Run: c.handoff, Values: c.apps},
+		{Name: "handoff", Usage: "<app>", Help: "Continue this session in a chat app's home chat", Run: c.handoff, Values: c.apps},
 		{Name: "resume", Aliases: []string{"sessions"}, Usage: "[number|title|all]",
-			Help: "In a chat app, list the earlier sessions of the chat or go back to one", Run: c.resume, Values: c.sessions},
+			Help: "In a chat app, list the chat's earlier sessions or switch to one", Run: c.resume, Values: c.sessions},
 		{Name: "voice", Usage: "[on|off|tts|status|join|leave]", Help: "In a chat app, have replies read aloud or the bot join your room",
 			Run: c.voice},
 		{Name: "sethome", Help: "In a chat app, make this chat the one results go to", Run: c.sethome},
-		{Name: "verbose", Help: "In a chat app, go on to the next of how much of the tools at work shows there", Run: c.verbose},
+		{Name: "verbose", Help: "In a chat app, cycle how much tool progress is shown", Run: c.verbose},
 		{Name: "footer", Usage: "[on|off|status]", Help: "In a chat app, add a line under each answer with the model and the context used",
 			Run: c.footer},
 	}
@@ -37,7 +37,7 @@ func (c commands) handoff(ctx context.Context, call *slash.Call) (string, error)
 	return c.gateway.Handoff(ctx, call.Config, call.SessionID, strings.TrimSpace(call.Argument))
 }
 
-// The chat apps of the profile a session may be handed over to, as a person completes /handoff: those it has turned on with all they need
+// The chat apps of the profile a session may be handed over to, as a user completes /handoff: those it has turned on with all they need
 // to connect, each with its home chat, where the session goes on
 func (c commands) apps(_ context.Context, ask slash.Ask) []slash.Value {
 	var out []slash.Value
@@ -54,7 +54,7 @@ func (c commands) apps(_ context.Context, ask slash.Ask) []slash.Value {
 	return out
 }
 
-// The sessions /resume goes back to as a person completes it, the one last written in first: by the id for a hole of an id or a title,
+// The sessions /resume goes back to as a user completes it, the one last written in first: by the id for a hole of an id or a title,
 // which the title is said beside and found by, and by the title for words that search for one
 func (c commands) sessions(ctx context.Context, ask slash.Ask) []slash.Value {
 	listed, err := c.gateway.Resumable(ctx, ask.Config, ask.Session)

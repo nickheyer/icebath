@@ -22,7 +22,7 @@ const (
 
 // What a Tasker says of a chat it has no place for a card of tasks in, such as a chat of Slack outside a thread: the card shows as text
 // there only where the profile shows tool progress in the chats of the app, as any other card the connection could not show does always
-var ErrNoCard = errors.New("This chat has no place for a card of tasks.")
+var ErrNoCard = errors.New("This chat can't show a task card.")
 
 // Words a card of tasks shown as text says of how each task stands
 var taskWords = map[string]string{TaskRunning: "running", TaskDone: "done", TaskFailed: "failed"}
@@ -88,7 +88,7 @@ func (g *Gateway) tasked(ctx context.Context, f *follow, calls []Call) {
 		c.text = !errors.Is(err, ErrNoCard) || mode == gatewayconfig.ProgressNew || mode == gatewayconfig.ProgressAll ||
 			mode == gatewayconfig.ProgressVerbose
 		link.Log().Debug().Str("chat", c.chat.ID).Bool("as text", c.text).Err(err).
-			Msg("The tools of a reply could not be shown as a card of tasks")
+			Msg("A reply's tools could not be shown as a task card")
 		if c.text {
 			g.cardText(ctx, f, shown)
 		}

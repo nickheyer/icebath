@@ -29,7 +29,7 @@ var rejections = map[string]struct{ open, blocked string }{
 }
 
 // Refusal of the hand-off of a goal task whose goal the judge does not rule met by the evidence, on the settings and the session of the
-// call; nil for a task worked in no goal loop, for a goal ruled met, and when no judge could rule, which lets the hand-off through
+// call. nil for a task worked in no goal loop, for a goal ruled met, and when no judge could rule, which lets the hand-off through
 func (r registrant) gate(ctx context.Context, c *call, task board.Task, evidence string) error {
 	words, ok := rejections[c.tool]
 	if !task.Goal || !ok {
@@ -39,7 +39,7 @@ func (r registrant) gate(ctx context.Context, c *call, task board.Task, evidence
 	switch {
 	case errors.Is(err, runner.ErrNoJudge):
 		log.Warn().Str("tool", c.tool).Str("task", task.ID).
-			Msg("No goal judge runs here, so the hand-off of a goal task goes through unjudged")
+			Msg("No goal judge is available here, so a goal task's handoff is accepted without a verdict")
 		return nil
 	case err != nil:
 		log.Warn().Str("tool", c.tool).Str("task", task.ID).Err(err).
@@ -52,6 +52,6 @@ func (r registrant) gate(ctx context.Context, c *call, task board.Task, evidence
 	if verdict.Blocked {
 		text = words.blocked
 	}
-	reason := cmp.Or(strings.TrimSuffix(strings.TrimSpace(verdict.Reason), "."), "the judge gave no reason")
+	reason := cmp.Or(strings.TrimSuffix(strings.TrimSpace(verdict.Reason), "."), "the judge did not give a reason")
 	return refused(strings.NewReplacer("{reason}", reason, "{tid}", task.ID).Replace(text))
 }

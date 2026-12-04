@@ -15,7 +15,7 @@ import (
 )
 
 // Each attempt of the job's runs and of the tries of their results, newest first, as the one ledger of the runner keeps them: when, how it
-// ended and why, the tokens and cost it took, where a result went; one opened to read it whole
+// ended and why, the tokens and cost it took, where a result went. One opened to read it whole
 func (j *jobs) attempts(job *cronv1.Job) tea.Cmd {
 	j.hub.Busy("Reading the attempts of " + job.GetTitle() + "...")
 	return tui.Call(j.hub, func() (*runnerv1.AttemptsResponse, error) {
@@ -35,7 +35,7 @@ func (j *jobs) attempts(job *cronv1.Job) tea.Cmd {
 			choices[i] = tui.Choice{ID: a.GetId(), Title: render.Relative(a.GetClaimed().AsTime()) + " · " + what,
 				Detail: strs.Capital(cmp.Or(a.GetOutcome(), a.GetStatus()))}
 		}
-		return j.kit.PickFrom(j.hub, "Attempts of "+job.GetTitle(), nil, "Read", choices, "", func(choice tui.Choice) tea.Cmd {
+		return j.kit.PickFrom(j.hub, job.GetTitle()+" attempts", nil, "Read", choices, "", func(choice tui.Choice) tea.Cmd {
 			for _, a := range attempts {
 				if a.GetId() == choice.ID {
 					return j.hub.Push(j.output(job.GetTitle()+" · "+choice.Title, attemptText(a)))
@@ -46,7 +46,7 @@ func (j *jobs) attempts(job *cronv1.Job) tea.Cmd {
 	})
 }
 
-// An attempt as a person reads it whole
+// An attempt as a user reads it whole
 func attemptText(a *runnerv1.Attempt) string {
 	lines := []string{"Status: " + a.GetStatus()}
 	if a.GetScheduled() != nil {

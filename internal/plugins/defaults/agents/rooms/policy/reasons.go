@@ -30,7 +30,7 @@ var rules = []struct {
 		`missing config|no provider (?:is ready|named)|has no provider|` + coded + `(?:401|403)\b`), "auth"},
 	{regexp.MustCompile(`(?i)` + coded + `402\b|out of funds|out of credit|quota|\bbalance\b|billing`), "quota"},
 	{regexp.MustCompile(`(?i)` + coded + `429\b|rate.?limit|limiting requests|too many requests`), "rate_limit"},
-	{regexp.MustCompile(`(?i)` + coded + `5\d{2}\b|server[ _]?error|overloaded|had a failure of its own`), "server"},
+	{regexp.MustCompile(`(?i)` + coded + `5\d{2}\b|server[ _]?error|overloaded|had an internal error`), "server"},
 	{regexp.MustCompile(`(?i)context length|context_overflow|maximum context|context window|session is too long|` + coded + `413\b`),
 		"context_overflow"},
 	{regexp.MustCompile(`(?i)model .*(?:not found|does not exist)|model_not_found|does not have the model|` + coded + `404\b`),
@@ -42,8 +42,8 @@ var rules = []struct {
 	{regexp.MustCompile(`(?i)invalid_request|` + coded + `4\d{2}\b`), "invalid_request"},
 }
 
-// What a failure is called in turn.failed: the word given when it is one of the provider's kinds, else worked out from the text, unknown
-// when nothing in it tells
+// What a failure is called in turn.failed: the word given when it is one of the provider's kinds, otherwise worked out from the text,
+// unknown when nothing in it tells
 func Reason(cause, text string) string {
 	if word := strings.TrimSpace(cause); kinds[word] && word != unknown {
 		return word

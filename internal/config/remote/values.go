@@ -107,11 +107,11 @@ func toWire(value any, path Path) (any, error) {
 	} else if rv.CanUint() {
 		return wireInt(new(big.Int).SetUint64(rv.Uint()), path), nil
 	}
-	kind := fmt.Sprintf("a value of the kind %T", value)
+	kind := fmt.Sprintf("a %T value", value)
 	if _, binary := value.([]byte); binary {
 		kind = "raw bytes"
 	}
-	return nil, &ValueError{fmt.Sprintf("%s holds %s, which the remote settings can't keep.", shownPath(path), kind)}
+	return nil, &ValueError{fmt.Sprintf("%s is %s, which remote settings can't store.", shownPath(path), kind)}
 }
 
 // Integer as JSON carries it exactly, a decimal string with a warning beyond what a JSON number holds
@@ -119,7 +119,7 @@ func wireInt(n *big.Int, path Path) any {
 	if n.IsInt64() && n.Int64() >= -maxSafeInteger && n.Int64() <= maxSafeInteger {
 		return int(n.Int64())
 	}
-	log.Warn().Msgf("config path %s: integer %s is outside ±(2^53-1); sent as a decimal string", shownPath(path), n.String())
+	log.Warn().Msgf("config path %s: integer %s is outside ±(2^53-1), sent as a decimal string", shownPath(path), n.String())
 	return n.String()
 }
 
@@ -135,7 +135,7 @@ func wireKey(key any, path Path) (string, error) {
 	case uint64:
 		return strconv.FormatUint(k, 10), nil
 	}
-	return "", &ValueError{fmt.Sprintf("%s has the name %v, which the remote settings can't keep as it is. Put the name in quotes.", shownPath(path), key)}
+	return "", &ValueError{fmt.Sprintf("%s has the name %v, which remote settings can't store unquoted. Put the name in quotes.", shownPath(path), key)}
 }
 
 // What the plane counts as a secret, the same rules it refuses literal secrets by

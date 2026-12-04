@@ -32,7 +32,7 @@ const (
 	userAgent  = "icebath-fal"
 )
 
-// Key FAL calls send: the FAL key, else its id and secret joined; empty when neither is set
+// Key FAL calls send: the FAL key, otherwise its id and secret joined. Empty when neither is set
 func key(cfg *config.Config) string {
 	if key := strings.TrimSpace(cfg.GetString(falconfig.APIKey)); key != "" {
 		return key
@@ -104,7 +104,7 @@ func submit(ctx context.Context, cfg *config.Config, application string, argumen
 	return h, nil
 }
 
-// Waits for the request to complete, looking every two seconds, then reads its result; a stopped call leaves the job cancelled
+// Waits for the request to complete, looking every two seconds, then reads its result. A stopped call leaves the job cancelled
 func (h *handle) wait(ctx context.Context) (map[string]any, error) {
 	for {
 		raw, err := send(ctx, h.env, h.key, http.MethodGet, h.status+"?logs=0", nil, 0, nil)
@@ -213,7 +213,7 @@ func attempt(ctx context.Context, env httpx.Env, key, method, address string, bo
 	return response.StatusCode, strings.ToLower(response.Header.Get("Content-Type")), raw, nil
 }
 
-// Error of a failed status with what FAL said: the detail of its JSON, else the body
+// Error of a failed status with what FAL said: the detail of its JSON, otherwise the body
 func failure(status int, raw []byte) error {
 	message := strings.TrimSpace(strings.ToValidUTF8(string(raw), "�"))
 	var reply map[string]any

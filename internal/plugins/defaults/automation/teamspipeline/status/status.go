@@ -17,7 +17,7 @@ func Register(registry *status.Registry, teams *pipeline.Pipeline) {
 	registry.Register(report{teams: teams})
 }
 
-// The summaries of the profile's Teams meetings: whether they are made at every depth; the app, the address, the subscriptions and the
+// The summaries of the profile's Teams meetings: whether they are made at every depth. The app, the address, the subscriptions and the
 // meetings in the full report. Nothing for a profile that never set them up
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config

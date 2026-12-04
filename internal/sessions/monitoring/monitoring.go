@@ -54,11 +54,11 @@ func (m measures) Metrics() []monitoring.Metric {
 		}
 	}
 	return []monitoring.Metric{
-		{Name: "icebath.sessions", About: "Sessions each profile keeps", Unit: "{session}", Kind: monitoring.Gauge, Labels: profiled,
+		{Name: "icebath.sessions", About: "Sessions per profile", Unit: "{session}", Kind: monitoring.Gauge, Labels: profiled,
 			Read: each((*sessionsv1.StatsResponse).GetSessions)},
-		{Name: "icebath.sessions.messages", About: "Messages the sessions of each profile hold", Unit: "{message}", Kind: monitoring.Gauge,
+		{Name: "icebath.sessions.messages", About: "Session messages per profile", Unit: "{message}", Kind: monitoring.Gauge,
 			Labels: profiled, Read: each((*sessionsv1.StatsResponse).GetMessages)},
-		{Name: "icebath.sessions.store.size", About: "Bytes the stores of the sessions take on disk", Unit: "By", Kind: monitoring.Gauge,
+		{Name: "icebath.sessions.store.size", About: "Session store size on disk", Unit: "By", Kind: monitoring.Gauge,
 			Read: func(ctx context.Context) []monitoring.Point {
 				// Profiles that share a store count it once
 				sizes := map[string]int64{}

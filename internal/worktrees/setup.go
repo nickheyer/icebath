@@ -46,8 +46,8 @@ func trackingRefspec(remote, branch string) string {
 	return "+refs/heads/" + branch + ":refs/remotes/" + remote + "/" + branch
 }
 
-// Freshest base to branch a new tree from and how it was had: the upstream of the checked out branch, else origin's default branch,
-// fetched once in the environment of the profile's remote runs unless a fetch is recent; the local HEAD when none can be had
+// Freshest base to branch a new tree from and how it was had: the upstream of the checked out branch, otherwise origin's default branch,
+// fetched once in the environment of the profile's remote runs unless a fetch is recent. The local HEAD when none can be had
 func base(repo string, env map[string]string, fetchTimeout, fresh time.Duration) (string, string) {
 	try := func(timeout time.Duration, args ...string) (*git.Result, error) {
 		return run(context.Background(), repo, env, timeout, args...)
@@ -167,7 +167,7 @@ func ignoreTrees(repo string) {
 func add(repo, path, branch, ref, label string, say func(string)) (string, string, bool) {
 	env := repoEnv(context.Background(), repo)
 	if env == nil {
-		say("✗ The worktree could not be made, because the filter settings of the repository could not be read.")
+		say("✗ The worktree could not be created because the repository's filter settings could not be read.")
 		return "", "", false
 	}
 	create := func(settings ...string) (*git.Result, error) {
@@ -177,7 +177,7 @@ func add(repo, path, branch, ref, label string, say func(string)) (string, strin
 	result, err := create("-c", "checkout.workers=8", "-c", "checkout.thresholdForParallelism=100")
 	if err == nil && result.Code != 0 {
 		if ref != "HEAD" {
-			log.Warn().Str("error", strings.TrimSpace(result.Stderr)).Msg("worktree add from " + ref + " failed; retrying from local HEAD")
+			log.Warn().Str("error", strings.TrimSpace(result.Stderr)).Msg("worktree add from " + ref + " failed, retrying from local HEAD")
 			cleanupFailedAdd(repo, path, branch)
 			ref, label = "HEAD", "Your local HEAD, because the worktree could not be made from the remote base"
 			result, err = create()
@@ -212,7 +212,7 @@ type Request struct {
 func (w *Worktrees) Create(ctx context.Context, cfg *config.Config, repo string, request Request, sync bool, say func(string)) *Tree {
 	if repo == "" {
 		say("✗ A worktree needs a git repository, and this folder is not in one.")
-		say("  Change to the folder of your project, then run icebath -w again.")
+		say("  Change to your project folder, then run icebath -w again.")
 		return nil
 	}
 	name := ""

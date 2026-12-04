@@ -86,7 +86,7 @@ func (p *Pump) Sources() []runner.Source {
 
 // The syncs of the shared rooms as a service of this icebath
 func (p *Pump) Service() runner.Service {
-	return runner.Service{Name: "rooms.sync", Title: "Shared rooms", About: "Syncs the rooms hosted here with the peers they are shared with",
+	return runner.Service{Name: "rooms.sync", Title: "Shared rooms", About: "Syncs locally hosted rooms with their share peers",
 		Limit: syncWait + time.Second}
 }
 
@@ -145,7 +145,7 @@ func (p *Pump) round(ctx context.Context) {
 	}
 }
 
-// Syncs with one peer until nothing is left to move; a failure is noted on every share with it, and tried again at the next round
+// Syncs with one peer until nothing is left to move. A failure is noted on every share with it, and tried again at the next round
 func (p *Pump) sync(ctx context.Context, t target) {
 	for range syncRounds {
 		more, err := p.once(ctx, t)
@@ -173,7 +173,7 @@ type pushedRoom struct {
 	Epoch     int64         `json:"epoch"`
 	Latest    int64         `json:"latest"`
 	Events    []pushedEvent `json:"events"`
-	// How its work stands, as Told; none for a disbanded room
+	// How its work stands, as Told. None for a disbanded room
 	Status json.RawMessage `json:"status,omitempty"`
 	Work   *room.Evidence  `json:"work,omitempty"`
 	// When it was disbanded in milliseconds since 1970, 0 while it lives
@@ -419,7 +419,7 @@ func (p *Pump) settle(ctx context.Context, t target, result syncResult, latest i
 }
 
 // Makes one change the people of the peer queued on a room shared with it, as a person of that peer: a message with its files, a new
-// name, a stop, a discussion let go on, an answer to an approval, a reply tried again or let go, the room disbanded; or a file it asked
+// name, a stop, a discussion let go on, an answer to an approval, a reply tried again or let go, the room disbanded. Or a file it asked
 // for, sent with the next syncs
 func (p *Pump) apply(ctx context.Context, t target, installation, called string, op queuedOp) error {
 	v := p.verbs
@@ -437,7 +437,7 @@ func (p *Pump) apply(ctx context.Context, t target, installation, called string,
 	var change queuedChange
 	if op.Op != room.OpSend {
 		if err := json.Unmarshal(op.Params, &change); err != nil {
-			return refuse(room.ErrInvalid, "The change does not read as one.")
+			return refuse(room.ErrInvalid, "The change is not valid.")
 		}
 	}
 	from := From{Profile: t.profile}
@@ -484,7 +484,7 @@ func (p *Pump) sendFrom(ctx context.Context, installation, called string, op que
 	v := p.verbs
 	var said queuedSend
 	if err := json.Unmarshal(op.Params, &said); err != nil {
-		return refuse(room.ErrInvalid, "The message does not read as one.")
+		return refuse(room.ErrInvalid, "The message is not valid.")
 	}
 	found, err := v.own(ctx, op.Room, false)
 	if err != nil {
@@ -494,7 +494,7 @@ func (p *Pump) sendFrom(ctx context.Context, installation, called string, op que
 	for _, upload := range op.Uploads {
 		data, err := base64.StdEncoding.DecodeString(upload.Data)
 		if err != nil {
-			return refuse(room.ErrFile, "A file of the message did not come whole.")
+			return refuse(room.ErrFile, "One of the message's files arrived incomplete.")
 		}
 		kept, err := v.store.Put(ctx, room.Upload{Room: found.ID, ID: "peer-" + upload.Upload, Name: upload.File.Name, Mime: upload.File.Mime,
 			Data: data})
@@ -507,7 +507,7 @@ func (p *Pump) sendFrom(ctx context.Context, installation, called string, op que
 	for _, listed := range said.Files {
 		kept, ok := renamed[listed.ID]
 		if !ok {
-			return refuse(room.ErrFile, "A file of the message did not come with it.")
+			return refuse(room.ErrFile, "One of the message's files is missing.")
 		}
 		files = append(files, kept)
 	}
@@ -519,7 +519,7 @@ func (p *Pump) sendFrom(ctx context.Context, installation, called string, op que
 	if _, _, err := v.post(ctx, found, draft, files); err != nil {
 		return err
 	}
-	v.prepare(ctx, found.Binding(), "a message of a peer")
+	v.prepare(ctx, found.Binding(), "a peer message")
 	return nil
 }
 
@@ -528,7 +528,7 @@ func (p *Pump) sendFrom(ctx context.Context, installation, called string, op que
 func (v *Verbs) Sync(ctx context.Context, cfg *config.Config, raw json.RawMessage) (any, error) {
 	var body syncBody
 	if err := json.Unmarshal(raw, &body); err != nil {
-		return nil, refuse(room.ErrInvalid, "The sync does not read as one.")
+		return nil, refuse(room.ErrInvalid, "The sync is not valid.")
 	}
 	local, err := v.store.Authority(ctx)
 	if err != nil {
@@ -536,7 +536,7 @@ func (v *Verbs) Sync(ctx context.Context, cfg *config.Config, raw json.RawMessag
 	}
 	switch {
 	case strings.TrimSpace(body.Home) == "":
-		return nil, refuse(room.ErrInvalid, "The sync names no icebath it comes from.")
+		return nil, refuse(room.ErrInvalid, "The sync has no source icebath.")
 	case body.Home == local:
 		return nil, refuse(room.ErrInvalid, "An icebath does not share rooms with itself.")
 	}
@@ -635,7 +635,7 @@ func (v *Verbs) release(ctx context.Context, answered ack) error {
 	return nil
 }
 
-// Keeps one room of a sync as a copy, for the profile the home shares it with; what to answer of it
+// Keeps one room of a sync as a copy, for the profile the home shares it with. What to answer of it
 func (v *Verbs) take(ctx context.Context, cfg *config.Config, local string, body syncBody, pushed pushedRoom) syncResult {
 	result := syncResult{Room: pushed.Room}
 	if own, err := v.store.Room(ctx, pushed.Room, true); err == nil {
@@ -654,7 +654,7 @@ func (v *Verbs) take(ctx context.Context, cfg *config.Config, local string, body
 	for _, sent := range pushed.Events {
 		payload, err := room.Decode(sent.Kind, string(sent.Payload))
 		if err != nil {
-			result.Error = fmt.Sprintf("The event %d of the room does not read as one: %s", sent.Seq, worded(err))
+			result.Error = fmt.Sprintf("The room's event %d is not valid: %s", sent.Seq, worded(err))
 			break
 		}
 		events = append(events, room.Event{Room: pushed.Room, Seq: sent.Seq, ID: sent.ID, Actor: sent.Actor, Epoch: sent.Epoch,

@@ -15,13 +15,13 @@ func Register(host *uninstall.Uninstall) {
 	host.Register(left{})
 }
 
-// The files the screens of the profiles keep outside their folders, which go with the program; the screens themselves stop with what
+// The files the screens of the profiles keep outside their folders, which go with the program. The screens themselves stop with what
 // icebath runs for each profile
 func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	for _, path := range botdesktop.Shared() {
 		if fsx.Lexists(path) {
-			out = append(out, uninstall.Leftover{Title: "Lock of the agent desktop screens", Where: path, Part: uninstall.Program,
+			out = append(out, uninstall.Leftover{Title: "Agent desktop screen lock", Where: path, Part: uninstall.Program,
 				Paths: []string{path}})
 		}
 	}

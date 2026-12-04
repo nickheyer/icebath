@@ -66,8 +66,8 @@ func (s *subscriptions) open() tea.Cmd {
 			return nil
 		},
 		Empty: func() string {
-			return tui.Waiting(s.loaded, s.err, "No subscriptions to events of MCP servers. The agent makes one with the subscribe_event tool of a "+
-				"server whose settings turn events on.")
+			return tui.Waiting(s.loaded, s.err, "No MCP server event subscriptions. The agent creates one with the subscribe_event tool on a "+
+				"server with events turned on in its settings.")
 		},
 		OnFocus: func(*cards.List) tea.Cmd { return s.load() },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -134,7 +134,7 @@ func (s *subscriptions) at(i int) *mcpv1.EventSubscription {
 	return subs[i]
 }
 
-// What the person allowed for good that no subscription shows, such as an event whose subscription was removed since: the rows after
+// What the user allowed for good that no subscription shows, such as an event whose subscription was removed since: the rows after
 // those of the subscriptions
 func (s *subscriptions) lone() []*mcpv1.EventGrant {
 	var out []*mcpv1.EventGrant
@@ -228,7 +228,7 @@ func (s *subscriptions) facts(sub *mcpv1.EventSubscription) []string {
 	}
 	// A grant the server gives for a time, which the refresh loop renews before it runs out
 	if at := sub.GetRefreshBefore(); at != nil {
-		lines = append(lines, render.Dim(strs.Line("The server's grant of it runs out "+render.On(at.AsTime()))+", and icebath renews it before then.", t))
+		lines = append(lines, render.Dim(strs.Line("The server's grant expires "+render.On(at.AsTime()))+", and icebath renews it before then.", t))
 	}
 	if n := sub.GetFailures(); n > 0 {
 		lines = append(lines, render.Warm("Its last "+strconv.Itoa(int(n))+" runs failed in a row.", t))
@@ -261,6 +261,6 @@ func (s *subscriptions) allowed(grant *mcpv1.EventGrant) []string {
 	if at := grant.GetApprovedAt(); at != nil {
 		given += " " + render.On(at.AsTime())
 	}
-	return []string{strs.Line(given) + ", its results going to " + grant.GetDeliver() + ".",
+	return []string{strs.Line(given) + ", with results delivered to " + grant.GetDeliver() + ".",
 		render.Warm("No active subscription. The agent can subscribe again without asking.", t)}
 }

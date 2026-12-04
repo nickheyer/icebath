@@ -65,7 +65,7 @@ type service struct {
 
 // The chat apps of a profile: the host of the chat apps
 type Apps interface {
-	// Calls each for every chat app of the profile of the settings, with what a person calls the app and whether the profile has it
+	// Calls each for every chat app of the profile of the settings, with what a user calls the app and whether the profile has it
 	// turned on with all it needs to connect
 	Apps(cfg *config.Config, each func(title string, set bool))
 }
@@ -267,7 +267,7 @@ func same(x, y string) bool {
 	return errX == nil && errY == nil && numberX == numberY
 }
 
-// Saves a value written in YAML, null putting the default back, once the setting it is for takes it; a part of a table setting, such as one
+// Saves a value written in YAML, null putting the default back, once the setting it is for takes it. A part of a table setting, such as one
 // entry, takes any value. A secret sent back as the mask the listing answers it with stays as it is kept, and every part of a table or a
 // list sent as the listing answers it stays as the settings file holds it, only what changed written. The owner of a key that guards it
 // checks the write and may make it itself
@@ -286,22 +286,24 @@ func (s *service) Set(ctx context.Context, request *configv1.SetRequest) (*confi
 		}
 		whole, inside = table, path
 		setting.Key = cfg.Key(request.GetKey())
-		// A declared field of one entry is checked as the field it is
+		// A declared field of one entry is checked as the field it is. One emptied keeps its empty text in the entry, as an entry left with
+		// no field would be gone from the settings file
 		if field, ok := table.EntryField(path); ok {
 			setting, known = field, true
+			setting.Empty = setting.Empty || setting.Blank()
 		}
 	}
 	var value any
 	if err := yaml.Unmarshal([]byte(request.GetValue()), &value); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
-	// What an input stores: an empty one the empty value of a setting that has one, refused for any other; null puts the default back
+	// What an input stores: an empty one the empty value of a setting that has one, refused for any other. null puts the default back
 	if known {
 		if value, err = setting.Input(value); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 		}
 	}
-	// Each secret sent as the mask is put back as it is kept before anything checks the value; the mask alone changes nothing
+	// Each secret sent as the mask is put back as it is kept before anything checks the value. The mask alone changes nothing
 	sent := value
 	value, write := cfg.Restored(whole, inside, value)
 	if !write {
@@ -390,7 +392,7 @@ func valued(values *config.Config, section config.Section, setting config.Settin
 		}
 	}
 	if setting.Secret {
-		// A secret that is a list or a table is the mask too, said as a secret of text is said; one held by reference is that reference
+		// A secret that is a list or a table is the mask too, said as a secret of text is said. One held by reference is that reference
 		if filled(value) {
 			text, _ := config.Masked(setting, value).(string)
 			written, err := encode(text)
@@ -510,7 +512,7 @@ func (m *shapes) shape(setting config.Setting, place string, options bool) (*for
 	return shaped, nil
 }
 
-// List read at its first call, every call after it given the same list; nil for no list
+// List read at its first call, every call after it given the same list. nil for no list
 func readOnce(list func() []config.Option) func() []config.Option {
 	if list == nil {
 		return nil
@@ -580,7 +582,7 @@ func copyOf(template *configv1.Setting) *configv1.Setting {
 const keptPlaces = 1 << 14
 
 // What each registered setting is whatever value a profile holds, by place: the key of a setting, and below it the index of each field of
-// its entries. What is kept at a place is taken again only for a setting with the same fields it was made from, so a section made anew
+// its entries. What is kept at a place is taken again only for a setting with the same fields it was made from, so a section made again
 // with other fields, for another profile or after a change of the code that makes it, is drawn again. A listing of every setting drops at
 // its end what it did not find and nothing found since it began, so what is kept follows the registry
 type shapes struct {
@@ -696,7 +698,7 @@ func (m *shapes) keep(place string, k *kept) {
 	m.kept[place] = k
 }
 
-// What is kept of the setting at the place: what was kept there when the setting's fields are the ones it was made from, else what its
+// What is kept of the setting at the place: what was kept there when the setting's fields are the ones it was made from, otherwise what its
 // fields make now, kept when its default and zero value can be copied. Nothing is kept for no place
 func (m *shapes) made(setting config.Setting, place string) (*kept, error) {
 	t := traitsOf(setting)
@@ -754,7 +756,7 @@ func newKept(setting config.Setting, t traits) (*kept, error) {
 }
 
 // Copy of a value made of what a registry declares and YAML reads, which no change of the value copied reaches: nothing, toggles, numbers
-// other than NaN, text, lengths of time, and lists and tables of those; false for any other value
+// other than NaN, text, lengths of time, and lists and tables of those. false for any other value
 func copied(value any) (any, bool) {
 	switch v := value.(type) {
 	case nil, bool, int, int64, uint64, string, time.Duration:
@@ -794,7 +796,7 @@ func copied(value any) (any, bool) {
 }
 
 // Whether two values of the kinds copied copies are the same: of one type at every depth, text and whole numbers equal, numbers with a
-// point bit for bit, and lists and tables nil or not alike; false for a value of any other kind
+// point bit for bit, and lists and tables nil or not alike. false for a value of any other kind
 func alike(a, b any) bool {
 	switch x := a.(type) {
 	case nil:
@@ -851,7 +853,7 @@ func alike(a, b any) bool {
 }
 
 // Value as one line of YAML, lists and tables written inline. Nothing, a toggle, a number, text YAML writes as it is, empty text and an
-// empty list or table are written here as the YAML library writes them; any other value is written by the library
+// empty list or table are written here as the YAML library writes them. Any other value is written by the library
 func encode(value any) (string, error) {
 	switch v := value.(type) {
 	case nil:

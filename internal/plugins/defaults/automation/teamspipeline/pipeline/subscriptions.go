@@ -54,7 +54,7 @@ func (p *Pipeline) Kept(cfg *config.Config) []msgraph.Subscription {
 // Has Microsoft tell of the resource too: added to what the settings name, and subscribed to by the keeper now. The subscription made
 func (p *Pipeline) Subscribe(ctx context.Context, cfg *config.Config, resource string) (msgraph.Subscription, error) {
 	if !cfg.GetBool(pipelineconfig.Enabled) {
-		return msgraph.Subscription{}, errors.New("Summaries of Teams meetings are off, so nothing is subscribed to. Turn them on with " +
+		return msgraph.Subscription{}, errors.New("Teams meeting summaries are off, so there are no subscriptions. Turn them on with " +
 			"/teams-pipeline on.")
 	}
 	resource = strings.Trim(cmp.Or(strings.TrimSpace(resource), pipelineconfig.Transcripts), "/")
@@ -84,7 +84,7 @@ func (p *Pipeline) Renew(ctx context.Context, cfg *config.Config, id string, to 
 }
 
 // Has Microsoft stop telling of what the subscription tells of: its resource no longer among those of the settings, and the subscription
-// deleted at Microsoft; one Microsoft no longer has is only forgotten
+// deleted at Microsoft. One Microsoft no longer has is only forgotten
 func (p *Pipeline) Unsubscribe(ctx context.Context, cfg *config.Config, id string) error {
 	for _, s := range p.Kept(cfg) {
 		if s.ID != id {

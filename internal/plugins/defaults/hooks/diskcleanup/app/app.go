@@ -340,7 +340,7 @@ func (p *page) said(run *diskcleanupv1.Run) tea.Cmd {
 	return p.hub.Done(text)
 }
 
-// Deletes one tracked path after the person says so
+// Deletes one tracked path after the user says so
 func (p *page) delete(l *cards.List, item *diskcleanupv1.Item) tea.Cmd {
 	if item.GetDue() == cleanup.Drop || item.GetDue() == cleanup.Gone {
 		return p.hub.Fail("Disk cleanup never deletes this one: " + strs.Filled(item.GetWhy(), "it is gone already") + ".")

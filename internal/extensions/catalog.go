@@ -50,7 +50,7 @@ var catalogSystems = []string{"linux", "darwin", "windows"}
 //go:embed extension-catalog.json
 var shippedCatalog []byte
 
-// The shipped catalog decoded once, as it never changes while icebath runs; its readers only read it
+// The shipped catalog decoded once, as it never changes while icebath runs. Its readers only read it
 var shippedDocument = sync.OnceValue(func() document {
 	var doc document
 	if err := json.Unmarshal(shippedCatalog, &doc); err != nil {
@@ -224,9 +224,9 @@ func limitText(cfg *config.Config, key string) string {
 	return strs.Span(cfg.GetDuration(key))
 }
 
-// The catalog document of the profile's address, from the file of the profile's cache it was last kept in while that is fresh, else from
-// the address, falling back on the kept file, and for icebath's own address with no file kept on the catalog icebath ships. The kept file
-// is read again only once it changed
+// The catalog document of the profile's address, from the file of the profile's cache it was last kept in while that is fresh, otherwise
+// from the address, falling back on the kept file, and for icebath's own address with no file kept on the catalog icebath ships. The kept
+// file is read again only once it changed
 func (h *Extensions) document(ctx context.Context, cfg *config.Config, fresh bool) (document, error) {
 	address := cfg.GetString(extensionsconfig.CatalogURL)
 	if address == "" {
@@ -242,7 +242,7 @@ func (h *Extensions) document(ctx context.Context, cfg *config.Config, fresh boo
 	if !fresh && info != nil && time.Since(info.ModTime()) < catalogAge {
 		return kept, nil
 	}
-	// What stands in when the address does not answer: a person's own catalog is never taken for icebath's
+	// What stands in when the address does not answer: a user's own catalog is never taken for icebath's
 	if info == nil && address == extensionsconfig.DefaultCatalog {
 		kept = shippedDocument()
 	}
@@ -252,7 +252,7 @@ func (h *Extensions) document(ctx context.Context, cfg *config.Config, fresh boo
 	named := settingText(cfg, extensionsconfig.CatalogURL)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return kept, fmt.Errorf("The extension catalog at %s is no address icebath can reach: %w", named, httpx.Unaddressed(err))
+		return kept, fmt.Errorf("The extension catalog URL %s is not reachable: %w", named, httpx.Unaddressed(err))
 	}
 	req.Header.Set("User-Agent", provider.UserAgent("icebath"))
 	req.Header.Set("Accept", "application/json")
@@ -297,26 +297,26 @@ func CheckCatalog(raw []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&doc); err != nil {
-		return fmt.Errorf("It is no catalog of extensions: %v.", err)
+		return fmt.Errorf("It is not an extension catalog: %v.", err)
 	}
 	if doc.Entries == nil || doc.Removed == nil {
-		return errors.New("It is no catalog of extensions: it needs a list of entries and a list of pulled extensions, either one empty.")
+		return errors.New("It is not an extension catalog. A catalog needs an entries list and a pulled-extensions list. Either may be empty.")
 	}
 	named := map[string]bool{}
 	for _, d := range *doc.Entries {
 		entry, ok := d.entry()
 		switch {
 		case !ok:
-			return fmt.Errorf("The entry %q does not hold together: it needs a name of lower case letters, digits, dashes and underscores, an "+
-				"https repository, the full commit it is pinned to and a folder inside that repository.", d.Name)
+			return fmt.Errorf("The entry %q is invalid. It needs a name made from lower case letters, digits, dashes and underscores, an "+
+				"https repository, a full pinned commit and a folder inside that repository.", d.Name)
 		case named[entry.Name]:
 			return fmt.Errorf("The catalog lists %s twice.", entry.Name)
 		case !slices.Contains(Tiers, entry.Tier):
-			return fmt.Errorf("The entry %s is of the tier %s, which is none of %s.", entry.Name, entry.Tier, strings.Join(Tiers, ", "))
+			return fmt.Errorf("The entry %s has the tier %s. Valid tiers: %s.", entry.Name, entry.Tier, strings.Join(Tiers, ", "))
 		case !slices.Contains(Shelves, entry.Category):
 			return fmt.Errorf("The entry %s is on the shelf %s, which is none of %s.", entry.Name, entry.Category, strings.Join(Shelves, ", "))
 		case entry.Default && !slices.Contains(defaultTiers, entry.Tier):
-			return fmt.Errorf("The entry %s is installed into every profile, which only an official or verified one may be.", entry.Name)
+			return fmt.Errorf("The entry %s is marked for every profile. Only official or verified entries can use that.", entry.Name)
 		}
 		for _, system := range entry.Platforms {
 			if !slices.Contains(catalogSystems, system) {

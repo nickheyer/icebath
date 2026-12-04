@@ -48,7 +48,7 @@ const (
 // What an export writes: which sessions of which profile, in what format, where, and what it does around that
 type Request struct {
 	Format string
-	// One session by id, else the sessions the filter matches, else every session of the profile
+	// One session by id, otherwise the sessions the filter matches, otherwise every session of the profile
 	ID     string
 	Filter *sessionsv1.Filter
 	// Profile whose sessions are written, which every filter takes
@@ -60,7 +60,7 @@ type Request struct {
 	Raw    bool
 	// With md, qmd and trajectory, the sessions one continues written into its file
 	Lineage bool
-	// With trace and trajectory, the newest session asked for sent to the person's Hugging Face dataset instead of a file, public when asked,
+	// With trace and trajectory, the newest session asked for sent to the user's Hugging Face dataset instead of a file, public when asked,
 	// with the token given
 	Upload, Public bool
 	Token          string
@@ -190,7 +190,7 @@ func (e *run) ids(ids ...string) *sessionsv1.Filter {
 	return &sessionsv1.Filter{Profile: e.r.Profile, Ids: ids}
 }
 
-// Transcripts to write: the session named, the sessions a filter matches, or every session of the profile; true when a dry run only
+// Transcripts to write: the session named, the sessions a filter matches, or every session of the profile. true when a dry run only
 // previewed
 func (e *run) collect(capped, lineage bool) ([]*sessionsv1.Transcript, bool, error) {
 	request := &sessionsv1.ExportRequest{Capped: capped, Lineage: lineage}
@@ -334,8 +334,8 @@ func newest(list []*sessionsv1.Session) *sessionsv1.Session {
 	return slices.MaxFunc(list, func(a, b *sessionsv1.Session) int { return a.GetUpdated().AsTime().Compare(b.GetUpdated().AsTime()) })
 }
 
-// The session a trace of one is of: the one named, else the newest the filter matches, else the newest of the profile; empty when there is
-// none
+// The session a trace of one is of: the one named, otherwise the newest the filter matches, otherwise the newest of the profile. Empty when
+// there is none
 func (e *run) one() (string, error) {
 	switch {
 	case e.r.ID != "":
@@ -354,7 +354,7 @@ func (e *run) one() (string, error) {
 	return newest(response.GetSessions()).GetId(), nil
 }
 
-// Masks what leaves this computer: every secret the profile keeps wherever it stands and everything the patterns know, unless the person
+// Masks what leaves this computer: every secret the profile keeps wherever it stands and everything the patterns know, unless the user
 // asked for the session raw
 func (e *run) shared() func(text string) string {
 	if e.r.Raw {
@@ -363,7 +363,7 @@ func (e *run) shared() func(text string) string {
 	return func(text string) string { return redact.Shared(text, e.r.Known...) }
 }
 
-// The trace or the trajectory of the session asked for sent to the person's Hugging Face dataset of its kind
+// The trace or the trajectory of the session asked for sent to the user's Hugging Face dataset of its kind
 func (e *run) upload() error {
 	id, err := e.one()
 	if err != nil {
@@ -531,7 +531,7 @@ func (e *run) trajectories() error {
 		return err
 	}
 	if e.r.ID != "" {
-		e.out.Line("Saved the trajectory of the session to "+path+".", sessions.ToneGood)
+		e.out.Line("Saved the session's trajectory to "+path+".", sessions.ToneGood)
 		return nil
 	}
 	e.out.Line(fmt.Sprintf("Saved the trajectories of %s to %s.", strs.Count(written, "session"), path), sessions.ToneGood)
@@ -634,14 +634,14 @@ func (e *run) note(dir string, line []byte) error {
 }
 
 // Markdown or QMD transcripts that carry their own digest, one file each with a manifest in its folder, and with DeleteAfter the session
-// removed once its file checks out. The one session named goes to the file the output names, or into the folder it names; several go into
+// removed once its file checks out. The one session named goes to the file the output names, or into the folder it names. Several go into
 // the folder
 func (e *run) memory() error {
 	if e.r.Output == "-" {
 		return errors.New("Markdown and QMD exports write files, so only JSONL can be printed.")
 	}
 	if e.r.DeleteAfter && e.r.ID == "" {
-		return errors.New("Only one session at a time is deleted once it is saved. Name the session.")
+		return errors.New("Deleting after export works on one session at a time. Give a session.")
 	}
 	dir := e.folder()
 	var heads []string
@@ -708,7 +708,7 @@ func (e *run) memory() error {
 		}
 		if fsx.Exists(path) && !e.r.Force {
 			if e.r.ID != "" {
-				return fmt.Errorf("%s is there already, so it was left as it is.", path)
+				return fmt.Errorf("%s already exists, so it was not overwritten.", path)
 			}
 			e.out.Line("Skipped "+path+", which is there already.", sessions.ToneSaid)
 			continue

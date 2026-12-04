@@ -51,7 +51,7 @@ func failure(message string, extra ...any) string {
 	return tools.JSON(payload)
 }
 
-// The result of a call of a server's tool, a failure that came from icebath's side given what the person reads of it as the call's
+// The result of a call of a server's tool, a failure that came from icebath's side given what the user reads of it as the call's
 // Display in place of the guidance the model is handed
 func told(call *tools.Call, server, result string) string {
 	if call.Display != "" || !tools.Failed(result) {
@@ -185,7 +185,7 @@ const (
 )
 
 // Runs the call, then on failure the recovery of its kind once: a dead stdio child started again, a session expired reconnected, a sign in
-// that lapsed; every other failure strikes the breaker
+// that lapsed. Every other failure strikes the breaker
 func (p *pool) dispatch(ctx context.Context, srv *server, op string, once func() (string, error), readOnly, record bool) string {
 	text, err := once()
 	if err == nil {
@@ -353,7 +353,7 @@ func (s *server) tripped() string {
 		"Use alternative approaches or ask the user to check the MCP server.", s.name, b.failures, retry))
 }
 
-// Server a call may go to, else the error it gets; a server down is asked to reconnect and strikes the breaker
+// Server a call may go to, otherwise the error it gets. A server down is asked to reconnect and strikes the breaker
 func (p *pool) acquire(ctx context.Context, name string, timeout time.Duration) (*server, string) {
 	srv, err := p.live(ctx, name, min(5*time.Second, timeout))
 	if err == nil {
@@ -370,7 +370,7 @@ func (p *pool) acquire(ctx context.Context, name string, timeout time.Duration) 
 	return nil, failure(fmt.Sprintf("MCP server '%s' is not connected", name) + ": " + describe(err))
 }
 
-// Approval of a write capable tool of an untrusted server and the server's spend limit; empty when the call may go, its charge booked
+// Approval of a write capable tool of an untrusted server and the server's spend limit. Empty when the call may go, its charge booked
 func (p *pool) gate(ctx context.Context, call *tools.Call, s *spec, tool *mcp.Tool, booked *[]*charge) string {
 	gated := s.Trust == TrustUntrusted && !tool.ReadOnly()
 	c := p.tallies.charge(s.Costs, s.Name, tool.Name, call.SessionID)
@@ -405,7 +405,7 @@ func (p *pool) gate(ctx context.Context, call *tools.Call, s *spec, tool *mcp.To
 		lines = c.lines(already)
 	}
 	if gated && !over {
-		parts := append([]string{fmt.Sprintf("The agent wants to run %s, a tool of the MCP server %s, which you do not trust.", toolTitle(tool), s.Name)},
+		parts := append([]string{fmt.Sprintf("The agent wants to run %s, a tool on the MCP server %s, which you do not trust.", toolTitle(tool), s.Name)},
 			lines...)
 		parts = append(parts, "The server does not mark this tool as read-only, so it may change things outside icebath.")
 		action := strings.Join(parts, " ")
@@ -417,7 +417,7 @@ func (p *pool) gate(ctx context.Context, call *tools.Call, s *spec, tool *mcp.To
 		}
 		if err := call.Env.Approve(ctx, action, trustKey(s.Name, tool.Name)); err != nil {
 			log.Info().Str("server", s.Name).Str("tool", tool.Name).
-				Msg("MCP trust gate: the user did not approve a write-capable tool of an untrusted server")
+				Msg("MCP trust gate: the user did not approve a write-capable tool on an untrusted server")
 			call.Display = "You did not let it run."
 			return failure(fmt.Sprintf("The user did not approve running write-capable MCP tool '%s' on untrusted server '%s'. The command was NOT run. Do not "+
 				"retry without explicit user direction.", tool.Name, s.Name))
@@ -432,8 +432,8 @@ func (p *pool) gate(ctx context.Context, call *tools.Call, s *spec, tool *mcp.To
 	var parts []string
 	title := toolTitle(tool)
 	if gated {
-		parts = append(parts, fmt.Sprintf("The agent wants to run %s, a tool of the MCP server %s, which you do not trust.", title, s.Name),
-			"This call goes past the spending limit of this session.")
+		parts = append(parts, fmt.Sprintf("The agent wants to run %s, a tool on the MCP server %s, which you do not trust.", title, s.Name),
+			"This call exceeds this session's spending limit.")
 		parts = append(parts, lines...)
 		parts = append(parts, "The server does not mark this tool as read-only, so it may change things outside icebath.")
 	} else {
@@ -458,8 +458,8 @@ func (p *pool) gate(ctx context.Context, call *tools.Call, s *spec, tool *mcp.To
 	return failure(c.refusal(already))
 }
 
-// What the person reads of a call not run for going past the session's spending limit
-const spendRefused = "Not run, as it would go past this session's spending limit."
+// What the user reads of a call not run for going past the session's spending limit
+const spendRefused = "Not run because it would exceed this session's spending limit."
 
 // Names of arguments that hold credentials, whose values an approval masks
 var secretArgument = []string{"password", "passwd", "secret", "token", "api_key", "apikey", "access_key", "private_key", "authorization", "credential",

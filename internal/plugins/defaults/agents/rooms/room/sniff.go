@@ -36,10 +36,10 @@ func sniff(data []byte) string {
 	return "application/octet-stream"
 }
 
-// Kind and type the room keeps a file as. An image or a pdf is one as its bytes say, whatever it was said to be. Any other file is a
-// file of the type it was said to be, else of the one the end of its name gives, else of what its bytes are; a type is passed over
-// that says nothing, names an image or a pdf the bytes are not, or names text the bytes are not. So the kind and the type of a file
-// always agree, and with its bytes
+// Kind and type the room keeps a file as. An image or a pdf is one as its bytes say, whatever it was said to be. Any other file is a file
+// of the type it was said to be, otherwise of the one the end of its name gives, otherwise of what its bytes are. A type is passed over
+// that says nothing, names an image or a pdf the bytes are not, or names text the bytes are not. So the kind and the type of a file always
+// agree, and with its bytes
 func classify(name, claimed string, data []byte) (string, string) {
 	found := sniff(data)
 	switch {
@@ -59,7 +59,7 @@ func classify(name, claimed string, data []byte) (string, string) {
 	return FileOther, found
 }
 
-// The media type a text names, in lower case and without its parameters, as a file of a room is listed with it; empty for a text that
+// The media type a text names, in lower case and without its parameters, as a file of a room is listed with it. Empty for a text that
 // names none
 func mediaType(text string) string {
 	parsed, _, err := mime.ParseMediaType(strings.TrimSpace(text))

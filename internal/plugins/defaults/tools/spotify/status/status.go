@@ -18,7 +18,7 @@ func Register(registry *status.Registry, accounts *account.Accounts) {
 	registry.Register(report{accounts: accounts})
 }
 
-// The Spotify account of the profile among the tools: who is signed in and whether the sign-in renews at every depth; the permissions it
+// The Spotify account of the profile among the tools: who is signed in and whether the sign-in renews at every depth. The permissions it
 // holds, the Client ID and the redirect address in the full report. Nothing for a profile that never set Spotify up
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
@@ -36,7 +36,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	case !signin.Usable():
 		row.Value, row.Mark, row.Notes = "Expired", status.Bad, []string{"Sign in again in /spotify."}
 	default:
-		row.Value, row.Mark = "Signed in as "+strs.Filled(signin.Who(), "an account that gave no name"), status.Good
+		row.Value, row.Mark = "Signed in as "+strs.Filled(signin.Who(), "an unnamed account"), status.Good
 		if missing := account.Missing(signin); len(missing) > 0 {
 			row.Mark = status.Warn
 			row.Notes = append(row.Notes, "The sign-in lacks permissions the tools use: "+strings.Join(missing, ", ")+".")
@@ -46,7 +46,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if found {
 			row.Rows = append(row.Rows, status.Row{Label: "Permissions", Value: strings.Join(signin.Scopes(), ", ")})
 			if expiry := account.Expiry(signin); expiry != "" {
-				renews := "renews by itself"
+				renews := "renews automatically"
 				if signin.Refresh == "" {
 					renews = "does not renew"
 				}

@@ -22,13 +22,13 @@ func addExport(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var format, only, sessionID, lineage string
 	var upload, public, noRedact, redactFlag, deleteAfter, force bool
 	command := &cobra.Command{Use: "export [OUTPUT]", Short: "Save sessions to a file",
-		Long: "Writes sessions of the profile to OUTPUT, a file or a folder, or to standard output for -. With no OUTPUT they go to the exports " +
-			"folder of the profile. With --session-id, export writes one session, with filters the sessions that match, and with neither every " +
+		Long: "Writes the profile's sessions to OUTPUT, a file or a folder, or to standard output for -. With no OUTPUT they go to the profile's " +
+			"exports folder. With --session-id, export writes one session, with filters the sessions that match, and with neither every " +
 			"session. Filtered exports include pinned and archived sessions, so they back up everything a matching prune could delete. " +
 			sessions.MomentHelp + "\n\n" +
 			"trace writes the Claude Code format for the Hugging Face Agent Trace Viewer and trajectory the ShareGPT turns training tools " +
-			"read, and --upload sends the session named, else the newest that matches, to your Hugging Face dataset with HF_TOKEN, of this " +
-			"shell or of the profile. trace and trajectory always hide secrets unless you pass --no-redact. The other formats hide them only " +
+			"read, and --upload sends the given session, or the newest match, to your Hugging Face dataset with HF_TOKEN from this " +
+			"shell or from the profile. trace and trajectory always hide secrets unless you pass --no-redact. The other formats hide them only " +
 			"with --redact.",
 		Example: "  icebath sessions export backup.jsonl\n  icebath sessions export --session-id 3f2a9c --format md\n" +
 			"  icebath sessions export old.jsonl --older-than 90",
@@ -118,7 +118,7 @@ func (r *run) save(request *sessionsv1.SaveRequest) error {
 
 // What a dry run of an export would write: how many sessions, the one named or which filters they match, and a table of them
 func (r *run) preview(request *sessionsv1.SaveRequest, list []*sessionsv1.Session) {
-	what := "which match no filters, so every session"
+	what := "with no filters set, so every session"
 	switch {
 	case request.GetSession() != "":
 		what = "the one " + request.GetSession() + " names"

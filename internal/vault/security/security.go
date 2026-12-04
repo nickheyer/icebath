@@ -12,14 +12,14 @@ type checks struct {
 	vault *vault.Vault
 }
 
-// Whether the key that encrypts the vault of a profile opens it for more than the person: a key others read, or one kept beside the vault
+// Whether the key that encrypts the vault of a profile opens it for more than the user: a key others read, or one kept beside the vault
 // where every copy of the profile's folder carries both
 func Register(host *security.Security, store *vault.Vault) {
 	host.Register(checks{vault: store})
 }
 
 func (c checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "vault.key", Title: "The key of the vault", Run: c.key}}
+	return []security.Check{{Name: "vault.key", Title: "Vault key", Run: c.key}}
 }
 
 func (c checks) key(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
@@ -37,7 +37,7 @@ func (c checks) key(_ context.Context, cfg *config.Config) ([]security.Finding, 
 	}
 	if reach.Open() {
 		path := where.Path
-		out = append(out, security.Finding{Key: "open", Severity: security.High, Title: "Others can read the key of the vault",
+		out = append(out, security.Finding{Key: "open", Severity: security.High, Title: "Others can read the vault key",
 			About:   reach.Subject() + " may " + reach.Said() + " " + path + ", and with it open every account the vault keeps.",
 			Fix:     "Let only you read " + path + ", or move the key to the keychain in /vault.",
 			Repairs: "Lets only you read and change " + path + ".",
@@ -45,20 +45,20 @@ func (c checks) key(_ context.Context, cfg *config.Config) ([]security.Finding, 
 				if err := security.Private(path); err != nil {
 					return "", err
 				}
-				return "Only you may read the key of the vault now.", nil
+				return "The vault key is now readable only by you.", nil
 			}})
 	}
-	out = append(out, security.Finding{Key: "beside", Severity: security.Low, Title: "The key of the vault is kept beside it",
-		About: "The key is a file in the folder of the profile next to the accounts it encrypts, so a backup or a copy of the folder opens them " +
-			"for whoever holds it.",
-		Fix:     "Move the key to the keychain of this computer in /vault.",
-		Repairs: "Moves the key of the vault to " + where.Keychain + ".",
+	out = append(out, security.Finding{Key: "beside", Severity: security.Low, Title: "The vault key is stored next to the vault",
+		About: "The key is a file in the profile folder next to the accounts it encrypts, so anyone with a backup or a copy of that folder can open " +
+			"them.",
+		Fix:     "Move the key to this computer's keychain in /vault.",
+		Repairs: "Moves the vault key to " + where.Keychain + ".",
 		Repair: func(context.Context) (string, error) {
 			moved, err := c.vault.MoveKey(cfg, "keychain")
 			if err != nil {
 				return "", err
 			}
-			return "The key of the vault is in " + moved.Keychain + " now.", nil
+			return "The vault key is now in " + moved.Keychain + ".", nil
 		}})
 	return out, nil
 }

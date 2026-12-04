@@ -368,7 +368,7 @@ func TestListedAsWritten(t *testing.T) {
 	if command := settings["net.servers.one.command"]; command.GetVariable() != "" {
 		t.Fatalf("a command whose variables are set says %q of them", command.GetVariable())
 	}
-	// Asked for one value, it is as written with what is not set said; asked raw, it is as it is read
+	// Asked for one value, it is as written with what is not set said. Asked raw, it is as it is read
 	value, err := s.Value(ctx, &configv1.ValueRequest{Key: "net.address"})
 	if err != nil {
 		t.Fatal(err)
@@ -427,22 +427,22 @@ func TestWritesKeepWhatIsWritten(t *testing.T) {
 	if got, want := reread(t, path), strings.Replace(before, "    one:", "    three:", 1); got != want {
 		t.Fatalf("renamed, the file reads\n%s\nrather than\n%s", got, want)
 	}
-	// A header spelled anew in a write of the headers keeps its place and its comment
+	// A header spelled again in a write of the headers keeps its place and its comment
 	before = reread(t, path)
 	headers, _ := config.Dig(listed(), "three.headers").(map[string]any)
 	headers["authorization"] = headers["Authorization"]
 	delete(headers, "Authorization")
 	set("net.servers.three.headers", headers)
 	if got, want := reread(t, path), strings.Replace(before, "        Authorization:", "        authorization:", 1); got != want {
-		t.Fatalf("spelled anew, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("spelled again, the file reads\n%s\nrather than\n%s", got, want)
 	}
-	// One header spelled anew by its own key keeps them too
+	// One header spelled again by its own key keeps them too
 	before = reread(t, path)
 	set("net.servers.three.headers.x-key", masked)
 	if got, want := reread(t, path), strings.Replace(before, "        X-Key:", "        x-key:", 1); got != want {
-		t.Fatalf("spelled anew by its key, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("spelled again by its key, the file reads\n%s\nrather than\n%s", got, want)
 	}
-	// A reference typed for a field, and one typed for a secret, are kept as typed; the mask of a secret leaves it as it is
+	// A reference typed for a field, and one typed for a secret, are kept as typed. The mask of a secret leaves it as it is
 	before = reread(t, path)
 	set("net.servers.two.command", "${NET_COMMAND}")
 	set("net.servers.three.oauth.client_secret", "${NET_SECRET}")

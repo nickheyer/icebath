@@ -22,7 +22,7 @@ func Register(registry *status.Registry, scheduler *server.Scheduler) {
 	registry.Register(report{scheduler: scheduler})
 }
 
-// The scheduled jobs of the profile: how many are on of all and how many failed last at every depth; each job with its schedule, its next
+// The scheduled jobs of the profile: how many are on of all and how many failed last at every depth. Each job with its schedule, its next
 // run and how its last went in the full one
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
@@ -56,7 +56,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	// Providers whose limit holds jobs back until it lifts
 	holds := r.scheduler.Holds(cfg).Active(time.Now())
 	if len(holds) > 0 {
-		row.Value += ", " + strs.Agreeing(len(holds), "provider", "holds", "hold") + " jobs back"
+		row.Value += ", " + strs.Agreeing(len(holds), "provider", "is", "are") + " delaying jobs"
 		row.Mark = status.Warn
 	}
 	if ask.Depth == status.Brief {
@@ -111,8 +111,11 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		// Pinned while it names its own model, which it runs on whatever the main model becomes, with no fallback
 		if pausing.Pinned(job.Provider, job.Model) {
-			pin := status.Row{Label: "Pinned to", Value: strs.Filled(job.Model, "the default model") + " on " +
-				strs.Filled(job.Provider, "the main provider"), Notes: []string{"It never falls back to other models."}}
+			pinned := strs.Filled(job.Model, job.Provider)
+			if job.Model != "" && job.Provider != "" {
+				pinned = job.Model + " on " + job.Provider
+			}
+			pin := status.Row{Label: "Pinned to", Value: pinned, Notes: []string{"It never falls back to other models."}}
 			if !r.scheduler.PinnedHere(cfg, job) {
 				pin.Mark = status.Bad
 				pin.Notes = append(pin.Notes, "The profile no longer has "+job.Provider+", so its runs fail.")

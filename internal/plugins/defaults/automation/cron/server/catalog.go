@@ -2,7 +2,7 @@ package server
 
 import "github.com/nickheyer/icebath/v2/internal/runner"
 
-// Automations a person fills in and schedules, offered out of the box. Each prompt reads well to the person who picks it as well as to the
+// Automations a user fills in and schedules, offered out of the box. Each prompt reads well to the user who picks it as well as to the
 // agent that runs it
 var catalog = []runner.Blueprint{
 	{
@@ -10,7 +10,7 @@ var catalog = []runner.Blueprint{
 		Description: "A short daily brief of today's calendar, the weather and anything urgent waiting on you.",
 		Schedule:    "{minute} {hour} * * *",
 		Prompt: "Write a short morning brief for me with today's calendar, the local weather and anything urgent. When Gmail and Google " +
-			"Calendar are connected, follow the daily brief steps of the google-workspace skill, in references/daily-brief.md: today's exact " +
+			"Calendar are connected, follow the daily brief steps in the google-workspace skill, in references/daily-brief.md: today's exact " +
 			"window, clashes between meetings, what to prepare and the mail behind each meeting. Keep it short and easy to scan. If nothing " +
 			"is connected, say good morning with the date and offer to connect a calendar and mail.",
 		Slots:   []runner.Slot{timeSlot("08:00")},
@@ -26,8 +26,8 @@ var catalog = []runner.Blueprint{
 		Slots: []runner.Slot{
 			{Name: "interval_min", Kind: runner.SlotChoice, Label: "Interval", Default: "30", Options: []string{"15", "30", "60"},
 				Help: "Minutes between two looks.", Strict: true},
-			{Name: "criteria", Kind: runner.SlotText, Label: "Rule", Default: "it needs a reply today, is from my manager or family, or names a deadline",
-				Help: "Mail that matches it is what you hear about."},
+			{Name: "criteria", Kind: runner.SlotText, Label: "Rule", Default: "it needs a reply today, is from my manager or family, or mentions a deadline",
+				Help: "You are notified about mail that matches this rule."},
 		},
 		Deliver: runner.FromOrigin, Skills: []string{"email-inbox-triage"},
 	},
@@ -35,7 +35,7 @@ var catalog = []runner.Blueprint{
 		Key: "weekly-review", Title: "Weekly review", Category: "weekly",
 		Description: "A look back at the week and ahead at the next: what got done, what is still open and what is coming.",
 		Schedule:    "{minute} {hour} * * {dow}",
-		Prompt: "Follow the steps of the weekly-review-planning skill for me. Look back at the week that ended and ahead at the next one or " +
+		Prompt: "Follow the weekly-review-planning skill's steps for me. Look back at the week that ended and ahead at the next one or " +
 			"two across my calendar, tasks, notes and mail. Point out what I promised, projects that stalled and what waits on others, then " +
 			"plan next week within the time I have. Suggest and draft only, and change nothing without my say. Keep the seven sections " +
 			"the skill lays out.",
@@ -96,7 +96,7 @@ var catalog = []runner.Blueprint{
 		Key: "bill-renewal-watch", Title: "Bills", Category: "general",
 		Description: "A heads-up before a payment, a renewal or a due date, so nothing charges you by surprise.",
 		Schedule:    "{minute} {hour} * * {dow}",
-		Prompt: "Remind me of a payment or renewal coming up: {what}. Say what I can do about it, such as review or cancel before it renews, " +
+		Prompt: "Remind me about an upcoming payment or renewal: {what}. Say what I can do about it, such as review or cancel before it renews, " +
 			"rather than only that it is coming. One short message.",
 		Slots: []runner.Slot{
 			{Name: "what", Kind: runner.SlotText, Label: "Payment", Default: "my streaming subscription renews soon"},
@@ -109,10 +109,10 @@ var catalog = []runner.Blueprint{
 		Key: "price-watch", Title: "Price watch", Category: "general",
 		Description: "Watches a product, flight, hotel or listing and tells you when the price or what is left meets your rule.",
 		Schedule:    "0 */{interval_h} * * *",
-		Prompt: "Use the product-price-monitor skill to check this watch: {item}. Tell me when {condition}. Compare the full price and what " +
-			"is left with what was saved last time, never send the same alert twice, and never replace what was saved with a failed look. " +
-			"When the rule is not met, answer with " + runner.Silent + " alone. On the first run, set the watch up as the skill says: pin " +
-			"the exact item, check one live look and save what it found.",
+		Prompt: "Use the product-price-monitor skill to check this watch: {item}. Tell me when {condition}. Compare the full price and " +
+			"availability against the last saved values, never send the same alert twice, and never replace saved values after a failed check. " +
+			"When the rule is not met, answer with only " + runner.Silent + ". On the first run, follow the skill's setup steps: pin " +
+			"the exact item, run one live check and save the result.",
 		Slots: []runner.Slot{
 			{Name: "item", Kind: runner.SlotText, Label: "Item", Default: "a product link or the exact flight, hotel or listing",
 				Help: "A link, or the exact variant, dates and seller."},
@@ -128,9 +128,9 @@ var catalog = []runner.Blueprint{
 		Description: "Follows the companies you name for news that matters, such as launches, prices, funding and filings, with sources.",
 		Schedule:    "{minute} {hour} * * {dow}",
 		Prompt: "Use the competitor-news-monitor skill to check on {companies} for {categories}. Collect what is new since the last run, " +
-			"count each event once however many sources tell it, keep only what matters, and send a digest with a source for each event. " +
-			"When nothing matters, answer with " + runner.Silent + " alone. On the first run, set the watch up as the skill says: fix the " +
-			"list of companies, find where their news appears and save it.",
+			"count each event once even if several sources report it, keep only what matters, and send a digest with a source for each event. " +
+			"When nothing matters, answer with only " + runner.Silent + ". On the first run, follow the skill's setup steps: fix the " +
+			"list of companies, find their news sources and save them.",
 		Slots: []runner.Slot{
 			{Name: "companies", Kind: runner.SlotText, Label: "Companies", Default: "two or three competitors by name",
 				Help: "Names and websites. Other names they go by help."},
@@ -221,7 +221,7 @@ var catalog = []runner.Blueprint{
 			"nothing to fill.",
 		Slots: []runner.Slot{
 			{Name: "flavor", Kind: runner.SlotChoice, Label: "Kind", Default: "event that happened on this day in history",
-				Options: []string{"event that happened on this day in history", "word of the day", "science fact", "quote of the day"},
+				Options: []string{"historical event from this date", "daily word", "science fact", "daily quote"},
 				Strict:  true},
 			timeSlot("07:30"),
 		},

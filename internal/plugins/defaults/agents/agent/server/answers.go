@@ -36,7 +36,7 @@ func (n Answers) Answer(ctx context.Context, session, set, question string, valu
 }
 
 // The provider and the model the agent of the profile answers with while nothing names another, as a program is told them: the provider by
-// its name in the profile, and the model as the settings write it, every ${NAME} kept; both as the settings write them where they name
+// its name in the profile, and the model as the settings write it, every ${NAME} kept. Both as the settings write them where they name
 // nothing that can answer, the provider by its name where the profile has it
 func (n Answers) Main(cfg *config.Config) (string, string) {
 	name, model := cfg.GetString(agentconfig.Provider), cfg.GetString(agentconfig.Model)

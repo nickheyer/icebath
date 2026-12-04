@@ -61,12 +61,12 @@ type completion struct {
 	info bool
 }
 
-// Candidate an app completion source offers, its text put in from the replace offset; one without text only informs
+// Candidate an app completion source offers, its text put in from the replace offset. One without text only informs
 type Offer struct {
 	Text    string
 	Display string
 	Meta    string
-	// Heading the candidate is listed under, the candidates of one heading coming together; headings show once the list holds more than
+	// Heading the candidate is listed under, the candidates of one heading coming together. Headings show once the list holds more than
 	// one
 	Group string
 }
@@ -166,12 +166,12 @@ type Composer struct {
 	Drops   bool
 	Mention func(path string, folder bool) string
 	// Folder the images pasted from the clipboard or as data, and the pages rendered from PDFs, are kept in for the labels that name them
-	// (clipboard.go); the system's temporary folder when empty
+	// (clipboard.go). The system's temporary folder when empty
 	Pasted string
 	// The program the clipboard image needs, or why no desktop clipboard is reachable, was said in full once, so it is said in short since
 	warned bool
 	// Takes a PDF dropped on the terminal, as /image takes one with the pages named: the app puts its pages in at the cursor, as images or
-	// as text for a model that takes no images; nil leaves a PDF a file Mention writes (pdf.go)
+	// as text for a model that takes no images. nil leaves a PDF a file Mention writes (pdf.go)
 	Pages func(path, pages string) tea.Cmd
 	// Text an empty prompt shows in place of the command and palette legend
 	Hint string
@@ -204,22 +204,22 @@ type Composer struct {
 	// Setting values the kit holds by name, which the prompt reads its stash's return after a send and the folding of long pastes from; nil
 	// keeps the defaults
 	Settings func() map[string]string
-	// Pastes folded into chips (fold.go), the newest last, each label its own; the paste unfolded into the prompt to read and edit, nil for
+	// Pastes folded into chips (fold.go), the newest last, each label its own. The paste unfolded into the prompt to read and edit, nil for
 	// none, and the prompt as it read when that span was last placed on it
 	folded     []Chip
 	unfolded   *foldSpan
 	unfoldedAt string
-	// When the person last changed the prompt, zero before they did
+	// When the user last changed the prompt, zero before they did
 	typedAt time.Time
 }
 
-// When the person last changed the prompt by an edit of theirs, zero before they did: whoever rings the terminal's bell holds it while they
+// When the user last changed the prompt by an edit of theirs, zero before they did: whoever rings the terminal's bell holds it while they
 // type in the window
 func (c *Composer) TypedAt() time.Time { return c.typedAt }
 
 // What the input was last fitted for: the width beside the send button, the theme its prompt mark is set in, its focus, the rows it keeps
 // while it holds less and the place of the cursor, whose rows fitting scrolls into view. The input wraps its text again on its own with
-// every change of the text but the deletion of a selection, which fits it anew, so a frame that changed none of these leaves the wrapping
+// every change of the text but the deletion of a selection, which fits it again, so a frame that changed none of these leaves the wrapping
 // as it is
 type inputFit struct {
 	ok        bool
@@ -334,7 +334,7 @@ func (c *Composer) Bind(sessionID string) tea.Cmd {
 	c.revision++
 	c.comp, c.search = nil, nil
 	c.ta.SetValue("")
-	// The files attached to the prompt stay with the draft of the session they were attached in, which keeps them; those read for the
+	// The files attached to the prompt stay with the draft of the session they were attached in, which keeps them. Those read for the
 	// prompt of this session after it left come back to it
 	c.attachments, c.reading = nil, nil
 	c.last, c.lastFiles = "", nil
@@ -351,7 +351,7 @@ type ComposerMsg struct {
 }
 
 // Reads the draft of the bound session off the UI loop, its text and the files attached to it put into the prompt once read unless the
-// prompt was typed into, given a file or bound elsewhere meanwhile; then the files read for this session's prompt after it left are
+// prompt was typed into, given a file or bound elsewhere meanwhile. Then the files read for this session's prompt after it left are
 // attached to it, or wait for it again when it left once more
 func (c *Composer) loadDraft(parked []attachment) tea.Cmd {
 	path, session, revision := c.draftPath, c.SessionID, c.revision
@@ -540,7 +540,7 @@ func (c *Composer) Append(text string) tea.Cmd {
 	return c.Insert(text)
 }
 
-// Span of prompt text a person selected
+// Span of prompt text a user selected
 type Selection struct {
 	Text       string
 	start, end textarea.Position
@@ -563,7 +563,7 @@ func (c *Composer) Cut(span Selection) tea.Cmd {
 	}
 	before := c.snap()
 	c.ta.DeleteSelection()
-	// Deleting a selection is the one change of the text the input does not wrap again on its own, so it is fitted anew
+	// Deleting a selection is the one change of the text the input does not wrap again on its own, so it is fitted again
 	c.fitted.ok = false
 	c.tracked(before)
 	return c.persist()
@@ -653,7 +653,7 @@ func (c *Composer) AtBottom() bool {
 func (c *Composer) ClearSelection() { c.ta.ClearSelection() }
 
 // Leaves a recalled history entry for the unsent draft and the files attached to it, what was typed into the entry kept for when it comes
-// back; the draft is in hand, so nothing is read for it
+// back. The draft is in hand, so nothing is read for it
 func (c *Composer) BackToDraft() {
 	if c.recalling() {
 		c.recall(len(c.ring) - c.cursor)
@@ -720,9 +720,9 @@ func (c *Composer) Completing() bool {
 	return comp != nil && !comp.info
 }
 
-// Shows the candidates the app found for a prompt text, none closing the popup. The first one is highlighted, unless the popup already showed
-// this text and its highlighted row is offered again, which keeps the highlight. An answer for a text no longer typed is dropped; the list on
-// screen follows the typing on its own until the answer for the current text replaces it
+// Shows the candidates the app found for a prompt text, none closing the popup. The first one is highlighted, unless the popup already
+// showed this text and its highlighted row is offered again, which keeps the highlight. An answer for a text no longer typed is dropped.
+// The list on screen follows the typing on its own until the answer for the current text replaces it
 func (c *Composer) Offer(value string, offers []Offer, replace int) {
 	if value != c.ta.Value() {
 		return
@@ -904,7 +904,7 @@ func (c *Composer) Update(msg tea.Msg) tea.Cmd {
 	return nil
 }
 
-// Sends the prompt as it is typed, whatever the completion popup offers; a line ending in a backslash breaks there instead
+// Sends the prompt as it is typed, whatever the completion popup offers. A line ending in a backslash breaks there instead
 func (c *Composer) Send() tea.Cmd {
 	c.comp = nil
 	if c.escaped() {
@@ -1161,7 +1161,7 @@ func (c *Composer) restore(s composerSnap) {
 	c.ta.SetCursorColumn(col)
 }
 
-// Records the prompt before a changing edit on the undo trail and drops the redo trail; an edited history entry stays the one in view
+// Records the prompt before a changing edit on the undo trail and drops the redo trail. An edited history entry stays the one in view
 func (c *Composer) tracked(before composerSnap) {
 	if c.ta.Value() == before.value {
 		return
@@ -1302,7 +1302,7 @@ func (c *Composer) remember(text string, files []attachment) {
 }
 
 // Moves through the history ring by d, clamped at both ends with the unsent draft past the newest, an older entry opening at its end and a newer at
-// its start; the ring is read from the store when recall leaves the draft. An entry brings the files it was sent with, the draft its own
+// its start. The ring is read from the store when recall leaves the draft. An entry brings the files it was sent with, the draft its own
 // again, and the command reads the files of an entry again
 func (c *Composer) recall(d int) tea.Cmd {
 	if c.ring != nil && !c.recalling() && len(c.edits) == 0 {
@@ -1379,7 +1379,7 @@ func (c *Composer) submit() tea.Cmd {
 	if text == "" && len(c.attachments) == 0 {
 		return nil
 	}
-	// A message takes the files attached to the prompt, and the history keeps them with it; a command leaves them attached to the prompt
+	// A message takes the files attached to the prompt, and the history keeps them with it. A command leaves them attached to the prompt
 	message := c.Literal || !strings.HasPrefix(text, "/")
 	var attached []attachment
 	if message {
@@ -1425,7 +1425,7 @@ func (c *Composer) submit() tea.Cmd {
 	return back(tea.Batch(cmd, c.sendFiles(id, sent, shown, files)))
 }
 
-// Sends the message with the files attached to it, the bytes of those recalled and not read yet read off the UI loop first; a file that
+// Sends the message with the files attached to it, the bytes of those recalled and not read yet read off the UI loop first. A file that
 // can't be read is said in a notice, and the message goes without it
 func (c *Composer) sendFiles(session, text, shown string, files []Attachment) tea.Cmd {
 	return func() tea.Msg {
@@ -1874,7 +1874,7 @@ func (c *Composer) Status() string {
 		parts = append(parts, lang.N(n, "reading %s image...", "reading %s images...", said.Number(n)))
 	}
 	if n := c.stash.Len(); n > 0 {
-		parts = append(parts, lang.N(n, "%s message put aside", "%s messages put aside", said.Number(n)))
+		parts = append(parts, lang.N(n, "%s stashed message", "%s stashed messages", said.Number(n)))
 	}
 	if c.recalling() {
 		parts = append(parts, lang.T("history %d/%d", c.cursor+1, len(c.ring)))
@@ -1963,7 +1963,7 @@ func (c *Composer) searchFrom(i int) {
 	}
 }
 
-// Takes typed or pasted text into the query, the search narrowing from the match in view and else from the newest entry
+// Takes typed or pasted text into the query, the search narrowing from the match in view and otherwise from the newest entry
 func (c *Composer) searchTyped(msg tea.Msg) {
 	if !c.search.query.Take(msg) {
 		return
@@ -1974,9 +1974,9 @@ func (c *Composer) searchTyped(msg tea.Msg) {
 	}
 }
 
-// Takes an action while a search runs: the search key steps older, the completion key narrows it to the bound session or widens it again, editing
-// keys change the query, escape puts the prompt back, enter and any other key keep the match for editing; reports whether the action was used up and
-// the command it needs
+// Takes an action while a search runs: the search key steps older, the completion key narrows it to the bound session or widens it again,
+// editing keys change the query, escape puts the prompt back, enter and any other key keep the match for editing. Reports whether the
+// action was used up and the command it needs
 func (c *Composer) SearchKey(id string) (tea.Cmd, bool) {
 	s := c.search
 	if s == nil {
@@ -2011,7 +2011,7 @@ func (c *Composer) SearchKey(id string) (tea.Cmd, bool) {
 }
 
 // Ends the search with the match in view as the slot being edited, with the files it was sent with, the draft past the newest entry when
-// nothing matched; the command reads the files of the match again
+// nothing matched. The command reads the files of the match again
 func (c *Composer) keepMatch() tea.Cmd {
 	s := c.search
 	c.search = nil

@@ -80,7 +80,7 @@ func unfilled(text string) bool {
 // A field that is not in the event
 type missing struct{}
 
-// Value of a dotted field: payload, event, event_type and headers name those first, else the payload's own fields; missing when it is
+// Value of a dotted field: payload, event, event_type and headers name those first, otherwise the payload's own fields. Missing when it is
 // not there
 func resolve(field string, payload any, event string, headers map[string]any) any {
 	var parts []string
@@ -192,7 +192,7 @@ func within(item, container any) bool {
 }
 
 // Values of a file a filter names, its variables those of the profile's environment and from the profile's folder when relative: a JSON
-// list, the keys of a JSON object, else each line
+// list, the keys of a JSON object, otherwise each line
 func fileValues(cfg *config.Config, name any) []any {
 	path, ok := name.(string)
 	if !ok || strings.TrimSpace(path) == "" {
@@ -309,7 +309,7 @@ func matches(cfg *config.Config, spec any, payload any, event string, headers ma
 			return re.MatchString(text(value))
 		}
 	}
-	log.Warn().Any("filter", spec).Msg("A webhook filter names no operator, so it never passes")
+	log.Warn().Any("filter", spec).Msg("A webhook filter has no operator, so it never passes")
 	return false
 }
 

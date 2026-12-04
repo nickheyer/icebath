@@ -67,14 +67,14 @@ func (s *store) publish(staged, name string) error {
 // File whose lock a folder of the store or of a Python environment is changed under, by every process of the machine
 const installLock = ".install.lock"
 
-// Takes the store's install lock, telling the person what it waits on after two seconds
+// Takes the store's install lock, telling the user what it waits on after two seconds
 func (s *store) lock(r Reporter) (func(), error) {
 	path := filepath.Join(s.root, installLock)
 	release, err := fsx.Lock(context.Background(), path, 2*time.Second)
 	if !errors.Is(err, os.ErrDeadlineExceeded) {
 		return release, err
 	}
-	reporter(r).Status("Waiting for another install of icebath to finish…")
+	reporter(r).Status("Waiting for another icebath install to finish...")
 	return fsx.Lock(context.Background(), path, -1)
 }
 

@@ -44,17 +44,17 @@ func computerMetrics() []Metric {
 		}
 	}
 	return []Metric{
-		{Name: "icebath.computer.battery.charge", About: "Charge of the battery of this computer", Unit: "1", Kind: Gauge,
+		{Name: "icebath.computer.battery.charge", About: "This computer's battery charge", Unit: "1", Kind: Gauge,
 			Read: battery(func(b proc.Battery) (float64, bool) { return float64(b.Percent) / 100, b.Percent >= 0 })},
 		{Name: "icebath.computer.battery.draining", About: "Whether this computer runs on its battery", Unit: "1", Kind: Gauge,
 			Read: battery(func(b proc.Battery) (float64, bool) { return flag(b.Draining), b.Draining || b.Plugged })},
-		{Name: "icebath.computer.battery.saver", About: "Whether the system of this computer saves power", Unit: "1", Kind: Gauge,
+		{Name: "icebath.computer.battery.saver", About: "Whether this computer is in power saving mode", Unit: "1", Kind: Gauge,
 			Read: battery(func(b proc.Battery) (float64, bool) { return flag(b.Saver), true })},
 		{Name: "icebath.computer.battery.left", About: "How long the battery lasts at the rate it drains now", Unit: "s", Kind: Gauge,
 			Read: battery(func(b proc.Battery) (float64, bool) { return b.Left.Seconds(), b.Left > 0 })},
-		{Name: "icebath.computer.gpu.memory", About: "Memory of each graphics processor, or of the computer it works in", Unit: "By",
+		{Name: "icebath.computer.gpu.memory", About: "Total memory for each GPU, or system memory for an integrated GPU", Unit: "By",
 			Kind: Gauge, Labels: gpu, Read: graphics(func(g proc.GPU) (float64, bool) { return float64(g.Memory), g.Memory > 0 })},
-		{Name: "icebath.computer.gpu.memory.free", About: "Memory of each graphics processor free now", Unit: "By", Kind: Gauge,
+		{Name: "icebath.computer.gpu.memory.free", About: "Free memory for each GPU", Unit: "By", Kind: Gauge,
 			Labels: gpu, Read: graphics(func(g proc.GPU) (float64, bool) { return float64(g.Free), g.Memory > 0 })},
 		{Name: "icebath.computer.gpu.busy", About: "Share of the last moment each graphics processor was busy", Unit: "1", Kind: Gauge,
 			Labels: gpu, Read: graphics(func(g proc.GPU) (float64, bool) { return float64(g.Busy) / 100, g.Busy >= 0 })},

@@ -52,8 +52,8 @@ func (s *service) turn(ctx context.Context, cfg *config.Config, request *egressv
 	return t
 }
 
-// Takes a write of the switch a person asked for, such as from the command line or a reset in Settings: on sets the proxy up when it needs
-// it and starts it, off stops it; how it went is the refusal of the write when it did not do what was asked
+// Takes a write of the switch a user asked for, such as from the command line or a reset in Settings: on sets the proxy up when it needs
+// it and starts it, off stops it. How it went is the refusal of the write when it did not do what was asked
 func (s *service) guard(cfg *config.Config, key string, value any) (bool, error) {
 	// A switch written as a reference to a variable turns the proxy as the variable says, and is kept as it is written
 	on := cast.ToBool(cfg.Expanded(value))
@@ -193,7 +193,7 @@ func (t *turn) setup(request *egressv1.TurnRequest) bool {
 	t.say("Install iron-proxy", egressv1.Tone_TONE_STEP)
 	binary := t.egress.Find(t.ctx, cfg, false)
 	if binary == "" {
-		t.say("iron-proxy is not on your PATH, so icebath downloads it…", egressv1.Tone_TONE_DIM)
+		t.say("iron-proxy is not on your PATH, so icebath downloads it...", egressv1.Tone_TONE_DIM)
 		var err error
 		if binary, err = t.egress.Install(t.ctx, cfg); err != nil {
 			t.done(false, "iron-proxy could not be installed. "+strs.Full(err.Error())+" You can install it yourself from "+

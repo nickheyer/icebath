@@ -29,7 +29,7 @@ type observation struct {
 	profile string
 	trace   *trace
 	id      [8]byte
-	// Observation it is under, zero for the root of its trace; the root's is one no span has, as alpha started it under a parent of none
+	// Observation it is under, zero for the root of its trace. The root's is one no span has, as alpha started it under a parent of none
 	parent [8]byte
 	// What Langfuse calls it and what kind it is: chain, generation, tool, agent or span
 	name, kind string
@@ -54,7 +54,7 @@ type observation struct {
 type trace struct {
 	id   [16]byte
 	name string
-	// Session the trace is grouped under in Langfuse, and the person it is of, empty for none
+	// Session the trace is grouped under in Langfuse, and the user it is of, empty for none
 	session, user string
 	tags          []string
 	metadata      map[string]string
@@ -73,7 +73,7 @@ type Counts struct {
 	Uploads, UploadFails int64
 	// When Langfuse last took a batch, and when one was last tried
 	Last, Tried time.Time
-	// Why the last try failed, empty once one went; and whether Langfuse refused the keys
+	// Why the last try failed, empty once one went. And whether Langfuse refused the keys
 	Failure string
 	Keys    bool
 	// Observations waiting to be sent, in batches tried again, and batches kept on disk for the next start
@@ -116,7 +116,7 @@ type Traces struct {
 	counts map[string]*Counts
 	// Wakes the service once a batch is full
 	wake chan struct{}
-	// Tells monitoring what happened, nil until it is handed over; and what happened under the lock, told once it is let go
+	// Tells monitoring what happened, nil until it is handed over. And what happened under the lock, told once it is let go
 	told     func(Happened)
 	happened []Happened
 }
@@ -133,7 +133,7 @@ func (t *Traces) Telling(tell func(Happened)) {
 	t.mu.Unlock()
 }
 
-// Tells monitoring what happened, and what happened under the lock since it was last told; outside the lock
+// Tells monitoring what happened, and what happened under the lock since it was last told. Outside the lock
 func (t *Traces) tell(happened ...Happened) {
 	t.mu.Lock()
 	tell, all := t.told, append(t.happened, happened...)
@@ -147,7 +147,7 @@ func (t *Traces) tell(happened ...Happened) {
 	}
 }
 
-// Counts of the profile, made the first time; under the lock
+// Counts of the profile, made the first time. Under the lock
 func (t *Traces) countsOf(profile string) *Counts {
 	c := t.counts[profile]
 	if c == nil {
@@ -192,7 +192,7 @@ func (t *Traces) Open() int {
 	return len(t.turns) + len(t.subagents) + len(t.helpers)
 }
 
-// Says a step of the tracing in the log: at info while the profile asks for each step, else at debug
+// Says a step of the tracing in the log: at info while the profile asks for each step, otherwise at debug
 func say(target Target, profile, message string) {
 	if target.Verbose {
 		log.Info().Str("profile", profile).Msg("Langfuse: " + message)
@@ -235,7 +235,7 @@ func (o *observation) child(name, kind string, input any, metadata map[string]an
 		metadata: metadata}
 }
 
-// Ends the observation and keeps it for the service, once; under the lock
+// Ends the observation and keeps it for the service, once. Under the lock
 func (t *Traces) close(o *observation) {
 	if o == nil || o.ended {
 		return

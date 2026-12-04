@@ -8,8 +8,8 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// A config.yaml as YAML nodes, changed in place so that what a person wrote around a change stays: the comments, the order of the names, the
-// spelling of the names a person gave and the indentation
+// A config.yaml as YAML nodes, changed in place so that what a user wrote around a change stays: the comments, the order of the names, the
+// spelling of the names a user gave and the indentation
 
 // Value at the top of the document, nil when it holds nothing
 func content(doc *yaml.Node) *yaml.Node {
@@ -209,7 +209,7 @@ func unalias(doc *yaml.Node, copies bool) {
 	walk(doc)
 }
 
-// Text of a config file once things are taken out of the mapping of its settings, everything else as the person wrote it: the comments, the
+// Text of a config file once things are taken out of the mapping of its settings, everything else as the user wrote it: the comments, the
 // order and spelling of the names and the indentation. An alias of something taken out goes with it, so nothing taken out comes back
 // under another name. The text as it is when it holds no mapping of settings or does not parse
 func Without(data []byte, take func(settings *yaml.Node)) ([]byte, error) {
@@ -293,7 +293,7 @@ func put(mapping *yaml.Node, path keyPath, value *yaml.Node, place *declared) {
 	}
 }
 
-// Removes the name at the end of the path, the mappings on the way kept even when it leaves them empty; whether there was one
+// Removes the name at the end of the path, the mappings on the way kept even when it leaves them empty. Whether there was one
 func remove(mapping *yaml.Node, path keyPath) bool {
 	for i, part := range path.parts {
 		at := keyAt(mapping, part, path.match[i])
@@ -373,9 +373,9 @@ func (e *takenError) Error() string {
 	return "There is something named " + e.name + " there already, so nothing was renamed."
 }
 
-// Makes the node hold what the new one holds, keeping what a person wrote around it: its comments and its anchor, so an alias of it goes on
-// standing for it; in a mapping the order of the names that stay, their comments, and their spelling except where the place takes names in
-// any case and the new one spells one another way; in a list the comments of each item that stays, as items pairs them
+// Makes the node hold what the new one holds, keeping what a user wrote around it: its comments and its anchor, so an alias of it goes on
+// standing for it. In a mapping the order of the names that stay, their comments, and their spelling except where the place takes names in
+// any case and the new one spells one another way. In a list the comments of each item that stays, as items pairs them
 func assign(node, fresh *yaml.Node, place *declared) {
 	switch {
 	case node.Kind == yaml.MappingNode && fresh.Kind == yaml.MappingNode:
@@ -394,8 +394,8 @@ func assign(node, fresh *yaml.Node, place *declared) {
 }
 
 // Items of a list made those of the new one, each item that stays keeping its node, so its comments go with it wherever it now stands: the
-// items the two lists hold alike in the same order are paired, the longest run of them; between two paired items, those of each list left
-// over are paired one to one in order, an item changed where it stands keeping its comments; what the new list holds beyond them is new,
+// items the two lists hold alike in the same order are paired, the longest run of them. Between two paired items, those of each list left
+// over are paired one to one in order, an item changed where it stands keeping its comments. What the new list holds beyond them is new,
 // and what the old one holds beyond them goes. An alias in the list is no item of its own and is replaced by the new item
 func items(held, fresh []*yaml.Node, record *declared) []*yaml.Node {
 	value := func(node *yaml.Node) (any, bool) {
@@ -521,7 +521,8 @@ func keepMapping(node, fresh *yaml.Node, place *declared) {
 }
 
 // Spells the names icebath declares in the node as declared, all the way down, merging two that then share a spelling: the one spelled so
-// already wins, else the first in order. Names of entries and names inside groups of values stay as written. Whether it changed anything
+// already wins, otherwise the first in order. Names of entries and names inside groups of values stay as written. Whether it changed
+// anything
 func (d *declared) respell(node *yaml.Node) bool {
 	if d == nil {
 		return false
@@ -563,8 +564,8 @@ func (d *declared) respell(node *yaml.Node) bool {
 	return dedupe(node, written) || changed
 }
 
-// Merges the names of the mapping that share a spelling into the place of the first: the one that was written so wins, else the one written
-// first in order; whether it merged any
+// Merges the names of the mapping that share a spelling into the place of the first: the one that was written so wins, otherwise the one
+// written first in order. Whether it merged any
 func dedupe(node *yaml.Node, written []string) bool {
 	changed := false
 	for i := 0; i+1 < len(node.Content); i += 2 {

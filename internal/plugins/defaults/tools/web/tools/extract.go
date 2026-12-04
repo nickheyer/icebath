@@ -100,7 +100,7 @@ func recheck(cfg *config.Config, page *web.Page) *web.Page {
 }
 
 // Pages the backend reads within the page read timeout, read once more on the free ring when the call fails as a whole and rescue
-// applies; rescued says the ring read them
+// applies. Rescued says the ring read them
 func (r *registrant) read(ctx context.Context, cfg *config.Config, backend web.Backend, urls []string, format string) ([]*web.Page, bool, error) {
 	limit := cfg.GetDuration(webconfig.ExtractTimeout)
 	run, cancel := ctx, context.CancelFunc(func() {})
@@ -146,7 +146,7 @@ func (r *registrant) rescue(ctx context.Context, cfg *config.Config, backend web
 	return pages, err == nil, err
 }
 
-// One page read of the backend: on its free plan through the ring when its calls go there, else through its own API
+// One page read of the backend: on its free plan through the ring when its calls go there, otherwise through its own API
 func (r *registrant) readOnce(ctx context.Context, cfg *config.Config, backend web.Backend, urls []string, format string) ([]*web.Page, error) {
 	if ctx.Err() != nil {
 		return web.Unreadable(urls, "Interrupted"), nil

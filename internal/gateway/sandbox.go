@@ -86,7 +86,7 @@ func (g *Gateway) leased(ctx context.Context, cfg *config.Config, session string
 }
 
 // The file of this computer that holds what a path of the sandbox names, read out of the sandbox where it is nowhere here, never with
-// strict sending on; else why it can't be had
+// strict sending on. Else why it can't be had
 func (g *Gateway) hosted(ctx context.Context, cfg *config.Config, sandbox func() *terminal.Lease, named string) (string, string) {
 	host, unsent := g.terminal.Fetched(ctx, cfg, sandbox, named, cfg.GetBool(gatewayconfig.StrictFiles), sandboxLimit)
 	if unsent == nil {
@@ -94,7 +94,7 @@ func (g *Gateway) hosted(ctx context.Context, cfg *config.Config, sandbox func()
 	}
 	switch unsent.Kind {
 	case terminal.UnsentPartial:
-		return "", "a file is named for a chat by its whole path."
+		return "", "files sent to a chat need an absolute path."
 	case terminal.UnsentMissing:
 		return "", "there is no such file."
 	case terminal.UnsentStopped:

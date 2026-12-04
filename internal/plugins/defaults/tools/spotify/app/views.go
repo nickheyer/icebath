@@ -29,7 +29,7 @@ func (views) Views() []toolsapp.View {
 	}
 }
 
-// Words of an action as a person reads them
+// Words of an action as a user reads them
 var actions = map[string]string{"get_state": "what plays", "get_currently_playing": "what plays", "play": "play", "pause": "pause",
 	"next": "next", "previous": "previous", "seek": "seek", "set_repeat": "repeat", "set_shuffle": "shuffle", "set_volume": "volume",
 	"recently_played": "played lately", "list": "list", "transfer": "move playback", "get": "read", "add": "add", "items": "items",
@@ -102,7 +102,7 @@ func (n named) row(look theme.Theme) string {
 	return row
 }
 
-// What plays, for a read of the player; nil for any other action, whose result reads as it is
+// What plays, for a read of the player. nil for any other action, whose result reads as it is
 func playback(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Playing *bool  `json:"is_playing"`
@@ -199,7 +199,7 @@ func found(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 			return
 		}
 		for _, item := range items {
-			// An item found or listed is named itself; a track found holds its album, which is not what was found
+			// An item found or listed is named itself. A track found holds its album, which is not what was found
 			var n named
 			if json.Unmarshal(item, &n) != nil {
 				continue

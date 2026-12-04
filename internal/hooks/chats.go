@@ -66,14 +66,14 @@ type Dispatched struct {
 }
 
 // Runs the pre_gateway_dispatch hooks on a message: the first, in the order they were set, that drops it, rewords it or lets it on
-// decides; a rewrite that holds no text decides nothing, and a hook that fails is passed over
+// decides. A rewrite that holds no text decides nothing, and a hook that fails is passed over
 func (h *Hooks) PreDispatch(ctx context.Context, cfg *config.Config, message Arriving) Dispatched {
 	for _, r := range h.Fire(ctx, cfg, message) {
 		switch strings.ToLower(strings.TrimSpace(r.Action)) {
 		case Skip:
 			reason := strings.TrimSpace(r.Message)
 			log.Info().Str("platform", message.Platform).Str("chat", message.Source.Chat).Str("reason", reason).
-				Msg("A hook on pre_gateway_dispatch dropped a message of a chat app")
+				Msg("A hook on pre_gateway_dispatch dropped a chat app message")
 			return Dispatched{Skip: true, Reason: reason}
 		case Rewrite:
 			if text, ok := r.Set["text"]; ok && strings.TrimSpace(text) != "" {
@@ -110,12 +110,12 @@ type Consumed struct {
 }
 
 // Runs the post_gateway_admission hooks on a message let in: the first that says it handled the message takes it over, with what the
-// chat is told; a hook that fails or runs out of time is passed over, so the message goes on to the session
+// chat is told. A hook that fails or runs out of time is passed over, so the message goes on to the session
 func (h *Hooks) PostAdmission(ctx context.Context, cfg *config.Config, message Admitted) Consumed {
 	for _, r := range h.Fire(ctx, cfg, message) {
 		if strings.ToLower(strings.TrimSpace(r.Action)) == Handled {
 			log.Info().Str("platform", message.Platform).Str("session", message.Session).
-				Msg("A hook on post_gateway_admission handled a message of a chat app")
+				Msg("A hook on post_gateway_admission handled a chat app message")
 			return Consumed{Handled: true, Reply: strings.TrimSpace(r.Message)}
 		}
 	}

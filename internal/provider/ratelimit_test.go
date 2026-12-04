@@ -62,7 +62,7 @@ func TestResetsOfEveryVendor(t *testing.T) {
 		t.Errorf("the spent window refills in %v", wait)
 	}
 
-	// The window spent decides; with none spent, the earliest reset
+	// The window spent decides. With none spent, the earliest reset
 	openai := header("x-ratelimit-remaining-requests", "0", "x-ratelimit-reset-requests", "1s", "x-ratelimit-remaining-tokens", "149984",
 		"x-ratelimit-reset-tokens", "6m0s")
 	if wait, ok := provider.Refill(openai, now); wait != time.Second || !ok {

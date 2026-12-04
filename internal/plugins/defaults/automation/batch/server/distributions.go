@@ -18,7 +18,7 @@ import (
 type Distribution struct {
 	Name, About string
 	Chances     []Chance
-	// One of the person's own rather than built in
+	// One of the user's own rather than built in
 	Own bool
 }
 
@@ -67,7 +67,7 @@ var builtin = []Distribution{
 		"file", 92, "web", 35, "vision", 15, "image_gen", 15),
 }
 
-// Distributions of the profile: the built in ones in their order, then the person's own by name, one of a built in name in its place
+// Distributions of the profile: the built in ones in their order, then the user's own by name, one of a built in name in its place
 func Distributions(cfg *config.Config) []Distribution {
 	out := slices.Clone(builtin)
 	own := cast.ToStringMap(cfg.Get(batchconfig.Distributions))
@@ -111,7 +111,7 @@ func Choices(values *config.Config) []config.Option {
 	return options
 }
 
-// Chances written as entries with their percent, such as web:90, file:60, terminal+file:30; an error a person reads for one that does not
+// Chances written as entries with their percent, such as web:90, file:60, terminal+file:30; an error a user reads for one that does not
 // read
 func parseChances(text string) ([]Chance, error) {
 	var out []Chance
@@ -127,7 +127,7 @@ func parseChances(text string) ([]Chance, error) {
 		entry, percent = strings.TrimSpace(entry), strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(percent), "%"))
 		n, err := strconv.Atoi(percent)
 		if !ok || entry == "" || err != nil || n < 0 || n > 100 {
-			return nil, fmt.Errorf("“%s” is no toolset with a chance. Write each as a toolset or a tool, a colon and a percent, such as web:90.",
+			return nil, fmt.Errorf("“%s” is not a toolset with a percentage. Write each as a toolset or a tool, a colon and a percent, such as web:90.",
 				part)
 		}
 		out = append(out, Chance{Entry: entry, Percent: n})
@@ -145,7 +145,7 @@ func members(entry string) []string {
 }
 
 // Members a row is given: each entry rolled on its own against its chance, the members of an entry given together, and when none came up
-// the likeliest entry; an entry that names what is no toolset, composite or tool, as known tells, is skipped with a warning
+// the likeliest entry. An entry that names what is no toolset, composite or tool, as known tells, is skipped with a warning
 func (d Distribution) sample(rng *rand.Rand, known func(name string) bool) (selected, warnings []string) {
 	for _, chance := range d.Chances {
 		parts := members(chance.Entry)
@@ -156,7 +156,7 @@ func (d Distribution) sample(rng *rand.Rand, known func(name string) bool) (sele
 			}
 		}
 		if len(invalid) > 0 {
-			warnings = append(warnings, fmt.Sprintf("No tool here is or belongs to %s of the distribution %s, so that entry is never given.",
+			warnings = append(warnings, fmt.Sprintf("No tool here matches %s in the distribution %s, so that entry is never used.",
 				strings.Join(invalid, "+"), d.Name))
 			continue
 		}

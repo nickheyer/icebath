@@ -13,7 +13,7 @@ type Runs int
 const (
 	// Nothing the model writes runs: the tool does what its arguments ask and no more
 	RunsNothing Runs = iota
-	// Commands the model writes, as the terminal runs them: the door to running what the model writes, which a person shuts by turning the
+	// Commands the model writes, as the terminal runs them: the door to running what the model writes, which a user shuts by turning the
 	// tool off
 	RunsCommands
 	// Code the model writes by another name than a command, such as a Python script, a script driving a browser or the build steps of a
@@ -124,7 +124,7 @@ func (r *Registry) Withholds(env *Env, name string) bool {
 }
 
 // Fills in, over what each tool of the list lacks by its place, why each that runs code is held back while the tools that run commands are
-// off or can't run: one that is on and lacks nothing is held back then, which a person reads as what it lacks
+// off or can't run: one that is on and lacks nothing is held back then, which a user reads as what it lacks
 func heldBack(defs []Def, off map[string]bool, lacks []string) {
 	list := make([]coderun.Tool, len(defs))
 	for i, def := range defs {

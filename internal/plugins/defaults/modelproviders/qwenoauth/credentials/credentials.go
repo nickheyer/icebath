@@ -39,7 +39,7 @@ const (
 // Program a borrowed sign-in comes from, as its source reads
 const qwenCLI = "Qwen CLI"
 
-// Qwen sign-ins kept in accounts, else the Qwen CLI's own, or a key from QWEN_API_KEY
+// Qwen sign-ins kept in accounts, otherwise the Qwen CLI's own, or a key from QWEN_API_KEY
 type source struct{}
 
 func Register(registry *credentials.Registry) {
@@ -118,8 +118,8 @@ func adopts(account credentials.Account) bool {
 	return !account.Ignores(qwenCLI)
 }
 
-// An account's own sign-in, or the Qwen CLI's sign-in for an account that uses it; outside the accounts, a key from QWEN_API_KEY, else the
-// Qwen CLI's sign-in. The Qwen CLI's only while the provider may take it
+// An account's own sign-in, or the Qwen CLI's sign-in for an account that uses it. Outside the accounts, a key from QWEN_API_KEY, otherwise
+// the Qwen CLI's sign-in. The Qwen CLI's only while the provider may take it
 func (source) Credential(account credentials.Account) (credentials.Credential, bool) {
 	if account.Spec() != qwenoauthconfig.Name {
 		return credentials.Credential{}, false

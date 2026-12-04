@@ -24,7 +24,7 @@ func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *
 	root := &cobra.Command{
 		Use:   "screen",
 		Short: "Start, stop and check the agent desktop",
-		Long: "The agent desktop is a hidden desktop on Linux that the agent uses a computer on. Each profile has its own. You can take it " +
+		Long: "The agent desktop is a hidden Linux desktop for the agent's computer use. Each profile has its own. You can take it " +
 			"over in the app with /desktop.",
 		Args: cobra.NoArgs,
 		RunE: help,
@@ -33,7 +33,7 @@ func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *
 	status := &cobra.Command{
 		Use:   "status",
 		Short: "Show agent desktop status and control mode",
-		Long: "Shows whether the agent desktop of this profile is installed and running, and whether the agent or a person controls it. The " +
+		Long: "Shows whether this profile's agent desktop is installed and running, and whether the agent or a user controls it. The " +
 			"exit status is 1 while it is not running.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -48,7 +48,7 @@ func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *
 	start := &cobra.Command{
 		Use:   "start",
 		Short: "Start the agent desktop",
-		Long:  "Starts the agent desktop of this profile.",
+		Long:  "Starts this profile's agent desktop.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -65,13 +65,13 @@ func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *
 	stop := &cobra.Command{
 		Use:   "stop",
 		Short: "Stop the agent desktop",
-		Long:  "Stops the agent desktop of this profile. When a person controls it, stop refuses unless you pass --force.",
+		Long:  "Stops this profile's agent desktop. When a user controls it, stop refuses unless you pass --force.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
 			reply, err := service.Stop(cmd.Context(), &botdesktopv1.StopRequest{Profile: named(cmd, *profile), Force: force})
 			if connect.CodeOf(err) == connect.CodePermissionDenied {
-				c.Failure("A person is using the agent desktop, so it was not stopped. Run icebath computer-use screen stop --force to stop it anyway.")
+				c.Failure("A user is using the agent desktop, so it was not stopped. Run icebath computer-use screen stop --force to stop it anyway.")
 				return cli.Exit(1)
 			}
 			if err != nil {
@@ -103,7 +103,7 @@ func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *
 
 // What runs: the profile's agent desktop, its display and its screen size, as a sentence without its period
 func running(st *botdesktopv1.Screen) string {
-	text := "The agent desktop of the profile " + st.GetProfile() + " is running"
+	text := "The agent desktop for the profile " + st.GetProfile() + " is running"
 	if display := st.GetDisplay(); display != "" {
 		text += " on display " + display
 	}
@@ -151,7 +151,7 @@ func report(c *cli.Console, st *botdesktopv1.Screen, asJSON bool) error {
 	case !st.GetSupported():
 		c.Say("The agent desktop runs only on Linux. This computer uses its own screen instead.")
 	case !st.GetInstalled():
-		c.Warning("The agent desktop of the profile " + st.GetProfile() + " is not installed. It still needs " + strings.Join(st.GetMissing(), ", ") + ".")
+		c.Warning("The agent desktop for the profile " + st.GetProfile() + " is not installed. It still needs " + strings.Join(st.GetMissing(), ", ") + ".")
 		if command := st.GetInstallCommand(); command != "" {
 			c.Say("  To install it, run: " + command)
 		} else {
@@ -178,9 +178,9 @@ func report(c *cli.Console, st *botdesktopv1.Screen, asJSON bool) error {
 		c.Say("  Watch it with /desktop in the app, or open its VNC socket in a VNC viewer.")
 		return nil
 	case st.GetBlocker() != "":
-		c.Say("The agent desktop of the profile " + st.GetProfile() + " is installed but not running. " + strs.Full(st.GetBlocker()))
+		c.Say("The agent desktop for the profile " + st.GetProfile() + " is installed but not running. " + strs.Full(st.GetBlocker()))
 	default:
-		c.Say("The agent desktop of the profile " + st.GetProfile() + " is installed but not running. Start it with icebath computer-use screen start.")
+		c.Say("The agent desktop for the profile " + st.GetProfile() + " is installed but not running. Start it with icebath computer-use screen start.")
 	}
 	return cli.Exit(1)
 }

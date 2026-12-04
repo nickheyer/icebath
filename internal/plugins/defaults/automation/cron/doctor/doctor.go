@@ -35,13 +35,13 @@ func Register(registry *doctor.Registry, scheduler *server.Scheduler, host *runn
 
 func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
-		{Name: "cron.store", Title: "Folder of scheduled jobs", Area: doctor.AreaAutomation, Order: 10, Run: c.store},
+		{Name: "cron.store", Title: "Scheduled jobs folder", Area: doctor.AreaAutomation, Order: 10, Run: c.store},
 		{Name: "cron.jobs", Title: "Scheduled jobs", Area: doctor.AreaAutomation, Order: 11, Run: c.jobs},
-		{Name: "cron.scheduler", Title: "Scheduler of jobs", Area: doctor.AreaAutomation, Order: 12, Run: c.clock},
+		{Name: "cron.scheduler", Title: "Job scheduler", Area: doctor.AreaAutomation, Order: 12, Run: c.clock},
 		{Name: "cron.incidents", Title: "Jobs that keep failing", Area: doctor.AreaAutomation, Order: 13, Run: c.incidents},
-		{Name: "cron.holds", Title: "Jobs held by a limit", Area: doctor.AreaAutomation, Order: 14, Run: c.holds},
+		{Name: "cron.delays", Title: "Jobs delayed by a limit", Area: doctor.AreaAutomation, Order: 14, Run: c.holds},
 		{Name: "cron.pins", Title: "Paused and pinned jobs", Area: doctor.AreaAutomation, Order: 15, Run: c.pins},
-		{Name: "cron.speeds", Title: "Speeds of jobs", Area: doctor.AreaAutomation, Order: 16, Run: c.speeds},
+		{Name: "cron.speeds", Title: "Job speeds", Area: doctor.AreaAutomation, Order: 16, Run: c.speeds},
 	}
 }
 
@@ -65,7 +65,7 @@ func (c checks) speeds(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 		if model, where, untiered := c.providers.Untiered(cfg, name, model, speed); untiered {
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: job.Title() + " asks for " + speed + " speed, which " + model +
 				" does not have on " + where, Detail: "its runs go at normal speed", Key: "untiered:" + job.ID,
-				Fix: "Pick another speed for the job on the Jobs screen, or set Speed of the jobs settings to Normal."})
+				Fix: "Pick another speed for the job on the Jobs screen, or set Speed to Normal in the jobs settings."})
 		}
 	}
 	if len(out) == 0 {
@@ -74,8 +74,8 @@ func (c checks) speeds(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	return out, nil
 }
 
-// Jobs pinned to a provider the profile no longer has, whose runs fail with no fallback, the repair unpinning them; jobs made paused that
-// wait for a person to look at them; and jobs paused until a time
+// Jobs pinned to a provider the profile no longer has, whose runs fail with no fallback, the repair unpinning them. Jobs made paused that
+// wait for a person to look at them. And jobs paused until a time
 func (c checks) pins(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	jobs, err := c.scheduler.List(cfg)
 	if err != nil {
@@ -102,7 +102,7 @@ func (c checks) pins(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 		}
 		if job.State == server.Paused && !job.ResumeAt.IsZero() {
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: "The job " + title + " is paused until " +
-				job.ResumeAt.Local().Format(time.DateTime), Detail: "It resumes by itself then, a run it missed going as its catch-up says.",
+				job.ResumeAt.Local().Format(time.DateTime), Detail: "It resumes automatically then, and a missed run follows its catch-up setting.",
 				Key: "until:" + id})
 		}
 	}
@@ -123,7 +123,7 @@ func agree(n int, one, many string) string {
 	return many
 }
 
-// Providers whose limit holds jobs back, each with when it lifts, the repair lifting it; and the jobs whose model could not be reached,
+// Providers whose limit holds jobs back, each with when it lifts, the repair lifting it. And the jobs whose model could not be reached,
 // waiting for a run again
 func (c checks) holds(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	jobs, err := c.scheduler.List(cfg)
@@ -139,14 +139,14 @@ func (c checks) holds(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 			}
 		}
 		name := h.Provider
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The limit of " + name + " holds " + strs.Count(len(held), "job") + " until " +
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The " + name + " limit is delaying " + strs.Count(len(held), "job") + " until " +
 			h.Until.Local().Format(time.DateTime), Detail: strs.Line(h.Error), Key: "held:" + name,
-			Fix: "Their runs wait until the limit lifts, each missed run as its catch-up says. Lift the hold to run them sooner.",
+			Fix: "Their runs wait until the limit lifts, and each missed run follows its catch-up setting. Lift the delay to run them sooner.",
 			Repair: func(ctx context.Context) (string, error) {
 				if _, err := c.scheduler.Lift(ctx, cfg, name); err != nil {
 					return "", err
 				}
-				return "Lifted the hold on " + name + ", so its jobs run again at the next look.", nil
+				return "Lifted the delay on " + name + ", so its jobs run again at the next check.", nil
 			}})
 	}
 	for _, job := range jobs {
@@ -158,7 +158,7 @@ func (c checks) holds(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	return out, nil
 }
 
-// Open incidents of the jobs of the profile: each job that keeps failing, with its kind of failure and its last error; acknowledging one
+// Open incidents of the jobs of the profile: each job that keeps failing, with its kind of failure and its last error. Acknowledging one
 // stops telling of its failures
 func (c checks) incidents(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	jobs, err := c.scheduler.List(cfg)
@@ -191,10 +191,10 @@ func (c checks) clock(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	clock, why := c.scheduler.Clock(cfg)
 	if why != "" {
 		named := cfg.GetString(cronconfig.Scheduler)
-		return []doctor.Finding{{Status: doctor.Warn, Text: "The scheduler " + named + " does not decide when the jobs run", Detail: why,
-			Fix: "Turn on and start what brings " + named + " in /extensions, or pick Built in as Scheduler under Jobs in /settings.",
+		return []doctor.Finding{{Status: doctor.Warn, Text: "The scheduler " + named + " is not scheduling the jobs", Detail: why,
+			Fix: "Turn on and start the plugin for " + named + " in /extensions, or set Scheduler to Built in under Jobs in /settings.",
 			Key: "absent", Repair: func(context.Context) (string, error) {
-				return "This icebath's own clock decides when the jobs run", cfg.Set(cronconfig.Scheduler, cronconfig.Builtin)
+				return "icebath's built-in clock schedules the jobs", cfg.Set(cronconfig.Scheduler, cronconfig.Builtin)
 			}}}, nil
 	}
 	var out []doctor.Finding
@@ -202,14 +202,14 @@ func (c checks) clock(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	if p := c.scheduler.Pulse(); p.Fault != "" {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The look for jobs due at " + p.FaultAt.Local().Format(time.DateTime) +
 			" failed", Detail: strs.Full(p.Fault), Key: "fault",
-			Fix: "Check that cron/jobs.json in the folder of the profile can be read. The next look tries again by itself."})
+			Fix: "Check that cron/jobs.json in the profile's folder is readable. The next check retries automatically."})
 	}
 	if clock.Inside {
 		return out, nil
 	}
 	if cfg.GetDuration(cronconfig.Misfire) <= 0 {
 		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Runs the scheduler " + clock.Name + " never fires are not fired here",
-			Detail: "Late start allowance under Jobs in /settings is off, so a run the scheduler misses is missed.", Key: "misfire-off"})
+			Detail: "Late start allowance under Jobs in /settings is off, so missed runs are skipped.", Key: "misfire-off"})
 	}
 	if missed := c.scheduler.Pulse().Unfired[cfg.Profile()]; missed > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The scheduler " + clock.Name + " let " + strs.Count(missed, "run") +
@@ -280,7 +280,7 @@ func (c checks) judged(cfg *config.Config, job *server.Job) []doctor.Finding {
 			Detail: strs.Line(job.LastDeliveryError), Fix: "Check the delivery destination for " + name + " in /cron.", Key: key("undelivered")})
 	}
 	if active && job.NoAgent && job.Script == "" {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: name + " runs no agent and has no script, so it does nothing",
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: name + " is agentless and has no script, so it does nothing",
 			Fix: "Give " + name + " a script in /cron, or let it run the agent.", Key: key("empty")})
 	}
 	if active && job.Script != "" {
@@ -297,8 +297,8 @@ func (c checks) judged(cfg *config.Config, job *server.Job) []doctor.Finding {
 	}
 	if job.Timezone != "" {
 		if _, err := time.LoadLocation(job.Timezone); err != nil {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The time zone of " + name + " is no zone, so it runs in the profile's",
-				Detail: job.Timezone, Fix: "Write the zone of " + name + " as a name such as Europe/Paris in /cron.", Key: key("zone")})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The time zone for " + name + " is not valid, so it runs in the profile's time zone",
+				Detail: job.Timezone, Fix: "Set the time zone for " + name + " to a name such as Europe/Paris in /cron.", Key: key("zone")})
 		}
 	}
 	switch {
@@ -307,8 +307,8 @@ func (c checks) judged(cfg *config.Config, job *server.Job) []doctor.Finding {
 			Fix: "Check the schedule of " + name + " in /cron, or pause it and resume it."})
 	case active && time.Since(job.NextRunAt) > overdue:
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + " should have run " + strs.Span(time.Since(job.NextRunAt).Round(time.Minute)) +
-			" ago", Key: key("overdue"), Fix: "Nothing runs the schedules of this profile: start icebath server, or keep a window of " +
-			"icebath on it open."})
+			" ago", Key: key("overdue"), Fix: "This profile's schedules are not running. Start icebath server, or keep an icebath window " +
+			"open on the profile."})
 	}
 	return out
 }

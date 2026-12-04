@@ -35,7 +35,7 @@ func (d desk) Views() []toolsapp.View {
 	return []toolsapp.View{{Tool: cutools.Name, Line: actionLine, Result: d.result}}
 }
 
-// Text of an argument: a text as it is, a number or switch as written; empty for anything else
+// Text of an argument: a text as it is, a number or switch as written. Empty for anything else
 func word(value any) string {
 	switch v := value.(type) {
 	case string:
@@ -51,7 +51,7 @@ func word(value any) string {
 // Text an app shows, on one line with the escape sequences it carries dropped
 func plain(text string) string { return strs.Line(ansi.Strip(text)) }
 
-// Where an input goes: the element numbered as a capture lists it, else the point on the screen; empty for neither
+// Where an input goes: the element numbered as a capture lists it, otherwise the point on the screen. Empty for neither
 func spot(args map[string]any, element, point string) string {
 	if n, ok := args[element].(float64); ok {
 		return "#" + strconv.Itoa(int(n))

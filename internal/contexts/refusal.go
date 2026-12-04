@@ -51,7 +51,7 @@ var (
 	memoryPhrases = []string{
 		"memory guard", "memory limit exceeded", "memory_guard_tier", "dynamic ceiling",
 		"memory ceiling", "available memory", "out of memory", "insufficient memory",
-		"prefill would require", "predicted peak would", "prefill safety cap", "metal_cap",
+		"prefill would require", "predicted peak", "prefill safety cap", "metal_cap",
 	}
 	// Refusals other than those of a bad request that name the overload, the bill or the rate before any size
 	busyPhrases = []string{

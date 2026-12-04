@@ -23,7 +23,7 @@ const SpawnEnv = "ICEBATH_SPAWN"
 
 const spawnTagVersion = "v2"
 
-// This process's record, which keeps the long-lived children it starts; nil until main.go hands it over
+// This process's record, which keeps the long-lived children it starts. nil until main.go hands it over
 var self atomic.Pointer[running.Self]
 
 // Has the long-lived children of this process kept in its record from now on
@@ -36,7 +36,7 @@ func SpawnTag(purpose string) string {
 	return strings.Join([]string{spawnTagVersion, self.Load().Key(), purpose}, ":")
 }
 
-// Key of the icebath process that started this one, read from the tag it was given; empty when no icebath process started it
+// Key of the icebath process that started this one, read from the tag it was given. Empty when no icebath process started it
 func SpawnedBy() string {
 	parts := strings.Split(os.Getenv(SpawnEnv), ":")
 	if len(parts) != 3 || parts[0] != spawnTagVersion {
@@ -73,11 +73,11 @@ func RegisterChild(cfg *config.Config, pid int, purpose string) {
 		p.Children = append(slices.DeleteFunc(p.Children, func(c running.Child) bool { return c.PID == pid || !ChildRunning(c) }), child)
 	})
 	if err != nil {
-		log.Debug().Err(err).Msg("A child could not be kept in the record of this process")
+		log.Debug().Err(err).Msg("A child could not be added to this process's record")
 	}
 }
 
-// Command line of a process of this machine, from /proc or else ps; nil when it can't be read
+// Command line of a process of this machine, from /proc or else ps. nil when it can't be read
 func cmdline(pid int) []string {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
 	if err != nil {
@@ -123,7 +123,7 @@ func Children(cfg *config.Config) []running.Child {
 }
 
 // Whether a long-lived program an icebath process started may still run and write a log of its own: one this process started that still
-// runs, else one the settings folder keeps of an icebath that ended. One look at the size of the file of those while this process runs
+// runs, otherwise one the settings folder keeps of an icebath that ended. One look at the size of the file of those while this process runs
 // none, as each other icebath answers for the programs it started
 func Outliving(cfg *config.Config) bool {
 	if s := self.Load(); s != nil {

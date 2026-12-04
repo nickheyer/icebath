@@ -138,7 +138,7 @@ type called interface {
 	call() string
 }
 
-// Directives a callback answers with; a pre_command callback may also answer that it handled the command itself, or turn it into another
+// Directives a callback answers with. A pre_command callback may also answer that it handled the command itself, or turn it into another
 const (
 	Block    = "block"
 	Modify   = "modify"
@@ -150,7 +150,7 @@ const (
 
 // What a callback hands back, nil for nothing
 type Result struct {
-	// block, modify, approve or continue; empty for none
+	// block, modify, approve or continue. Empty for none
 	Action string
 	// Why it blocked, what approval it asks for, what the agent is sent back with, or what the user is told
 	Message string
@@ -160,7 +160,7 @@ type Result struct {
 	Rule string
 	// Text the turn's message carries to the model, for pre_llm_call
 	Context string
-	// Text in place of what a transform point was given; nil leaves it
+	// Text in place of what a transform point was given. nil leaves it
 	Replace *string
 	// Fields a hook sets over those of the event, for the points that take them, such as the model, language and prompt of pre_transcription,
 	// or the command and args a rewrite of pre_command turns the command into
@@ -172,7 +172,7 @@ type Result struct {
 // One callback set on a point
 type Hook struct {
 	Point string
-	// What it is, as the log names it, such as shell_hook[pre_tool_call:./guard.sh]; one name for one callback, which its time limit and
+	// What it is, as the log names it, such as shell_hook[pre_tool_call:./guard.sh]. One name for one callback, which its time limit and
 	// failures are tracked by
 	Name string
 	// Plugin that set it, as the log names it when it hangs
@@ -285,7 +285,7 @@ func New(cfg *config.Config) *Hooks {
 	return h
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (h *Hooks) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = h
@@ -401,7 +401,7 @@ type Panic struct{ Value any }
 func (p *Panic) Error() string { return fmt.Sprint(p.Value) }
 
 // Runs one callback on a worker of its own under the time limit: skipped while it is suppressed after a timeout, while it still runs for the
-// same call, or once too many of its runs hang; a run past the limit is left to finish on its own and the callback suppressed for a while
+// same call, or once too many of its runs hang. A run past the limit is left to finish on its own and the callback suppressed for a while
 func (h *Hooks) bounded(ctx context.Context, point Point, hook Hook, event Event, limit time.Duration) (*Result, bool, error) {
 	key := slot{point: point.Name, name: hook.Name}
 	g := gate{slot: key}
@@ -464,7 +464,7 @@ func (h *Hooks) bounded(ctx context.Context, point Point, hook Hook, event Event
 		h.abandoned[key][g] = true
 	}
 	h.mu.Unlock()
-	log.Warn().Msgf("Hook '%s' callback %s timed out after %gs — skipping", point.Name, hook.Name, limit.Seconds())
+	log.Warn().Msgf("Hook '%s' callback %s timed out after %gs, skipping", point.Name, hook.Name, limit.Seconds())
 	return nil, true, nil
 }
 
@@ -484,7 +484,7 @@ func (h *Hooks) report(point, name string, event Event, err error) {
 	if provided == "" {
 		provided = "no fields"
 	}
-	log.Warn().Msgf("Hook '%s' callback %s raised: %v (hook provides: %s; identical failures are logged at DEBUG from now on)", point, name,
+	log.Warn().Msgf("Hook '%s' callback %s raised: %v (hook provides: %s, identical failures are logged at DEBUG from now on)", point, name,
 		err, provided)
 }
 
@@ -494,7 +494,7 @@ func Fields(event Event) []string {
 }
 
 // Event as plain JSON data, the way a hook outside icebath reads it: its fields by name, with the version of the observer schema every event
-// but a gateway platform event names; nil for an event that cannot be written
+// but a gateway platform event names. nil for an event that cannot be written
 func Payload(event Event) map[string]any {
 	data, err := json.Marshal(event)
 	if err != nil {

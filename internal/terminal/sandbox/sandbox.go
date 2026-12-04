@@ -60,8 +60,8 @@ func Default(image string) bool {
 // Places docker is installed outside PATH
 var dockerPaths = []string{"/usr/local/bin/docker", "/opt/homebrew/bin/docker", "/Applications/Docker.app/Contents/Resources/bin/docker"}
 
-// Docker or podman program of the profile: the one the container program setting names when it can run, else docker, then podman, on
-// the PATH of env, the environment the profile's docker client runs with, else docker in the usual install places; empty when there is
+// Docker or podman program of the profile: the one the container program setting names when it can run, otherwise docker, then podman, on
+// the PATH of env, the environment the profile's docker client runs with, otherwise docker in the usual install places. Empty when there is
 // none
 func Docker(cfg *config.Config, env map[string]string) string {
 	if program := cfg.GetPath(terminalconfig.ContainerProgram); program != "" {
@@ -92,8 +92,8 @@ func Docker(cfg *config.Config, env map[string]string) string {
 	return ""
 }
 
-// The docker or podman program as a person is told it: the container program setting as it writes it, every ${NAME} kept, when the
-// program is the one it names, else the program as it was found
+// The docker or podman program as a user is told it: the container program setting as it writes it, every ${NAME} kept, when the
+// program is the one it names, otherwise the program as it was found
 func Told(cfg *config.Config, program string) string {
 	written := strings.TrimSpace(cast.ToString(cfg.Written(terminalconfig.ContainerProgram)))
 	if written != "" && program != "" && program == cfg.GetPath(terminalconfig.ContainerProgram) {
@@ -119,7 +119,7 @@ type Instruction struct {
 	Args    string
 }
 
-// Instructions of the Dockerfile in order, its comments and blank lines dropped; the first is FROM
+// Instructions of the Dockerfile in order, its comments and blank lines dropped. The first is FROM
 func Instructions() ([]Instruction, error) {
 	var out []Instruction
 	var pending strings.Builder
@@ -200,7 +200,7 @@ var buildStep = regexp.MustCompile(`^(#\d+ \[[^\]]*\d+/\d+\] .*|STEP \d+/\d+: .*
 
 var building sync.Mutex
 
-// Digest of the Dockerfile the local image was built from, empty when it is absent or unlabelled; env is the docker client's
+// Digest of the Dockerfile the local image was built from, empty when it is absent or unlabelled. env is the docker client's
 func builtDigest(ctx context.Context, docker string, env map[string]string, image string) string {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -215,7 +215,7 @@ func builtDigest(ctx context.Context, docker string, env map[string]string, imag
 }
 
 // Readies the default image with the docker or podman CLI unless the local one matches the Dockerfile already, other images left alone: the
-// image the release published from the same Dockerfile, downloaded and named as the local one, else built here from the Dockerfile.
+// image the release published from the same Dockerfile, downloaded and named as the local one, otherwise built here from the Dockerfile.
 // progress gets each line of output, headline set for the steps. env is the environment the docker client runs with, that of the profile
 // the sandbox is for, which says where its daemon is
 func Ensure(ctx context.Context, docker string, env map[string]string, image string, progress func(line string, headline bool)) error {
@@ -274,7 +274,7 @@ func Ensure(ctx context.Context, docker string, env map[string]string, image str
 	return nil
 }
 
-// Downloads the image the release published from this Dockerfile and names it as the local image; whether the local image is now that one.
+// Downloads the image the release published from this Dockerfile and names it as the local image. Whether the local image is now that one.
 // A download that fails, takes too long or brings an image of another Dockerfile leaves the build to do it
 func pulled(ctx context.Context, docker string, env map[string]string, image, digest string, progress func(line string, headline bool)) bool {
 	published := Published()
@@ -284,12 +284,12 @@ func pulled(ctx context.Context, docker string, env map[string]string, image, di
 	cmd := exec.CommandContext(pullCtx, docker, "pull", published)
 	cmd.Env = proc.Environ(env)
 	if _, err := stream(cmd, func(line string) { progress(line, false) }); err != nil {
-		log.Debug().Err(err).Str("image", published).Msg("The published sandbox image could not be downloaded; building it here")
+		log.Debug().Err(err).Str("image", published).Msg("The published sandbox image could not be downloaded, building it here")
 		progress("The published sandbox image could not be downloaded, so it is built here.", true)
 		return false
 	}
 	if builtDigest(ctx, docker, env, published) != digest {
-		log.Warn().Str("image", published).Msg("The published sandbox image is not labelled with the digest of its Dockerfile; building it here")
+		log.Warn().Str("image", published).Msg("The published sandbox image is not labelled with its Dockerfile digest, building it here")
 		return false
 	}
 	tagCtx, cancelTag := context.WithTimeout(ctx, 30*time.Second)
@@ -304,7 +304,7 @@ func pulled(ctx context.Context, docker string, env map[string]string, image, di
 	return builtDigest(ctx, docker, env, image) == digest
 }
 
-// Runs the command with its output and errors read line by line as they come, each handed to see; the last lines it wrote, and how it ended
+// Runs the command with its output and errors read line by line as they come, each handed to see. The last lines it wrote, and how it ended
 func stream(cmd *exec.Cmd, see func(line string)) ([]string, error) {
 	proc.HideWindow(cmd)
 	out, err := cmd.StdoutPipe()

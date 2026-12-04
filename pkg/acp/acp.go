@@ -164,5 +164,5 @@ type TooLong struct {
 }
 
 func (e *TooLong) Error() string {
-	return fmt.Sprintf("A message of the other end is longer than the %d bytes one may be.", e.Limit)
+	return fmt.Sprintf("A message from the other end is over the %d byte limit.", e.Limit)
 }

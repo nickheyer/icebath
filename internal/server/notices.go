@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Most notices kept at once; the oldest go first
+// Most notices kept at once. The oldest go first
 const noticesKept = 200
 
 // How long a notice is kept
@@ -28,7 +28,7 @@ type Notices struct {
 	kept  []notice
 	read  map[string]uint64
 	heard []func(profile string)
-	// What masks the secrets of a notice's profile, every profile's for one told to all, as a reader takes it; nil for nothing
+	// What masks the secrets of a notice's profile, every profile's for one told to all, as a reader takes it. nil for nothing
 	mask func(profile, text string) string
 }
 
@@ -44,14 +44,14 @@ func newNotices() *Notices {
 	return &Notices{read: map[string]uint64{}}
 }
 
-// Adds a notice for the profile, or for every profile when it is empty; a duplicate still kept is skipped
+// Adds a notice for the profile, or for every profile when it is empty. A duplicate still kept is skipped
 func (n *Notices) Tell(profile, text string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
 	}
 	n.mu.Lock()
-	// A repeat no reader has read yet is the same notice; one a reader read already is told again, as a new notice
+	// A repeat no reader has read yet is the same notice. One a reader read already is told again, as a new notice
 	if i := slices.IndexFunc(n.kept, func(k notice) bool { return k.profile == profile && k.text == text }); i >= 0 {
 		if !n.seen(n.kept[i]) {
 			n.mu.Unlock()
@@ -93,7 +93,7 @@ func (n *Notices) seen(k notice) bool {
 	return false
 }
 
-// Unread notices of the profile and of every profile, oldest first, marked read for the reader; an empty reader, such as a command, marks
+// Unread notices of the profile and of every profile, oldest first, marked read for the reader. An empty reader, such as a command, marks
 // nothing
 func (n *Notices) Read(profile, reader string) []string {
 	n.mu.Lock()

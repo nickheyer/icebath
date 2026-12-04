@@ -1,4 +1,4 @@
-// The footer a turn's reply ends with when edits of files the model tried failed and were never made good, so the person sees that files
+// The footer a turn's reply ends with when edits of files the model tried failed and were never made good, so the user sees that files
 // they may believe changed did not
 package footer
 
@@ -22,7 +22,7 @@ const listed = 10
 const previewChars = 180
 
 // What a file was on disk: its version (fsx.Version), which its time, size, file and time of change make. A file changed again within the
-// same tick of its clock may keep it, which leaves its failure in the footer: the person is told of an edit that may have been made good,
+// same tick of its clock may keep it, which leaves its failure in the footer: the user is told of an edit that may have been made good,
 // never left unaware of one that was not
 type Stat struct {
 	Version string
@@ -83,7 +83,7 @@ func (r *Record) Get(path string) (Failure, bool) {
 }
 
 // The failures whose file is on disk as it was when its edit failed: a file changed since was made good another way, such as by a
-// command, and leaves the footer; stat reads a file as it is now, nil for one that is not there
+// command, and leaves the footer. Stat reads a file as it is now, nil for one that is not there
 func (r *Record) Still(stat func(identity string) *Stat) *Record {
 	out := &Record{}
 	for _, path := range r.order {
@@ -130,7 +130,7 @@ func Identity(path, folder, home string) string {
 	return path
 }
 
-// One line of a failed result for the footer: the error a JSON result names, else its text, its spaces folded, cut at 180 characters
+// One line of a failed result for the footer: the error a JSON result names, otherwise its text, its spaces folded, cut at 180 characters
 func Preview(result string) string {
 	text := result
 	if trimmed := strings.TrimSpace(result); strings.HasPrefix(trimmed, "{") {
@@ -145,7 +145,7 @@ func Preview(result string) string {
 	}
 	text = strings.Join(strings.Fields(text), " ")
 	if runes := []rune(text); len(runes) > previewChars {
-		text = string(runes[:previewChars-1]) + "…"
+		text = string(runes[:previewChars-3]) + "..."
 	}
 	return text
 }
@@ -167,7 +167,7 @@ func Neutral(text string) string {
 }
 
 // The footer of the failed edits, alpha's words: how many failed despite any wording above, then each file with the tool and its error, ten
-// at most and how many more; empty when none failed
+// at most and how many more. Empty when none failed
 func Text(failed *Record) string {
 	if failed == nil || failed.Len() == 0 {
 		return ""
@@ -187,7 +187,7 @@ func Text(failed *Record) string {
 		lines = append(lines, fmt.Sprintf("  • `%s` — [%s] %s", path, tool, preview))
 	}
 	if more := len(paths) - listed; more > 0 {
-		lines = append(lines, fmt.Sprintf("  • … and %d more", more))
+		lines = append(lines, fmt.Sprintf("  • ... and %d more", more))
 	}
 	return Neutral(strings.Join(lines, "\n"))
 }

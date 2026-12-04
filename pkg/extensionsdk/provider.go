@@ -17,9 +17,9 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// What a model provider and icebath tell each other of: a model it offers with its window, efforts and price; a tokenizer its models count
-// with; the provider of a profile a request goes to; one request; the shape a reply must take; one part of a reply as it streams; the
-// whole reply and the tokens it took; what readies a request; what one request is about
+// What a model provider and icebath tell each other of: a model it offers with its window, efforts and price. A tokenizer its models count
+// with. The provider of a profile a request goes to. One request. The shape a reply must take. One part of a reply as it streams; the
+// whole reply and the tokens it took. What readies a request. What one request is about
 type (
 	ProviderModel     = protocolv1.ProviderModel
 	ProviderPrice     = protocolv1.ProviderPrice
@@ -34,7 +34,7 @@ type (
 	ProviderCall      = protocolv1.ProviderCall
 )
 
-// Wires a provider's requests go out over, as icebath names them; WireExtension for requests the extension carries itself with Stream
+// Wires a provider's requests go out over, as icebath names them. WireExtension for requests the extension carries itself with Stream
 const (
 	WireChatCompletions   = "chat_completions"
 	WireAnthropicMessages = "anthropic_messages"
@@ -44,7 +44,7 @@ const (
 	WireExtension         = "extension"
 )
 
-// How the accounts of a provider sign in: with an API key, the default; with none, as a server of this computer takes none; or with a
+// How the accounts of a provider sign in: with an API key, the default. With none, as a server of this computer takes none. Or with a
 // sign-in an extension brings, as a SignInMethod naming the provider gives
 const (
 	AuthAPIKey = "api_key"
@@ -52,7 +52,7 @@ const (
 	AuthSignIn = "sign_in"
 )
 
-// Kinds of the parts of a reply as it streams: its text, its reasoning, the start of a tool call with the tool's name, a line the person is
+// Kinds of the parts of a reply as it streams: its text, its reasoning, the start of a tool call with the tool's name, a line the user is
 // shown, a line shown in place while the request waits, and activity that shows nothing but keeps the request alive
 const (
 	EventText      = "text"
@@ -63,9 +63,9 @@ const (
 	EventActivity  = "activity"
 )
 
-// Why a request failed as the provider said it, which icebath retries, falls back from or tells the person of as it does any provider's:
-// its HTTP status, 0 for none; its words; what kind of failure it is, one of auth, rate_limit, quota, context_overflow, invalid_request,
-// model_not_found, server, network, content_filter or empty_response, the status's when empty; the wait it asked for, and the type and code
+// Why a request failed as the provider said it, which icebath retries, falls back from or tells the user of as it does any provider's:
+// its HTTP status, 0 for none. Its words. What kind of failure it is, one of auth, rate_limit, quota, context_overflow, invalid_request,
+// model_not_found, server, network, content_filter or empty_response, the status's when empty. The wait it asked for, and the type and code
 // of its error
 type ProviderError struct {
 	Status     int
@@ -83,7 +83,7 @@ func (e *ProviderError) Error() string {
 	return e.Message
 }
 
-// Kind of model provider a person adds to a profile in /providers as one of icebath's own: icebath sends its requests over one of its wires
+// Kind of model provider a user adds to a profile in /providers as one of icebath's own: icebath sends its requests over one of its wires
 // at the address it names with the quirks it declares, or the extension carries each one itself with Stream. Being a model provider sees
 // every request sent to it, with the session's messages, the tools offered and the key of its accounts, so the manifest grants the kind provider:
 //
@@ -118,11 +118,11 @@ func (e *ProviderError) Error() string {
 //			FinishReason: "stop"}, nil
 //	},
 type ModelProvider struct {
-	// As a provider's kind names it, in lower case, and what a person calls it
+	// As a provider's kind names it, in lower case, and what a user calls it
 	Name  string
 	Title string
 	About string
-	// Where an account or a key is had, and other names a person may give the kind
+	// Where an account or a key is had, and other names a user may give the kind
 	Site    string
 	Aliases []string
 	// Wire its requests go out over, one of the Wire values; WireExtension, or empty with Stream set, for requests it carries itself
@@ -148,7 +148,7 @@ type ModelProvider struct {
 	// Requests are sent with no temperature, and with this many output tokens at most when they ask none
 	OmitTemperature  bool
 	DefaultMaxTokens int
-	// Model ids it takes under other names, by the name a person writes
+	// Model ids it takes under other names, by the name a user writes
 	ModelAliases map[string]string
 	// Tool names it keeps for its own tools, and whether it takes only nine character ids of tool calls
 	ReservedTools []string
@@ -158,14 +158,14 @@ type ModelProvider struct {
 	// Carries one request itself: each part of the reply handed to emit as it comes, then the whole reply; a *ProviderError says why the
 	// provider refused it. The context ends once icebath stops waiting for the reply
 	Stream func(ctx context.Context, request *ProviderRequest, emit func(*ProviderEvent)) (*ProviderResponse, error)
-	// The models a route serves now; nil for the Models alone
+	// The models a route serves now. nil for the Models alone
 	List func(ctx context.Context, route *ProviderRoute) ([]*ProviderModel, error)
-	// Tokens of a request as the provider counts them; nil for none
+	// Tokens of a request as the provider counts them. nil for none
 	Count func(ctx context.Context, request *ProviderRequest) (int, error)
 	// Readies what answers a request before it goes out, such as a token renewed, answering the address and key to send it with, none to
-	// keep the route's, and lines the person is shown; nil for nothing to ready
+	// keep the route's, and lines the user is shown. nil for nothing to ready
 	Prepare func(ctx context.Context, route *ProviderRoute, session string) (*ProviderPrepared, error)
-	// Headers and fields of the body of one request, and its messages as the wire sends them rewritten for the provider; each nil for none
+	// Headers and fields of the body of one request, and its messages as the wire sends them rewritten for the provider. Each nil for none
 	RequestHeaders func(ctx context.Context, call *ProviderCall) (map[string]string, error)
 	RequestBody    func(ctx context.Context, call *ProviderCall) (map[string]any, error)
 	Rewrite        func(ctx context.Context, call *ProviderCall, messages []map[string]any) ([]map[string]any, error)
@@ -255,15 +255,15 @@ func (m ModelProvider) bind() (*binding, error) {
 	switch wireName {
 	case WireChatCompletions, WireAnthropicMessages, WireCodexResponses, WireGeminiNative, WireBedrockConverse:
 		if m.BaseURL == "" && m.BaseURLEnv == "" && m.Prepare == nil {
-			return nil, fmt.Errorf("model provider %s sends its requests over %s but names no address", name, wireName)
+			return nil, fmt.Errorf("model provider %s sends its requests over %s but has no address", name, wireName)
 		}
 	case "", WireExtension:
 		if m.Stream == nil {
-			return nil, fmt.Errorf("model provider %s names no wire of icebath's and has no stream function to carry its requests", name)
+			return nil, fmt.Errorf("model provider %s has neither a built-in wire nor a stream function for its requests", name)
 		}
 		wireName = WireExtension
 	default:
-		return nil, fmt.Errorf("model provider %s names the wire %s, which icebath does not have", name, wireName)
+		return nil, fmt.Errorf("model provider %s uses the wire %s, which icebath does not have", name, wireName)
 	}
 	auth := strings.TrimSpace(m.Auth)
 	switch auth {

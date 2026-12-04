@@ -96,7 +96,7 @@
 "%[1]s, %[2]s": "%[1]s、%[2]s"
 "%s line ⟨plural⟩ %s lines":
   other: "%s 行"
-"%s message put aside ⟨plural⟩ %s messages put aside":
+"%s stashed message ⟨plural⟩ %s stashed messages":
   other: "退避したメッセージ %s 件"
 "just now": "たった今"
 "%ss ago": "%s 秒前"
@@ -104,12 +104,12 @@
 "%sh ago": "%s 時間前"
 "%s day ago ⟨plural⟩ %s days ago":
   other: "%s 日前"
-"Deleted the message put aside: %s": "退避したメッセージを削除しました: %s"
-"No message is put aside.": "退避したメッセージはありません。"
-"Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
+"Deleted the stashed message: %s": "退避したメッセージを削除しました: %s"
+"No stashed messages.": "退避したメッセージはありません。"
+"Deleted %s stashed message. ⟨plural⟩ Deleted %s stashed messages.":
   other: "退避したメッセージ %s 件を削除しました。"
 "%s brings back: %s": "%s で復元: %s"
-"%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
+"%[1]s browses %[2]s stashed message ⟨plural⟩ %[1]s browses %[2]s stashed messages":
   other: "%[1]s で退避したメッセージ %[2]s 件を表示"
 "(images only)": "(画像のみ)"
 "%s up": "%s 上へ"
@@ -149,12 +149,12 @@
 "%s is done.": "%s が完了しました。"
 "Press %s again to quit.": "もう一度 %s を押すと終了します。"
 "icebath has been suspended. Run `fg` to bring icebath back.": "icebath をサスペンドしました。`fg` を実行すると icebath が戻ります。"
-"Replies under way wait until then.": "進行中の返信はそれまで待機します。"
+"Replies in progress wait until then.": "進行中の返信はそれまで待機します。"
 "Suspending to the shell is not supported on Windows.": "シェルへのサスペンドは Windows ではサポートされていません。"
 "%s session ⟨plural⟩ %s sessions":
   other: "%s 件のセッション"
 "The desktop clipboard is unavailable.": "この端末からはデスクトップのクリップボードにアクセスできません。"
-"The image is %s; the limit is %s.": "サイズが %s あり、画像の上限 %s を超えています。"
+"The image is %s, and the limit is %s.": "サイズが %s あり、画像の上限 %s を超えています。"
 "Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "モデルが読める画像（PNG、JPEG、GIF、WebP、BMP、TIFF など）ではありません。"
 "The image is %s by %s pixels and exceeds the pixel limit.": "%s × %s ピクセルあり、画像の上限を超えています。"
 "Could not read the image.": "画像として読み込めませんでした。"

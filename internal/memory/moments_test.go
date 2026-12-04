@@ -119,7 +119,7 @@ func house(t *testing.T, service *recorder, durable bool) (*Memory, *config.Conf
 	return m, own
 }
 
-// Messages a compaction is about to fold away: the person's, a tool call of the agent's, and the agent's answer
+// Messages a compaction is about to fold away: the user's, a tool call of the agent's, and the agent's answer
 func folded() []*sessionsv1.Message {
 	return []*sessionsv1.Message{
 		{Role: sessionsv1.Role_ROLE_USER, Text: "Where do we deploy?"},
@@ -205,13 +205,13 @@ func TestEveryMomentInOrder(t *testing.T) {
 	}
 }
 
-// A durable checkpoint the settings ask for is refused in words where the service keeps none; one asked as best it can goes, its answer
+// A durable checkpoint the settings ask for is refused in words where the service keeps none. One asked as best it can goes, its answer
 // taken
 func TestPreCompressAsAlpha(t *testing.T) {
 	service := &recorder{}
 	m, cfg := house(t, service, false)
 	if _, err := m.PreCompress(context.Background(), cfg, "s1", folded(), true); err == nil || !strings.Contains(err.Error(),
-		"Recorder saves no checkpoint") {
+		"Recorder does not save session checkpoints") {
 		t.Errorf("a required checkpoint of a service that keeps none: %v", err)
 	}
 	kept, err := m.PreCompress(context.Background(), cfg, "s1", folded(), false)
@@ -224,7 +224,7 @@ func TestPreCompressAsAlpha(t *testing.T) {
 	m.Close()
 }
 
-// A recall past its bound lets the turn go on without it, the call left running; once four calls are late the service is not asked, the
+// A recall past its bound lets the turn go on without it, the call left running. Once four calls are late the service is not asked, the
 // turn told it was skipped, until one answers
 func TestLateRecallsShutTheGate(t *testing.T) {
 	service := &recorder{hold: make(chan struct{})}

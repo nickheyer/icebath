@@ -117,7 +117,8 @@ type Field struct {
 	// A path of this computer of that kind, which tab completes, the last one of text that names several as PATH separates its folders;
 	// none for text that is no path
 	Path PathKind
-	// Folder a relative path typed into the field is read in, and completed from, such as the one a session works in; the terminal's when empty
+	// Folder a relative path typed into the field is read in, and completed from, such as the one a session works in. The terminal's when
+	// empty
 	Base string
 }
 

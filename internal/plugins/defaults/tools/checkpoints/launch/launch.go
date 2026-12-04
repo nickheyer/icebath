@@ -17,7 +17,7 @@ func Register(registry *launch.Registry) {
 }
 
 func (flags) Flags() []launch.Flag {
-	return []launch.Flag{{Names: []string{"--checkpoints"}, Help: "Keep checkpoints of files before risky changes, restored with /rollback"}}
+	return []launch.Flag{{Names: []string{"--checkpoints"}, Help: "Save file checkpoints before risky changes, restored with /rollback"}}
 }
 
 func (flags) Around(ctx context.Context, _ *connect.Client, _ launch.Given, run launch.Run) error {

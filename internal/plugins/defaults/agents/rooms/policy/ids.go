@@ -19,7 +19,7 @@ const taskPrefix = "dtask:"
 var (
 	// What the id of a task is
 	taskShape = regexp.MustCompile(`^dtask:[0-9a-f]{48}$`)
-	// What the id of the event of a message of the person is, as room.UserEventID makes it
+	// What the id of the event of a message of the user is, as room.UserEventID makes it
 	messageShape = regexp.MustCompile(`^user:[0-9a-f]{64}$`)
 	// What a turn id is: the seq of the message the discussion answers, the round, the place in it, the seq the member had read through
 	// once it answered, and the digest of the member

@@ -39,7 +39,7 @@ type Liner interface {
 }
 
 // Line of a card's top edge. Doing always shows. Whole facts are left out from the least important end when the edge is narrow, never cut,
-// and the title gives way before the first Keep facts do; the line then ends in "...". A click on the line fires Action
+// and the title gives way before the first Keep facts do. The line then ends in "...". A click on the line fires Action
 type Line struct {
 	Doing  string
 	Facts  []string

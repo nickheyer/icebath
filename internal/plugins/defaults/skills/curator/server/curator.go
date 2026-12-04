@@ -144,7 +144,7 @@ var (
 	ErrRunning = errors.New("The curator is already running for this profile.")
 	ErrIdle    = errors.New("The curator is not running for this profile.")
 	ErrNoRun   = errors.New("That run is no longer in the history.")
-	// Why a run stopped before its end: the person stopped it, or the profile's folder moved or went
+	// Why a run stopped before its end: the user stopped it, or the profile's folder moved or went
 	errStopped = errors.New("You stopped the curator.")
 	errMoved   = errors.New("The profile's folder moved or went, so the curator stopped.")
 	// The profile is no longer there, so nothing of it is written where its folder was
@@ -226,7 +226,7 @@ func (c *Curator) Stop(name string) error {
 	}
 }
 
-// Why the profile's folder can't move or go now: a run of its curator goes on in this icebath or another; empty when none does
+// Why the profile's folder can't move or go now: a run of its curator goes on in this icebath or another. Empty when none does
 func (c *Curator) Holds(name string) string {
 	cfg, err := c.config.Of(name)
 	if err != nil || !c.running(cfg) {
@@ -254,7 +254,7 @@ func (c *Curator) read(cfg *config.Config) state {
 	return st
 }
 
-// Changes the state of the profile with its file locked, saving what the change makes; a profile another icebath moved or deleted is let
+// Changes the state of the profile with its file locked, saving what the change makes. A profile another icebath moved or deleted is let
 // go, so nothing of it is written again where its folder was
 func (c *Curator) change(cfg *config.Config, fn func(st *state)) error {
 	if !cfg.Exists(cfg.Profile()) {
@@ -325,8 +325,8 @@ func (c *Curator) Pause(cfg *config.Config, paused bool) error {
 	return c.change(cfg, func(st *state) { st.Paused = paused })
 }
 
-// Whether a run of the profile is due: on, not paused, not running, its interval past and the person away long enough, which only the
-// sessions a person works in tell, never those runs start such as scheduled jobs and the curator's own; and the computer on the wall
+// Whether a run of the profile is due: on, not paused, not running, its interval past and the user away long enough, which only the
+// sessions a user works in tell, never those runs start such as scheduled jobs and the curator's own. And the computer on the wall
 // where On battery holds upkeep
 func (c *Curator) due(ctx context.Context, cfg *config.Config, now time.Time) bool {
 	if !cfg.GetBool(curatorconfig.Enabled) {
@@ -360,7 +360,7 @@ func (c *Curator) due(ctx context.Context, cfg *config.Config, now time.Time) bo
 }
 
 // Starts a run of the profile in the background, or a preview that changes nothing: emit hears each step as it goes and ended the run once
-// it is over, when given, answering whether its end reached someone. With nobody to hear its end, the person on the profile is told what it
+// it is over, when given, answering whether its end reached someone. With nobody to hear its end, the user on the profile is told what it
 // did. The run keeps to the profile it began on, even when the one in use changes while it goes on. ErrRunning when a run of the profile
 // goes on in this icebath or another
 func (c *Curator) Begin(cfg *config.Config, preview bool, emit func(Event), ended func(Run, error) bool) error {
@@ -387,7 +387,7 @@ func (c *Curator) Begin(cfg *config.Config, preview bool, emit func(Event), ende
 	c.mu.Unlock()
 	host.Go(name, func(context.Context) {
 		run, err := c.run(ctx, cfg, preview, emit)
-		// A run that icebath, the person or a move of the profile stopped needs no telling
+		// A run that icebath, the user or a move of the profile stopped needs no telling
 		interrupted := ctx.Err() != nil
 		c.mu.Lock()
 		if c.going[name] == g {
@@ -407,7 +407,7 @@ func (c *Curator) Begin(cfg *config.Config, preview bool, emit func(Event), ende
 	return nil
 }
 
-// Tells the person on the profile what a run nobody watched did, when it changed something or failed
+// Tells the user on the profile what a run nobody watched did, when it changed something or failed
 func (c *Curator) tell(cfg *config.Config, run Run) {
 	done := run.done()
 	switch {
@@ -429,7 +429,7 @@ func (c *Curator) tell(cfg *config.Config, run Run) {
 }
 
 // Stops the run of the profile going on in this icebath, or the merge pass of one going on in another, whose run then ends: what came of it
-// as a person reads it, ErrIdle when no run goes on
+// as a user reads it, ErrIdle when no run goes on
 func (c *Curator) Halt(cfg *config.Config) (string, error) {
 	name := cfg.Profile()
 	c.mu.Lock()
@@ -455,7 +455,7 @@ func (c *Curator) Halt(cfg *config.Config) (string, error) {
 	return "", ErrIdle
 }
 
-// Why the run stopped before its end, as a person reads it
+// Why the run stopped before its end, as a user reads it
 func stopped(ctx context.Context) string {
 	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 		return cause.Error()
@@ -464,13 +464,13 @@ func stopped(ctx context.Context) string {
 }
 
 // One run with the lock held: a snapshot of the skills first where the profile backs them up, then idle skills marked and archived, old
-// archived ones deleted, then the merge pass when the profile lets a model merge skills; kept in the history with its snapshot, which goes
+// archived ones deleted, then the merge pass when the profile lets a model merge skills. Kept in the history with its snapshot, which goes
 // when the run changed nothing
 func (c *Curator) run(ctx context.Context, cfg *config.Config, preview bool, emit func(Event)) (Run, error) {
 	scope := c.scope(cfg)
 	run := Run{ID: strs.Random(6), Started: time.Now().UTC(), Preview: preview}
 	if c.before(cfg, scope, &run, emit) {
-		emit(Event{Status: "Looking at how each skill was used…"})
+		emit(Event{Status: "Looking at how each skill was used..."})
 		needed := c.needs(ctx, cfg, scope)
 		switch err := c.transitions(ctx, cfg, scope, needed, &run, emit); {
 		case ctx.Err() != nil:
@@ -538,7 +538,7 @@ func (c *Curator) needs(ctx context.Context, cfg *config.Config, scope *skills.S
 	return out
 }
 
-// Whether the curator tends the skill, and whether it is bundled: it tends one it may manage that the agent wrote or the person adopted,
+// Whether the curator tends the skill, and whether it is bundled: it tends one it may manage that the agent wrote or the user adopted,
 // and a bundled one it may archive. The origins answer for every skill of one pass over them
 func tends(origins *skills.Origins, name, dir string, record *skills.Record) (tended, bundled bool) {
 	if ok, err := origins.Eligible(name, dir); err != nil || !ok {
@@ -679,7 +679,7 @@ func (c *Curator) transitions(ctx context.Context, cfg *config.Config, scope *sk
 	return nil
 }
 
-// When the skill was last used, viewed or changed, else when it was first seen or made
+// When the skill was last used, viewed or changed, otherwise when it was first seen or made
 func since(record *skills.Record) time.Time {
 	for _, stamp := range []string{record.Activity(), record.FirstSeenAt, record.CreatedAt} {
 		if at, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
@@ -689,7 +689,7 @@ func since(record *skills.Record) time.Time {
 	return time.Now()
 }
 
-// Lines of the skills the merge pass may work on, with how they were used: those the agent wrote or the person adopted, never bundled,
+// Lines of the skills the merge pass may work on, with how they were used: those the agent wrote or the user adopted, never bundled,
 // disabled, pinned, locked or archived ones, nor those something else loads
 func (c *Curator) candidates(scope *skills.Scope, needed needs) []string {
 	usage, err := scope.Usage()
@@ -720,7 +720,7 @@ func (c *Curator) candidates(scope *skills.Scope, needed needs) []string {
 }
 
 // What the merge pass runs on, as the settings of its helper task name it: a provider of the profile, a model and a reasoning effort, the
-// profile's own for each it leaves empty; and its speed, normal where it names none
+// profile's own for each it leaves empty. And its speed, normal where it names none
 type route struct {
 	provider, model, effort, speed string
 }
@@ -763,7 +763,7 @@ func (c *Curator) merge(ctx context.Context, cfg *config.Config, scope *skills.S
 		Scope: func(ctx context.Context) context.Context { return skills.As(skills.Review(ctx), skills.ActorCurator) }}
 	began := time.Now()
 	ended := make(chan *runner.Run, 1)
-	emit(Event{Status: "Merging skills that overlap…"})
+	emit(Event{Status: "Merging skills that overlap..."})
 	_, err := host.Dispatch(ctx, request, func(finished *runner.Run) { ended <- finished })
 	if err != nil {
 		run.Failure = "The merge pass did not start. " + strs.Sentence(err.Error())
@@ -798,7 +798,7 @@ func (c *Curator) merge(ctx context.Context, cfg *config.Config, scope *skills.S
 			host.CancelOf(cfg.Profile(), Source, run.ID, stopped(ctx))
 		case <-ticker.C:
 			c.collect(scope, began, run, seen, emit)
-			emit(Event{Status: "Merging skills that overlap, " + strs.Rounded(time.Since(began)) + " so far…"})
+			emit(Event{Status: "Merging skills that overlap, " + strs.Rounded(time.Since(began)) + " so far..."})
 		}
 	}
 }
@@ -843,7 +843,7 @@ func (c *Curator) State(cfg *config.Config) (paused, running bool, last time.Tim
 	return st.Paused, c.running(cfg), st.LastRun, st.Runs, history
 }
 
-// Puts back every change the run made, newest first, through the change log, each logged as a change of the person's; answers what came
+// Puts back every change the run made, newest first, through the change log, each logged as a change of the user's. Answers what came
 // of it
 func (c *Curator) Undo(ctx context.Context, cfg *config.Config, id string) (string, error) {
 	release, err := c.hold(cfg)

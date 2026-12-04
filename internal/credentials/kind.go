@@ -12,7 +12,7 @@ import (
 
 // The profile's provider of the kind. When the profile has none and a credential of the kind is found in the profile's environment or in
 // another program on this computer, the provider is added to the profile, the first time it is needed, and the sentence that says so is
-// given; false when there is neither
+// given. false when there is neither
 func (r *Registry) Adopt(providers *provider.Registry, cfg *config.Config, kind string) (provider.Instance, string, bool) {
 	if instance, ok := providers.First(cfg, kind); ok {
 		return instance, "", true
@@ -48,7 +48,7 @@ func (r *Registry) Kind(ctx context.Context, providers *provider.Registry, cfg *
 }
 
 // Route of the profile's provider of the kind read as it is kept, for a page or a list that reads what the provider offers: nothing is
-// renewed or added; false while the profile has no provider of the kind or it has no credential
+// renewed or added. false while the profile has no provider of the kind or it has no credential
 func (r *Registry) KindView(providers *provider.Registry, cfg *config.Config, kind string) (provider.Route, bool) {
 	instance, ok := providers.First(cfg, kind)
 	if !ok {
@@ -59,7 +59,7 @@ func (r *Registry) KindView(providers *provider.Registry, cfg *config.Config, ki
 }
 
 // Whether a tool's call to the kind could go out now, for a page that shows whether the kind can be used: the profile's provider of the
-// kind read as it is kept, else a credential of the kind found where Kind would add the provider from. Nothing is renewed or added
+// kind read as it is kept, otherwise a credential of the kind found where Kind would add the provider from. Nothing is renewed or added
 func (r *Registry) Offers(providers *provider.Registry, cfg *config.Config, kind string) bool {
 	if instance, ok := providers.First(cfg, kind); ok {
 		viewed, err := r.View(instance, "", "", nil)

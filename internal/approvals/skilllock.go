@@ -170,7 +170,7 @@ func (s *lockScope) firstHit(words []string, cwd, reach string) string {
 	return ""
 }
 
-// Words of a command with newlines outside quotes as separators and punctuation as words of their own; whitespace words when quoting
+// Words of a command with newlines outside quotes as separators and punctuation as words of their own. Whitespace words when quoting
 // doesn't close
 func lockTokens(command string) []string {
 	var b strings.Builder

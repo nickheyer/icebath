@@ -41,7 +41,7 @@ const (
 	Stopping = "stopping"
 	// The icebath that ran it went away, and nobody knows yet how it ended
 	Indeterminate = "indeterminate"
-	// Put off until the person has it tried again or lets it go
+	// Put off until the user has it tried again or lets it go
 	Deferred = "deferred"
 	// Ended: with a reply or a pass, with a failure, or stopped
 	Settled   = "settled"
@@ -67,8 +67,8 @@ type Identity struct {
 
 // Refusal of an identity whose ids are not well formed
 func (i Identity) check() error {
-	for _, field := range [][2]string{{i.Room, "id of a room"}, {i.Task, "id of a task"}, {i.Thread, "thread of a task"},
-		{i.Turn, "id of a turn"}} {
+	for _, field := range [][2]string{{i.Room, "room id"}, {i.Task, "task id"}, {i.Thread, "task thread"},
+		{i.Turn, "turn id"}} {
 		if err := exact(field[0], field[1]); err != nil {
 			return err
 		}
@@ -89,7 +89,7 @@ type Input struct {
 type Work struct {
 	// Member that answers
 	Member string `json:"member"`
-	// Id of the event of the message of the person the discussion answers, and its seq
+	// Id of the event of the message of the user the discussion answers, and its seq
 	Discussion string `json:"discussion"`
 	Source     int64  `json:"source"`
 	// Place of the member among those that answer in its round and the round, both from 0
@@ -106,31 +106,31 @@ type Work struct {
 // Refusal of work that is not what a task may carry: who answers what, a prompt within its size, the messages handed in the order of the
 // log, and files as a task hands them
 func (w Work) check() error {
-	if err := exact(w.Member, "id of a member"); err != nil {
+	if err := exact(w.Member, "member id"); err != nil {
 		return err
 	}
-	if err := exact(w.Discussion, "id of a discussion"); err != nil {
+	if err := exact(w.Discussion, "discussion id"); err != nil {
 		return err
 	}
 	switch {
 	case strings.TrimSpace(w.Prompt) == "" || !utf8.ValidString(w.Prompt) || len(w.Prompt) > MaxPromptBytes:
 		return refuse(causeInvalid, "A member is sent text of up to %d bytes for a reply.", MaxPromptBytes)
 	case w.Source < 1 || w.Input.Watermark < 0:
-		return refuse(causeInvalid, "A task names the message it answers and the newest event its member read before.")
+		return refuse(causeInvalid, "A task needs its target message and its member's last read event.")
 	case w.Index < 0 || w.Index >= MaxMembers || w.Round < 0:
 		return refuse(causeInvalid, "A reply has a place in its round and a round, both counted from 0.")
 	case len(w.Input.Seqs) < 1 || len(w.Input.Seqs) > MaxInputEvents:
-		return refuse(causeInvalid, "A member is handed between 1 and %d messages for a reply.", MaxInputEvents)
+		return refuse(causeInvalid, "A member gets between 1 and %d messages for a reply.", MaxInputEvents)
 	}
 	last := w.Input.Watermark
 	for _, seq := range w.Input.Seqs {
 		if seq <= last {
-			return refuse(causeInvalid, "The messages a member is handed are in the order of the log, each after what it read before.")
+			return refuse(causeInvalid, "A member's input messages must be in log order and newer than its last read event.")
 		}
 		last = seq
 	}
 	if w.Seen < last || w.Seen < w.Source {
-		return refuse(causeInvalid, "A member has read the message it answers and those it is handed once it answered.")
+		return refuse(causeInvalid, "After answering, a member's read position must cover its target message and its input messages.")
 	}
 	return checkBound(w.Files)
 }
@@ -148,7 +148,7 @@ type Result struct {
 	To    []string `json:"to,omitempty"`
 	// The text or the failure was cut to what the log keeps
 	Truncated bool `json:"truncated,omitempty"`
-	// The person may have it tried again
+	// The user may have it tried again
 	Retryable bool `json:"retryable,omitempty"`
 	// Seconds the reply was given, for one stopped at its limit
 	Timeout int64 `json:"timeout,omitempty"`
@@ -241,7 +241,7 @@ func scanTask(row scanner) (Task, error) {
 		&finished, &lost); err != nil {
 		return Task{}, err
 	}
-	damaged := refuse(causeTaskTaken, "The reply %s kept in the room %s does not read as it was written, so it was left alone.", task.Task,
+	damaged := refuse(causeTaskTaken, "The stored reply %s in the room %s is corrupt, so it was not changed.", task.Task,
 		task.Room)
 	if err := json.Unmarshal([]byte(work), &task.Work); err != nil {
 		return Task{}, damaged
@@ -292,7 +292,7 @@ func taskOf(ctx context.Context, q sqlitex.Querier, identity Identity) (Task, er
 	case err != nil:
 		return Task{}, err
 	case task.Identity != identity:
-		return Task{}, refuse(causeTaskTaken, "The task %s of the room is another turn's.", identity.Task)
+		return Task{}, refuse(causeTaskTaken, "The room's task %s belongs to another turn.", identity.Task)
 	}
 	return task, nil
 }
@@ -309,7 +309,7 @@ type move struct {
 	lease *Lease
 	// Host and epoch the room must still be at, for a change that needs no lease
 	binding *Binding
-	// Whether the task is as the change leaves it already, so nothing is left to do; a refusal when it ended another way
+	// Whether the task is as the change leaves it already, so nothing is left to do. A refusal when it ended another way
 	done func(task Task) (bool, error)
 	// Refusal of a task the change does not apply to as it stands
 	guard func(task Task) error
@@ -392,10 +392,10 @@ func stopped(status, cancel string) func(task Task) (bool, error) {
 	}
 }
 
-// What settling a task writes of its result, and whether a task was settled so already; a refusal for a settlement that is not well
+// What settling a task writes of its result, and whether a task was settled so already. A refusal for a settlement that is not well
 // formed
 func settling(id, outcome string, result Result) (string, func(task Task) (bool, error), error) {
-	if err := exact(id, "id of a settlement"); err != nil {
+	if err := exact(id, "settlement id"); err != nil {
 		return "", nil, err
 	}
 	if outcome != Settled && outcome != Failed {
@@ -405,7 +405,7 @@ func settling(id, outcome string, result Result) (string, func(task Task) (bool,
 		return "", nil, err
 	}
 	for _, member := range result.To {
-		if err := exact(member, "id of a member"); err != nil {
+		if err := exact(member, "member id"); err != nil {
 			return "", nil, err
 		}
 	}
@@ -424,7 +424,7 @@ func settling(id, outcome string, result Result) (string, func(task Task) (bool,
 		case task.Settlement == id && task.Outcome == outcome && task.kept == kept:
 			return true, nil
 		}
-		return false, refuse(causeTaskTaken, "The reply ended another way already, so this ending of it was not kept.")
+		return false, refuse(causeTaskTaken, "The reply already ended with another outcome, so this outcome was not saved.")
 	}, nil
 }
 
@@ -443,7 +443,7 @@ func deferring(reason string, generation, cancels int64) (string, func(task Task
 // Refusal of tries and stops a change is fenced on that no task ever had
 func counted(generation, cancels int64) error {
 	if generation < 1 || cancels < 0 {
-		return refuse(causeInvalid, "A change of a reply names the try it is of, from 1, and the stops asked of it.")
+		return refuse(causeInvalid, "A reply change needs its try number, starting at 1, and its stop count.")
 	}
 	return nil
 }
@@ -458,7 +458,7 @@ func (s *Store) Admit(ctx context.Context, identity Identity, work Work, after i
 		return Task{}, err
 	}
 	if after < 0 {
-		return Task{}, refuse(causeInvalid, "A reply is planned from the log of its room, from its start or after one of its events.")
+		return Task{}, refuse(causeInvalid, "A reply is planned from its room's log, either from the start or after one event.")
 	}
 	if err := work.check(); err != nil {
 		return Task{}, err
@@ -480,7 +480,7 @@ func (s *Store) Admit(ctx context.Context, identity Identity, work Work, after i
 			admitted = existing
 			return nil
 		case err == nil:
-			return refuse(causeTaskTaken, "The task %s of the room holds other work already.", identity.Task)
+			return refuse(causeTaskTaken, "The room's task %s already has other work.", identity.Task)
 		case !errors.Is(err, ErrNoTask):
 			return err
 		}
@@ -497,8 +497,8 @@ func (s *Store) Admit(ctx context.Context, identity Identity, work Work, after i
 		case err != nil && !errors.Is(err, sql.ErrNoRows):
 			return err
 		case err != nil || kind != KindMessage || id != work.Discussion || thread != identity.Thread || work.Seen > found.Latest:
-			return refuse(causeInvalid, "A task answers a message of the person on its thread, and hands over messages, that are in the log "+
-				"of its room.")
+			return refuse(causeInvalid, "A task's target user message and its input messages must be in its thread and in its room's "+
+				"log.")
 		}
 		var bound bool
 		if err := t.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tasks WHERE room_id = ? AND thread_id = ? AND turn_id = ?)`,
@@ -506,7 +506,7 @@ func (s *Store) Admit(ctx context.Context, identity Identity, work Work, after i
 			return err
 		}
 		if bound {
-			return refuse(causeTaskTaken, "The turn %s of the room is another task's already.", identity.Turn)
+			return refuse(causeTaskTaken, "The room's turn %s already belongs to another task.", identity.Turn)
 		}
 		if _, err := t.ExecContext(ctx, `INSERT INTO tasks (room_id, id, thread_id, turn_id, source_seq, work, digest, status, generation, `+
 			`cancels, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, 0, ?, ?)`, identity.Room, identity.Task, identity.Thread,
@@ -531,7 +531,7 @@ func (s *Store) Start(ctx context.Context, identity Identity, lease Lease, cance
 		return Attempt{}, err
 	}
 	if lease.Room != identity.Room || cancels < 0 {
-		return Attempt{}, refuse(causeInvalid, "A task starts under the lease of its own room.")
+		return Attempt{}, refuse(causeInvalid, "A task can only start under its room's lease.")
 	}
 	var attempt Attempt
 	err := s.write(ctx, func(t *tx) error {
@@ -554,7 +554,7 @@ func (s *Store) Start(ctx context.Context, identity Identity, lease Lease, cance
 			return err
 		}
 		if busy {
-			return refuse(causeTransition, "An earlier reply of the room is not over yet, so the next one waits.")
+			return refuse(causeTransition, "An earlier reply in the room is still running, so the next reply waits.")
 		}
 		var next string
 		if err := t.QueryRowContext(ctx, `SELECT id FROM tasks WHERE room_id = ? AND status = 'queued' `+taskOrder+` LIMIT 1`,
@@ -562,7 +562,7 @@ func (s *Store) Start(ctx context.Context, identity Identity, lease Lease, cance
 			return err
 		}
 		if next != identity.Task {
-			return refuse(causeTransition, "Another reply of the room goes first.")
+			return refuse(causeTransition, "Another reply in the room goes first.")
 		}
 		generation := task.Generation + 1
 		changed, err := one(t.ExecContext(ctx, `UPDATE tasks SET status = 'running', generation = ?, run_authority = ?, run_process = ?, `+
@@ -584,7 +584,7 @@ func (s *Store) Start(ctx context.Context, identity Identity, lease Lease, cance
 }
 
 // Ends the running try as settled or failed with its result, while the lease it started under still holds the room and no stop or
-// later try came between; the task as it stands when it was settled so before. ErrStaleTask or ErrStaleLease otherwise, ErrTaskTaken
+// later try came between. The task as it stands when it was settled so before. ErrStaleTask or ErrStaleLease otherwise, ErrTaskTaken
 // when it ended another way
 func (s *Store) Settle(ctx context.Context, attempt Attempt, settlement, outcome string, result Result) (Task, error) {
 	kept, done, err := settling(settlement, outcome, result)
@@ -593,7 +593,7 @@ func (s *Store) Settle(ctx context.Context, attempt Attempt, settlement, outcome
 	}
 	lease := attempt.Lease
 	if lease.Room != attempt.Room {
-		return Task{}, refuse(causeInvalid, "A try is settled under the lease of its own room.")
+		return Task{}, refuse(causeInvalid, "A try can only be settled under its room's lease.")
 	}
 	return s.move(ctx, attempt.Identity, move{set: settleSet,
 		sets:  func(now int64) []any { return []any{outcome, settlement, outcome, kept, now, now} },
@@ -601,7 +601,7 @@ func (s *Store) Settle(ctx context.Context, attempt Attempt, settlement, outcome
 			lease.Generation}, lease: &lease, done: done, guard: attempt.guard})
 }
 
-// Ends a try that is being stopped as settled or failed, its result having come before the stop was acknowledged; the task as it
+// Ends a try that is being stopped as settled or failed, its result having come before the stop was acknowledged. The task as it
 // stands when it was settled so before
 func (s *Store) SettleStopping(ctx context.Context, identity Identity, lease Lease, generation, cancels int64, settlement, outcome string,
 	result Result) (Task, error) {
@@ -618,7 +618,7 @@ func (s *Store) SettleStopping(ctx context.Context, identity Identity, lease Lea
 		guard: standing(Stopping, generation, cancels)})
 }
 
-// Ends a lost try as settled or failed, with the result found of it where it ran; the task as it stands when it was settled so
+// Ends a lost try as settled or failed, with the result found of it where it ran. The task as it stands when it was settled so
 // before. Fenced on the room's host, so any icebath that found the result may keep it
 func (s *Store) Resolve(ctx context.Context, identity Identity, binding Binding, generation, cancels int64, settlement, outcome string,
 	result Result) (Task, error) {
@@ -635,11 +635,11 @@ func (s *Store) Resolve(ctx context.Context, identity Identity, binding Binding,
 		guard: standing(Indeterminate, generation, cancels)})
 }
 
-// Ends a lost try as cancelled under the id of the stop, once it is known not to run anywhere; the task as it stands when that stop
+// Ends a lost try as cancelled under the id of the stop, once it is known not to run anywhere. The task as it stands when that stop
 // cancelled it before
 func (s *Store) ResolveCancel(ctx context.Context, identity Identity, binding Binding, generation, cancels int64,
 	cancel string) (Task, error) {
-	cancel, err := ident(cancel, "id of a stop")
+	cancel, err := ident(cancel, "stop id")
 	if err == nil {
 		err = counted(generation, cancels)
 	}
@@ -651,7 +651,7 @@ func (s *Store) ResolveCancel(ctx context.Context, identity Identity, binding Bi
 		guard: standing(Indeterminate, generation, cancels)})
 }
 
-// Puts a lost try back in the queue to be started again, which the person asks for knowing the member may answer twice
+// Puts a lost try back in the queue to be started again, which the user asks for knowing the member may answer twice
 func (s *Store) Requeue(ctx context.Context, identity Identity, binding Binding, generation, cancels int64) (Task, error) {
 	if err := counted(generation, cancels); err != nil {
 		return Task{}, err
@@ -668,7 +668,7 @@ func (s *Store) Adopt(ctx context.Context, identity Identity, lease Lease, gener
 		return Attempt{}, err
 	}
 	if lease.Room != identity.Room || generation < 1 {
-		return Attempt{}, refuse(causeInvalid, "A lost try is taken up again under the lease of its own room.")
+		return Attempt{}, refuse(causeInvalid, "A lost try can only be resumed under its room's lease.")
 	}
 	_, err := s.move(ctx, identity, move{set: "status = 'running', run_authority = ?, run_process = ?, run_lease = ?, lost_at = NULL, " +
 		"updated_at = ?", sets: func(now int64) []any { return []any{lease.Authority, lease.Process, lease.Generation, now} },
@@ -680,17 +680,17 @@ func (s *Store) Adopt(ctx context.Context, identity Identity, lease Lease, gener
 	return Attempt{Identity: identity, Lease: lease, Generation: generation, Cancels: cancels}, nil
 }
 
-// Puts a lost try off under the lease, for the word of why, so the replies after it go on and the person decides what becomes of it;
+// Puts a lost try off under the lease, for the word of why, so the replies after it go on and the user decides what becomes of it;
 // the task as it stands when it was put off so before
 func (s *Store) Defer(ctx context.Context, identity Identity, lease Lease, generation, cancels int64, reason string) (Task, error) {
-	if err := exact(reason, "reason a reply waits"); err != nil {
+	if err := exact(reason, "wait reason"); err != nil {
 		return Task{}, err
 	}
 	if err := counted(generation, cancels); err != nil {
 		return Task{}, err
 	}
 	if lease.Room != identity.Room {
-		return Task{}, refuse(causeInvalid, "A try is put off under the lease of its own room.")
+		return Task{}, refuse(causeInvalid, "A try can only be deferred under its room's lease.")
 	}
 	kept, done, err := deferring(reason, generation, cancels)
 	if err != nil {
@@ -702,7 +702,7 @@ func (s *Store) Defer(ctx context.Context, identity Identity, lease Lease, gener
 		guard: standing(Indeterminate, generation, cancels)})
 }
 
-// Puts a task that was put off back in the queue, as the person has it tried again
+// Puts a task that was put off back in the queue, as the user has it tried again
 func (s *Store) RequeueDeferred(ctx context.Context, identity Identity, binding Binding, generation, cancels int64) (Task, error) {
 	if err := counted(generation, cancels); err != nil {
 		return Task{}, err
@@ -714,11 +714,11 @@ func (s *Store) RequeueDeferred(ctx context.Context, identity Identity, binding 
 }
 
 // Puts the running try back in the queue under the lease it started under, for one its member never took or that was cut off as
-// icebath stopped; the task as it stands when it was put back so before
+// icebath stopped. The task as it stands when it was put back so before
 func (s *Store) RequeueRunning(ctx context.Context, attempt Attempt) (Task, error) {
 	lease := attempt.Lease
 	if lease.Room != attempt.Room {
-		return Task{}, refuse(causeInvalid, "A try goes back to the queue under the lease of its own room.")
+		return Task{}, refuse(causeInvalid, "A try can only be requeued under its room's lease.")
 	}
 	return s.move(ctx, attempt.Identity, move{set: requeueSet, sets: func(now int64) []any { return []any{now} },
 		fence: "status = 'running' AND " + runFence, fenced: []any{attempt.Generation, attempt.Cancels, lease.Authority, lease.Process,
@@ -729,15 +729,15 @@ func (s *Store) RequeueRunning(ctx context.Context, attempt Attempt) (Task, erro
 }
 
 // Puts the running try off under the lease it started under, with why in words the room shows, for work that never reached its
-// member; the task as it stands when it was put off so before
+// member. The task as it stands when it was put off so before
 func (s *Store) DeferRunning(ctx context.Context, attempt Attempt, reason string) (Task, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" || utf8.RuneCountInString(reason) > maxReason {
-		return Task{}, refuse(causeInvalid, "Why a reply waits is told in up to %d characters.", maxReason)
+		return Task{}, refuse(causeInvalid, "A wait reason can have up to %d characters.", maxReason)
 	}
 	lease := attempt.Lease
 	if lease.Room != attempt.Room {
-		return Task{}, refuse(causeInvalid, "A try is put off under the lease of its own room.")
+		return Task{}, refuse(causeInvalid, "A try can only be deferred under its room's lease.")
 	}
 	kept, done, err := deferring(reason, attempt.Generation, attempt.Cancels)
 	if err != nil {
@@ -749,15 +749,15 @@ func (s *Store) DeferRunning(ctx context.Context, attempt Attempt, reason string
 			lease.Generation}, lease: &lease, done: done, guard: attempt.guard})
 }
 
-// Cancels a task that waits in the queue or was put off, under the id of the stop; the task as it stands when that stop cancelled it
+// Cancels a task that waits in the queue or was put off, under the id of the stop. The task as it stands when that stop cancelled it
 // before. ErrTransition for one that runs, which is stopped in two steps, or that ended
 func (s *Store) Cancel(ctx context.Context, identity Identity, cancel string, cancels int64) (Task, error) {
-	cancel, err := ident(cancel, "id of a stop")
+	cancel, err := ident(cancel, "stop id")
 	if err != nil {
 		return Task{}, err
 	}
 	if cancels < 0 {
-		return Task{}, refuse(causeInvalid, "The stops asked of a reply are counted from 0.")
+		return Task{}, refuse(causeInvalid, "A reply's stop count starts at 0.")
 	}
 	return s.move(ctx, identity, move{set: cancelSet, sets: func(now int64) []any { return []any{cancels + 1, cancel, now, now} },
 		fence: "status IN ('queued', 'deferred') AND cancels = ?", fenced: []any{cancels}, done: stopped(Cancelled, cancel),
@@ -774,15 +774,15 @@ func (s *Store) Cancel(ctx context.Context, identity Identity, cancel string, ca
 		}})
 }
 
-// Notes that a stop was asked of a try that runs or is lost, under the id of the stop, without saying it stopped; the task as it
+// Notes that a stop was asked of a try that runs or is lost, under the id of the stop, without saying it stopped. The task as it
 // stands when that stop was noted before. ErrTransition for one that waits in the queue or ended
 func (s *Store) BeginStop(ctx context.Context, identity Identity, cancel string, cancels int64) (Task, error) {
-	cancel, err := ident(cancel, "id of a stop")
+	cancel, err := ident(cancel, "stop id")
 	if err != nil {
 		return Task{}, err
 	}
 	if cancels < 0 {
-		return Task{}, refuse(causeInvalid, "The stops asked of a reply are counted from 0.")
+		return Task{}, refuse(causeInvalid, "A reply's stop count starts at 0.")
 	}
 	return s.move(ctx, identity, move{set: "status = 'stopping', cancels = ?, cancel_id = ?, updated_at = ?",
 		sets:  func(now int64) []any { return []any{cancels + 1, cancel, now} },
@@ -798,10 +798,10 @@ func (s *Store) BeginStop(ctx context.Context, identity Identity, cancel string,
 		}})
 }
 
-// Cancels a try that is being stopped, once where it ran acknowledged the stop of that id; the task as it stands when it was
+// Cancels a try that is being stopped, once where it ran acknowledged the stop of that id. The task as it stands when it was
 // cancelled so before
 func (s *Store) CompleteStop(ctx context.Context, identity Identity, cancel string, cancels int64) (Task, error) {
-	cancel, err := ident(cancel, "id of a stop")
+	cancel, err := ident(cancel, "stop id")
 	if err != nil {
 		return Task{}, err
 	}
@@ -866,7 +866,7 @@ func (s *Store) Task(ctx context.Context, identity Identity) (Task, error) {
 	return task, err
 }
 
-// The task made for the turn of the thread, whatever its id; false for none
+// The task made for the turn of the thread, whatever its id. false for none
 func (s *Store) TaskOfTurn(ctx context.Context, identity Identity) (Task, bool, error) {
 	var task Task
 	var found bool
@@ -886,7 +886,7 @@ func (s *Store) TaskOfTurn(ctx context.Context, identity Identity) (Task, bool, 
 
 // Every task of the room in the order they go, those of the standings named alone when any is
 func (s *Store) Tasks(ctx context.Context, room string, standings ...string) ([]Task, error) {
-	room, err := ident(room, "id of a room")
+	room, err := ident(room, "room id")
 	if err != nil {
 		return nil, err
 	}
@@ -912,7 +912,7 @@ func (s *Store) Tasks(ctx context.Context, room string, standings ...string) ([]
 
 // How many tasks of the room stand each way, by standing, a standing no task has left out
 func (s *Store) Counts(ctx context.Context, room string) (map[string]int, error) {
-	room, err := ident(room, "id of a room")
+	room, err := ident(room, "room id")
 	if err != nil {
 		return nil, err
 	}
@@ -997,9 +997,9 @@ func (s *Store) Standings(ctx context.Context) (map[string]Standing, error) {
 }
 
 // Removes tasks of the room that ended and whose outcome is in the log: those past the number a room keeps, the newest staying, and
-// those that ended longer ago than tasks are kept; how many went
+// those that ended longer ago than tasks are kept. How many went
 func (s *Store) PruneTasks(ctx context.Context, room string) (int, error) {
-	room, err := ident(room, "id of a room")
+	room, err := ident(room, "room id")
 	if err != nil {
 		return 0, err
 	}

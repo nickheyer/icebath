@@ -11,7 +11,7 @@ import (
 )
 
 // What the engine holds in memory of a profile goes as the profile's folder moves or goes: the files as they were last read, the chats bots
-// wrote in and the strangers the person was told of. The files themselves are in the profile's folder and move or go with it
+// wrote in and the strangers the user was told of. The files themselves are in the profile's folder and move or go with it
 func (a *Access) forget(name string) {
 	dir := filepath.Join(a.config.ProfileDir(name), folder)
 	a.mu.Lock()
@@ -75,5 +75,5 @@ func (a *Access) Made(making profile.Making) ([]string, error) {
 	if err := fsx.Write(filepath.Join(target, peopleFile), data, 0o600); err != nil {
 		return nil, errors.Join(append(errs, err)...)
 	}
-	return []string{"Copied the people let in on the chat apps of the profile " + making.Source + "."}, errors.Join(errs...)
+	return []string{"Copied approved chat app users from the profile " + making.Source + "."}, errors.Join(errs...)
 }

@@ -135,7 +135,7 @@ func (p *page) lines(id string) []line {
 	}
 	out = append(out, line{act: toggle})
 	// Its options are the fields of its entry as the one declaration of them gives them, but for whether it is off, which the row above
-	// changes; each is read as the settings list it, a variable's value masked
+	// changes. Each is read as the settings list it, a variable's value masked
 	for _, field := range lspconfig.Fields(lspconfig.Servers+"."+id, srv.GetAdded()) {
 		if field.Custom {
 			continue
@@ -157,9 +157,9 @@ func (p *page) turn(srv *lspv1.Server, on bool) tea.Cmd {
 	return tui.Call(p.hub, func() (*lspv1.TurnResponse, error) {
 		return p.service.Turn(p.kit.Env.Ctx, &lspv1.TurnRequest{Profile: p.profile, Server: srv.GetId(), On: on})
 	}, func(*lspv1.TurnResponse) tea.Cmd {
-		told := srv.GetId() + " is now off."
+		told := "Turned off " + srv.GetId() + "."
 		if on {
-			told = srv.GetId() + " is now on."
+			told = "Turned on " + srv.GetId() + "."
 		}
 		return tea.Batch(p.hub.Done(told), p.load(), p.options.Load(nil))
 	})

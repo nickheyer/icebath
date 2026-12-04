@@ -17,7 +17,7 @@ func promptProperty() map[string]any {
 
 func aspectProperty() map[string]any {
 	return map[string]any{"type": "string", "enum": generation.Aspects, "default": generation.DefaultAspect,
-		"description": "The aspect ratio of the generated image. 'landscape' is 16:9 wide, 'portrait' is 16:9 tall, 'square' is 1:1."}
+		"description": "The generated image's aspect ratio. 'landscape' is 16:9 wide, 'portrait' is 16:9 tall, 'square' is 1:1."}
 }
 
 // Schema of image_generate before the service in use is known
@@ -85,7 +85,7 @@ func imageSchemaFor(takes generation.ImageTakes) map[string]any {
 	}
 	arguments := ""
 	if len(own) > 0 {
-		arguments = "The configured service also takes " + strs.And(slices.Sorted(maps.Keys(own))) + "; omit them for the user's own values. "
+		arguments = "The configured service also takes " + strs.And(slices.Sorted(maps.Keys(own))) + ". Omit them for the user's own values. "
 	}
 	return tools.Schema(lead+" "+edit+arguments+"Use this rather than calling image APIs or scripts directly. Returns the result in the `image` field, "+
 		"a URL or an absolute file path. Reference it in your response using the current platform's file-delivery convention.", []string{"prompt"},
@@ -104,7 +104,7 @@ func upscaleSchema(factors []int) map[string]any {
 		"path. Reference it in your response using the current platform's file-delivery convention.", []string{"image_url"}, map[string]any{
 		"image_url": tools.Property("string", "The image to upscale: a public URL or an absolute local file path from the conversation."),
 		"factor":    factor,
-		"prompt":    tools.Property("string", "What the image shows, which some upscalers sharpen by. Optional."),
+		"prompt":    tools.Property("string", "What the image shows, used by some upscalers for sharpening. Optional."),
 	})
 }
 
@@ -161,7 +161,7 @@ func videoSchemaFor(takes generation.VideoTakes, model *generation.Model) map[st
 	}
 	properties := map[string]any{"prompt": static["prompt"]}
 	if stills {
-		properties["image_url"] = tools.Property("string", "Public HTTPS URL of a still image to animate (image-to-video). Omit for text-to-video.")
+		properties["image_url"] = tools.Property("string", "Public HTTPS URL for a still image to animate (image-to-video). Omit for text-to-video.")
 		if takes.References > 0 {
 			properties["reference_image_urls"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": takes.References,
 				"description": fmt.Sprintf("Up to %d public HTTPS reference image URLs (style or character refs).", takes.References)}

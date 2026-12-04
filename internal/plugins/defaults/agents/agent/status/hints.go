@@ -17,7 +17,7 @@ type hinting struct {
 }
 
 // Whether the agent is given the instruction files of the folders its tools first enter, and how many it was given since icebath
-// started; in the full report the files the newest were of
+// started. In the full report the files the newest were of
 func (h hinting) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	row := status.Row{Label: "Folder hints", Value: "Off", Mark: status.Off}

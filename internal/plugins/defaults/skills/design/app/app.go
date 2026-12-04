@@ -1,5 +1,5 @@
-// The screen of the design skills: each pack with what its project says of it, switched on and off there; Impeccable's engine, found or
-// downloaded there; Hallmark's checks run before it is switched on; and the settings of the packs and their checks
+// The screen of the design skills: each pack with what its project says of it, switched on and off there. Impeccable's engine, found or
+// downloaded there. Hallmark's checks run before it is switched on. And the settings of the packs and their checks
 package app
 
 import (
@@ -284,7 +284,7 @@ func (p *page) detail(r row, cut bool) []string {
 	return nil
 }
 
-// The line that says what the key of the action does, as the person bound it; none while no key is
+// The line that says what the key of the action does, as the user bound it. None while no key is
 func (p *page) press(action, does string) []string {
 	key := p.kit.Env.Keys.Display(action)
 	if key == "" {

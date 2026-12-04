@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Advanced settings a page shows in place, last, while they are fewer than this, else behind one row
+// Advanced settings a page shows in place, last, while they are fewer than this, otherwise behind one row
 const apart = 3
 
 // Row of a group's page: a tool's switch, one of the group's options, the row of the advanced options of its first section, a row that
@@ -111,7 +111,7 @@ func (c *catalog) enter(group *toolsv1.Group, tool string) tea.Cmd {
 }
 
 // How many tools of a group are on, as a sentence, then in the warm colour one line naming the tools that are on and can't run, with what
-// they lack when that is one thing; the pane of each tool says what it lacks
+// they lack when that is one thing. The pane of each tool says what it lacks
 func (c *catalog) stateLines(group *toolsv1.Group) []string {
 	t := c.kit.Env.Theme
 	var said string
@@ -253,7 +253,8 @@ func (c *catalog) useLine(title string, l line) tea.Cmd {
 	return nil
 }
 
-// Opens a section of a group's options over its page: the settings of the section, its advanced ones in place while few, else behind a row
+// Opens a section of a group's options over its page: the settings of the section, its advanced ones in place while few, otherwise behind a
+// row
 func (c *catalog) sectionPage(key string) tea.Cmd {
 	t := c.kit.Env.Theme
 	info := c.options.Info(key)

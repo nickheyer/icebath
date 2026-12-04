@@ -32,7 +32,7 @@ const helpSkillGuidance = "For help with Icebath Agent itself (configuring, sett
 
 const soulFile = "SOUL.md"
 
-// The profile's SOUL.md as the identity, seeded with the default identity when the profile has none, else the default identity. The
+// The profile's SOUL.md as the identity, seeded with the default identity when the profile has none, otherwise the default identity. The
 // user's own file: what looks like an injection in it is told to the user and loaded anyway
 func identity(ctx context.Context, env *prompt.Env) string {
 	if env.IgnoreRules {

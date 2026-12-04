@@ -188,7 +188,7 @@ func (s *Store) SetClient(info *ClientInfo) error {
 	return writeObject(s.clientPath(), info.object())
 }
 
-// Removes the client registration the authorization server refused, so the next sign in registers again; false when there was none
+// Removes the client registration the authorization server refused, so the next sign in registers again. false when there was none
 func (s *Store) DropClient() bool {
 	return os.Remove(s.clientPath()) == nil
 }
@@ -236,7 +236,7 @@ func (s *Store) Move(to string) error {
 			return nil
 		}
 		if _, err := os.Stat(pair[1]); err == nil {
-			return errors.New("The MCP server " + to + " has a sign-in of its own already, so " + s.name + " was not renamed.")
+			return errors.New("The MCP server " + to + " already has its own sign-in, so " + s.name + " was not renamed.")
 		}
 	}
 	var errs []error

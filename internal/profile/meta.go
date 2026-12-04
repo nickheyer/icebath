@@ -157,7 +157,7 @@ type keptFile[T any] struct {
 	value T
 }
 
-// What read makes of the file at the path, made again only once the file changed since; read runs each time for a file that is not there,
+// What read makes of the file at the path, made again only once the file changed since. Read runs each time for a file that is not there,
 // saying what that is, and a failure of read is never kept
 func (k *kept[T]) of(path string, read func() (T, error)) (T, error) {
 	version, settled := fsx.Settled(path)
@@ -193,7 +193,7 @@ func (k *kept[T]) of(path string, read func() (T, error)) (T, error) {
 	return value, nil
 }
 
-// Top mapping of a YAML file's text as a node, so a change keeps the order and comments of the rest; an empty one for text that is empty,
+// Top mapping of a YAML file's text as a node, so a change keeps the order and comments of the rest. An empty one for text that is empty,
 // broken or holds no mapping
 func mappingNode(data []byte) *yaml.Node {
 	var doc yaml.Node
@@ -204,7 +204,7 @@ func mappingNode(data []byte) *yaml.Node {
 	return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 }
 
-// Sets the key of a mapping node to the value, in its place when it is there and last when not; nil removes it
+// Sets the key of a mapping node to the value, in its place when it is there and last when not. nil removes it
 func put(mapping *yaml.Node, key string, value any) error {
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		if mapping.Content[i].Value != key {
@@ -237,7 +237,7 @@ func holds(mapping *yaml.Node, key string) bool {
 	return false
 }
 
-// Mapping node the key of a mapping node holds: the one there, an empty one in place of anything else it holds, else an empty one made
+// Mapping node the key of a mapping node holds: the one there, an empty one in place of anything else it holds, otherwise an empty one made
 // last in the mapping
 func nested(mapping *yaml.Node, key string) *yaml.Node {
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
@@ -257,7 +257,7 @@ func nested(mapping *yaml.Node, key string) *yaml.Node {
 // Changes the fields given of the profile folder's profile.yaml under the lock beside it, keeping everything else it holds in its order
 func WriteMeta(dir string, update MetaUpdate) error {
 	if !fsx.IsDir(dir) {
-		return &NotFoundError{fmt.Sprintf("The folder of the profile, %s, does not exist.", dir)}
+		return &NotFoundError{fmt.Sprintf("The profile folder %s does not exist.", dir)}
 	}
 	return fsx.Update(filepath.Join(dir, metaFile), 0o644, func(data []byte) ([]byte, error) {
 		return changedMeta(data, update)

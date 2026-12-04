@@ -14,12 +14,12 @@ import (
 )
 
 // A short name for a model the profile's model shortcuts set: the model and the provider of the profile it runs on, by its id, empty for
-// the provider in effect; the model as the person wrote it too, every ${NAME} kept, which is what is shown of it
+// the provider in effect. The model as the user wrote it too, every ${NAME} kept, which is what is shown of it
 type alias struct {
 	name     string
 	model    string
 	provider string
-	// The model as the person wrote it
+	// The model as the user wrote it
 	writtenModel string
 }
 
@@ -64,7 +64,7 @@ func lookupAlias(settings *config.Config, model string) (alias, bool) {
 	return alias{}, false
 }
 
-// Shortcut a model switch lands on: the one of the name, else one whose model the name is, that of the provider in use first
+// Shortcut a model switch lands on: the one of the name, otherwise one whose model the name is, that of the provider in use first
 func (a *Agent) switchAlias(settings *config.Config, current provider.Instance, model string) (alias, bool) {
 	if found, ok := lookupAlias(settings, model); ok {
 		return found, true
@@ -94,8 +94,8 @@ func (a *Agent) routeModel(settings *config.Config, explicit, current, model str
 }
 
 // Instance and route of the model through the one resolver, the account read as the routing reads it: a model naming one of the profile's
-// shortcuts runs where the shortcut says, its model on the provider named explicitly when one is; any other model on the provider named,
-// else the current one, else the provider new sessions take
+// shortcuts runs where the shortcut says, its model on the provider named explicitly when one is. Any other model on the provider named,
+// otherwise the current one, otherwise the provider new sessions take
 func (a *Agent) routeModelBy(settings *config.Config, explicit, current, model string, read routing) (provider.Instance, provider.Route, error) {
 	resolver := a.resolver()
 	t := resolver.Expand(settings, providertarget.Target{Provider: cmp.Or(explicit, current), Model: strings.TrimSpace(model)})

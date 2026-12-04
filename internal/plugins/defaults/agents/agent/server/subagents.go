@@ -236,7 +236,7 @@ func (c *child) listed() *agentv1.LiveSubagent {
 		Transcript: c.transcript.path, SessionId: c.session(), TaskIndex: int32(c.index), TaskCount: int32(c.count)}
 }
 
-// Live subagents of the session's spawn tree with the pause, the limits and the session's failed background delegations; a look that never
+// Live subagents of the session's spawn tree with the pause, the limits and the session's failed background delegations. A look that never
 // takes the session
 func (a *Agent) Subagents(ctx context.Context, session string) (*agentv1.SubagentsResponse, error) {
 	r := a.here(session)
@@ -268,7 +268,7 @@ func (a *Agent) subagentsOf(ctx context.Context, r *run, session string) *agentv
 	return out
 }
 
-// Stops one subagent of the session's spawn tree; whether it still ran
+// Stops one subagent of the session's spawn tree. Whether it still ran
 func (a *Agent) Interrupt(ctx context.Context, session, id string) bool {
 	c := a.tree.find(id)
 	if c == nil || !a.owns(c, session, a.ancestry(ctx, session)) {
@@ -277,8 +277,8 @@ func (a *Agent) Interrupt(ctx context.Context, session, id string) bool {
 	return c.interrupt("You stopped subagent “" + c.named() + "” in the app.")
 }
 
-// Sends the person's guidance to the reply running: read at the next step of the session's agent and every subagent running under it, or of
-// one subagent of its spawn tree; why it was not taken when it was not
+// Sends the user's guidance to the reply running: read at the next step of the session's agent and every subagent running under it, or of
+// one subagent of its spawn tree. Why it was not taken when it was not
 func (a *Agent) Steer(ctx context.Context, session, id, text string) (bool, string) {
 	if text = strings.TrimSpace(text); text == "" {
 		return false, "Type a message to send to the agent first."
@@ -429,7 +429,7 @@ func (a *Agent) saveTree(r *run, session string, tree *agentv1.SpawnTree) (strin
 	return path, nil
 }
 
-// Spawn trees kept for the session, or every session of its profile, newest first, with the subagents each holds; a look that never takes
+// Spawn trees kept for the session, or every session of its profile, newest first, with the subagents each holds. A look that never takes
 // the session
 func (a *Agent) Trees(session string, every bool, limit int) ([]*agentv1.SpawnTree, []int32, error) {
 	r := a.here(session)
@@ -568,7 +568,7 @@ const treeListingsKept = 1024
 // A kept spawn tree as the list of them shows it, read from its file, with the size and time the file had when it was read
 type treeListing struct {
 	version string
-	// The tree without its subagents, and how many it holds; nil for a file that holds no tree that could be read
+	// The tree without its subagents, and how many it holds. nil for a file that holds no tree that could be read
 	tree  *agentv1.SpawnTree
 	count int32
 	// Call that last looked at it
@@ -591,7 +591,7 @@ func (l *treeListings) begin() uint64 {
 	return l.calls
 }
 
-// What the file lists as, kept from when it was read with the version the look at it finds now; nil when it was not read so or changed a
+// What the file lists as, kept from when it was read with the version the look at it finds now. nil when it was not read so or changed a
 // moment ago
 func (l *treeListings) kept(call uint64, path, version string, settled bool) *treeListing {
 	l.mu.Lock()

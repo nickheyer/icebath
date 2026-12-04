@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Takes a message of the person as the one the reply under way answers, the session following what the profile's rules for the chat say
+// Takes a message of the user as the one the reply under way answers, the session following what the profile's rules for the chat say
 // first: the session's id. Whether the reply may be left out, and whether it answers what was said aloud, is kept with the chat, so a
 // reply found unsent later is read the same way
 func (g *Gateway) asked(ctx context.Context, link *Link, r *route, agent Agent, message string, named, spoke bool) string {
@@ -31,7 +31,7 @@ func (g *Gateway) asked(ctx context.Context, link *Link, r *route, agent Agent, 
 
 // Has the session of the chat follow what the profile's rules for that chat say, and returns them: the instructions the agent is given
 // there, with what it is told of staying silent, the skills the session loads and the model that answers. The agent is told when the
-// session the chat talks to or the rules changed since it was last told, so a rule a person changes holds from the next message on
+// session the chat talks to or the rules changed since it was last told, so a rule a user changes holds from the next message on
 func (g *Gateway) tune(ctx context.Context, link *Link, r *route, agent Agent) access.ChatRules {
 	chat := r.chat()
 	rules := g.access.Rules(link.Config, link.Platform.Name, chat.ID, chat.Thread, chat.Title)
@@ -54,9 +54,9 @@ func (g *Gateway) tune(ctx context.Context, link *Link, r *route, agent Agent) a
 	}
 	if err := agent.Tune(ctx, session, tuning); err != nil {
 		// The chat is answered all the same, by what of the rules the session could take, and whoever keeps the profile hears why
-		link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("A chat's session could not follow the rules of its chat")
-		g.sessions.TellIn(link.Profile(), "The rules of the chat "+strs.Filled(chat.Title, chat.ID)+" on "+link.Platform.Title+
-			" could not all be followed. "+strs.Full(err.Error())+" Change them under Chat rules in /settings "+link.Platform.Name+".")
+		link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("A session could not apply its chat's rules")
+		g.sessions.TellIn(link.Profile(), "The rules for the chat "+strs.Filled(chat.Title, chat.ID)+" on "+link.Platform.Title+
+			" could not all be applied. "+strs.Full(err.Error())+" Change them under Chat rules in /settings "+link.Platform.Name+".")
 	}
 	return rules
 }

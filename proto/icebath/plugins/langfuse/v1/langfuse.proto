@@ -22,7 +22,7 @@ message ProfileRequest {
 
 // How the traces of one profile stand
 message Standing {
-  // The person turned sending on, and traces are sent, else why not
+  // The user turned sending on, and traces are sent, otherwise why not
   bool enabled = 1;
   bool on = 2;
   string off = 3;
@@ -40,12 +40,12 @@ message Standing {
   string carried = 11;
   // Share of the messages answered that is traced, from 0 to 1
   double sample_rate = 12;
-  // Traces of chat apps name the person who wrote, and images go up to Langfuse's media
+  // Traces of chat apps name the user who wrote, and images go up to Langfuse's media
   bool end_user = 13;
   bool media = 14;
   string environment = 15;
   string release = 16;
-  // Since this icebath started: observations Langfuse took, refused and those dropped unsent; requests that failed; media that went up
+  // Since this icebath started: observations Langfuse took, refused and those dropped unsent. Requests that failed. Media that went up
   // and that did not
   int64 sent = 17;
   int64 refused = 18;
@@ -86,7 +86,7 @@ message ChangeResponse {
 }
 
 message TestResponse {
-  // Langfuse took the test trace, else why not
+  // Langfuse took the test trace, otherwise why not
   bool ok = 1;
   string message = 2;
   // How long it took

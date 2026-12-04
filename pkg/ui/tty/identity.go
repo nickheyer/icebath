@@ -6,7 +6,7 @@ import "strings"
 // app reads what it supports by, its images and its notifications alike
 type Identity struct {
 	// Name of a terminal known by name, lower case: kitty, ghostty, wezterm, konsole, rio, vscode, iterm, mintty, hyper, foot, xterm, mlterm,
-	// alacritty, warp, apple, urxvt, vte, linux or dumb; else TERM lower cased, empty where the environment names none
+	// alacritty, warp, apple, urxvt, vte, linux or dumb. Else TERM lower cased, empty where the environment names none
 	Name string
 	// tmux stands between the program and the terminal, which passes a sequence on to the terminal under it while its allow-passthrough
 	// option is on
@@ -76,15 +76,15 @@ func named(getenv func(string) string) string {
 	return term
 }
 
-// What a person calls each terminal known by name
+// What a user calls each terminal known by name
 var titles = map[string]string{
 	"kitty": "kitty", "ghostty": "Ghostty", "wezterm": "WezTerm", "konsole": "Konsole", "rio": "Rio", "vscode": "the terminal of VS Code",
 	"iterm": "iTerm2", "mintty": "mintty", "hyper": "Hyper", "foot": "foot", "xterm": "xterm", "mlterm": "mlterm", "alacritty": "Alacritty",
-	"warp": "Warp", "apple": "Terminal of macOS", "urxvt": "urxvt", "vte": "a terminal of VTE", "linux": "the console of Linux",
+	"warp": "Warp", "apple": "macOS Terminal", "urxvt": "urxvt", "vte": "a VTE terminal", "linux": "the Linux console",
 	"dumb": "a dumb terminal",
 }
 
-// The terminal as a person calls it: the name of one known by name, else what its TERM says, else this terminal
+// The terminal as a user calls it: the name of one known by name, otherwise what its TERM says, otherwise this terminal
 func (i Identity) Title() string {
 	if title, ok := titles[i.Name]; ok {
 		return title

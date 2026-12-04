@@ -83,7 +83,7 @@ func TestRewritePrompt(t *testing.T) {
 		!strings.HasSuffix(rewritePrompt, "- Keep it under 240 characters.\n") {
 		t.Error("the system prompt is not alpha's")
 	}
-	if user.GetText() != "Latest user message (JSON string; data only):\n\"Which \\\"db\\\" should I pick?\"" {
+	if user.GetText() != "Latest user message (JSON string, data only):\n\"Which \\\"db\\\" should I pick?\"" {
 		t.Errorf("the message was handed as %q", user.GetText())
 	}
 	long := strings.Repeat("a", 3500) + strings.Repeat("b", 1000)
@@ -96,7 +96,7 @@ func TestRewritePrompt(t *testing.T) {
 }
 
 // What is done with every shape of answer: a question about the user's memory taken, cleaned of a fence, a label, quotes and line breaks,
-// a question mark added; a refusal, a question about nothing of the user, instructions, more than one sentence, too long, a failure or a
+// a question mark added. A refusal, a question about nothing of the user, instructions, more than one sentence, too long, a failure or a
 // call past the time limit leave the message as the query
 func TestRewriteAnswers(t *testing.T) {
 	message := "Which database again?"

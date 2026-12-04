@@ -142,7 +142,7 @@ func folder(t *testing.T) string {
 	return dir
 }
 
-// A runner on the settings folder with the registrants given, started; closed and let settle as the test ends
+// A runner on the settings folder with the registrants given, started. Closed and let settle as the test ends
 func started(t *testing.T, dir string, registrants ...runner.Registrant) *runner.Runner {
 	t.Helper()
 	cfg := config.New(dir)
@@ -262,13 +262,13 @@ func TestServices(t *testing.T) {
 			control(t, rn, "steady", runner.VerbUp)
 			time.Sleep(5 * time.Second)
 			synctest.Wait()
-			// Started again at 0.3 s, it starts at 1 s; taken down and brought up at 1.1 s, it starts at 2 s
+			// Started again at 0.3 s, it starts at 1 s. Taken down and brought up at 1.1 s, it starts at 2 s
 			if got, want := s.gaps(), []time.Duration{time.Second, time.Second}; !slices.Equal(got, want) {
 				t.Fatalf("starts came %v apart, want %v", got, want)
 			}
 			st := standing(t, rn, "steady")
 			if !st.Up || !st.Ready || st.Deaths != 0 || st.Unwell() != "" || st.Last.Kind != runner.EndStopped ||
-				st.Last.Cause != "A person took it down." {
+				st.Last.Cause != "A user took it down." {
 				t.Fatalf("after up: %+v", st)
 			}
 			closed(t, rn)
@@ -327,9 +327,9 @@ func TestServices(t *testing.T) {
 				at    time.Duration
 				cause string
 			}{
-				{500 * time.Millisecond, "It failed with a fault: boom."},
-				{2 * time.Second, "It failed with a fault: runtime error: index out of range [3] with length 2."},
-				{5 * time.Second, "It failed with a fault: first line second line."},
+				{500 * time.Millisecond, "It crashed: boom."},
+				{2 * time.Second, "It crashed: runtime error: index out of range [3] with length 2."},
+				{5 * time.Second, "It crashed: first line second line."},
 			} {
 				time.Sleep(step.at - time.Since(began))
 				synctest.Wait()
@@ -340,7 +340,7 @@ func TestServices(t *testing.T) {
 			time.Sleep(8*time.Second - time.Since(began))
 			synctest.Wait()
 			st := standing(t, rn, "fragile")
-			if s.started() != 4 || !st.Up || st.Deaths != 3 || st.Failing != 3 || st.Last.Cause != "It failed with a fault: first line second line." {
+			if s.started() != 4 || !st.Up || st.Deaths != 3 || st.Failing != 3 || st.Last.Cause != "It crashed: first line second line." {
 				t.Fatalf("after the faults: %+v", st)
 			}
 			if got, want := s.gaps(), seconds(1, 2, 4); !slices.Equal(got, want) {
@@ -358,7 +358,7 @@ func TestServices(t *testing.T) {
 			synctest.Wait()
 			control(t, one, "shared", runner.VerbDown)
 			if st := standing(t, one, "shared"); st.Up || !st.Held || st.Wanted || st.Unwell() != "" || st.Last.Kind != runner.EndStopped ||
-				st.Last.Cause != "A person took it down." {
+				st.Last.Cause != "A user took it down." {
 				t.Fatalf("after down: %+v", st)
 			}
 			second := &starter{name: "shared", plan: works}

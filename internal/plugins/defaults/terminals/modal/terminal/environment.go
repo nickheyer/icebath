@@ -200,7 +200,7 @@ func streamStdin(w io.WriteCloser, data []byte) error {
 	return w.Close()
 }
 
-// Runs bash -c in the sandbox, stdin streamed when given, answering stdout when capturing; a non-zero exit fails when it has a label
+// Runs bash -c in the sandbox, stdin streamed when given, answering stdout when capturing. A non-zero exit fails when it has a label
 func (r *runner) exec(cmd string, timeout time.Duration, stdin []byte, label string, capture bool) ([]byte, error) {
 	sandbox, _ := r.current()
 	if sandbox == nil {
@@ -316,7 +316,7 @@ func (r *runner) Prepare(ctx context.Context) error {
 	return nil
 }
 
-// Runs bash in the sandbox on a goroutine, the variables handed through the exec and the scoped ones unset first; stopping it ends the
+// Runs bash in the sandbox on a goroutine, the variables handed through the exec and the scoped ones unset first. Stopping it ends the
 // sandbox, which Modal offers no other way to stop a command by
 func (r *runner) Run(_ context.Context, script string, login bool, timeout time.Duration, stdin *string) (terminal.Proc, error) {
 	sandbox, _ := r.current()

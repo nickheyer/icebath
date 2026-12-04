@@ -37,16 +37,16 @@ const (
 var keepers = map[string]string{board.EventCompleted: "kanban_complete", board.EventReview: "kanban_request_review"}
 
 // A session a follow names that is of another profile than the follow's, which the follow never tells
-var errForeign = errors.New("The session the follow names is of another profile, so it is not told.")
+var errForeign = errors.New("The follow's session belongs to another profile, so it is not notified.")
 
 // Tells the follow what became of its task since it last heard: a ping for each event, for a follow that is pinged, then a wake of the
 // session the follow's place talks in, for one that wakes it. The events are taken for the follow first, so no other icebath tells them
-// too; when a delivery fails they go back to it to be told again, the pings told already left out, and a follow whose deliveries keep
+// too. When a delivery fails they go back to it to be told again, the pings told already left out, and a follow whose deliveries keep
 // failing is dropped. A follow of an archived task goes once it was told
 func (n *Notifier) deliver(ctx context.Context, store *board.Store, sub board.Subscription) {
 	events, err := store.Take(ctx, sub, kinds)
 	if err != nil {
-		log.Warn().Str("board", store.Slug()).Str("task", sub.Task).Err(err).Msg("The news of a followed task could not be taken")
+		log.Warn().Str("board", store.Slug()).Str("task", sub.Task).Err(err).Msg("A followed task's updates could not be claimed")
 		return
 	}
 	if len(events) == 0 {
@@ -103,12 +103,12 @@ func (n *Notifier) deliver(ctx context.Context, store *board.Store, sub board.Su
 	if !pinged && sub.Failures > 0 {
 		if err := store.Pinged(done, sub, sub.Pinged); err != nil {
 			log.Debug().Str("board", store.Slug()).Str("task", sub.Task).Err(err).
-				Msg("The failed deliveries of a follow could not be forgotten")
+				Msg("A follow's failed delivery count could not be reset")
 		}
 	}
 	if task.Status == board.Archived {
 		if _, err := store.Unsubscribe(done, sub.Task, sub.Place, sub.Chat, sub.Thread); err != nil {
-			log.Debug().Str("board", store.Slug()).Str("task", sub.Task).Err(err).Msg("The follow of an archived task could not be dropped")
+			log.Debug().Str("board", store.Slug()).Str("task", sub.Task).Err(err).Msg("An archived task's follow could not be dropped")
 		}
 	}
 }
@@ -149,7 +149,7 @@ func (n *Notifier) say(ctx context.Context, cfg *config.Config, sub board.Subscr
 	return err
 }
 
-// Starts a run of the words of a wake in the session the follow's place talks in, as its profile; the session woken, empty when there is
+// Starts a run of the words of a wake in the session the follow's place talks in, as its profile. The session woken, empty when there is
 // none to wake. ErrBusy when a reply runs there
 func (n *Notifier) rouse(ctx context.Context, cfg *config.Config, store *board.Store, sub board.Subscription, task board.Task,
 	words string) (string, error) {
@@ -167,9 +167,9 @@ func (n *Notifier) rouse(ctx context.Context, cfg *config.Config, store *board.S
 }
 
 // Session a wake of the follow goes to, one of the follow's profile, where compression went on with it: for a follow of a session that
-// session; for a follow of a chat the session the chat talks in now, whose reply the chat is posted, the person's own first where the chat
-// keeps one for each person, else the session the task was made from while that one is of the chat. Empty when there is none, so a wake
-// never goes to a session of another profile or of another chat
+// session. For a follow of a chat the session the chat talks in now, whose reply the chat is posted, the user's own first where the chat
+// keeps one for each person, otherwise the session the task was made from while that one is of the chat. Empty when there is none, so a
+// wake never goes to a session of another profile or of another chat
 func (n *Notifier) woken(ctx context.Context, cfg *config.Config, sub board.Subscription, task board.Task) (string, error) {
 	kept, err := n.host.Store(cfg)
 	if err != nil {
@@ -201,7 +201,7 @@ func (n *Notifier) woken(ctx context.Context, cfg *config.Config, sub board.Subs
 	if sub.Place == board.PlaceSession {
 		return own(sub.Chat)
 	}
-	// The chat's newest session as narrowly as the follow names the chat first: the person's own, then any of the chat of its kind, then any
+	// The chat's newest session as narrowly as the follow names the chat first: the user's own, then any of the chat of its kind, then any
 	// of the chat, as a follow made by naming a chat may hold no person and no kind of its own
 	for _, narrow := range slices.Compact([]struct{ person, kind string }{{sub.Person, sub.Kind}, {"", sub.Kind}, {"", ""}}) {
 		current, err := kept.PeerSession(ctx, sub.Place, &sessionsv1.Peer{ChatId: sub.Chat, ThreadId: sub.Thread, ChatType: narrow.kind,
@@ -219,12 +219,12 @@ func (n *Notifier) woken(ctx context.Context, cfg *config.Config, sub board.Subs
 // Hands the events taken back to the follow uncounted, to be told at the next look, even as icebath stops
 func (n *Notifier) handBack(ctx context.Context, store *board.Store, sub board.Subscription) {
 	if _, err := store.Rewind(context.WithoutCancel(ctx), sub, sub.Seen, 0); err != nil {
-		log.Warn().Str("board", store.Slug()).Str("task", sub.Task).Err(err).Msg("The news of a followed task could not be handed back")
+		log.Warn().Str("board", store.Slug()).Str("task", sub.Task).Err(err).Msg("A followed task's updates could not be requeued")
 	}
 }
 
 // Hands the events taken back to the follow after a delivery failed. Nothing counts when icebath stops, the session is busy with a reply
-// or the chat app went away meanwhile; any other failure counts, and a follow whose deliveries failed too often in a row is dropped, as
+// or the chat app went away meanwhile. Any other failure counts, and a follow whose deliveries failed too often in a row is dropped, as
 // is one whose place refused it for good, such as a chat that is gone, a session deleted or one of another profile, at once
 func (n *Notifier) failed(ctx context.Context, store *board.Store, sub board.Subscription, cause error) {
 	if ctx.Err() != nil || errors.Is(cause, runner.ErrBusy) || errors.Is(cause, runner.ErrStopping) || errors.Is(cause, gateway.ErrOffline) ||
@@ -242,7 +242,7 @@ func (n *Notifier) failed(ctx context.Context, store *board.Store, sub board.Sub
 	switch {
 	case err != nil:
 		log.Warn().Str("board", store.Slug()).Str("task", sub.Task).Err(err).AnErr("failure", cause).
-			Msg("The news of a followed task could not be handed back after its delivery failed")
+			Msg("A followed task's updates could not be requeued after a failed delivery")
 	case dropped && refused:
 		log.Warn().Str("board", store.Slug()).Str("task", sub.Task).Str("place", sub.Place).Str("chat", sub.Chat).Err(cause).
 			Msg("Dropped a follow whose place refused it for good")
@@ -257,7 +257,7 @@ func (n *Notifier) failed(ctx context.Context, store *board.Store, sub board.Sub
 
 // MEDIA lines of the files the handoff of the event brought, nothing for an event of no handoff. A chat is sent each file from a copy in
 // the media cache of the follow's profile, which its apps send from whether the profile's commands run on this computer or in a sandbox,
-// and none the profile's guards keep from being read; a session is told where each file is
+// and none the profile's guards keep from being read. A session is told where each file is
 func (n *Notifier) media(ctx context.Context, cfg *config.Config, store *board.Store, sub board.Subscription, task board.Task,
 	event board.Event) string {
 	if _, ok := keepers[event.Kind]; !ok {
@@ -270,7 +270,7 @@ func (n *Notifier) media(ctx context.Context, cfg *config.Config, store *board.S
 		if sub.Place != board.PlaceSession {
 			if refusal := n.host.Unreadable(cfg, path); refusal != "" {
 				log.Info().Str("board", store.Slug()).Str("task", task.ID).Str("path", path).Str("refusal", refusal).
-					Msg("The profile's guards keep a file a task handed back from the chat that follows it")
+					Msg("The profile's guards block a task's handoff file for the following chat")
 				continue
 			}
 			path = cached(cfg, f)
@@ -284,7 +284,7 @@ func (n *Notifier) media(ctx context.Context, cfg *config.Config, store *board.S
 }
 
 // Copy of the file in the media cache of the profile of the settings, under the name it goes by, which a chat of the profile is sent
-// from; the file itself when no copy could be kept, such as one larger than a chat is sent
+// from. The file itself when no copy could be kept, such as one larger than a chat is sent
 func cached(cfg *config.Config, f file) string {
 	body, err := os.Open(f.path)
 	if err != nil {
@@ -294,7 +294,7 @@ func cached(cfg *config.Config, f file) string {
 	kept, err := mediacache.Keep(cfg, mediacache.Source{Name: f.name}, body, sendLimit)
 	if err != nil {
 		log.Debug().Str("path", f.path).Err(err).
-			Msg("A file a task handed back was not kept in the media cache, so a chat is sent it from where it is")
+			Msg("A task's handoff file was not stored in the media cache, so it is sent to the chat from its original path")
 		return f.path
 	}
 	return kept.Path
@@ -306,9 +306,9 @@ type file struct {
 }
 
 // Files of this computer the handoff of the event brought, each once by its path and once by its name: the artifacts it names, one named
-// by a relative path read in the task's folder; the copies the board kept of them as attachments of the task, which last once the task's
-// folder went, a copy kept under a numbered name, such as notes (2).md, going by the name of what it copies; then the files its words
-// name, as a person writes a path in a sentence
+// by a relative path read in the task's folder. The copies the board kept of them as attachments of the task, which last once the task's
+// folder went, a copy kept under a numbered name, such as notes (2).md, going by the name of what it copies. Then the files its words
+// name, as a user writes a path in a sentence
 func (n *Notifier) files(ctx context.Context, store *board.Store, task board.Task, event board.Event) []file {
 	kept := n.copies(ctx, store, task, event)
 	// Name of each kept copy by its path, which an artifact the board swapped for its copy names it by
@@ -354,7 +354,7 @@ func (n *Notifier) copies(ctx context.Context, store *board.Store, task board.Ta
 	events, _, err := store.Events(ctx, board.EventQuery{Task: task.ID, Kinds: []string{board.EventAttached, board.EventCompleted,
 		board.EventReview}})
 	if err != nil {
-		log.Debug().Str("board", store.Slug()).Str("task", task.ID).Err(err).Msg("The files of a handoff could not be read")
+		log.Debug().Str("board", store.Slug()).Str("task", task.ID).Err(err).Msg("A handoff's files could not be read")
 		return nil
 	}
 	made := map[string]bool{}
@@ -376,7 +376,7 @@ func (n *Notifier) copies(ctx context.Context, store *board.Store, task board.Ta
 	}
 	kept, err := store.Attachments(ctx, task.ID)
 	if err != nil {
-		log.Debug().Str("board", store.Slug()).Str("task", task.ID).Err(err).Msg("The attachments of a handoff could not be read")
+		log.Debug().Str("board", store.Slug()).Str("task", task.ID).Err(err).Msg("A handoff's attachments could not be read")
 		return nil
 	}
 	var out []board.Attachment
@@ -388,7 +388,7 @@ func (n *Notifier) copies(ctx context.Context, store *board.Store, task board.Ta
 	return out
 }
 
-// Words of the handoff a person may name files in: the summary of the run it closed, whole, else the start of it its event keeps, then
+// Words of the handoff a user may name files in: the summary of the run it closed, whole, otherwise the start of it its event keeps, then
 // the result of the task
 func (n *Notifier) words(ctx context.Context, store *board.Store, task board.Task, event board.Event) string {
 	summary := text(value(event.Payload, "summary"))

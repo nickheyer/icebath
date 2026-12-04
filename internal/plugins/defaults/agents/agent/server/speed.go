@@ -59,7 +59,7 @@ func withSpeed(extra, speed map[string]any) map[string]any {
 }
 
 // Tier the speed setting of the settings names: priority or ultrafast, asked with every request, or auto or cold, the fast one asked for a
-// while; empty at normal speed or for a word that names no tier
+// while. Empty at normal speed or for a word that names no tier
 func speedTier(settings *config.Config) string {
 	tier, err := provider.Tier(settings.GetString(agentconfig.ServiceTier))
 	if err != nil || !provider.StaticTier(tier) && !provider.BoundedTier(tier) {
@@ -88,7 +88,7 @@ func (r *run) speeder() *run {
 }
 
 // Tier the session's next request on the route asks for: the speed's own with every request, the fast one while the window of automatic or
-// first reply speed is open; none for a model whose provider refused the faster tier for the route's account, until it is asked again
+// first reply speed is open. None for a model whose provider refused the faster tier for the route's account, until it is asked again
 func (a *Agent) asking(r *run, settings *config.Config, instance provider.Instance, route provider.Route) string {
 	now, at := time.Now(), r.speeder()
 	tier := speedTier(settings)
@@ -131,7 +131,7 @@ func (a *Agent) requestFields(r *run, settings *config.Config, instance provider
 	return extra
 }
 
-// A reply starts: the window of automatic and first reply speed closes, then opens for Fast window where a person waits on the reply, for
+// A reply starts: the window of automatic and first reply speed closes, then opens for Fast window where a user waits on the reply, for
 // first reply speed on the session's first reply alone. A subagent has none of its own, riding the window of its root. The windows of the
 // session are told of a window that opened, and again once it closes
 func (a *Agent) beginFast(ctx context.Context, r *run, settings *config.Config, watched bool) {
@@ -147,7 +147,7 @@ func (a *Agent) beginFast(ctx context.Context, r *run, settings *config.Config, 
 	}
 }
 
-// Whether the session's transcript holds nothing of the model or a tool, and of the person nothing but the message the reply answers
+// Whether the session's transcript holds nothing of the model or a tool, and of the user nothing but the message the reply answers
 func (a *Agent) firstReply(ctx context.Context, r *run) bool {
 	store, err := a.store()
 	if err != nil {
@@ -171,7 +171,7 @@ func (a *Agent) firstReply(ctx context.Context, r *run) bool {
 	return said <= 1
 }
 
-// The person steered the reply or answered its question, so they are at the keyboard: the fast window the reply opened runs its whole
+// The user steered the reply or answered its question, so they are at the keyboard: the fast window the reply opened runs its whole
 // length again, the windows told. Takes no lock of the run's, so it may be called holding one
 func (a *Agent) heard(r *run) {
 	if r.speed.window.Extend(time.Now()) {
@@ -195,7 +195,7 @@ func (a *Agent) timeFast(r *run) {
 	r.speed.closes = time.AfterFunc(time.Until(until), func() { a.changed(r) })
 }
 
-// Faster tier that served a call in the words /fast takes, fast or ultrafast; empty for the usual one
+// Faster tier that served a call in the words /fast takes, fast or ultrafast. Empty for the usual one
 func tierServed(tier string) string {
 	switch tier {
 	case "fast", "priority":
@@ -209,13 +209,13 @@ func tierServed(tier string) string {
 }
 
 // What a request asked of the tiers, by the tier's name: priority for Priority Processing, fast mode and a fast deployment, ultrafast,
-// flex; empty for none
+// flex. Empty for none
 func askedTier(extra map[string]any) string {
 	return provider.AskedTier(extra)
 }
 
 // A request that asked for a faster tier came back: one the provider refused for the model on the account is left out of the session's
-// requests until it is asked again, the transport having told the person; what hears of it is told how each such request was served
+// requests until it is asked again, the transport having told the user. What hears of it is told how each such request was served
 func (a *Agent) served(r *run, route provider.Route, request *provider.Request, response *provider.Response) {
 	asked := askedTier(request.Extra)
 	if asked == "" {
@@ -235,7 +235,7 @@ func (a *Agent) served(r *run, route provider.Route, request *provider.Request, 
 			break
 		}
 		log.Warn().Str("session", r.sessionID()).Str("model", route.Model).
-			Msgf("The provider refused the faster tier for this account; asking for the usual one until %s", until.Format(time.TimeOnly))
+			Msgf("The provider refused the faster tier for this account, using the normal tier until %s", until.Format(time.TimeOnly))
 		go a.changed(r)
 	case tier != nil && tier.Tier != "" && tier.Tier != "default" && tier.Tier != "standard":
 		outcome = SpeedServed
@@ -256,9 +256,9 @@ func (a *Agent) speedOf(r *run) (string, string) {
 	return speedOn(settings, instance, route, err)
 }
 
-// The speed the settings ask the model for in words: normal, fast, ultrafast, auto or cold; and the service tier requests on the route carry
-// for it, the fast one for auto and cold, empty at normal speed, where the route's model has no faster tier, or for a route that could not
-// be worked out
+// The speed the settings ask the model for in words: normal, fast, ultrafast, auto or cold. And the service tier requests on the route
+// carry for it, the fast one for auto and cold, empty at normal speed, where the route's model has no faster tier, or for a route that
+// could not be worked out
 func speedOn(settings *config.Config, instance provider.Instance, route provider.Route, err error) (string, string) {
 	tier := speedTier(settings)
 	asked := windowed(tier)
@@ -289,7 +289,7 @@ func (a *Agent) speedFrom(r *run) string {
 }
 
 // What the status line of the session says of its speed: the speed its requests ask for, nothing at normal speed, where the model has
-// no faster tier or its provider refused it for the account; and when the window of automatic and first reply speed closes, zero while it
+// no faster tier or its provider refused it for the account. And when the window of automatic and first reply speed closes, zero while it
 // is closed. First reply speed says nothing once its window closed for good
 func (a *Agent) speedShown(r *run) (string, time.Time) {
 	settings := a.settings(r)
@@ -307,7 +307,7 @@ func (a *Agent) speedShown(r *run) (string, time.Time) {
 }
 
 // A model whose provider refused the faster tier for one of its accounts, left out of the requests on that account until Until: the
-// provider and the account by the names a person knows them by, the account empty for the credential outside the accounts
+// provider and the account by the names a user knows them by, the account empty for the credential outside the accounts
 type Slowed struct {
 	Provider, Account, Model string
 	Until                    time.Time
@@ -343,7 +343,7 @@ func (a *Agent) speedState(r *run) (string, *timestamppb.Timestamp) {
 }
 
 // The speed the session runs at and whether its model has it, as /fast alone says: for automatic and first reply speed how long the window
-// lasts and whether it is open now; a model whose provider refused the faster tier for the account, until when; where the speed comes from
+// lasts and whether it is open now. A model whose provider refused the faster tier for the account, until when. Where the speed comes from
 func (a *Agent) SpeedNow(id string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -364,13 +364,13 @@ func (a *Agent) SpeedNow(id string) (string, error) {
 	case speed == provider.SpeedAuto:
 		text = "This session runs at automatic speed: fast for " + length + " after each message you send, then normal."
 	case speed == provider.SpeedCold:
-		text = "This session runs fast on its first reply alone, for " + length + ", then normal."
+		text = "This session only runs fast on its first reply, for " + length + ", then normal."
 	default:
 		text = "This session runs at " + speed + " speed."
 	}
 	switch from := a.speedFrom(r); {
 	case from == speedSubagent:
-		text += " The subagent's task or Speed of the subagent settings asked for it."
+		text += " The subagent's task or the subagent Speed setting requested it."
 	case from == speedProfile && speed != provider.SpeedNormal:
 		text += " New sessions run at it too."
 	}
@@ -433,8 +433,8 @@ func (a *Agent) ToggleSpeed(ctx context.Context, id string, global bool) (string
 	return set(ctx, id, next, false)
 }
 
-// Sets the speed of new sessions of the session's profile, as Speed keeps it; with clear new sessions run at normal speed again. The note the
-// control gives, which says so when the session keeps its own
+// Sets the speed of new sessions of the session's profile, as Speed keeps it. With clear new sessions run at normal speed again. The note
+// the control gives, which says so when the session keeps its own
 func (a *Agent) SetProfileSpeed(ctx context.Context, id, speed string, clear bool) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -451,7 +451,7 @@ func (a *Agent) SetProfileSpeed(ctx context.Context, id, speed string, clear boo
 	}
 	a.respeed(r)
 	a.changed(r)
-	said := "Speed is now " + provider.SpeedTitle(value) + " in new sessions of the profile."
+	said := "Speed is now " + provider.SpeedTitle(value) + " in new sessions for the profile."
 	if a.speedFrom(r) == speedChat {
 		said += " This session keeps its own, " + provider.SpeedTitle(provider.TierWord(speedTier(a.ownSettings(r)))) +
 			": /fast reset lets the profile's take over."

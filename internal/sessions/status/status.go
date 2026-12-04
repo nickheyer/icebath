@@ -54,7 +54,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			disk := status.Row{Label: "Disk", Value: strs.Size(float64(free)) + " free of " + strs.Size(float64(total))}
 			if sessions.Low(free, total) {
 				disk.Mark = status.Warn
-				disk.Notes = []string{"The disk of the session store is low on room. /autoprune removes old sessions."}
+				disk.Notes = []string{"The session store's disk is low on space. /autoprune removes old sessions."}
 			}
 			kept.Rows = append(kept.Rows, disk)
 		}

@@ -51,7 +51,7 @@ func LadderOptions() []config.Option {
 	return options
 }
 
-// Name of an effort as a person reads it, the one list of their names every page and text reads
+// Name of an effort as a user reads it, the one list of their names every page and text reads
 func EffortTitle(effort string) string {
 	if title := effortTitles[effort]; title != "" {
 		return title
@@ -132,7 +132,7 @@ func Overridden(model string, overrides map[string]any, order []string) (string,
 	return effort, ok
 }
 
-// Entry of the per-model overrides that gives the model its effort, as Overridden finds it, with the effort; false when none does
+// Entry of the per-model overrides that gives the model its effort, as Overridden finds it, with the effort. false when none does
 func OverriddenBy(model string, overrides map[string]any, order []string) (string, string, bool) {
 	model = strings.TrimSpace(model)
 	if model == "" || len(overrides) == 0 {
@@ -204,7 +204,7 @@ type Effortful interface {
 }
 
 // Keys of the settings of the profile's effort and of its efforts by model, as the registrant owning them declares them, those of the
-// registries nested in this one included; false when none does
+// registries nested in this one included. false when none does
 func (r *Registry) EffortKeys() (effort, overrides string, ok bool) {
 	if r == nil {
 		return "", "", false
@@ -228,7 +228,7 @@ func (r *Registry) Overridden(cfg *config.Config, model string) (string, bool) {
 	return Overridden(model, table, cfg.Order(key))
 }
 
-// Effort a model of the profile thinks with where nothing of its own names one: the per-model override, else the profile's one effort;
+// Effort a model of the profile thinks with where nothing of its own names one: the per-model override, otherwise the profile's one effort;
 // false when neither names one
 func (r *Registry) EffortOf(cfg *config.Config, model string) (string, bool) {
 	if effort, ok := r.Overridden(cfg, model); ok {

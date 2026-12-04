@@ -49,7 +49,7 @@ func readTable(path string) (*table, error) {
 	return t, nil
 }
 
-// Index of the first line of fields the match takes, -1 for none; comments and lines of too few fields are no records
+// Index of the first line of fields the match takes, -1 for none. Comments and lines of too few fields are no records
 func (t *table) find(least int, match func(fields []string) bool) int {
 	for i, line := range t.lines {
 		if strings.HasPrefix(line, "#") {
@@ -89,12 +89,12 @@ func (t *table) write() error {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is no plain file, so icebath does not change it.", t.path)
+		return fmt.Errorf("%s is not a regular file, so icebath does not change it.", t.path)
 	}
 	st, _ := info.Sys().(*syscall.Stat_t)
 	data := []byte(strings.Join(t.lines, "\n") + "\n")
 	temp := t.path + "+"
-	// One left by a change cut short; the lock this process holds says no other change is under way
+	// One left by a change cut short. The lock this process holds says no other change is under way
 	os.Remove(temp)
 	f, err := os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, info.Mode().Perm())
 	if err != nil {
@@ -117,7 +117,7 @@ func (t *table) write() error {
 		// O_NOFOLLOW without O_DIRECTORY refuses a link with ELOOP
 		in, err := os.OpenFile(t.path, os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 		if errors.Is(err, syscall.ELOOP) {
-			return fmt.Errorf("%s turned into a link while icebath wrote it, so it was left as it is.", t.path)
+			return fmt.Errorf("%s turned into a link while icebath wrote it, so it was left alone.", t.path)
 		}
 		if err != nil {
 			return err
@@ -160,7 +160,7 @@ func (t *table) fill(f *os.File, st *syscall.Stat_t, mode os.FileMode, data []by
 func lockAccounts(work func() error) error {
 	f, err := os.OpenFile(pwdLock, os.O_WRONLY|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
 	if errors.Is(err, syscall.ELOOP) {
-		return fmt.Errorf("The lock of the account databases, %s, is a link, which icebath never follows here.", pwdLock)
+		return fmt.Errorf("The account database lock %s is a link, which icebath never follows here.", pwdLock)
 	}
 	if err != nil {
 		return err
@@ -176,13 +176,13 @@ func lockAccounts(work func() error) error {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("Another program held the lock of the account databases, %s, for %s.", pwdLock, pwdWait)
+			return fmt.Errorf("Another program kept the account database lock %s for %s.", pwdLock, pwdWait)
 		}
 	}
 	return work()
 }
 
-// The account of the name as the databases give it, its groups those that list it as a member; false when there is none
+// The account of the name as the databases give it, its groups those that list it as a member. false when there is none
 func lookup(name string) (server.Account, bool, error) {
 	passwd, err := readTable(passwdPath)
 	if err != nil {
@@ -196,7 +196,7 @@ func lookup(name string) (server.Account, bool, error) {
 	uid, errUID := strconv.Atoi(fields[2])
 	gid, errGID := strconv.Atoi(fields[3])
 	if errUID != nil || errGID != nil {
-		return server.Account{}, false, fmt.Errorf("The line of %s in %s holds no numbers for its ids.", name, passwdPath)
+		return server.Account{}, false, fmt.Errorf("The line for %s in %s has non-numeric ids.", name, passwdPath)
 	}
 	account := server.Account{Name: name, UID: uid, GID: gid, Home: fields[5], Shell: fields[6]}
 	group, err := readTable(groupPath)
@@ -219,8 +219,8 @@ func lookup(name string) (server.Account, bool, error) {
 }
 
 // Gives the account of the name the ids asked for, zero leaving one as it is: the uid of its passwd line, and the gid of that line and of
-// its own group, the group of its name, else the one of its gid. An id another account or group has too is taken anyway, as usermod -o
-// and groupmod -o take one. What was done, as sentences a person reads
+// its own group, the group of its name, otherwise the one of its gid. An id another account or group has too is taken anyway, as usermod -o
+// and groupmod -o take one. What was done, as sentences a user reads
 func remap(name string, uid, gid int) ([]string, error) {
 	var done []string
 	err := lockAccounts(func() error {
@@ -242,7 +242,7 @@ func remap(name string, uid, gid int) ([]string, error) {
 			wanted := strconv.Itoa(uid)
 			line := "The account " + name + " takes the uid " + wanted + " in place of " + was + "."
 			if other := passwd.find(7, func(f []string) bool { return f[2] == wanted && f[0] != name }); other >= 0 {
-				line += " The account " + passwd.fields(other)[0] + " of the image has that uid too, and its files are the same user's."
+				line += " The image account " + passwd.fields(other)[0] + " has that uid too, so both accounts own the same files."
 			}
 			fields[2] = wanted
 			passwd.set(at, fields)
@@ -282,7 +282,7 @@ func remap(name string, uid, gid int) ([]string, error) {
 }
 
 // Adds the account of the name to the members of the group of the id, made with the name given, or host and that name when another id
-// has it, should the image have no group of the id; the name of the group it joined
+// has it, should the image have no group of the id. The name of the group it joined
 func addMember(name string, gid int, called string) (string, error) {
 	joined := ""
 	err := lockAccounts(func() error {

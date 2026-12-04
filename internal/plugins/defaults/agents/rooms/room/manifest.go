@@ -62,20 +62,20 @@ func (f File) Check() error {
 	name := strings.TrimSpace(f.Name)
 	switch {
 	case !fileID.MatchString(f.ID):
-		return refuse(causeFile, "A file of a message is named by the id the room gave it as it was uploaded, and %q is none.", f.ID)
+		return refuse(causeFile, "%q is not a room file id. Use the id returned by the upload.", f.ID)
 	case f.Kind != FileImage && f.Kind != FilePDF && f.Kind != FileOther:
 		return refuse(causeFile, "The file %s is listed as a kind the room does not keep. A file is an image, a pdf or a file.", f.Name)
 	case f.Size <= 0 || f.Size > MaxFileBytes:
-		return refuse(causeFile, "The file %s is empty or over the %d bytes one file of a room may take.", f.Name, MaxFileBytes)
+		return refuse(causeFile, "The file %s is empty or over the room's %d byte limit per file.", f.Name, MaxFileBytes)
 	case utf8.RuneCountInString(f.Mime) > maxFileType || !fileType.MatchString(f.Mime):
-		return refuse(causeFile, "The file %s is listed with a type that is no media type in lower case, such as image/png.", f.Name)
+		return refuse(causeFile, "The file %s has a type that is not a lower case media type such as image/png.", f.Name)
 	case f.Kind == FileImage && !strings.HasPrefix(f.Mime, "image/"):
 		return refuse(causeFile, "The file %s is listed as an image, so its type starts with image/.", f.Name)
 	case f.Kind == FilePDF && f.Mime != "application/pdf":
 		return refuse(causeFile, "The file %s is listed as a pdf, so its type is application/pdf.", f.Name)
 	case name != f.Name || name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxFileName || name == "." ||
 		name == ".." || strings.ContainsAny(name, "/\\\x00\n\r"):
-		return refuse(causeFile, "A file of a message is listed by a bare name of up to %d characters, with no folder before it.", maxFileName)
+		return refuse(causeFile, "A message file needs a bare name with up to %d characters and no folder.", maxFileName)
 	}
 	return nil
 }
@@ -84,7 +84,7 @@ func (f File) Check() error {
 // more bytes than one message takes
 func checkFiles(files []File) error {
 	if len(files) > MaxMessageFiles {
-		return refuse(causeFile, "A message carries %d files at most.", MaxMessageFiles)
+		return refuse(causeFile, "A message can have %d files at most.", MaxMessageFiles)
 	}
 	seen := map[string]bool{}
 	var total int64
@@ -99,7 +99,7 @@ func checkFiles(files []File) error {
 		total += listed.Size
 	}
 	if total > MaxMessageBytes {
-		return refuse(causeFile, "The files of one message take %d bytes at most together.", MaxMessageBytes)
+		return refuse(causeFile, "One message's files are limited to %d bytes in total.", MaxMessageBytes)
 	}
 	return nil
 }
@@ -108,7 +108,7 @@ func checkFiles(files []File) error {
 // the event it came with, no more of them and no more bytes than one reply is handed
 func checkBound(files []Bound) error {
 	if len(files) > MaxTaskFiles {
-		return refuse(causeFile, "A member is handed %d files at most for one reply.", MaxTaskFiles)
+		return refuse(causeFile, "A member can get %d files at most for one reply.", MaxTaskFiles)
 	}
 	seen := map[string]bool{}
 	var total int64
@@ -116,23 +116,23 @@ func checkBound(files []Bound) error {
 		if err := bound.File.Check(); err != nil {
 			return err
 		}
-		if err := exact(bound.Event, "id of the event a file came with"); err != nil {
+		if err := exact(bound.Event, "file event id"); err != nil {
 			return err
 		}
 		if seen[bound.ID] {
-			return refuse(causeFile, "The file %s is handed twice for one reply.", bound.Name)
+			return refuse(causeFile, "The file %s is listed twice for one reply.", bound.Name)
 		}
 		seen[bound.ID] = true
 		total += bound.Size
 	}
 	if total > MaxTaskBytes {
-		return refuse(causeFile, "The files a member is handed for one reply take %d bytes at most together.", MaxTaskBytes)
+		return refuse(causeFile, "A member's files for one reply are limited to %d bytes in total.", MaxTaskBytes)
 	}
 	return nil
 }
 
 // Keeps the files of a message for good as its event is written: each must be committed to this event of this room, shown to whoever
-// reads the room and as the message lists it; ErrFiles for one that is not. A file that is still kept when its event is written is
+// reads the room and as the message lists it. ErrFiles for one that is not. A file that is still kept when its event is written is
 // kept whatever its time, as the event of a reply may be written long after the reply ended: whether a file past its time goes is the
 // sweep's to decide, never this write's
 func (t *tx) retain(ctx context.Context, room, event string, files []File) error {

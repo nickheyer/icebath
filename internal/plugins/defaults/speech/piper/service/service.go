@@ -59,7 +59,7 @@ func resolve(ctx context.Context, job *speech.Job, name string) (voice, error) {
 	return fetch(ctx, job, name)
 }
 
-// The voice of the settings loaded into the engine, the scales that are set over its own; refused where the engine has no build
+// The voice of the settings loaded into the engine, the scales that are set over its own. Refused where the engine has no build
 func (p *piper) load(ctx context.Context, job *speech.Job) (*sherpa.Voice, error) {
 	if !sherpa.Supported() {
 		return nil, speech.Absent("Piper can't run on this computer, because the local speech engine has no build for it. Pick another service in " +

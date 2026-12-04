@@ -68,15 +68,15 @@ func (t *Triage) Pending(ctx context.Context, store *board.Store, tenant string)
 
 // Whether the helper task of the name has a model to run on for the profile
 func (t *Triage) Ready(cfg *config.Config, task string) bool {
-	// A helper session runs on the provider its settings name, else on one of the profile's own with the profile's model, so it has a
+	// A helper session runs on the provider its settings name, otherwise on one of the profile's own with the profile's model, so it has a
 	// model wherever the profile has a provider
 	held := auxiliary.Held(cfg, t.providers, task)
 	return held.Provider != "" || len(t.providers.Instances(cfg)) > 0
 }
 
 // Limits of the board's warnings as the shared settings give them, and whether the helper models that write up and split triage tasks have
-// a model to run on for the planner profile: the one the settings name while it is a profile of this computer, else the default, as the
-// splits run. The one reading of them that /kanban, the screen and the workers' kanban_show share
+// a model to run on for the planner profile: the one the settings name while it is a profile of this computer, otherwise the default, as
+// the splits run. The one reading of them that /kanban, the screen and the workers' kanban_show share
 func (t *Triage) Health() board.Health {
 	cfg := t.config
 	planner := strings.TrimSpace(cfg.GetString(kanbanconfig.Planner))
@@ -92,7 +92,7 @@ func (t *Triage) Health() board.Health {
 		Decomposer: t.Ready(owner, kanbanconfig.DecomposeTask)}
 }
 
-// The task when it waits in triage, else why it is neither written up nor split
+// The task when it waits in triage, otherwise why it is neither written up nor split
 func (t *Triage) waiting(ctx context.Context, store *board.Store, id string) (board.Task, string) {
 	task, err := store.Task(ctx, id)
 	switch {
@@ -106,7 +106,7 @@ func (t *Triage) waiting(ctx context.Context, store *board.Store, id string) (bo
 	return task, ""
 }
 
-// Profiles of this computer, the default first, each with what it is described as; and their names
+// Profiles of this computer, the default first, each with what it is described as. And their names
 func (t *Triage) roster() ([]member, map[string]bool) {
 	names := t.boards.Profiles()
 	roster, known := make([]member, 0, len(names)), make(map[string]bool, len(names))
@@ -117,7 +117,7 @@ func (t *Triage) roster() ([]member, map[string]bool) {
 	return roster, known
 }
 
-// First of the names that is a profile of this computer, else the fallback
+// First of the names that is a profile of this computer, otherwise the fallback
 func pick(known map[string]bool, fallback string, names ...string) string {
 	for _, name := range names {
 		if name = strings.TrimSpace(name); known[name] {
@@ -139,7 +139,7 @@ const (
 
 // One question a helper model is asked of a task
 type question struct {
-	// Helper task that answers it, and what a person calls that task
+	// Helper task that answers it, and what a user calls that task
 	task, title string
 	// Board and task it is about
 	board, id string
@@ -170,7 +170,7 @@ func (t *Triage) ask(ctx context.Context, as string, q question) (string, string
 	held := auxiliary.Held(cfg, t.providers, q.task)
 	if held.Missing != "" {
 		log.Warn().Str("task", q.task).Str("profile", as).Str("provider", held.Missing).
-			Msg("A helper model of the task board names a provider the profile no longer has, so it runs on the profile's own model")
+			Msg("A task board helper model uses a provider that the profile no longer has, so it runs on the profile's own model")
 	}
 	limit := cfg.GetDuration(auxiliary.Task{Name: q.task}.Key(auxiliaryconfig.Timeout))
 	if limit <= 0 {
@@ -207,11 +207,11 @@ func (t *Triage) forget(ctx context.Context, cfg *config.Config, session string)
 	}
 	store, err := t.host.Store(cfg)
 	if err != nil {
-		log.Debug().Str("session", session).Err(err).Msg("The session of a helper model of the task board was not deleted")
+		log.Debug().Str("session", session).Err(err).Msg("A task board helper model's session was not deleted")
 		return
 	}
 	if _, err := store.Delete(context.WithoutCancel(ctx), session); err != nil {
-		log.Debug().Str("session", session).Err(err).Msg("The session of a helper model of the task board was not deleted")
+		log.Debug().Str("session", session).Err(err).Msg("A task board helper model's session was not deleted")
 	}
 }
 

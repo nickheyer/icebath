@@ -25,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Label in the prompt that stands for the image in the file it names, attached to the message as it is sent; the model reads the label
+// Label in the prompt that stands for the image in the file it names, attached to the message as it is sent. The model reads the label
 // with the message, so it knows the file the image came from
 var imageLabel = regexp.MustCompile(`\[\[ Image: ([^\n]+?) \]\]`)
 
@@ -57,7 +57,7 @@ func inspect(path string) (string, int, int, error) {
 	}
 	if info.Size() > maxImage {
 		said := lang.Window()
-		return "", 0, 0, lang.Errorf("The image is %s; the limit is %s.", said.Size(float64(info.Size())), said.Size(maxImage))
+		return "", 0, 0, lang.Errorf("The image is %s, and the limit is %s.", said.Size(float64(info.Size())), said.Size(maxImage))
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -120,7 +120,7 @@ type dropped struct {
 }
 
 // What the paths of a paste name: each image a label that attaches it, each other file and each folder what Mention writes for it, the
-// path as it was written where Mention writes nothing, and the rest of the line after them; false when the paste is no drop. A paste of
+// path as it was written where Mention writes nothing, and the rest of the line after them. false when the paste is no drop. A paste of
 // several lines is one only when nothing but paths is in it, so a pasted text that starts with a path stays text
 func (c *Composer) dropOf(content, base string) (dropped, bool) {
 	drop := filedrop.Detect(content, base)
@@ -129,7 +129,7 @@ func (c *Composer) dropOf(content, base string) (dropped, bool) {
 	}
 	var out dropped
 	var parts []string
-	// A file or a folder as Mention writes it, said among what was attached; the path as it was where Mention writes nothing
+	// A file or a folder as Mention writes it, said among what was attached. The path as it was where Mention writes nothing
 	mention := func(path string, folder bool) (string, bool) {
 		if c.Mention != nil {
 			if written := c.Mention(path, folder); written != "" {
@@ -188,7 +188,7 @@ func (c *Composer) dropOf(content, base string) (dropped, bool) {
 }
 
 // Takes a paste that looks like the paths of files dropped on the terminal: the paste goes in as text at once, then what its paths name is
-// read off the UI loop and put in place of it as one more edit, so undo takes it back to the paths as text; the prompt left alone when it
+// read off the UI loop and put in place of it as one more edit, so undo takes it back to the paths as text. The prompt left alone when it
 // changed meanwhile
 func (c *Composer) drop(msg tea.PasteMsg) tea.Cmd {
 	before := c.snap()
@@ -267,7 +267,7 @@ func (c *Composer) carriesImages(text string) bool {
 // Sends the message with the images it carries, read off the UI loop: those its labels name, and the one whose path was typed at its
 // start, as a terminal that pastes no text as a paste types a dropped path, which takes a label in its place and leaves the rest as the
 // message, alpha's question when nothing follows. The images are read from the message as typed, then its chips of pastes are expanded. An
-// image that can't be read is said in a notice, and the message goes without it; so is a file attached to the prompt that was recalled
+// image that can't be read is said in a notice, and the message goes without it. So is a file attached to the prompt that was recalled
 // with it and can't be read any more
 func (c *Composer) sendImages(session, text string, files []Attachment, chips []Chip) tea.Cmd {
 	base := c.base()

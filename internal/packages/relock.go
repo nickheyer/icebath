@@ -77,7 +77,7 @@ type relocking struct {
 
 // Works out again with the pinned uv, for every platform, the Python sets of the names, every declared one when none are named or when the
 // others were not worked out for the pinned Python, and keeps the result over the declared resolutions for every profile of this computer,
-// under the document's lock; the names of the sets whose packages moved
+// under the document's lock. The names of the sets whose packages moved
 func (h *Packages) relock(ctx context.Context, cfg *config.Config, names []string, r Reporter) ([]string, error) {
 	uvBin, python, _, err := h.toolchain(ctx, cfg, true, true, r)
 	if err != nil {
@@ -121,7 +121,7 @@ func (h *Packages) relock(ctx context.Context, cfg *config.Config, names []strin
 	var moved []string
 	for _, name := range names {
 		entry := *declared[name]
-		r.Status(fmt.Sprintf("Working out the Python packages of %s…", entry.Title))
+		r.Status(fmt.Sprintf("Working out the Python packages of %s...", entry.Title))
 		if err := run.lockExtra(name, &entry); err != nil {
 			failure := Failure(entry.Title, fmt.Sprintf("Its Python packages could not be worked out for Python %s. %s", short, sentenceAbout(err.Error(), "")), "none")
 			if ie, ok := errors.AsType[*InstallError](err); ok {
@@ -162,7 +162,7 @@ func (h *Packages) relock(ctx context.Context, cfg *config.Config, names []strin
 	return moved, nil
 }
 
-// Puts back the packages this build pins for a Python set worked out again, under the document's lock; false when the set uses them already
+// Puts back the packages this build pins for a Python set worked out again, under the document's lock. false when the set uses them already
 // or was worked out for another Python than this build's sets, which only pinning that Python puts back
 func (h *Packages) resetExtra(name string) (bool, error) {
 	path := h.extrasPath()
@@ -298,7 +298,7 @@ func (r *relocking) resolve(name string, e *Extra) ([]Locked, map[string]string,
 	return packages, unsupported, err
 }
 
-// Packages a target builds from their sdist, none of their wheels serving it; one with neither marks the target unsupported
+// Packages a target builds from their sdist, none of their wheels serving it. One with neither marks the target unsupported
 func (r *relocking) sourceBuilds(packages []Locked, target string, unsupported map[string]string) ([]Locked, error) {
 	_, full, err := pinnedPython(r.h.lock())
 	if err != nil {

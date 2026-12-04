@@ -92,7 +92,7 @@ func detailed(text, detail string) string {
 // Text of a page on one line, escape sequences it carries dropped
 func plain(text string) string { return strs.Line(ansi.Strip(text)) }
 
-// The address the page ended up at, once the call answered; the one asked for until then. The address alone is read of the result, the
+// The address the page ended up at, once the call answered. The one asked for until then. The address alone is read of the result, the
 // text of the page skipped rather than copied
 func landed(call toolsapp.Call) string {
 	var p struct {
@@ -205,11 +205,12 @@ func images(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	}
 	shown := &toolsapp.Shown{Head: render.Dim(strs.Count(len(p.Images), "image"), look)}
 	for _, image := range p.Images {
-		about := plain(image.Alt)
-		if about == "" {
-			about = render.Dim("No description", look)
+		// An image without a description is listed by its address alone
+		row := render.Dim(plain(image.Src), look)
+		if about := plain(image.Alt); about != "" {
+			row = about + render.Dim("  "+plain(image.Src), look)
 		}
-		shown.Rows = append(shown.Rows, about+render.Dim("  "+plain(image.Src), look))
+		shown.Rows = append(shown.Rows, row)
 	}
 	shown.Open = len(shown.Rows) <= openRows
 	return shown
@@ -239,7 +240,7 @@ func evaluated(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown 
 		return nil
 	}
 	if p.Kind == "" {
-		return &toolsapp.Shown{Head: render.Dim("Camofox keeps no console log", look)}
+		return &toolsapp.Shown{Head: render.Dim("Camofox has no console log", look)}
 	}
 	switch value := p.Result.(type) {
 	case nil:

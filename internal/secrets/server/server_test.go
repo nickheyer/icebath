@@ -12,7 +12,7 @@ import (
 	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
 )
 
-// A store that fills named variables from keeper:// references, with a credential whose variable its section names; it is never fetched
+// A store that fills named variables from keeper:// references, with a credential whose variable its section names. It is never fetched
 type keeper struct{}
 
 func (keeper) Spec() secrets.Spec {

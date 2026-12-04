@@ -198,7 +198,7 @@ func (r *registrant) createSandbox(ctx context.Context, cfg *config.Config, key 
 		return nil, err
 	}
 	if published["DISPLAY"] == "" {
-		return nil, errors.New("the screen inside the terminal backend's sandbox is gone; start it again")
+		return nil, errors.New("the screen inside the terminal backend's sandbox is gone. Start it again")
 	}
 	user, err := r.desktop.User(env)
 	if err != nil {
@@ -214,7 +214,7 @@ func (r *registrant) createSandbox(ctx context.Context, cfg *config.Config, key 
 	port, path, state := r.liveDevtools(env, user, dir)
 	if state == unknown {
 		lock.Unlock()
-		return nil, errors.New("the terminal backend's sandbox did not answer whether its browser is running; try again")
+		return nil, errors.New("the terminal backend's sandbox did not answer whether its browser is running. Try again")
 	}
 	local, err := func() (int, error) {
 		if state == gone {
@@ -251,7 +251,7 @@ func (r *registrant) confirm(cdp string, env terminal.Environment, port int) {
 	r.sandbox.mu.Unlock()
 }
 
-// Whether the sandbox's Chromium still serves the session's endpoint through the current forward; true when that can't be told
+// Whether the sandbox's Chromium still serves the session's endpoint through the current forward. true when that can't be told
 func (r *registrant) sandboxAlive(ctx context.Context, cfg *config.Config, s *session) bool {
 	lease := r.terminal.Held(cfg, "", "")
 	if lease == nil {

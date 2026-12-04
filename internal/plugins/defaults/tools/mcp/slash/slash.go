@@ -34,7 +34,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 // Words /mcp-events takes
 const eventsUsage = "[pause|resume|remove|forget <number>]"
 
-// Lists the event subscriptions of the session's profile, each numbered with how it stands and its last delivery; or pauses, resumes or
+// Lists the event subscriptions of the session's profile, each numbered with how it stands and its last delivery. Or pauses, resumes or
 // removes the one of a number, or forgets that its event was allowed for good
 func (c commands) events(ctx context.Context, call *slash.Call) (string, error) {
 	cfg, err := c.sessions.Profile(ctx, c.config, call.SessionID)
@@ -43,7 +43,7 @@ func (c commands) events(ctx context.Context, call *slash.Call) (string, error) 
 	}
 	words := strings.Fields(strings.ToLower(call.Argument))
 	subs := c.manager.EventsOf(cfg)
-	// What the person allowed for good that no subscription shows, such as an event whose subscription was removed since, numbered after the
+	// What the user allowed for good that no subscription shows, such as an event whose subscription was removed since, numbered after the
 	// subscriptions
 	var lone []events.Grant
 	for _, grant := range c.manager.Subscriptions(cfg).Grants {
@@ -56,8 +56,8 @@ func (c commands) events(ctx context.Context, call *slash.Call) (string, error) 
 	if len(words) == 0 || words[0] == "list" {
 		lines := []string{strs.Count(len(subs), "event subscription") + ":", ""}
 		if len(subs) == 0 {
-			lines = []string{"No subscriptions to events of MCP servers. The agent makes one with the subscribe_event tool of a server whose " +
-				"settings turn events on."}
+			lines = []string{"No MCP server event subscriptions. The agent creates one with the subscribe_event tool on a server with " +
+				"events turned on in its settings."}
 		}
 		for i, sub := range subs {
 			last := "nothing delivered yet"

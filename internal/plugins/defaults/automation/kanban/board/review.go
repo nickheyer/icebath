@@ -23,8 +23,8 @@ type ReviewRequest struct {
 	Actor     string
 }
 
-// Hands a ready or running task to review, given to the reviewer named, else to the one whose review last sent it back; the files it names
-// inside its scratch workspace are kept as attachments first, which it gives back. It never counts toward a block loop
+// Hands a ready or running task to review, given to the reviewer named, otherwise to the one whose review last sent it back. The files it
+// names inside its scratch workspace are kept as attachments first, which it gives back. It never counts toward a block loop
 func (s *Store) RequestReview(ctx context.Context, id string, request ReviewRequest) (Landed, []Attachment, error) {
 	summary, metadata := strings.TrimSpace(redact.File(request.Summary, false)), scrubbed(request.Metadata)
 	// A profile is named in lower case, so a review given to Coder is one of coder
@@ -74,8 +74,8 @@ func (s *Store) RequestReview(ctx context.Context, id string, request ReviewRequ
 				return err
 			}
 			if !ok {
-				return &Refusal{Kind: RefusedReviewer, Message: fmt.Sprintf("the review that last sent the task %s back for changes left no "+
-					"reviewer on record, so name the reviewer to hand it to", id)}
+				return &Refusal{Kind: RefusedReviewer, Message: fmt.Sprintf("the last review that sent the task %s back for changes has no "+
+					"reviewer on record, so give the reviewer to assign", id)}
 			}
 			to = prior
 		}
@@ -131,7 +131,7 @@ func (s *Store) RequestReview(ctx context.Context, id string, request ReviewRequ
 			return err
 		}
 		if request.Run == 0 && task.Status == Running {
-			t.later(func() { s.stop(task, task.Run, "The task was handed to review on the task board.") })
+			t.later(func() { s.stop(task, task.Run, "The task was sent to review on the task board.") })
 		}
 		landed = Landed{Task: id, Run: closed, Status: Review}
 		return nil
@@ -144,7 +144,7 @@ func (s *Store) RequestReview(ctx context.Context, id string, request ReviewRequ
 }
 
 // Sends a task a review runs back to its implementer with the changes to make, to ready or to todo while a parent is open, never counting
-// toward a block loop; the implementer
+// toward a block loop. The implementer
 func (s *Store) RequestChanges(ctx context.Context, id string, run int64, reason, actor string) (Landed, string, error) {
 	reason = strings.TrimSpace(redact.File(reason, false))
 	if reason == "" {
@@ -173,13 +173,13 @@ func (s *Store) RequestChanges(ctx context.Context, id string, run int64, reason
 			return err
 		}
 		if open.Lane != Review {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the run %d of the task %s was not claimed from review, so it can't send the "+
-				"task back for changes; block the task if it waits on something", task.Run, id)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the run %d on the task %s was not claimed from review, so it can't send the "+
+				"task back for changes. Block the task if it is waiting on something", task.Run, id)}
 		}
 		var text string
 		err = t.QueryRow(`SELECT payload FROM task_events WHERE task_id = ? AND kind = ? ORDER BY id DESC LIMIT 1`, id, EventReview).Scan(&text)
 		if errors.Is(err, sql.ErrNoRows) {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s was never handed to review, so there is no implementer to "+
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s was never sent to review, so there is no implementer to "+
 				"send it back to", id)}
 		}
 		if err != nil {
@@ -187,8 +187,8 @@ func (s *Store) RequestChanges(ctx context.Context, id string, run int64, reason
 		}
 		back, _ := jsonMap(text)["implementer"].(string)
 		if back = strings.TrimSpace(back); back == "" {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the review hand-off of the task %s names no implementer, so there is "+
-				"nobody to send it back to; give the task to a profile with /kanban assign, then reopen the review", id)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the review handoff for the task %s has no implementer, so it can't be "+
+				"sent back. Assign the task to a profile with /kanban assign, then reopen the review", id)}
 		}
 		parents, err := t.open(id)
 		if err != nil {
@@ -278,7 +278,7 @@ func (s *Store) ReopenReview(ctx context.Context, id, reason, actor string) (Lan
 	return landed, err
 }
 
-// Reviewer of the review that last sent the task back for changes, false when that review left none on record; empty and true for a task
+// Reviewer of the review that last sent the task back for changes, false when that review left none on record. Empty and true for a task
 // no review sent back
 func (t *tx) reviewer(task string) (string, bool, error) {
 	var run int64

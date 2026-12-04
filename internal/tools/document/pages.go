@@ -11,12 +11,12 @@ import (
 const blankPage = "[This page has no text layer: it is a scanned image, or blank.]"
 
 // Text of the pages from first to last of a PDF, each headed by its number: pdftotext's, page by page, where it is on the search path of
-// the read; else each page asked for taken out of the PDF as a file of its own (split.go) and read by the converter, which reads a PDF whole
-// and marks no page, a page without a text layer going to OCR as a whole document does. A PDF whose structure can't be read is given whole,
-// said so with why. A *Error says why there is none
+// the read. Otherwise each page asked for taken out of the PDF as a file of its own (split.go) and read by the converter, which reads a PDF
+// whole and marks no page, a page without a text layer going to OCR as a whole document does. A PDF whose structure can't be read is given
+// whole, said so with why. A *Error says why there is none
 func (r *Reader) Pages(ctx context.Context, data []byte, name string, first, last int, using Using) (string, error) {
 	if !isPDF(data) {
-		return "", fail("%s is no PDF, so it has no pages", name)
+		return "", fail("%s is not a PDF, so it has no pages", name)
 	}
 	if len(data) > MaxBytes {
 		return "", fail("Document too large to convert (%d bytes, limit is %d)", len(data), MaxBytes)
@@ -64,7 +64,7 @@ const noText = "Document contains no extractable text"
 
 // The whole text of a PDF whose pages can't be told apart, headed by why
 func untold(why, text string) string {
-	return "[The pages of this PDF can't be told apart, as " + why + ", so its whole text follows.]\n" + text
+	return "[This PDF's pages can't be separated because " + why + ", so its full text follows.]\n" + text
 }
 
 // The pages of the range from the text of each page, a page with no text at all said so

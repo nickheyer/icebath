@@ -81,7 +81,7 @@ func (t *engineTools) handle(kind Kind) tools.Handler {
 		}
 		engine := t.host.Engine(call.SessionID)
 		if engine == nil || t.host.kindOf(call.SessionID) != kind.Name {
-			return tools.ErrorResult(errors.New("No context engine of this kind runs this session, so the tool can't be used here."))
+			return tools.ErrorResult(errors.New("This session's context engine does not provide this tool."))
 		}
 		handler, ok := engine.(Handler)
 		if !ok {

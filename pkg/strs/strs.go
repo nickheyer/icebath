@@ -38,7 +38,7 @@ func Line(text string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
-// Last line of a text that is not blank, trimmed, such as what a program printed last; empty when every line is blank
+// Last line of a text that is not blank, trimmed, such as what a program printed last. Empty when every line is blank
 func Last(text string) string {
 	lines := strings.Split(text, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -50,7 +50,7 @@ func Last(text string) string {
 }
 
 // First sentence of a text, on one line: the text up to the first mark that ends a sentence with more after it, such as what a refusal says
-// before what it tells the agent to do; the whole line when it has one sentence
+// before what it tells the agent to do. The whole line when it has one sentence
 func Opening(text string) string {
 	text = Line(text)
 	for i := 0; i+2 < len(text); i++ {
@@ -70,7 +70,7 @@ func Clip(s string, n int) string {
 }
 
 // Text in at most n characters, such as a preview with room for so many: a longer one cut, the spaces the cut leaves at its end trimmed,
-// and tail, such as … or ..., ending it within the n
+// and tail, such as ..., ending it within the n
 func Fit(s string, n int, tail string) string {
 	if utf8.RuneCountInString(s) <= n {
 		return s
@@ -92,7 +92,7 @@ func Middle(text string, head, tail int, mark func(omitted, total int) string) s
 	return Head(text, head) + mark(total-head-tail, total) + Tail(text, tail)
 }
 
-// First of the texts that is not blank, trimmed; empty when every one is
+// First of the texts that is not blank, trimmed. Empty when every one is
 func Filled(texts ...string) string {
 	for _, text := range texts {
 		if text = strings.TrimSpace(text); text != "" {
@@ -102,7 +102,7 @@ func Filled(texts ...string) string {
 	return ""
 }
 
-// Text that ends as a sentence: trimmed, with a period added when it ends in no mark of its own; empty for none
+// Text that ends as a sentence: trimmed, with a period added when it ends in no mark of its own. Empty for none
 func Sentence(text string) string {
 	text = strings.TrimSpace(text)
 	if text == "" || strings.HasSuffix(text, ".") || strings.HasSuffix(text, "!") || strings.HasSuffix(text, "?") {
@@ -111,7 +111,7 @@ func Sentence(text string) string {
 	return text + "."
 }
 
-// Text as a sentence of its own: trimmed, its first letter a capital as Capital gives it, and an end mark as Sentence gives it; empty for
+// Text as a sentence of its own: trimmed, its first letter a capital as Capital gives it, and an end mark as Sentence gives it. Empty for
 // none
 func Full(text string) string {
 	return Capital(Sentence(text))
@@ -147,13 +147,13 @@ func OnOff(on bool) string {
 	return "Off"
 }
 
-// Items as a person lists them, the last after "and": a, b and c
+// Items as a user lists them, the last after "and": a, b and c
 func And(items []string) string { return joined(items, "and") }
 
-// Items as a person lists them, the last after "or": a, b or c
+// Items as a user lists them, the last after "or": a, b or c
 func Or(items []string) string { return joined(items, "or") }
 
-// Items as a person lists them in at most the parts given: all of them when they fit, else the first ones and how many more, such as a,
+// Items as a user lists them in at most the parts given: all of them when they fit, otherwise the first ones and how many more, such as a,
 // b and 6 more
 func AndMore(items []string, parts int) string {
 	if len(items) <= parts || parts < 2 {

@@ -36,7 +36,7 @@ const (
 )
 
 // Registrant of the hooks of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes
-// only what it writes; the registrant, the settings and the path of the file
+// only what it writes. The registrant, the settings and the path of the file
 func managed(t *testing.T, text string) (*Registrant, *config.Config, string) {
 	t.Helper()
 	for name, value := range map[string]string{"HOOK_DIR": "/opt/hooks", "HOOK_TOKEN": "tok-never-shown", "HOOK_TOOLS": "terminal",
@@ -128,7 +128,7 @@ func TestReadForUseShownAsWritten(t *testing.T) {
 	if bot == nil || bot.Label() != "https://bot.test/in" || bot.Secret != "signing-never-shown" {
 		t.Fatalf("the bot's webhook reads as %+v", bot)
 	}
-	// A person names a hook as it is listed, as a shell hands it on with its variables put in, or as it runs
+	// A user names a hook as it is listed, as a shell hands it on with its variables put in, or as it runs
 	for _, typed := range []string{checkWritten, checkRuns} {
 		if got := r.Stored(cfg, hooks.PreToolCall, typed); got != checkWritten {
 			t.Fatalf("%s names the hook %s", typed, got)

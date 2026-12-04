@@ -42,8 +42,8 @@ type PageSpec struct {
 	Closed func(p *Page) tea.Cmd
 }
 
-// The rows in view of a page as last drawn and what they were drawn for, kept while all of it stays the same; the question as last
-// wrapped; and each row in view as last fitted, for the width and theme it was fitted in
+// The rows in view of a page as last drawn and what they were drawn for, kept while all of it stays the same. The question as last
+// wrapped. And each row in view as last fitted, for the width and theme it was fitted in
 type pageShot struct {
 	ok       bool
 	w, h, n  int
@@ -129,7 +129,7 @@ func (p *Page) Title() string    { return p.spec.Title }
 func (p *Page) Key() string      { return p.spec.Key }
 func (p *Page) Selectable() bool { return true }
 
-// Names the page anew, as its hub then names it in its trail, once what it shows was narrowed or widened
+// Names the page again, as its hub then names it in its trail, once what it shows was narrowed or widened
 func (p *Page) Retitle(title string) { p.spec.Title = title }
 
 func (p *Page) Init() tea.Cmd {
@@ -378,7 +378,7 @@ func (p *Page) wrapped(w int) []string {
 	return p.rows
 }
 
-// Rows of the page's picture at the width, in the rows the lines leave it of the page as last drawn, four at the least; none without one
+// Rows of the page's picture at the width, in the rows the lines leave it of the page as last drawn, four at the least. None without one
 // or in the plain style, which draws none
 func (p *Page) pictured(width, lines int) []string {
 	if p.spec.Picture == nil || p.env.Theme.Plain {

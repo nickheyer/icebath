@@ -29,7 +29,7 @@ func (f Found) Finds() bool {
 	return f.Inherited || len(f.Setting) > 0 && len(f.Lacking) == 0
 }
 
-// How a new shell of the family finds the folder: through the PATH it starts with, the base, else through the lines of the files the
+// How a new shell of the family finds the folder: through the PATH it starts with, the base, otherwise through the lines of the files the
 // family's lines go into, a login file of bash that reads .bashrc taking what .bashrc does
 func (s Shell) Finds(dir, home string, base []string) Found {
 	out := Found{Shell: s, Inherited: slices.ContainsFunc(base, func(entry string) bool { return entry != "" && folded(entry) == folded(dir) })}
@@ -99,7 +99,7 @@ func MarkedPath(rc, dir, home string) bool {
 	return slices.ContainsFunc(ShellLines(rc), func(line string) bool { return setsLine(line, named) })
 }
 
-// Folder of a line PathLine writes, $HOME and ${HOME} expanded with the home; empty for a line of another kind
+// Folder of a line PathLine writes, $HOME and ${HOME} expanded with the home. Empty for a line of another kind
 var lineFolders = []*regexp.Regexp{
 	regexp.MustCompile(`^case ":\$PATH:" in \*":(.+):"\*\) ;; \*\) export PATH="(.+):\$PATH" ;; esac$`),
 	regexp.MustCompile(`^contains -- "(.+)" \$PATH; or set -gx PATH "(.+)" \$PATH$`),
@@ -156,7 +156,7 @@ func Commands(name string, path []string) []string {
 	return out
 }
 
-// Program a command runs: where its links lead, or the program a small script of icebath runs with exec; the command itself otherwise
+// Program a command runs: where its links lead, or the program a small script of icebath runs with exec. The command itself otherwise
 func Leads(cmd string) string {
 	resolved := fsx.Resolved(cmd)
 	info, err := os.Stat(resolved)
@@ -190,7 +190,7 @@ func icebath(path string) bool {
 // program's is never touched. Whether it changed anything. Linux and macOS only: on Windows the program's folder goes on the user PATH
 func Publish(program, bin string) (bool, error) {
 	if runtime.GOOS == "windows" {
-		return false, errors.New("On Windows the folder of the program goes on the user PATH, and no command is made for it.")
+		return false, errors.New("On Windows the program's folder is added to the user PATH, and no launcher command is created.")
 	}
 	launcher := filepath.Join(bin, ProgramName(runtime.GOOS))
 	if info, err := os.Lstat(launcher); err == nil {
@@ -203,12 +203,12 @@ func Publish(program, bin string) (bool, error) {
 				return false, nil
 			}
 			if fsx.Exists(target) && !icebath(target) {
-				return false, fmt.Errorf("%s is the command of %s, which is no icebath, so it was left as it is.", launcher, target)
+				return false, fmt.Errorf("%s is a launcher for %s, which is not icebath, so it was left alone.", launcher, target)
 			}
 		case !icebath(launcher):
 			leads := Leads(launcher)
 			if leads == fsx.Resolved(launcher) || fsx.Exists(leads) && !icebath(leads) {
-				return false, fmt.Errorf("%s is a program that is no icebath, so it was left as it is.", launcher)
+				return false, fmt.Errorf("%s is a program other than icebath, so it was left alone.", launcher)
 			}
 		}
 	}

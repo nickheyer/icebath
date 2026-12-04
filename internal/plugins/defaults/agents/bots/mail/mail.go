@@ -147,11 +147,11 @@ func ProfileOf(handle string) string {
 type Author struct {
 	// One of the From kinds
 	Kind string
-	// Profile of this icebath that sent it: the bot's, the one the person was on, the job's; empty for a bot of another icebath
+	// Profile of this icebath that sent it: the bot's, the one the user was on, the job's. Empty for a bot of another icebath
 	Profile string
 	// Handle and name of the bot that sent it, or what a person or a job is called
 	Handle, Name string
-	// Peer a delivery of another icebath came from, as the profile it came to names that peer; the name that icebath gave itself when
+	// Peer a delivery of another icebath came from, as the profile it came to names that peer. The name that icebath gave itself when
 	// the profile knows no peer of it
 	Origin string
 	// Session of this icebath the answer goes back into, empty when nothing goes back
@@ -163,7 +163,7 @@ type Mail struct {
 	ID string
 	// Profile of this icebath it goes to, empty for a bot of a peer
 	Target string
-	// Peer of the author's profile the bot lives on, and the handle of the bot there; both empty for a bot of this icebath
+	// Peer of the author's profile the bot lives on, and the handle of the bot there. Both empty for a bot of this icebath
 	Peer, Bot string
 	// Session it goes into: empty for the Bot Session of the target, found as it is claimed
 	Session  string
@@ -175,7 +175,7 @@ type Mail struct {
 	Wait time.Duration
 }
 
-// Line of the deliveries that go one after another: those into one Bot Session of this icebath; empty for those to a bot of a peer, which
+// Line of the deliveries that go one after another: those into one Bot Session of this icebath. Empty for those to a bot of a peer, which
 // that icebath puts in line itself
 func (m Mail) lane() string {
 	if m.Peer != "" {
@@ -198,7 +198,7 @@ type Delivery struct {
 	Status string
 	// Word of why it was refused, failed, was stopped or is not known, one of those above or a kind of failure of a provider
 	Reason string
-	// What went wrong, a sentence a person reads
+	// What went wrong, a sentence a user reads
 	Error string
 	// What the bot answered, and whether it stayed silent
 	Reply  string
@@ -229,7 +229,7 @@ func (d Delivery) Held(now time.Time) bool {
 type End struct {
 	Status, Reason, Error, Reply string
 	Silent                       bool
-	// The answer that goes back to the bot that sent it, admitted with the end; nil for none
+	// The answer that goes back to the bot that sent it, admitted with the end. nil for none
 	Answer *Mail
 }
 
@@ -243,15 +243,15 @@ type Guard struct {
 
 // Which deliveries a list holds
 type Filter struct {
-	// Of the profile: sent to it or by it; every profile when empty
+	// Of the profile: sent to it or by it. Every profile when empty
 	Profile string
-	// To or from the bot of the handle on the peer, with the peer; to or from the profile alone when empty
+	// To or from the bot of the handle on the peer, with the peer. To or from the profile alone when empty
 	Peer, Bot string
 	// In one of the statuses, any when none
 	Statuses []string
 	// Most deliveries listed, 100 when zero, 500 at most
 	Limit int
-	// Only those made before the time, for the page after one read; none when zero
+	// Only those made before the time, for the page after one read. None when zero
 	Before time.Time
 }
 
@@ -322,7 +322,7 @@ func (d Delivery) To() string {
 	return HandleOf(d.Target)
 }
 
-// Who sent the delivery as a person reads it: the handle of a bot, with the peer it came from before it, or what a person or a job is called
+// Who sent the delivery as a user reads it: the handle of a bot, with the peer it came from before it, or what a person or a job is called
 func (d Delivery) From() string {
 	switch {
 	case d.Author.Origin != "":

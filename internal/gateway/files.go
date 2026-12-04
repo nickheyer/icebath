@@ -30,7 +30,7 @@ var sendable = strings.Fields("png jpg jpeg gif webp bmp tiff svg mp4 mov avi mk
 	"html htm")
 
 // Stores of icebath's shared folder and of a profile's folder that hold keys, sign-ins, settings or what sessions said, by path in the
-// folder, beside the credential stores the file tools never read; the stores of a plugin are left to its own guard, which the tools ask
+// folder, beside the credential stores the file tools never read. The stores of a plugin are left to its own guard, which the tools ask
 var keptBack = []string{"credentials", "config.yaml", "google_token.json", "google_oauth_pending.json", "pairing", "mcp-tokens", "webapp",
 	"browser-profile", "vault", "proxy", "sessions", "sessions.db", "sessions.db-wal", "sessions.db-shm", "sessions.db-journal", "state.db",
 	"state.db-wal", "state.db-shm", "state.db-journal"}
@@ -47,7 +47,7 @@ const (
 	scanOverlap = 8 << 10
 )
 
-// Files a route keeps of those its chat was sent, the newest; files whose bytes the host keeps what it found in; and the largest file whose
+// Files a route keeps of those its chat was sent, the newest. Files whose bytes the host keeps what it found in. And the largest file whose
 // bytes are read for a digest to know it again by
 const (
 	sentKept   = 64
@@ -91,7 +91,7 @@ func stamped(cfg *config.Config, path string) (sentFile, bool) {
 }
 
 // The start of the digest of the bytes of a file the media caches keep, which its name carries after the word for its kind, such as
-// img_0123456789abcdef.png; empty for a name that carries none
+// img_0123456789abcdef.png. Empty for a name that carries none
 func hashed(name string) string {
 	_, rest, ok := strings.Cut(name, "_")
 	if !ok || len(rest) < 16 || strings.Trim(rest[:16], "0123456789abcdef") != "" {
@@ -216,12 +216,12 @@ func (g *Gateway) remember(ctx context.Context, link *Link, chat Chat, added []s
 			continue
 		}
 		if err := g.save(ctx, link.Config, r); err != nil {
-			link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("The files a chat has could not be kept")
+			link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("A chat's file list could not be saved")
 		}
 	}
 }
 
-// Notes that the chat gave the files a person's message about to be answered carried, which an answer that names one bare never sends
+// Notes that the chat gave the files a user's message about to be answered carried, which an answer that names one bare never sends
 // back
 func (g *Gateway) answering(ctx context.Context, link *Link, r *route, files []File) {
 	added := stamps(link.Config, files, true)
@@ -232,11 +232,11 @@ func (g *Gateway) answering(ctx context.Context, link *Link, r *route, files []F
 	r.Files = joined(r.Files, added)
 	r.mu.Unlock()
 	if err := g.save(ctx, link.Config, r); err != nil {
-		link.Log().Debug().Str("chat", r.chat().ID).Err(err).Msg("The files a chat has could not be kept")
+		link.Log().Debug().Str("chat", r.chat().ID).Err(err).Msg("A chat's file list could not be saved")
 	}
 }
 
-// Starts what the chat is known to have been sent afresh as a reply begins: the files earlier replies sent count no more, as the person may
+// Starts what the chat is known to have been sent again as a reply begins: the files earlier replies sent count no more, as the user may
 // well have asked for one again, and those people there gave stay
 func (g *Gateway) afresh(ctx context.Context, link *Link, r *route) {
 	r.mu.Lock()
@@ -248,7 +248,7 @@ func (g *Gateway) afresh(ctx context.Context, link *Link, r *route) {
 		return
 	}
 	if err := g.save(ctx, link.Config, r); err != nil {
-		link.Log().Debug().Str("chat", r.chat().ID).Err(err).Msg("The files a chat has could not be kept")
+		link.Log().Debug().Str("chat", r.chat().ID).Err(err).Msg("A chat's file list could not be saved")
 	}
 }
 
@@ -265,7 +265,7 @@ func reachedOf(posted, files, named []File) []File {
 }
 
 // What a file of a reply is called in the line that says the app would not take it, as code: the file of this computer the reply named,
-// so the person can still find it once its path left the text, else the name it goes by
+// so the user can still find it once its path left the text, otherwise the name it goes by
 func whence(file File, files, named []File) string {
 	called := file.Name
 	if origin := reachedOf([]File{file}, files, named); len(origin) == 1 && origin[0].Path != "" {
@@ -365,7 +365,7 @@ func linked(markdown string, start, end int) cutout {
 }
 
 // The file of this computer a path an answer names bare stands for, where it goes: one that is there, that a MEDIA: tag naming it would
-// send, and that the chat does not have as it is now; empty for any other, with why written to the log
+// send, and that the chat does not have as it is now. Empty for any other, with why written to the log
 func (g *Gateway) nameable(ctx context.Context, link *Link, sandboxed bool, sandbox func() *terminal.Lease, mention fsx.Mention,
 	had []sentFile) string {
 	cfg := link.Config
@@ -382,11 +382,11 @@ func (g *Gateway) nameable(ctx context.Context, link *Link, sandboxed bool, sand
 	}
 	if why != "" {
 		link.Log().Info().Str("path", mention.Named).Str("reason", why).
-			Msg("A path an answer named stays in its text, as its file is not sent")
+			Msg("A path in an answer stays as text because its file is not sent")
 		return ""
 	}
 	if stamp, ok := stamped(cfg, host); ok && has(had, stamp) {
-		link.Log().Info().Str("path", mention.Named).Msg("A path an answer named stays in its text, as the chat has its file already")
+		link.Log().Info().Str("path", mention.Named).Msg("A path in an answer stays as text because the chat already has the file")
 		return ""
 	}
 	return host
@@ -416,7 +416,7 @@ func (g *Gateway) barred(cfg *config.Config, path string) string {
 // The file of this computer as it goes on from the profile of the settings, to a chat or to a room its members share files in, and why it
 // may not, empty when it may. Its links are resolved once, its place judged as placeBarred does, and its bytes copied into the profile's
 // cache of files being sent and checked there for a private key or a token, so what goes on is the copy, whose bytes are those checked,
-// never the file again. The copy bears the name the file was named by, which a person is shown, and goes once every send of this process
+// never the file again. The copy bears the name the file was named by, which a user is shown, and goes once every send of this process
 // that holds it let it go. A file larger than a copy may be, or than the disk has room to copy, is refused. The runner host asks it for the
 // features that send files on (runner.Runner.Unsendable)
 func (g *Gateway) Unsendable(cfg *config.Config, path string) (runner.Sendable, string) {
@@ -432,8 +432,7 @@ func (g *Gateway) Unsendable(cfg *config.Config, path string) (runner.Sendable, 
 		var room *mediacache.NoRoomError
 		switch {
 		case errors.As(err, &large):
-			return runner.Sendable{}, "it is more than the " + strs.Size(float64(sendMost)) + " a file sent on may be, as each is copied to be " +
-				"checked before it goes."
+			return runner.Sendable{}, "it is larger than the " + strs.Size(float64(sendMost)) + " limit for sent files."
 		case errors.As(err, &room):
 			return runner.Sendable{}, strs.Lower(strs.Full(room.Error()))
 		case err != nil:
@@ -496,8 +495,8 @@ type sealedFiles struct {
 }
 
 // The files a reply named as they go to the chat: the copy an earlier try of the same post made where it is still there, as it was checked
-// as it was made, else a copy Unsendable makes now. A file that may not go now keeps its place among them as a document, which goes alone
-// in its message, so how far an earlier try got still counts the same messages, and is told in the chat in its place
+// as it was made, otherwise a copy Unsendable makes now. A file that may not go now keeps its place among them as a document, which goes
+// alone in its message, so how far an earlier try got still counts the same messages, and is told in the chat in its place
 func (g *Gateway) sealFiles(cfg *config.Config, named []File, kept map[string]string) sealedFiles {
 	out := sealedFiles{files: slices.Clone(named), copies: map[string]string{}, withheld: map[string]string{}}
 	for i, file := range named {
@@ -530,7 +529,7 @@ func (g *Gateway) unseal(cfg *config.Config, sealed sealedFiles, keep bool) {
 }
 
 // Why the place of a file of this computer keeps it from going on from the profile of the settings, to a chat or to a room its members
-// share files in, beside what the tools' guards keep from being read; empty when it may. Where its links lead decides. Never a file of the
+// share files in, beside what the tools' guards keep from being read. Empty when it may. Where its links lead decides. Never a file of the
 // folder of another profile. Never one of the folders a system keeps for itself, of the folders of a home that hold keys and passwords, or
 // of icebath's stores of keys, sign-ins, settings and sessions, unless a folder files go from lies inside that folder: a sendable folder, a
 // media cache, a home or icebath's own. With strict sending on, only a file of the media caches or of a sendable folder, or one changed
@@ -541,7 +540,7 @@ func (g *Gateway) placeBarred(cfg *config.Config, resolved string) string {
 		return "there is no such file."
 	}
 	if foreign(cfg, resolved) {
-		return "it is kept in the folder of another profile."
+		return "it is in another profile's folder."
 	}
 	roots := sendableRoots(cfg)
 	homes := homesOf(cfg)
@@ -556,7 +555,7 @@ func (g *Gateway) placeBarred(cfg *config.Config, resolved string) string {
 	if cfg.GetBool(gatewayconfig.StrictFiles) && !slices.ContainsFunc(roots, func(root string) bool { return fsx.Within(resolved, root) }) {
 		window := cfg.GetDuration(gatewayconfig.RecentWindow)
 		if !cfg.GetBool(gatewayconfig.RecentFiles) || window <= 0 || time.Since(info.ModTime()) > window {
-			return "strict sending is on, and it is in none of the folders files are sent from."
+			return "strict sending is on, and it is outside the allowed send folders."
 		}
 	}
 	return ""
@@ -677,7 +676,7 @@ func secretive(path string) string {
 			return ""
 		}
 		if keyed(window) {
-			return "it holds what looks like a private key or a token."
+			return "it appears to contain a private key or a token."
 		}
 		switch {
 		case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
@@ -690,7 +689,7 @@ func secretive(path string) string {
 	}
 }
 
-// Whether the first bytes of a file are text a person reads: no control characters but tabs, line ends and form feeds, and UTF-8 up to a
+// Whether the first bytes of a file are text a user reads: no control characters but tabs, line ends and form feeds, and UTF-8 up to a
 // character the end of what was read may cut in two
 func readable(head []byte) bool {
 	if len(head) == 0 || bytes.ContainsFunc(head, func(r rune) bool { return r < ' ' && !strings.ContainsRune("\t\n\r\f", r) || r == 0x7f }) {

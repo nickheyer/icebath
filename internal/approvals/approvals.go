@@ -29,7 +29,7 @@ type Transport struct {
 	About string
 	// Shows the request and gives the user's answer, which must be bound to the request and be one of its choices
 	Present func(ctx context.Context, request Request) (Decision, error)
-	// Tells the transport what became of a request it showed and did not answer, so it takes back what it showed; nil for one with nothing
+	// Tells the transport what became of a request it showed and did not answer, so it takes back what it showed. nil for one with nothing
 	// to take back
 	Settled func(ctx context.Context, request Request, settlement Settlement)
 }
@@ -38,7 +38,7 @@ type Transport struct {
 type Settlement struct {
 	// SettledElsewhere, SettledExpired or SettledWithdrawn
 	How string
-	// Answer given elsewhere, and where, such as in the session; empty for a request nobody answered
+	// Answer given elsewhere, and where, such as in the session. Empty for a request nobody answered
 	Choice, Where string
 }
 
@@ -134,7 +134,7 @@ type Approvals struct {
 	yoloed []func(session string)
 	// Hook points that hear of each approval asked and answered and of each wait for the user
 	hooks *hooks.Hooks
-	// Told what came of each request put through a transport, by the transport's name, such as what measures the approvals; nil for none
+	// Told what came of each request put through a transport, by the transport's name, such as what measures the approvals. nil for none
 	transportEnds atomic.Pointer[func(transport, outcome string)]
 	// What Suggest read of the sessions' transcripts, so a session that did not change since is not read again
 	mines mines
@@ -184,7 +184,7 @@ func (a *Approvals) declare(cfg *config.Config) {
 	cfg.Guard(approvalsconfig.Mode, config.Guard{Check: checkMode, Write: a.writeMode})
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (a *Approvals) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = a
@@ -272,7 +272,7 @@ func (a *Approvals) OnYolo(fn func(session string)) {
 	a.yoloed = append(a.yoloed, fn)
 }
 
-// Turns asking off for a session whose record kept it off, true when this call did; a launch in yolo leaves it alone
+// Turns asking off for a session whose record kept it off, true when this call did. A launch in yolo leaves it alone
 func (a *Approvals) Restore(id string, persisted bool) bool {
 	if !persisted || a.launch {
 		return false
@@ -287,7 +287,7 @@ func (a *Approvals) Restore(id string, persisted bool) bool {
 	return true
 }
 
-// Mode the profile's approvals run in: manual, smart or off; a YAML false reads as off, anything unknown as manual, which the log says
+// Mode the profile's approvals run in: manual, smart or off. A YAML false reads as off, anything unknown as manual, which the log says
 // naming the mode as it is written
 func Mode(cfg *config.Config) string {
 	switch mode := strings.ToLower(strings.TrimSpace(cfg.GetString(approvalsconfig.Mode))); mode {
@@ -303,7 +303,7 @@ func Mode(cfg *config.Config) string {
 	return approvalsconfig.Manual
 }
 
-// Whether slash commands that delete or reset things ask first; ICEBATH_TUI_NO_CONFIRM set to true says they don't, whatever the setting
+// Whether slash commands that delete or reset things ask first. ICEBATH_TUI_NO_CONFIRM set to true says they don't, whatever the setting
 func Confirms(cfg *config.Config) bool {
 	if value, set := cfg.LookupEnv(approvalsconfig.NoConfirmEnv); set {
 		return !config.Yes(value)
@@ -370,7 +370,7 @@ func (a *Approvals) breaker(cfg *config.Config, id string) string {
 		return ""
 	}
 	log.Warn().Str("session", id).Int("denials", count).Int("threshold", limit).Msg("Smart-approval circuit breaker tripped")
-	return " CIRCUIT BREAKER: " + strconv.Itoa(count) + " consecutive commands were blocked by the security reviewer. STOP attempting variations of this " +
+	return " CIRCUIT BREAKER: " + strconv.Itoa(count) + " consecutive commands were blocked by the security reviewer. STOP attempting variants of this " +
 		"operation. Report the blocked operation to the user and either ask them to run it manually or use /approve."
 }
 

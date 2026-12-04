@@ -211,7 +211,7 @@ func (l *Loops) due(ctx context.Context, cfg *config.Config) bool {
 	return true
 }
 
-// Starts the wakeup as a run in its session, the loop told what came of it once it ended; a wakeup that could not start is taken back
+// Starts the wakeup as a run in its session, the loop told what came of it once it ended. A wakeup that could not start is taken back
 func (l *Loops) fire(ctx context.Context, cfg *config.Config, w wake) {
 	title := "Loop"
 	if w.kind == KindHeartbeat {
@@ -266,7 +266,7 @@ func (l *Loops) change(ctx context.Context, cfg *config.Config, session string, 
 		return nil
 	})
 	if err != nil {
-		log.Warn().Str("session", session).Err(err).Msg("Could not keep what came of a wakeup")
+		log.Warn().Str("session", session).Err(err).Msg("Could not save a wakeup's result")
 	}
 }
 
@@ -318,7 +318,7 @@ func (l *Loops) ended(cfg *config.Config, w wake, run *runner.Run) {
 	}
 }
 
-// Takes the reply of the loop's wakeup: ends or pauses the loop when the reply, the judge or the number of runs says so, else sets the
+// Takes the reply of the loop's wakeup: ends or pauses the loop when the reply, the judge or the number of runs says so, otherwise sets the
 // wait before the next. What the session is told of an end or a pause, empty when the loop goes on
 func (l *Loops) complete(cfg *config.Config, loop *Loop, run *runner.Run, reply string, judged bool, verdict runner.Verdict) string {
 	loop.Awaiting = false
@@ -329,23 +329,23 @@ func (l *Loops) complete(cfg *config.Config, loop *Loop, run *runner.Run, reply 
 	}
 	switch {
 	case run.State == runner.Stopped:
-		return stop(paused, "Its wakeup was stopped.", "The loop paused, its wakeup stopped. /loop resume goes on, /loop stop ends it.")
+		return stop(paused, "Its wakeup was stopped.", "The loop paused because its wakeup was stopped. /loop resume continues it, /loop stop ends it.")
 	case run.State == runner.Failed:
 		why := strs.Full(run.Reply.Failure)
-		return stop(paused, "Its wakeup failed. "+why, "The loop paused, its wakeup failed. "+why+" /loop resume goes on, /loop stop ends it.")
+		return stop(paused, "Its wakeup failed. "+why, "The loop paused because its wakeup failed. "+why+" /loop resume continues it, /loop stop ends it.")
 	case completed(reply):
-		return stop(done, "The agent said the task is done.", "The loop ended after "+runs+", the task done.")
+		return stop(done, "The agent said the task is done.", "The loop ended after "+runs+" because the task is done.")
 	case judged && verdict.Done:
-		return stop(done, "Its end was met. "+strs.Full(verdict.Reason), "The loop ended after "+runs+", its end met. "+strs.Full(verdict.Reason))
+		return stop(done, "Its end condition was met. "+strs.Full(verdict.Reason), "The loop ended after "+runs+" because its end condition was met. "+strs.Full(verdict.Reason))
 	case judged && verdict.Blocked:
-		why := "Its end can't be met as things stand. " + strs.Full(verdict.Reason)
-		return stop(paused, why, "The loop paused. "+why+" /loop resume goes on, /loop stop ends it.")
+		why := "Its end condition can't be met right now. " + strs.Full(verdict.Reason)
+		return stop(paused, why, "The loop paused. "+why+" /loop resume continues it, /loop stop ends it.")
 	case loop.Times > 0 && loop.Fired >= loop.Times:
 		asked := strs.Count(loop.Times, "run") + " asked for."
 		return stop(done, "It ran the "+asked, "The loop ended after the "+asked)
 	case loop.MaxTicks > 0 && loop.Fired >= loop.MaxTicks:
-		why := fmt.Sprintf("It made the most wakeups a loop makes, %d.", loop.MaxTicks)
-		return stop(paused, why, "The loop paused. "+why+" /loop resume goes on, /loop stop ends it.")
+		why := fmt.Sprintf("It reached the %d wakeup limit for loops.", loop.MaxTicks)
+		return stop(paused, why, "The loop paused. "+why+" /loop resume continues it, /loop stop ends it.")
 	}
 	if loop.Mode == modePaced {
 		floor, ceiling := cfg.GetDuration(loopsconfig.Floor), cfg.GetDuration(loopsconfig.Ceiling)

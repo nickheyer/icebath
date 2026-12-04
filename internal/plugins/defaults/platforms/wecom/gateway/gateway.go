@@ -73,18 +73,18 @@ const (
 )
 
 const hint = "You are in WeCom. Markdown is shown: headings, bold, links, quotes, code and blocks of code; tables are shown as a block " +
-	"of plain text. Keep replies short. To send a file, put MEDIA:/absolute/path on a line of its own: images and videos up to 10 MB " +
+	"of plain text. Keep replies short. To send a file, put MEDIA:/absolute/path on its own line: images and videos up to 10 MB " +
 	"show in the chat, other files up to 20 MB arrive as documents, and only AMR recordings play as voice messages."
 
-const callbackHint = "You are in an app of WeCom, in plain text: no Markdown, as its marks would show as they are. Keep replies short. " +
-	"To send a file, put MEDIA:/absolute/path on a line of its own: images up to 10 MB and MP4 videos show in the chat, other files up " +
+const callbackHint = "You are in an app of WeCom, in plain text: no Markdown, because its markup would show literally. Keep replies short. " +
+	"To send a file, put MEDIA:/absolute/path on its own line: images up to 10 MB and MP4 videos show in the chat, other files up " +
 	"to 20 MB arrive as documents, and only AMR recordings play as voice messages."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:         wecomconfig.Name,
 		Title:        "WeCom",
-		About:        "A bot of yours in WeCom",
+		About:        "Your WeCom bot",
 		VoiceFormat:  "amr",
 		VoiceLongest: time.Minute,
 		Limit:        messageLimit,
@@ -165,14 +165,14 @@ type bot struct {
 	used map[string]bool
 	// Replies that are still being written, by the id their message is known by
 	streams map[string]*stream
-	// Messages still being gathered, by the chat and the person
+	// Messages still being gathered, by the chat and the user
 	gathering map[string]*gathered
 	stop      context.CancelFunc
 	done      chan struct{}
 }
 
 // Opens the bot's socket and signs it in, which says whether WeCom takes the secret. With no id and secret set the bot is the one made
-// here before, else one is made by a code the person scans, and the socket opens once they did
+// here before, otherwise one is made by a code the user scans, and the socket opens once they did
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
 	b := &bot{link: link, client: link.Client(0), device: "icebath-" + strs.Random(12), pending: map[string]chan frame{},
@@ -243,7 +243,7 @@ func (b *bot) refused(err error) error {
 	return fatal.Err
 }
 
-// Asks WeCom's console for a code that makes a bot and tells the person to scan it, giving back the code the bot is then asked for by
+// Asks WeCom's console for a code that makes a bot and tells the user to scan it, giving back the code the bot is then asked for by
 func (b *bot) code(ctx context.Context) (string, error) {
 	var asked struct {
 		Data struct {
@@ -258,14 +258,14 @@ func (b *bot) code(ctx context.Context) (string, error) {
 	}
 	code := strings.TrimSpace(asked.Data.Code)
 	if code == "" || strings.TrimSpace(asked.Data.Auth) == "" {
-		return "", errors.New("WeCom gave no code to make a bot with.")
+		return "", errors.New("WeCom did not return a code for creating a bot.")
 	}
 	b.link.Tell("To make a WeCom bot, open this address and scan the code it shows with WeCom on your phone: " + scanAddress + "?" +
 		url.Values{"source": {"icebath"}, "scode": {code}}.Encode())
 	return code, nil
 }
 
-// Waits for the person to scan the code, and keeps the bot it made in the profile's folder; false when the connection ended or nobody
+// Waits for the user to scan the code, and keeps the bot it made in the profile's folder. false when the connection ended or nobody
 // scanned in time, which ends the connection so the next try shows a new code
 func (b *bot) await(ctx context.Context, code string) bool {
 	for deadline := time.Now().Add(scanLimit); time.Now().Before(deadline); {
@@ -613,7 +613,7 @@ type held struct {
 	} `json:"appmsg"`
 }
 
-// A message a person wrote, as WeCom tells of it
+// A message a user wrote, as WeCom tells of it
 type incoming struct {
 	held
 	ID       string `json:"msgid"`
@@ -625,10 +625,10 @@ type incoming struct {
 	Quote *held `json:"quote"`
 }
 
-// The name that calls the bot at the start of a group's message, which is no part of what the person asks
+// The name that calls the bot at the start of a group's message, which is no part of what the user asks
 var called = regexp.MustCompile(`^@\S+\s*`)
 
-// Hands a message a person wrote to the host, and remembers what a reply to it goes out under
+// Hands a message a user wrote to the host, and remembers what a reply to it goes out under
 func (b *bot) arrived(f frame) {
 	var m incoming
 	if json.Unmarshal(f.Body, &m) != nil {
@@ -685,7 +685,7 @@ type gathered struct {
 	timer *time.Timer
 }
 
-// Hands a message to the host once no more of the same person's came in the chat for a while. WeCom sends a long message in parts, and
+// Hands a message to the host once no more of the same user's came in the chat for a while. WeCom sends a long message in parts, and
 // a file before the words that go with it, which are taken as one message: their texts joined in order and their files together
 func (b *bot) gather(message gateway.Message) {
 	key := message.Chat.ID + "\n" + message.From.ID
@@ -806,7 +806,7 @@ func (b *bot) file(kind string, m *media) (gateway.File, bool) {
 	return file, true
 }
 
-// Reads the bytes of a file a person sent, decrypted with the key its message carried
+// Reads the bytes of a file a user sent, decrypted with the key its message carried
 func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	key, address, _ := strings.Cut(file.ID, "|")
 	body, _, err := b.link.Open(ctx, gateway.File{URL: address})

@@ -55,7 +55,7 @@ type trimmer struct {
 	// When memory was last given back
 	last time.Time
 	done Trimmed
-	// Says what runs in this process, empty when nothing does; nil until it is handed over, every while then counting as quiet
+	// Says what runs in this process, empty when nothing does. nil until it is handed over, every while then counting as quiet
 	busy func() string
 	// Since when nothing has run, zero while something does, the quiet the memory was last given back for, and whether a session closed
 	// since
@@ -71,7 +71,7 @@ func (c *Contexts) Quieting(busy func() string) {
 }
 
 // Gives the memory this process holds and no longer uses back to the system, as the profile of the settings says: not while Give memory
-// back is off, nor before Least wait passed since the last time, or the short floor for what closed. Whether any went back; what went is
+// back is off, nor before Least wait passed since the last time, or the short floor for what closed. Whether any went back. What went is
 // said in the log as Logged from and Logged once in let it
 func (c *Contexts) Trim(cfg *config.Config, ask Trimming) bool {
 	if !cfg.GetBool(contextsconfig.TrimEnabled) {

@@ -12,7 +12,7 @@ type measures struct {
 	runtimes *runtimes.Runtimes
 }
 
-// What the runtimes measure of themselves: those running and their plugins, the calls they managed and how often they ended; and the
+// What the runtimes measure of themselves: those running and their plugins, the calls they managed and how often they ended. And the
 // events of a runtime that ended, a plugin that refused a call and a call that went on without Relay, told as they happen
 func Register(registry *monitoring.Registry, rt *runtimes.Runtimes) {
 	registry.Register(measures{runtimes: rt})

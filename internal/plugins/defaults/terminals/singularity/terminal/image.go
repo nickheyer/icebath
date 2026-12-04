@@ -45,7 +45,7 @@ func images(cfg *config.Config) (used, shown string) {
 	return used, shown
 }
 
-// A bare registry reference as a docker URL; a URL of any scheme, a .sif file and a path that exists kept as given
+// A bare registry reference as a docker URL. A URL of any scheme, a .sif file and a path that exists kept as given
 func reference(image string) string {
 	if strings.Contains(image, "://") || strings.HasSuffix(image, ".sif") {
 		return image
@@ -61,7 +61,7 @@ func builtFrom(cache, image string) string {
 	return filepath.Join(cache, strings.NewReplacer("/", "-", ":", "-").Replace(strings.TrimPrefix(image, "docker://"))+".sif")
 }
 
-// Images icebath built into a cache the settings name, which may hold others of the person's: those of its own sandbox image, and the one
+// Images icebath built into a cache the settings name, which may hold others of the user's: those of its own sandbox image, and the one
 // of the image the settings give
 func builtIn(cfg *config.Config, cache string) []string {
 	found, _ := filepath.Glob(filepath.Join(cache, "icebath-sandbox-*.sif"))
@@ -85,7 +85,7 @@ func (a apptainer) build(temp, cache string) []string {
 }
 
 // Image an instance starts from: a .sif file as it is, icebath's own image built once from its Dockerfile, another docker URL built
-// once into the cache, or that URL itself when its build fails, which apptainer then pulls at each start; any other source as it is.
+// once into the cache, or that URL itself when its build fails, which apptainer then pulls at each start. Any other source as it is.
 // Shown is the image as the settings write it, what the log and the lines say of it
 func (r *registrant) sif(ctx context.Context, cfg *config.Config, image, shown string, app apptainer, say func(string)) (string, error) {
 	if strings.HasSuffix(image, ".sif") && fsx.Exists(image) {
@@ -111,7 +111,7 @@ func (r *registrant) sif(ctx context.Context, cfg *config.Config, image, shown s
 		return target, nil
 	}
 	log.Info().Str("source", shown).Str("target", target).Msg("Building SIF image (one-time setup)")
-	for _, line := range []string{"Building the SIF image once, which takes a while…", "  From: " + shown, "  Into: " + target} {
+	for _, line := range []string{"Building the SIF image once, which takes a while...", "  From: " + shown, "  Into: " + target} {
 		say(line)
 	}
 	temp := filepath.Join(cache, "tmp")
@@ -147,7 +147,7 @@ func (r *registrant) sif(ctx context.Context, cfg *config.Config, image, shown s
 }
 
 // .sif of icebath's own sandbox image, kept by the digest of its Dockerfile: converted from the image Docker builds, through an archive
-// for Podman, whose images Apptainer can't read in place, else built with fakeroot from the Apptainer definition of the Dockerfile
+// for Podman, whose images Apptainer can't read in place, otherwise built with fakeroot from the Apptainer definition of the Dockerfile
 func (r *registrant) sandboxSIF(ctx context.Context, cfg *config.Config, app apptainer, say func(string)) (string, error) {
 	cache, err := cacheDir(cfg)
 	if err != nil {
@@ -209,7 +209,7 @@ func (r *registrant) sandboxSIF(ctx context.Context, cfg *config.Config, app app
 		argv = []string{app.exe, "build", "--fakeroot", target, path}
 	}
 	log.Info().Str("source", argv[len(argv)-1]).Str("target", target).Msg("Building the sandbox SIF image (one-time setup)")
-	say("Building the sandbox SIF image " + target + " once, which takes a while…")
+	say("Building the sandbox SIF image " + target + " once, which takes a while...")
 	captured, err := terminal.Capture(ctx, argv, sandboxBuild, app.build(temp, cache))
 	if err != nil {
 		return "", fmt.Errorf("The sandbox SIF image could not be built: %w", err)

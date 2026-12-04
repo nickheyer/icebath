@@ -64,7 +64,7 @@ func (w *gated) requests() int {
 	return w.asked
 }
 
-// What the person's messages of the session say, each with the id its chat app knows it by
+// What the user's messages of the session say, each with the id its chat app knows it by
 func typed(t *testing.T, store sessions.Store, id string) []string {
 	t.Helper()
 	messages, err := store.Messages(context.Background(), id, sessions.Display)
@@ -80,7 +80,7 @@ func typed(t *testing.T, store sessions.Store, id string) []string {
 	return out
 }
 
-const takenBack = "[The person took this message back, so what it said is gone.]"
+const takenBack = "[The user took this message back, so what it said is gone.]"
 
 func TestChatsTakeMessagesBack(t *testing.T) {
 	for _, mode := range []string{agentconfig.BusyQueue, agentconfig.BusySteer} {

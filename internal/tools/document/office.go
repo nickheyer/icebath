@@ -121,7 +121,7 @@ func xlsx(data []byte) (string, error) {
 	return joined(lines, "XLSX has no visible sheets with content")
 }
 
-// Rows of a worksheet, capped in rows and columns, the blank rows at its end dropped; reading stops at the row cap
+// Rows of a worksheet, capped in rows and columns, the blank rows at its end dropped. Reading stops at the row cap
 func sheetRows(decoder *xml.Decoder, shared []string) ([][]string, error) {
 	var rows [][]string
 	var tree treeBuilder
@@ -291,7 +291,7 @@ func (r *entryReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// Root element of an XML part; an optional part that is missing or malformed giving nil
+// Root element of an XML part. An optional part that is missing or malformed giving nil
 func (p *officePackage) part(name string, optional bool) (*element, error) {
 	if _, ok := p.files[name]; !ok {
 		if optional {
@@ -316,7 +316,7 @@ func (p *officePackage) part(name string, optional bool) (*element, error) {
 	return root, nil
 }
 
-// Decoder of an XML document in UTF-8, UTF-16 or UTF-32, or in the encoding its declaration names; a byte order mark or the zero
+// Decoder of an XML document in UTF-8, UTF-16 or UTF-32, or in the encoding its declaration names. A byte order mark or the zero
 // bytes of UTF-16 and UTF-32 outranking the declaration
 func xmlDecoder(r io.Reader) *xml.Decoder {
 	buffered := bufio.NewReader(r)

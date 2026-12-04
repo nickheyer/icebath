@@ -25,7 +25,7 @@ func notifications(ctx context.Context, cfg *config.Config) ([]doctor.Finding, e
 	}
 	terminal := tty.NotifierOf(os.Getenv)
 	if terminal.Ignores() {
-		return []doctor.Finding{{Status: doctor.Warn, Text: "Your terminal shows no notification a program asks for", Detail: terminal.Name,
+		return []doctor.Finding{{Status: doctor.Warn, Text: "Your terminal does not show program notifications", Detail: terminal.Name,
 			Fix: "Use a terminal that shows them, such as kitty, WezTerm, Ghostty, foot or iTerm2, or set Notifications off. The bell still " +
 				"rings where it is on.", Key: "ignored"}}, nil
 	}
@@ -42,7 +42,7 @@ func notifications(ctx context.Context, cfg *config.Config) ([]doctor.Finding, e
 }
 
 // What the running tmux does with what icebath sends the terminal under it, which its allow-passthrough option decides: a finding when tmux
-// keeps it or did not say, with a repair that turns passing on for the running tmux, nil when it passes it on; and false where no tmux can
+// keeps it or did not say, with a repair that turns passing on for the running tmux, nil when it passes it on. And false where no tmux can
 // be asked. What names what it keeps, such as notifications
 func passthrough(ctx context.Context, what string) (*doctor.Finding, bool) {
 	tmux := doctor.Program("tmux")

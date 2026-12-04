@@ -130,7 +130,7 @@ func failed(cmd *cobra.Command, err error) error {
 	return err
 }
 
-// Events a hook may be set on, as a person reads them, for a message
+// Events a hook may be set on, as a user reads them, for a message
 func eventList(listing *hooksv1.ListResponse) string {
 	names := slices.Clone(listing.GetEvents())
 	slices.SortStableFunc(names, func(a, b string) int { return shellconfig.Place(a) - shellconfig.Place(b) })
@@ -167,7 +167,7 @@ func add(service hooksv1connect.HooksServiceClient) *cobra.Command {
 	return command
 }
 
-// Asks at the terminal whether to allow a hook, as a launch asks; with no terminal to ask in, says where to allow it later
+// Asks at the terminal whether to allow a hook, as a launch asks. With no terminal to ask in, says where to allow it later
 func consent(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, event, command string) error {
 	c := cli.NewConsole(cmd)
 	if !c.Interactive() {
@@ -264,7 +264,7 @@ func allow(service hooksv1connect.HooksServiceClient) *cobra.Command {
 	}
 }
 
-// Webhook the text names: its key, its name or its address; nil with a message when none does
+// Webhook the text names: its key, its name or its address. nil with a message when none does
 func findWebhook(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, text string) (*hooksv1.Webhook, error) {
 	listing, err := service.List(cmd.Context(), &hooksv1.ListRequest{})
 	if err != nil {
@@ -648,7 +648,7 @@ func checked(cmd *cobra.Command, service hooksv1connect.HooksServiceClient) erro
 		fmt.Fprintln(out, "You have no hooks, so there is nothing to check. /hooks adds one.")
 		return nil
 	}
-	fmt.Fprintf(out, "Checking %s…\n\n", strs.Count(len(checks), "hook"))
+	fmt.Fprintf(out, "Checking %s...\n\n", strs.Count(len(checks), "hook"))
 	problems := 0
 	for _, check := range checks {
 		fmt.Fprintf(out, "  %s, on %s\n", check.GetCommand(), check.GetEvent())

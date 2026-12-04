@@ -12,9 +12,9 @@ import (
 // Longest the user is waited on for a sudo password
 const sudoWait = 45 * time.Second
 
-// The command with each sudo it runs reading its password from stdin, and that stdin: the configured password, else the one the session
-// gave, else one the user is asked for when sudo can't run without one, in the session where it has a place to ask, else at the
-// terminals of icebath; the command as it was when no password is had
+// The command with each sudo it runs reading its password from stdin, and that stdin: the configured password, otherwise the one the
+// session gave, otherwise one the user is asked for when sudo can't run without one, in the session where it has a place to ask, otherwise
+// at the terminals of icebath. The command as it was when no password is had
 func (r *registrant) sudo(ctx context.Context, call *tools.Call, lease *terminal.Lease, command string) (string, *string) {
 	rewritten, count := terminal.RewriteSudo(command)
 	if count == 0 {
@@ -59,7 +59,7 @@ func askSudo(ctx context.Context, env *tools.Env, command string) string {
 func (r *registrant) sudoNotes(call *tools.Call, command, output string) (string, bool, bool) {
 	cfg := call.Env.Config
 	if call.Env.Clarify == nil && terminal.SudoHeadless(output) {
-		output += "\n\n💡 Tip: This session has no place to ask for a sudo password in, and no terminal of icebath gave one. Set Sudo in " +
+		output += "\n\n💡 Tip: This session can't ask for a sudo password, and no icebath terminal provided one. Set Sudo in " +
 			"/sandbox (or SUDO_PASSWORD in the environment icebath runs in), or run the command without sudo."
 	}
 	failed := terminal.SudoWrongPassword(output)

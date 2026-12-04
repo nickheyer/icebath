@@ -1,5 +1,5 @@
 // What speech needs on this machine: ffmpeg, which converts, trims, splits and joins audio, BtbN's builds on Windows and Linux,
-// martin-riedl's on macOS and Termux's own build with its closure on Android; and pilk, which reads the SILK voice notes of QQ and WeChat
+// martin-riedl's on macOS and Termux's own build with its closure on Android. And pilk, which reads the SILK voice notes of QQ and WeChat
 package packages
 
 import (
@@ -53,7 +53,7 @@ func ffmpeg(pin packages.Pin, cfg *config.Config) packages.Package {
 		// The exact asset the build index advertises for the version, never other bytes relabelled
 		URLs: func(version, target string) ([]string, error) {
 			if packages.Musl[target] {
-				return nil, packages.Failure(FFmpeg, gaps[target], "Install ffmpeg from the packages of your system instead.")
+				return nil, packages.Failure(FFmpeg, gaps[target], "Install ffmpeg with your system's package manager instead.")
 			}
 			index := martinRiedl(cfg)
 			if !strings.HasPrefix(target, "darwin") {
@@ -65,7 +65,7 @@ func ffmpeg(pin packages.Pin, cfg *config.Config) packages.Package {
 			if url := index.where[target][version]; url != "" {
 				return []string{url}, nil
 			}
-			return nil, packages.Failure(FFmpeg, fmt.Sprintf("The build index lists no ffmpeg %s for %s.", version, target),
+			return nil, packages.Failure(FFmpeg, fmt.Sprintf("The build index has no ffmpeg %s for %s.", version, target),
 				"Try again once the build index answers, or keep the version pinned now.")
 		},
 		Latest: func(cfg *config.Config, target, _ string) ([]string, error) {
@@ -100,7 +100,7 @@ func (b *builds) add(target, version, url string, replace bool) {
 	}
 }
 
-// martin-riedl's macOS builds as its download page links them, the newest epoch of each version winning; an unreachable page reads as
+// martin-riedl's macOS builds as its download page links them, the newest epoch of each version winning. An unreachable page reads as
 // none
 func martinRiedl(cfg *config.Config) builds {
 	out := builds{order: map[string][]string{}, where: map[string]map[string]string{}}

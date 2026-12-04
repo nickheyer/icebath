@@ -291,7 +291,7 @@ func sessionKey(cfg *config.Config, session string) string {
 	return cfg.Profile() + "/" + session
 }
 
-// Tracker of the session, made when there is none; the lock must be held
+// Tracker of the session, made when there is none. The lock must be held
 func (m *memory) track(cfg *config.Config, session string) *track {
 	key := sessionKey(cfg, session)
 	t := m.sessions[key]
@@ -316,7 +316,7 @@ func (m *memory) forget(key string) {
 	}
 }
 
-// Forgets the sessions whose environment is gone, as an environment goes idle or its session ends; kept says which still have one
+// Forgets the sessions whose environment is gone, as an environment goes idle or its session ends. Kept says which still have one
 func (m *memory) sweep(kept func(cfg *config.Config, session string) bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -438,7 +438,7 @@ func (m *memory) compacted(t *track) {
 	}
 }
 
-// Drops the stubs and missing entries of a path that was written, so the next read is fresh; the lock must be held
+// Drops the stubs and missing entries of a path that was written, so the next read is fresh. The lock must be held
 func (t *track) invalidate(path string) {
 	for _, k := range t.dedup.keys() {
 		if k.path == path {
@@ -613,7 +613,7 @@ func (m *memory) ownBlind(t *track, path string) bool {
 }
 
 // Merges a page of a version into what the session read of it, answering whether it now covers the whole file and whether any page was
-// shown redacted; the lock must be held
+// shown redacted. The lock must be held
 func (t *track) cover(path string, version fileVersion, start, end, total int, redacted bool) (bool, bool) {
 	entry, ok := t.coverage.get(path)
 	if !ok || entry.version != version || len(entry.ranges) > coverageCap {

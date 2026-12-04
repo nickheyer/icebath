@@ -16,7 +16,7 @@ const (
 	Builtin = "builtin"
 	// How long a claim of a fire holds before one no run holds is let go of, alpha's 300 seconds
 	Life = 5 * time.Minute
-	// How early before its time a fire still owns the occurrence, the skew between clocks alpha tolerates; one earlier fires off its time
+	// How early before its time a fire still owns the occurrence, the skew between clocks alpha tolerates. One earlier fires off its time
 	Skew = time.Minute
 	// How late a job that runs once is still fired here when the outside clock deciding for it never fired it, alpha's 120 seconds
 	Once = 2 * time.Minute
@@ -29,7 +29,7 @@ type Clock struct {
 	Name, Title string
 	// The scheduler's own clock in this process
 	Inside bool
-	// It decides by itself; why it can't decide now, and why it stopped of late, each empty for none
+	// It decides by itself. Why it can't decide now, and why it stopped of late, each empty for none
 	Runs           bool
 	Lacks, Failing string
 }
@@ -55,23 +55,23 @@ func Find(clocks []Clock, name string) *Clock {
 }
 
 // The clock that decides for a profile whose setting names the clock given, found among those here or nil, and why that one does not when
-// it doesn't: it is not here, decides nothing by itself, can't decide now, or stopped of late; the built-in clock decides in its place
+// it doesn't: it is not here, decides nothing by itself, can't decide now, or stopped of late. The built-in clock decides in its place
 func Choose(named string, builtin Clock, found *Clock) (Clock, string) {
 	if named == Builtin {
 		return builtin, ""
 	}
 	if found == nil {
-		return builtin, "No scheduler called " + named + " is here, as what brings it is off, stopped or gone, so this icebath's own clock " +
+		return builtin, "The scheduler " + named + " is not available because its plugin is off, stopped or removed, so icebath's built-in clock " +
 			"runs the jobs."
 	}
 	title := cmp.Or(found.Title, found.Name)
 	switch {
 	case !found.Runs:
-		return builtin, "The scheduler " + title + " decides nothing by itself, so this icebath's own clock runs the jobs."
+		return builtin, "The scheduler " + title + " does not schedule jobs itself, so icebath's built-in clock runs the jobs."
 	case found.Lacks != "":
-		return builtin, strs.Full(found.Lacks) + " This icebath's own clock runs the jobs meanwhile."
+		return builtin, strs.Full(found.Lacks) + " icebath's built-in clock runs the jobs in the meantime."
 	case found.Failing != "":
-		return builtin, "The scheduler " + title + " stopped: " + strs.Lower(strs.Full(found.Failing)) + " This icebath's own clock runs the " +
+		return builtin, "The scheduler " + title + " stopped: " + strs.Lower(strs.Full(found.Failing)) + " icebath's built-in clock runs the " +
 			"jobs until it is started again."
 	}
 	return *found, ""
@@ -131,7 +131,7 @@ func Fire(next, fired, now time.Time, force, manual bool) (time.Time, bool) {
 	return next, true
 }
 
-// Whether a run an outside clock let pass unfired is fired here: at least the grace late, a grace of zero or less firing none; a job that
+// Whether a run an outside clock let pass unfired is fired here: at least the grace late, a grace of zero or less firing none. A job that
 // runs once only while it is no more than Once late
 func Misfired(next, now time.Time, grace time.Duration, recurring bool) bool {
 	if grace <= 0 || next.IsZero() {

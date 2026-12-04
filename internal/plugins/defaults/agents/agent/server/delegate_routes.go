@@ -27,12 +27,12 @@ type placement struct {
 	// Provider of that profile and model it runs on, each empty to take what the agent that delegated runs on
 	provider string
 	model    string
-	// Route of a subagent a backend runs its own way, and that run; nil for a subagent on a provider of the profile
+	// Route of a subagent a backend runs its own way, and that run. nil for a subagent on a provider of the profile
 	fixed *provider.Route
 	runs  *delegation.Run
 	// How hard it thinks, empty for the parent's level
 	effort string
-	// Fields its requests carry, a speed tier's among them; the tier, and whether the route asked for one, normal included, which the
+	// Fields its requests carry, a speed tier's among them. The tier, and whether the route asked for one, normal included, which the
 	// speed setting of the session gives way to
 	extra  map[string]any
 	tier   string
@@ -47,7 +47,7 @@ type placement struct {
 	refusal string
 }
 
-// Placements of the tasks from the backend the settings select, each task refused alone when its route is no good; the refusal of the
+// Placements of the tasks from the backend the settings select, each task refused alone when its route is no good. The refusal of the
 // whole call when no backend can run
 func (a *Agent) place(parent *run, cfg *config.Config, tasks []*task) ([]*placement, string) {
 	backend, err := a.delegation.Active(cfg)
@@ -272,7 +272,7 @@ func (a *Agent) tierFields(parent *run, p *placement, word string) (map[string]a
 func (a *Agent) askedSpeed(parent *run, p *placement, word string) (map[string]any, bool) {
 	tier, err := provider.Tier(word)
 	if err != nil || tier != "" && !provider.StaticTier(tier) {
-		log.Warn().Msgf("Unknown delegation.service_tier '%s', subagents run at the speed of the session that started them", word)
+		log.Warn().Msgf("Unknown delegation.service_tier '%s', subagents use their parent session's speed", word)
 		return nil, false
 	}
 	if tier == "" {
@@ -298,7 +298,7 @@ func (a *Agent) tune(parent *run, p *placement, how delegating) {
 	}
 }
 
-// Request fields of the tier on the task's route, nil where the model there has none; and that model and the kind of its provider
+// Request fields of the tier on the task's route, nil where the model there has none. And that model and the kind of its provider
 func (a *Agent) placedTier(parent *run, p *placement, tier string) (map[string]any, string, string) {
 	model, kind, base := p.model, "", ""
 	switch {
@@ -313,7 +313,7 @@ func (a *Agent) placedTier(parent *run, p *placement, tier string) (map[string]a
 	return speedFields(tier, model, kind, base), model, kind
 }
 
-// Instance and route the placement runs on, read as they are kept: the provider it names, else the one the parent's own settings give,
+// Instance and route the placement runs on, read as they are kept: the provider it names, otherwise the one the parent's own settings give,
 // never a fallback or a mixture the parent stands on for the moment
 func (a *Agent) parentRoute(parent *run, p *placement) (provider.Instance, provider.Route, error) {
 	if p.provider != "" {

@@ -42,7 +42,7 @@ service PetService {
   rpc Pick(PickRequest) returns (HatchResponse);
   // Draws one more first look to pick from
   rpc Another(HatchIdRequest) returns (HatchResponse);
-  // Keeps the pet a hatch made among the person's own, and shows it when asked
+  // Keeps the pet a hatch made among the user's own, and shows it when asked
   rpc Keep(KeepRequest) returns (KeepResponse);
   // Lets go of the pet a hatch made, or stops a hatch being drawn
   rpc Discard(HatchIdRequest) returns (HatchResponse);
@@ -175,7 +175,7 @@ message Pet {
   string description = 3;
   // Hatched with /hatch
   bool hatched = 4;
-  // Downloaded, from the index or from an address, which can be had again; false for the person's own
+  // Downloaded, from the index or from an address, which can be had again. false for the user's own
   bool downloaded = 5;
   // Address it came from, and its name in the index for a pet of the index
   string from = 6;

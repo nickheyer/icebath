@@ -31,13 +31,13 @@ const (
 
 // What a process found as it started from the container image of icebath, and what its start made of the container
 type Boot struct {
-	// It runs from the container image, as the image's marker says of its program; nothing else holds outside the image
+	// It runs from the container image, as the image's marker says of its program. Nothing else holds outside the image
 	Marked bool
 	// It started as root, and stays root as server.StayRoot asks
 	Root, Stays bool
 	// It prepares the container for the account: the first process of the container, or a server
 	Prepares bool
-	// The account of the image as the start left it, its runtime folder among it once handed; zero when the image has none
+	// The account of the image as the start left it, its runtime folder among it once handed. Zero when the image has none
 	Account server.Account
 	// Ids the variables asked the account to take, zero for one not asked
 	UID, GID int
@@ -47,7 +47,7 @@ type Boot struct {
 	// earlier one
 	At    time.Time
 	First string
-	// What the start did, each a sentence a person reads, and what went wrong
+	// What the start did, each a sentence a user reads, and what went wrong
 	Done     []string
 	Problems []Problem
 	// Ids the account had before the start changed them
@@ -57,7 +57,7 @@ type Boot struct {
 // What went wrong as a process started in the image, under a name that stays the same from one start to the next
 type Problem struct {
 	Key string
-	// Whole sentences a person reads
+	// Whole sentences a user reads
 	Text string
 }
 

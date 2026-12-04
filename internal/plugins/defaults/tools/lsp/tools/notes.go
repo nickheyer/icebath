@@ -68,7 +68,7 @@ func (n *notes) popOwner(owner string) *ownerNotes {
 	return e.Value.(*ownerNotes)
 }
 
-// Keeps a note for the owner under the path; a note still kept for the path stays ahead of it, with its baseline
+// Keeps a note for the owner under the path. A note still kept for the path stays ahead of it, with its baseline
 func (n *notes) post(owner, path, text string, before *string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()

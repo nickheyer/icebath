@@ -59,7 +59,7 @@ type lightpandas struct {
 	probed  map[string]bool
 }
 
-// Lightpanda on the PATH the profile's commands get, which holds the standard folders, then where its installer puts it; empty on Windows,
+// Lightpanda on the PATH the profile's commands get, which holds the standard folders, then where its installer puts it. Empty on Windows,
 // where it has no build
 func (r *registrant) findLightpanda(cfg *config.Config) string {
 	if runtime.GOOS == "windows" {
@@ -155,7 +155,7 @@ type lightpandaRecord struct {
 	Started float64 `json:"started_at"`
 }
 
-// Starts lightpanda serve on a free loopback port, answering it once json/version does; private networks blocked when asked
+// Starts lightpanda serve on a free loopback port, answering it once json/version does. Private networks blocked when asked
 func (r *registrant) launchLightpanda(ctx context.Context, cfg *config.Config, session string, blockPrivate bool) (*lightpandaServer, string) {
 	binary := r.findLightpanda(cfg)
 	if binary == "" {

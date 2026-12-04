@@ -24,7 +24,7 @@ type Backend struct {
 	Isolated bool
 	// Whether the settings hand the sandbox folders of the host, which takes Isolated back so its risky commands need approval again
 	Exposed func(cfg *config.Config) bool
-	// Where the sandbox sees the profile folder, for the files it is handed; empty when host paths hold
+	// Where the sandbox sees the profile folder, for the files it is handed. Empty when host paths hold
 	Home string
 	// Folder commands start in when the working folder names none: ~ or an absolute path, /root when empty
 	Cwd string
@@ -32,7 +32,7 @@ type Backend struct {
 	Secrets []string
 	// Key of the environment the sessions of the profile working in dir share, empty for one per session
 	Shared func(cfg *config.Config, dir string) string
-	// Host folder mounted into the sandbox for a session working in dir, and where the sandbox sees it; none when host is empty
+	// Host folder mounted into the sandbox for a session working in dir, and where the sandbox sees it. None when host is empty
 	Mount func(cfg *config.Config, dir string) (host, sandbox string)
 	// Folder of the sandbox a host folder stands for, such as one under ~ for a path in the host's home on a remote machine
 	Remap func(cfg *config.Config, cwd string) string
@@ -41,20 +41,20 @@ type Backend struct {
 	Check func(cfg *config.Config) error
 	// What was checked of what the backend needs, as its page in Sandbox lists it, and why it can't run as Check says it, from one look
 	// that shares what both need, such as one ask of its daemon. Recent lets a slow probe take an answer a few seconds old, as the page's
-	// own reads do; Check alone says how the place stands when nil
+	// own reads do. Check alone says how the place stands when nil
 	Doctor func(cfg *config.Config, dir string, recent bool) ([]Check, error)
-	// Readies the backend ahead of its first command, such as building its image, saying how it goes line by line; dir is the folder the
+	// Readies the backend ahead of its first command, such as building its image, saying how it goes line by line. Dir is the folder the
 	// window or command that asked works in, empty when it named none
 	Prepare func(ctx context.Context, cfg *config.Config, dir string, say func(line string)) error
 	// What Prepare does, a sentence its page says of it
 	Readies string
-	// Key of the setting naming the image its sandboxes start from, which a run that names its own image sets; empty for a backend whose
+	// Key of the setting naming the image its sandboxes start from, which a run that names its own image sets. Empty for a backend whose
 	// commands run on no image
 	Image string
 	// Its environments keep processes running between commands and reach them through a command of this machine, so they can host the
 	// Agent desktop
 	Streams bool
-	// Image change the profile's sandboxes wait on: those still running an older default image; nil when none waits
+	// Image change the profile's sandboxes wait on: those still running an older default image. nil when none waits
 	Switch func(cfg *config.Config) *Switch
 	// Keeps the profile's sandboxes on the image they run, or with approve moves them to the new one, answering the image chosen
 	Decide func(cfg *config.Config, s *Switch, approve bool) (string, error)
@@ -76,9 +76,9 @@ type Check struct {
 	Label string
 	// How it stands in a word or two, such as Running or Not set
 	State string
-	// What was found, a sentence; empty when the state says it all
+	// What was found, a sentence. Empty when the state says it all
 	Detail string
-	// What to do about it when it failed, in a person's words
+	// What to do about it when it failed, in a user's words
 	Fix string
 	// Key of the setting that fixes it, empty when the fix is outside icebath
 	Setting string
@@ -100,7 +100,7 @@ type Spec struct {
 	Cwd string
 	// Host folder mounted into the sandbox, empty for none
 	HostCwd string
-	// Folder of this machine the session that made the environment works in, where its project's own skills are; empty for none
+	// Folder of this machine the session that made the environment works in, where its project's own skills are. Empty for none
 	Folder string
 	// Default for a command that names no timeout
 	Timeout time.Duration
@@ -145,18 +145,18 @@ type Exec struct {
 	Stdin *string
 	// Leaves `A && B &` as written, for a script the caller made safe already
 	Raw bool
-	// Most characters of output kept, its head and tail, the rest counted; all of it is kept when zero
+	// Most characters of output kept, its head and tail, the rest counted. All of it is kept when zero
 	Limit int
 	// File the whole output is copied to once it passes Limit
 	Spill string
 	// Whether the user asked the running tool to hand its work to the background, consumed when it answers true
 	Yield func() bool
-	// Takes the still running command into the background with the output so far, its result ending the call; nil keeps waiting
+	// Takes the still running command into the background with the output so far, its result ending the call. nil keeps waiting
 	Handoff func(p Proc, output string) *Result
 	// Variables of this command alone, such as those naming the session it runs for, set over the session's own after its snapshot is
-	// sourced; a name given no value is unset
+	// sourced. A name given no value is unset
 	Env map[string]string
-	// Session the command runs for, whose own snapshot of exports it sources and leaves its exports in; the environment's own for none
+	// Session the command runs for, whose own snapshot of exports it sources and leaves its exports in. The environment's own for none
 	Session string
 }
 

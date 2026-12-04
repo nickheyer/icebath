@@ -51,13 +51,13 @@ type Bws struct {
 	cache    *secrets.Cache
 }
 
-// The bws program: on the search path, else in the package store, else installed now when asked and the profile allows it; empty when
-// there is none
+// The bws program: on the search path, otherwise in the package store, otherwise installed now when asked and the profile allows it. Empty
+// when there is none
 func (b *Bws) Find(ctx context.Context, cfg *config.Config, install bool) string {
 	return b.packages.Host().Program(ctx, cfg, bitwardenpackages.Bws, "bws", install)
 }
 
-// Installs the pinned bws program as a person asked, its entry hashed again and repaired, and answers it
+// Installs the pinned bws program as a user asked, its entry hashed again and repaired, and answers it
 func (b *Bws) Install(ctx context.Context, cfg *config.Config) (string, error) {
 	return b.packages.Host().Provide(ctx, cfg, bitwardenpackages.Bws)
 }
@@ -105,7 +105,7 @@ func (p Pull) key() string {
 	return strings.Join([]string{secrets.Fingerprint(p.Token), p.Project, p.Server}, "|")
 }
 
-// Secrets of the project by name, with warnings; a cached pull while it is fresh, a stale one only after a transport failure
+// Secrets of the project by name, with warnings. A cached pull while it is fresh, a stale one only after a transport failure
 func (b *Bws) Pull(ctx context.Context, cfg *config.Config, p Pull) (map[string]string, []string, error) {
 	if p.Token == "" {
 		return nil, nil, errors.New("No Bitwarden access token is set. Add one under Bitwarden in /secrets.")

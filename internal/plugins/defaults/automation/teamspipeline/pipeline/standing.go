@@ -84,7 +84,7 @@ func (p *Pipeline) problems(cfg *config.Config, s Standing) []string {
 		out = append(out, closed)
 	}
 	if len(s.Resources) == 0 {
-		out = append(out, "Nothing is subscribed to: Told of under Teams meetings names nothing.")
+		out = append(out, "There are no subscriptions because Resources under Teams meetings is empty.")
 	}
 	refusals, _ := p.Graph().Refusals(cfg, feature+":")
 	for _, refusal := range refusals {
@@ -92,7 +92,7 @@ func (p *Pipeline) problems(cfg *config.Config, s Standing) []string {
 	}
 	if s.Deliver != "" && p.host != nil {
 		if err := p.host.Check(cfg, s.Deliver); err != nil {
-			out = append(out, "Summary goes to names a place that can't take it: "+err.Error())
+			out = append(out, "Summary destination is invalid: "+err.Error())
 		}
 	}
 	return out
@@ -114,20 +114,20 @@ func (p *Pipeline) warnings(_ *config.Config, s Standing) []string {
 		}
 		switch {
 		case sub.Status == msgraph.Missing || sub.Status == msgraph.Removed:
-			out = append(out, "Microsoft no longer has the subscription "+sub.ID+"; it is made again within minutes.")
+			out = append(out, "Microsoft no longer has the subscription "+sub.ID+". It is recreated within minutes.")
 		case !sub.Expires.After(time.Now()):
-			out = append(out, "The subscription "+sub.ID+" ended; it is made again within minutes.")
+			out = append(out, "The subscription "+sub.ID+" ended. It is recreated within minutes.")
 		default:
 			live++
 		}
 	}
 	if live == 0 && len(out) == 0 {
-		out = append(out, "No subscription is live, so Microsoft tells of no meeting yet. It is made within minutes, or now with "+
+		out = append(out, "No subscription is active, so Microsoft is not reporting meetings yet. One is created within minutes, or now with "+
 			"/teams-pipeline maintain.")
 	}
 	if !s.Running {
-		out = append(out, "The service that runs the meetings does not run in any icebath of this computer. Start icebath server, or "+
-			"bring it up with /services up teams-pipeline.")
+		out = append(out, "The Teams meetings service is not running in any icebath on this computer. Start icebath server, or "+
+			"start it with /services up teams-pipeline.")
 	}
 	if failed := s.Jobs[Failed]; failed > 0 {
 		out = append(out, "Some meetings failed. /teams-pipeline jobs failed lists them, and /teams-pipeline run tries one again.")
@@ -135,8 +135,8 @@ func (p *Pipeline) warnings(_ *config.Config, s Standing) []string {
 	return out
 }
 
-// How many meetings stand each way, as a person reads it: done, under way now, waiting to be tried again, failed, and waiting for their
-// first run; empty for none
+// How many meetings stand each way, as a user reads it: done, under way now, waiting to be tried again, failed, and waiting for their
+// first run. Empty for none
 func Tally(jobs map[string]int) string {
 	underway := 0
 	for _, status := range running {
@@ -146,7 +146,7 @@ func Tally(jobs map[string]int) string {
 	for _, count := range []struct {
 		n    int
 		word string
-	}{{jobs[Completed], "completed"}, {underway, "under way"}, {jobs[Retrying], "retry scheduled"}, {jobs[Failed], "failed"},
+	}{{jobs[Completed], "completed"}, {underway, "in progress"}, {jobs[Retrying], "retry scheduled"}, {jobs[Failed], "failed"},
 		{jobs[Received], "received"}} {
 		if count.n > 0 {
 			counts = append(counts, strconv.Itoa(count.n)+" "+count.word)

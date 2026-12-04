@@ -49,7 +49,7 @@ type Shape struct {
 }
 
 // Shape of the values of a type as YAML is read into it: a struct by the yaml tags of its exported fields, a list by its items, a map by
-// its values, any scalar as text; own gives the shape of a type that reads itself, such as one that takes a scalar or a mapping
+// its values, any scalar as text. Own gives the shape of a type that reads itself, such as one that takes a scalar or a mapping
 func ShapeOf(t reflect.Type, own map[reflect.Type]*Shape) *Shape {
 	if shape, ok := own[t]; ok {
 		return shape
@@ -137,7 +137,7 @@ func Check(file string, data []byte, shape *Shape, rules Rules) []Finding {
 		return c.found
 	}
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		c.add(nil, Refused, "%s holds no mapping of keys, so it is no manifest.", file)
+		c.add(nil, Refused, "%s is not a YAML mapping, so it is not a manifest.", file)
 		return c.found
 	}
 	root := doc.Content[0]
@@ -170,7 +170,7 @@ func target(node *yaml.Node) *yaml.Node {
 	return node
 }
 
-// Checks a node against its shape: a kind of node it takes, and keys it has; what is under it in turn
+// Checks a node against its shape: a kind of node it takes, and keys it has. What is under it in turn
 func (c *checker) shape(node *yaml.Node, shape *Shape, at string) {
 	node = target(node)
 	if shape == nil || node == nil || node.Kind == yaml.ScalarNode && node.Tag == "!!null" {
@@ -249,7 +249,7 @@ func get(node *yaml.Node, key string) *yaml.Node {
 	return nil
 }
 
-// Text of a scalar node, trimmed; empty for none or another kind
+// Text of a scalar node, trimmed. Empty for none or another kind
 func text(node *yaml.Node) string {
 	node = target(node)
 	if node == nil || node.Kind != yaml.ScalarNode || node.Tag == "!!null" {
@@ -302,28 +302,28 @@ func (c *checker) values(root *yaml.Node) {
 	r := c.rules
 	if format := text(get(root, "format")); format != "" {
 		if n, err := strconv.Atoi(format); err != nil || n > r.Format {
-			c.add(get(root, "format"), Refused, "The manifest is of format %s, and this icebath reads %d at most.", format, r.Format)
+			c.add(get(root, "format"), Refused, "The manifest uses format %s, and this icebath supports up to %d.", format, r.Format)
 		}
 	}
 	name := text(get(root, "name"))
 	switch {
 	case name == "":
-		c.add(root, Refused, "The manifest has no name. Name the extension with lower case letters, digits, - and _.")
+		c.add(root, Refused, "The manifest has no name. Use lower case letters, digits, - and _.")
 	case r.Name != nil && !r.Name(name):
-		c.add(get(root, "name"), Refused, "The name %s can't be used. Use lower case letters, digits, - and _, 64 at most, and no name of "+
-			"a setting of extensions.", name)
+		c.add(get(root, "name"), Refused, "The name %s can't be used. Use up to 64 lower case letters, digits, - and _, and avoid "+
+			"extension setting names.", name)
 	}
 	if text(get(root, "title")) == "" {
 		c.add(root, Noted, "It has no title, so people read it by its name.")
 	}
 	switch version := text(get(root, "version")); {
 	case version == "":
-		c.add(root, Warned, "It has no version, so its page and its updates say none.")
+		c.add(root, Warned, "It has no version, so its page and updates leave the version blank.")
 	case !versionLike.MatchString(version):
-		c.add(get(root, "version"), Warned, "The version %s is no version icebath compares, such as 1.2.0.", strs.Typed(version))
+		c.add(get(root, "version"), Warned, "The version %s is not comparable. Use a form such as 1.2.0.", strs.Typed(version))
 	}
 	if text(get(root, "description")) == "" {
-		c.add(root, Warned, "It has no description, so the catalog, its review and its page say nothing of what it does.")
+		c.add(root, Warned, "It has no description, so the catalog, its review and its page can't describe it.")
 	}
 	if needs := text(get(root, "icebath")); needs != "" {
 		bare := strings.TrimSpace(strings.TrimPrefix(needs, ">="))
@@ -331,7 +331,7 @@ func (c *checker) values(root *yaml.Node) {
 		case strings.ContainsAny(bare, ",<>=!~^ "):
 			c.add(get(root, "icebath"), Warned, "icebath reads the version it needs as one version, or >= one, not %s.", strs.Typed(needs))
 		case !versionLike.MatchString(bare):
-			c.add(get(root, "icebath"), Warned, "%s is no version of icebath.", strs.Typed(needs))
+			c.add(get(root, "icebath"), Warned, "%s is not an icebath version.", strs.Typed(needs))
 		case r.Version != "" && r.Version != "dev" && strs.CompareVersions(bare, r.Version) > 0:
 			c.add(get(root, "icebath"), Refused, "It needs icebath %s, newer than this one, %s.", bare, r.Version)
 		}
@@ -347,7 +347,7 @@ func (c *checker) values(root *yaml.Node) {
 	works, nodes := words(get(root, "works"))
 	for i, other := range works {
 		if r.Name != nil && !r.Name(other) {
-			c.add(nodes[i], Warned, "It works with %s, which is no name of an extension.", strs.Typed(other))
+			c.add(nodes[i], Warned, "It works with %s, which is not a valid extension name.", strs.Typed(other))
 		}
 	}
 }
@@ -359,10 +359,10 @@ func (c *checker) code(root *yaml.Node) {
 	switch {
 	case runtime == "" && len(entry) == 1 && strings.HasSuffix(strings.ToLower(entry[0]), ".wasm"):
 		runtime = "wasm"
-		c.add(nodes[0], Noted, "It names no runtime, so its entry %s runs as a wasm module.", entry[0])
+		c.add(nodes[0], Noted, "It has no runtime, so its entry %s runs as a wasm module.", entry[0])
 	case runtime == "" && len(entry) > 0:
 		runtime = "program"
-		c.add(nodes[0], Noted, "It names no runtime, so its entry %s runs as a program of this computer.", entry[0])
+		c.add(nodes[0], Noted, "It has no runtime, so its entry %s runs as a program on this computer.", entry[0])
 	}
 	switch {
 	case runtime != "" && runtime != "program" && runtime != "wasm":
@@ -417,14 +417,14 @@ func (c *checker) commands(root *yaml.Node) {
 		name := strings.TrimPrefix(text(get(item, "name")), "/")
 		switch {
 		case !commandName.MatchString(name):
-			c.add(item, Refused, "The command %s can't be used. Name it with lower case letters, digits, - and _.", strs.Typed(name))
+			c.add(item, Refused, "The command %s can't be used. Use lower case letters, digits, - and _.", strs.Typed(name))
 		case text(get(item, "prompt")) == "":
 			c.add(item, Refused, "The command %s has no prompt to send.", name)
 		case seen[name]:
-			c.add(item, Warned, "The command %s is given twice, so the first stands.", name)
+			c.add(item, Warned, "The command %s is declared twice, so the first is used.", name)
 		}
 		if text(get(item, "about")) == "" && name != "" {
-			c.add(item, Noted, "The command %s says nothing of what it does under about, so /help shows a general line.", name)
+			c.add(item, Noted, "The command %s has no about text, so /help shows a generic line.", name)
 		}
 		seen[name] = true
 	}
@@ -438,7 +438,7 @@ func (c *checker) jobs(root *yaml.Node) {
 		skills, _ := words(get(item, "skills"))
 		switch {
 		case !commandName.MatchString(name):
-			c.add(item, Refused, "The job %s can't be used. Name it with lower case letters, digits, - and _.", strs.Typed(name))
+			c.add(item, Refused, "The job %s can't be used. Use lower case letters, digits, - and _.", strs.Typed(name))
 		case text(get(item, "schedule")) == "":
 			c.add(item, Refused, "The job %s has no schedule.", name)
 		case text(get(item, "prompt")) == "" && len(skills) == 0:
@@ -453,10 +453,10 @@ func (c *checker) jobs(root *yaml.Node) {
 			kind := strs.Filled(text(get(node, "kind")), "text")
 			switch {
 			case !slotName.MatchString(named):
-				c.add(node, Refused, "The job %s has a slot %s that can't be used. Name it with lower case letters and _.", name,
+				c.add(node, Refused, "The job %s has a slot %s that can't be used. Use lower case letters and _.", name,
 					strs.Typed(named))
 			case !slices.Contains(c.rules.Slots, kind):
-				c.add(get(node, "kind"), Refused, "The slot %s of the job %s is of the kind %s, which is none of %s.", named, name, kind,
+				c.add(get(node, "kind"), Refused, "The slot %s in the job %s has the kind %s. Valid kinds: %s.", named, name, kind,
 					strs.Or(c.rules.Slots))
 			}
 			declared[named] = true
@@ -472,7 +472,7 @@ func (c *checker) jobs(root *yaml.Node) {
 		}
 		for _, slot := range slices.Sorted(maps.Keys(declared)) {
 			if slot != "" && !used[slot] {
-				c.add(item, Noted, "The slot %s of the job %s is named in neither its schedule nor its prompt.", slot, name)
+				c.add(item, Noted, "The slot %s in the job %s is not used by its schedule or its prompt.", slot, name)
 			}
 		}
 	}
@@ -490,18 +490,18 @@ func (c *checker) settings(root *yaml.Node, extension string) {
 				strs.Typed(key), strs.Or(c.rules.Reserved))
 			continue
 		case seen[key]:
-			c.add(item, Warned, "The setting %s is declared twice, so the last stands.", key)
+			c.add(item, Warned, "The setting %s is declared twice, so the last is used.", key)
 		}
 		seen[key] = true
 		kind, known := settingTypes[strings.ToLower(text(get(item, "type")))]
 		if !known {
-			c.add(get(item, "type"), Warned, "The setting %s is of the type %s, which icebath does not know, so it is taken as text. It takes "+
+			c.add(get(item, "type"), Warned, "The setting %s has the unknown type %s, so it is treated as text. Valid types: "+
 				"toggle, number, decimal, list, duration, secret or text.", key, text(get(item, "type")))
 			kind = "text"
 		}
 		if node := get(item, "default"); node != nil && node.Tag != "!!null" {
 			if why := defaulted(kind, node); why != "" {
-				c.add(node, Warned, "The default of the setting %s %s, so it starts as nothing.", key, why)
+				c.add(node, Warned, "The default for the setting %s %s, so it starts empty.", key, why)
 			}
 		}
 		if options := items(get(item, "options")); len(options) > 0 && kind != "text" {
@@ -510,7 +510,7 @@ func (c *checker) settings(root *yaml.Node, extension string) {
 		switch split := strings.ToLower(strings.TrimSpace(text(get(item, "split")))); {
 		case split == "":
 		case kind != "list":
-			c.add(get(item, "split"), Warned, "The setting %s says how it splits, which only a list does.", key)
+			c.add(get(item, "split"), Warned, "The setting %s has split, which only applies to lists.", key)
 		case !slices.Contains(config.SplitNames, split):
 			c.add(get(item, "split"), Warned, "The setting %s splits as %s, which icebath does not know, so it splits into words. It takes %s.",
 				key, split, strs.Or(config.SplitNames))
@@ -528,7 +528,7 @@ func (c *checker) settings(root *yaml.Node, extension string) {
 				continue
 			}
 			for _, problem := range OptionCopy(strs.Filled(text(get(option, "title")), text(get(option, "value"))), text(get(option, "about"))) {
-				c.add(option, Warned, "The copy of an option of the setting %s: %s", key, problem)
+				c.add(option, Warned, "Option text for the setting %s: %s", key, problem)
 			}
 		}
 		names, nodes := words(get(item, "env"))
@@ -555,23 +555,23 @@ func defaulted(kind string, node *yaml.Node) string {
 		err = node.Decode(&n)
 	case "list":
 		if node.Kind != yaml.SequenceNode && node.Kind != yaml.ScalarNode {
-			return "is no list"
+			return "is not a list"
 		}
 		return ""
 	case "duration":
 		var seconds int
 		if err = node.Decode(&seconds); err != nil {
-			return "is no whole number of seconds"
+			return "is not a whole number of seconds"
 		}
 		return ""
 	default:
 		if node.Kind != yaml.ScalarNode {
-			return "is no text"
+			return "is not text"
 		}
 		return ""
 	}
 	if err != nil {
-		return "is no " + map[string]string{"toggle": "true or false", "number": "whole number", "decimal": "number"}[kind]
+		return "is not " + map[string]string{"toggle": "true or false", "number": "a whole number", "decimal": "a number"}[kind]
 	}
 	return ""
 }
@@ -594,7 +594,7 @@ func (c *checker) grants(root *yaml.Node) {
 				c.add(nodes[i], Refused, "It grants the %s %s, which can't be the name of one. Use lower case letters, digits, - and _.",
 					field.what, strs.Typed(word))
 			case !slices.Contains(field.known, word):
-				said := fmt.Sprintf("It grants the %s %s, which this icebath has none of, so the grant reaches nothing.", field.what, word)
+				said := fmt.Sprintf("It grants the %s %s, which does not exist in this icebath, so the grant has no effect.", field.what, word)
 				if near := Nearest(word, field.known); near != "" {
 					said += " Did you mean " + near + "?"
 				}
@@ -608,7 +608,7 @@ func (c *checker) grants(root *yaml.Node) {
 		for i, p := range paths {
 			switch {
 			case !slices.ContainsFunc(roots, func(root string) bool { return p == root || strings.HasPrefix(p, strings.TrimSuffix(root, "/")+"/") }):
-				c.add(nodes[i], Warned, "It grants %s of %s, which is no whole path, so every request of it is refused. Start it with /, ~ "+
+				c.add(nodes[i], Warned, "It grants %s for %s, which is not an absolute path, so every request is refused. Start it with /, ~ "+
 					"or one of %s.", key, p, strs.And(c.rules.Roots))
 			case p == "/" || p == "~" || p == "~/":
 				c.add(nodes[i], Warned, "It grants %s of %s, every file there: grant the folders it needs alone.", key, p)
@@ -619,9 +619,9 @@ func (c *checker) grants(root *yaml.Node) {
 	for i, host := range hosts {
 		switch {
 		case host == "*":
-			c.add(nodes[i], Warned, "It grants every host of the web: name the hosts it reaches, such as api.example.com.")
+			c.add(nodes[i], Warned, "It grants every web host. List the hosts it needs, such as api.example.com.")
 		case !hostPattern.MatchString(host):
-			c.add(nodes[i], Warned, "It grants the host %s, which is no host name, so it reaches nothing. Name a host such as "+
+			c.add(nodes[i], Warned, "It grants the host %s, which is not a host name, so the grant has no effect. Use a host such as "+
 				"api.example.com or *.example.com, without a scheme or a path.", strs.Typed(host))
 		}
 	}
@@ -635,7 +635,7 @@ func (c *checker) variables(root *yaml.Node) {
 			c.add(node, Refused, "It names %s as a variable, which can't be the name of one. Use letters, digits and _, not starting with a "+
 				"digit.", strs.Typed(name))
 		case !upperSnake.MatchString(name):
-			c.add(node, Warned, "It names the variable %s, which is not in capitals with _ as variables are written, such as MY_API_KEY.", name)
+			c.add(node, Warned, "It uses the variable %s. Variable names are upper case with _, such as MY_API_KEY.", name)
 		}
 	}
 	for _, key := range []string{"needs", "optional"} {
@@ -664,9 +664,9 @@ func (c *checker) servers(root *yaml.Node) {
 		command, address := text(get(server, "command")), text(get(server, "url"))
 		switch {
 		case command == "" && address == "":
-			c.add(servers.Content[i], Warned, "The MCP server %s names neither a command nor a url, so it can't start.", name)
+			c.add(servers.Content[i], Warned, "The MCP server %s has neither a command nor a url, so it can't start.", name)
 		case address != "" && !strings.HasPrefix(address, "https://") && !strings.HasPrefix(address, "http://"):
-			c.add(get(server, "url"), Warned, "The MCP server %s is at %s, which is no http or https address.", name, address)
+			c.add(get(server, "url"), Warned, "The MCP server %s is at %s, which is not an http or https URL.", name, address)
 		case address != "" && strings.HasPrefix(address, "http://"):
 			c.add(get(server, "url"), Noted, "The MCP server %s is reached over plain http, which others on the way can read.", name)
 		}
@@ -689,7 +689,7 @@ func Copy(title, about, help, section string) []string {
 	out = append(out, banned("title", title)...)
 	switch {
 	case about == "":
-		out = append(out, "it says nothing of what it does under about.")
+		out = append(out, "it has no about text.")
 	case len(about) > 90:
 		out = append(out, fmt.Sprintf("its about is %d characters long, over 90.", len(about)))
 	}
@@ -727,7 +727,7 @@ var bannedWords = []struct {
 	{regexp.MustCompile(`\bbackend`), "the word backend"}, {regexp.MustCompile(`\bsurface`), "the word surface"},
 	{regexp.MustCompile(`one-shot|oneshot`), "the word one-shot"}, {regexp.MustCompile(`\bIcebath\b`), "Icebath, which is written icebath"},
 	{regexp.MustCompile(`\bpicture`), "the word picture"}, {regexp.MustCompile(`\bdirector(y|ies)\b`), "the word directory, which is folder"},
-	{regexp.MustCompile(`\blog ?in\b|\blogins?\b`), "the word login, which is sign in"}, {regexp.MustCompile(`summaris`), "summarise"},
+	{regexp.MustCompile(`\blog ?in\b|\blogins?\b`), "the word login (use sign in)"}, {regexp.MustCompile(`summaris`), "summarise"},
 	{regexp.MustCompile(`\bturns?\b`), "the word turn"}, {regexp.MustCompile(`\bconversation`), "the word conversation"},
 	{regexp.MustCompile(`\bempty\b`), "the word empty"}, {regexp.MustCompile(`\b0 for\b|zero or less`), "words of zero"},
 	{regexp.MustCompile(`\bunset\b`), "the word unset"}, {regexp.MustCompile(`\bplatform`), "the word platform"},
@@ -748,7 +748,7 @@ func banned(what, text string) []string {
 	return out
 }
 
-// The known word nearest the word, as a person mistypes one: two edits away at most, or one that starts the same; empty when none is
+// The known word nearest the word, as a user mistypes one: two edits away at most, or one that starts the same. Empty when none is
 func Nearest(word string, known []string) string {
 	best, at := "", 3
 	for _, candidate := range known {

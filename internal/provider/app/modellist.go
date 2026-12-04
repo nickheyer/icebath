@@ -197,7 +197,7 @@ func (m *modelList) rows(everyday []*configv1.Setting) []modelRow {
 // Name of a limit as a sentence says it: the model, or every model, of the provider
 func limitName(limit *providerv1.Limit) string {
 	if limit.GetModel() == "" {
-		return "every model of " + limit.GetProviderTitle()
+		return "all models of " + limit.GetProviderTitle()
 	}
 	return limit.GetModel() + " of " + limit.GetProviderTitle()
 }
@@ -207,7 +207,7 @@ func (m *modelList) cells(row modelRow) []string {
 	opens := render.Dim(t.Glyphs.Forward, t)
 	switch {
 	case row.limit != nil:
-		model := cmp.Or(row.limit.GetModel(), "Every model")
+		model := cmp.Or(row.limit.GetModel(), "All models")
 		return []string{row.limit.GetProviderTitle() + " · " + model, "", render.Dim(limitWords(row.limit), t)}
 	case row.adds:
 		return []string{"Add a limit", opens, ""}
@@ -304,7 +304,7 @@ func (m *modelList) removeLimit(l *cards.List, limit *providerv1.Limit) tea.Cmd 
 	return nil
 }
 
-// Adds a limit as a job: the provider, then one of its models or every model of it; the limit's page opens with nothing set, and is kept
+// Adds a limit as a job: the provider, then one of its models or every model of it. The limit's page opens with nothing set, and is kept
 // once something is
 func (m *modelList) addLimit() tea.Cmd {
 	j := newJob(m.kit, m.hub, "Add a limit")
@@ -376,7 +376,7 @@ func (m *modelList) pickModel(j *job, entry tui.Choice) tea.Cmd {
 		response, err := m.service.Models(m.kit.Env.Ctx, &providerv1.ModelsRequest{Profile: m.profile, Provider: entry.ID})
 		return func() tea.Cmd {
 			m.hub.Quiet()
-			choices := []tui.Choice{{ID: "", Title: "Every model", Detail: "Models without their own limits"}}
+			choices := []tui.Choice{{ID: "", Title: "All models", Detail: "Models without their own limits"}}
 			for _, detail := range response.GetDetails() {
 				said := ""
 				if n := detail.GetContext(); n > 0 {
@@ -423,7 +423,7 @@ func (m *modelList) limitPage(provider, model string) tea.Cmd {
 	fields := []string{fieldContext, fieldTools, fieldVision, fieldReasoning, fieldFamily, fieldRemove}
 	current := func() *providerv1.Limit { return m.limit(provider, model) }
 	list := cards.NewList(m.kit.Env, cards.ListSpec{
-		Title:   current().GetProviderTitle() + " · " + cmp.Or(model, "Every model"),
+		Title:   current().GetProviderTitle() + " · " + cmp.Or(model, "All models"),
 		Glyph:   t.Glyphs.Models,
 		Key:     "models:limit:" + provider + ":" + model,
 		Context: cards.HubContext,
@@ -485,7 +485,7 @@ func (m *modelList) changeLimit(l *cards.List, limit *providerv1.Limit, field st
 		return m.removeLimit(l, limit)
 	case fieldContext:
 		input := cards.Field{Label: "Context", Select: true, Value: map[bool]string{true: strconv.FormatInt(limit.GetContextWindow(), 10)}[limit.GetContextWindow() > 0],
-			Unit: "tokens", Help: "Tokens the model reads at once.", Check: func(text string) string {
+			Unit: "tokens", Help: "The model's context window in tokens.", Check: func(text string) string {
 				if n, err := strconv.ParseInt(strings.ReplaceAll(strings.TrimSpace(text), ",", ""), 10, 64); strings.TrimSpace(text) != "" && (err != nil || n < 0) {
 					return "a whole number"
 				}
@@ -691,7 +691,7 @@ func (m *modelList) addCatalog() tea.Cmd {
 			choices = append(choices, tui.Choice{ID: spec.GetName(), Title: spec.GetDisplayName(), Detail: spec.GetDescription()})
 		}
 		slices.SortStableFunc(choices, func(a, b tui.Choice) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) })
-		return j.Show(m.choices(j.title, "Pick the kind of provider whose models the list holds.", choices, func(choice tui.Choice) tea.Cmd {
+		return j.Show(m.choices(j.title, "Pick the provider kind for the models in this list.", choices, func(choice tui.Choice) tea.Cmd {
 			return m.catalogAddress(j, choice.ID, choice.Title, "")
 		}))
 	})

@@ -66,7 +66,7 @@ func (s *source) Credential(account credentials.Account) (credentials.Credential
 		Expires: credentials.JWTExpiry(token), Identity: Identity(token)}, true
 }
 
-// Who a Codex token signs in as: its email, else the ChatGPT account it names
+// Who a Codex token signs in as: its email, otherwise the ChatGPT account it names
 func Identity(token string) string {
 	if email := credentials.Identity(token); email != "" {
 		return email
@@ -193,7 +193,7 @@ func timeout(account credentials.Account) time.Duration {
 	return max(account.Provider.Settings.GetDuration(openaicodexconfig.RefreshTimeout), 5*time.Second)
 }
 
-// Renews Codex tokens with the refresh token through the proxy of the environment, a failure naming the provider by its label; the old
+// Renews Codex tokens with the refresh token through the proxy of the environment, a failure naming the provider by its label. The old
 // refresh token stays when the answer rotates none in
 func Refresh(ctx context.Context, env httpx.Env, refresh, label string, wait time.Duration) (Tokens, error) {
 	if strings.TrimSpace(refresh) == "" {

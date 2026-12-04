@@ -29,7 +29,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "sandbox",
 		GroupID: cli.GroupAbilities,
 		Short:   "Show command environments and their status",
-		Long: "Lists the places the agent's commands can run, such as this computer, Docker or SSH, with the one in use marked and, for one " +
+		Long: "Lists where the agent's commands can run, such as this computer, Docker or SSH. It marks the current place and, for a place " +
 			"that can't run, what was checked and what to do. use chooses a place, and setup gets one ready, as /sandbox does.",
 		Example: "  icebath sandbox\n  icebath sandbox use docker\n  icebath sandbox setup docker",
 		Args:    cobra.NoArgs,
@@ -115,7 +115,7 @@ func list(cmd *cobra.Command, service terminalv1connect.BackendServiceClient, pr
 	c.Table([]string{"", "Place", "Name", "State"}, rows)
 	if variable := listed.GetVariable(); variable != "" {
 		c.Blank()
-		c.Say("⚠ "+variable+" names the place in use, which wins over what you choose while it is set.", cli.Yellow)
+		c.Say("⚠ "+variable+" sets the current place and overrides your choice.", cli.Yellow)
 	}
 	for _, place := range listed.GetBackends() {
 		if place.GetReady() {
@@ -163,14 +163,14 @@ func setup(cmd *cobra.Command, service terminalv1connect.BackendServiceClient, p
 	}
 }
 
-// Folder the command was typed in, which a place linked to a project by its folder, such as Vercel, reads the link from; empty when it
+// Folder the command was typed in, which a place linked to a project by its folder, such as Vercel, reads the link from. Empty when it
 // can't be read
 func here() string {
 	folder, _ := os.Getwd()
 	return folder
 }
 
-// Profile a command acts for: the one its --profile names, else none, which the server takes as the profile of the window the command
+// Profile a command acts for: the one its --profile names, otherwise none, which the server takes as the profile of the window the command
 // comes from, the one -p picked
 func named(_ *cobra.Command, flag string) string {
 	return flag

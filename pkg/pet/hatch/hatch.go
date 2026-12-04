@@ -34,7 +34,7 @@ const (
 	Landscape = "landscape"
 )
 
-// A first look drawn: its place among those asked for, and its picture with the background keyed out as PNG; or why it was not drawn
+// A first look drawn: its place among those asked for, and its picture with the background keyed out as PNG. Or why it was not drawn
 type Look struct {
 	Index int
 	PNG   []byte
@@ -62,7 +62,7 @@ func Pictures(looks int, looking bool) (least, most int) {
 }
 
 // Draws the first looks of a pet the words describe, four at a time, each a little different from the others, handing each to done as
-// it comes with its background keyed out; those skip says were drawn before are not drawn again. The looks drawn, in their order, and an
+// it comes with its background keyed out. Those skip says were drawn before are not drawn again. The looks drawn, in their order, and an
 // error in words when none could be
 func Looks(ctx context.Context, draw Draw, concept, style string, n int, skip func(i int) bool, done func(look Look)) ([]Look, error) {
 	var indices []int
@@ -132,7 +132,7 @@ func each(ctx context.Context, items []int, work func(item int)) {
 func keyed(data []byte) ([]byte, error) {
 	img, err := decode(data)
 	if err != nil {
-		return nil, fmt.Errorf("the picture drawn does not read: %w", err)
+		return nil, fmt.Errorf("the generated picture is invalid: %w", err)
 	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, ClearTransparentRGB(RemoveBackground(img, nil, keyThreshold))); err != nil {
@@ -141,7 +141,7 @@ func keyed(data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// How far a hatch got: a row drawn or given up on, with its state, the rows done and of how many; the sheet being put together
+// How far a hatch got: a row drawn or given up on, with its state, the rows done and of how many. The sheet being put together
 type Step struct {
 	Kind        string
 	State       string
@@ -157,8 +157,8 @@ const (
 )
 
 // Draws the rows of a pet held to the look picked, four at a time and each tried three times, the first two cut strictly and the last
-// leniently; rows handed in were drawn before and are not drawn again, and each row drawn is handed to row as it comes. Running left is
-// running right mirrored, the pet at rest falls back to the look itself; a pet that looks around gets the sixteen ways it looks from one
+// leniently. Rows handed in were drawn before and are not drawn again, and each row drawn is handed to row as it comes. Running left is
+// running right mirrored, the pet at rest falls back to the look itself. A pet that looks around gets the sixteen ways it looks from one
 // strip of nine and the look itself as its neutral frame, or the first layout with a warning when that strip could not be drawn. Then
 // every frame goes on one scale and baseline and the sheet is composed and checked. The sheet, what its check found, and an error in words
 // when the pet can't be made of what was drawn
@@ -211,7 +211,7 @@ func Hatch(ctx context.Context, draw Draw, base []byte, style string, looking bo
 	}
 	front, err := SingleFrame(base, false)
 	if err != nil {
-		return nil, AtlasValidation{}, fmt.Errorf("the look picked does not read: %w", err)
+		return nil, AtlasValidation{}, fmt.Errorf("the selected look is invalid: %w", err)
 	}
 	if len(frames["idle"]) == 0 {
 		frames["idle"] = []*image.NRGBA{front}
@@ -225,7 +225,7 @@ func Hatch(ctx context.Context, draw Draw, base []byte, style string, looking bo
 		frames[LookSpecs[0].State], frames[LookSpecs[1].State] = ways[:LookSpecs[0].Frames], ways[LookSpecs[0].Frames:]
 		frames[neutralState] = []*image.NRGBA{front}
 	} else if looking {
-		looking, lost = false, "the ways it looks could not be drawn, so it keeps still at rest"
+		looking, lost = false, "its look directions could not be drawn, so it stays still when idle"
 	}
 	progress(Step{Kind: StepCompose})
 	var ordered []StateFrames
@@ -297,18 +297,18 @@ func mostCommon(errs []error) error {
 	return best
 }
 
-// Words a person can act on for what an image service said when it refused, matched by the words it used, alpha's advice
+// Words a user can act on for what an image service said when it refused, matched by the words it used, alpha's advice
 var hints = []struct {
 	needles []string
 	message string
 }{
 	{[]string{"moderation_blocked", "safety system", "content policy", "content_policy"},
-		"The image service refused the description: its safety filter turns down characters of brands and real people. Describe a pet of your own."},
-	{[]string{"api key", "unauthorized", "401", "auth"}, "The image service turned down its key. Check the key of the service in /images."},
+		"The image service refused the description: its safety filter rejects brand characters and real people. Describe an original pet."},
+	{[]string{"api key", "unauthorized", "401", "auth"}, "The image service rejected its key. Check the service's key in /images."},
 	{[]string{"rate limit", "429"}, "The image service is limiting how fast it draws. Wait a moment and try again."},
 }
 
-// What an image service's failure means for a person: advice for a refusal it is known for, else the first line of what it said, cut
+// What an image service's failure means for a person: advice for a refusal it is known for, otherwise the first line of what it said, cut
 // to 200 characters
 func Explain(err error) string {
 	text := err.Error()

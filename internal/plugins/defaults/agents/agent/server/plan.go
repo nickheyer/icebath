@@ -20,7 +20,7 @@ const planCraft = "Write the plan for an implementer with zero context for the c
 	"- Architecture or proposed approach: two or three sentences.\n" +
 	"- Step-by-step tasks. Each task is bite-sized (two to five minutes of focused work),\n" +
 	"  names exact file paths (`src/models/user.py`, not \"the model file\"),\n" +
-	"  includes complete copy-pasteable code where code is needed, and exact\n" +
+	"  includes complete copy-pasteable code for every code change, and exact\n" +
 	"  commands with expected output for verification.\n" +
 	"- Tests and validation: for code tasks, follow the TDD cycle per task. Write\n" +
 	"  the failing test, run it to verify failure, implement minimally, run to\n" +
@@ -91,7 +91,7 @@ func planPrompt(task, target, where string) string {
 	return planMark + planRules(target, where) + block + "\n" + planCraft
 }
 
-// The command as the person typed it of a turn message of /plan, which the queue and the transcript show in its place; false for any other
+// The command as the user typed it of a turn message of /plan, which the queue and the transcript show in its place. false for any other
 // text
 func planTyped(text string) (string, bool) {
 	body, ok := strings.CutPrefix(text, planMark)

@@ -758,7 +758,7 @@ func grepPatterns(command string) ([][2]int, bool) {
 	return spans, false
 }
 
-// Command with quoted grep -P patterns blanked, whose text is no command; true when the command can't be read surely
+// Command with quoted grep -P patterns blanked, whose text is no command. true when the command can't be read surely
 func grepSafe(command string) (string, bool) {
 	spans, malformed := grepPatterns(command)
 	if malformed || len(spans) == 0 {

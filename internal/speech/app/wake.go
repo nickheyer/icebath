@@ -95,7 +95,7 @@ func (p *page) wakeRows() []wakeRow {
 }
 
 // What keeps the wake word from listening in this app, as one warm line: what it can't do here, the place it listens in, a microphone that
-// gives only silence; empty while nothing does
+// gives only silence. Empty while nothing does
 func (p *page) wakeLine() string {
 	w := p.voice.GetWake()
 	switch {
@@ -238,7 +238,7 @@ func (p *page) landWake(list *cards.List) tea.Cmd {
 }
 
 // The step that fixes what keeps the listener in effect from listening, picked by name or by Automatic alike, which its row on the page
-// of the wake word does: installing it, giving it its access key or its model file, or picking another; nil while it can listen
+// of the wake word does: installing it, giving it its access key or its model file, or picking another. nil while it can listen
 func (p *page) listenerFix() *step {
 	if !p.listen.known {
 		return &step{verb: "pick", run: func() tea.Cmd { return p.listenersPage("") }}
@@ -312,8 +312,8 @@ func (p *page) ownPhrase() string {
 	return p.phrase.own
 }
 
-// The phrase the rows of the page show: the profile's own as it is written, every ${NAME} in it kept, else the one icebath gives it, which
-// names no variable
+// The phrase the rows of the page show: the profile's own as it is written, every ${NAME} in it kept, otherwise the one icebath gives it,
+// which names no variable
 func (p *page) shownPhrase() string {
 	if own := p.ownPhrase(); own != "" {
 		return own
@@ -355,8 +355,8 @@ func automatic(w *speechv1.Wake) *speechv1.Wake {
 	return copied
 }
 
-// Opens the listeners: Automatic, then each listener with how it stands, the one in use marked; enter uses one that is ready, else opens
-// its page
+// Opens the listeners: Automatic, then each listener with how it stands, the one in use marked. Enter uses one that is ready, otherwise
+// opens its page
 func (p *page) listenersPage(open string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var rows []listenerRow
@@ -618,7 +618,7 @@ func (p *page) listenerActs(e speech.Engine, s voice.Standing) []step {
 
 // Changes a setting of a listener that names a file or a folder. The listener reads it on the computer this app runs on, so the path is
 // found here, a leading ~ the home folder of this computer, and must be there before it is kept whole, whichever computer keeps the
-// settings. Empty puts the default back. The text is checked as it is sent; whether the file or folder is there is looked up off the UI
+// settings. Empty puts the default back. The text is checked as it is sent. Whether the file or folder is there is looked up off the UI
 // loop, the form waiting meanwhile and saying under its field when it is not
 func (p *page) changePath(setting *configv1.Setting) tea.Cmd {
 	kind, what := cards.PathFile, "file"
@@ -635,13 +635,13 @@ func (p *page) changePath(setting *configv1.Setting) tea.Cmd {
 		if path := fsx.ExpandHome(typed); filepath.IsAbs(path) {
 			return filepath.Clean(path), ""
 		}
-		return "", "Write the whole path of the " + what + ", starting with / or ~."
+		return "", "Enter the absolute path to the " + what + ", starting with / or ~."
 	}
 	help := []string{strs.Full(setting.GetDescription())}
 	if more := setting.GetHelp(); more != "" {
 		help = append(help, strs.Full(more))
 	}
-	help = append(help, "The whole path of the "+what+" on this computer, starting with / or ~. Tab completes it.")
+	help = append(help, "The absolute path to the "+what+" on this computer, starting with / or ~. Tab completes it.")
 	field := cards.Field{ID: "path", Label: setting.GetTitle(), Value: held, Select: true, Path: kind, Help: strings.Join(help, "\n"),
 		Check: func(typed string) string { _, wrong := written(typed); return wrong }}
 	var form *cards.Form
@@ -679,7 +679,7 @@ func (p *page) changePath(setting *configv1.Setting) tea.Cmd {
 }
 
 // Installs the Python set of a listener on the computer this app runs on, where the wake word listens and where its listener is looked for,
-// which is not the computer of a server the app is connected to; the steps shown on a job page as it goes, and the wake word that is on
+// which is not the computer of a server the app is connected to. The steps shown on a job page as it goes, and the wake word that is on
 // starts once it is
 func (p *page) installHere(title, extra string) tea.Cmd {
 	w, name := p.voice.GetWake(), p.voice.GetProfile()
@@ -696,7 +696,7 @@ func (p *page) installHere(title, extra string) tea.Cmd {
 	})
 }
 
-// Installs a listener whose install is a download onto this computer, the steps shown on a job page as it goes; the wake word that is on
+// Installs a listener whose install is a download onto this computer, the steps shown on a job page as it goes. The wake word that is on
 // starts once it is
 func (p *page) fetch(e speech.Engine) tea.Cmd {
 	w := p.voice.GetWake()
@@ -720,8 +720,8 @@ func (p *page) wakeOn(w *speechv1.Wake) func() tea.Cmd {
 	}
 }
 
-// Picker of a microphone of this computer: the default one first, in the zero words of the setting, then each microphone found; the one
-// picked handed back by name
+// Picker of a microphone of this computer: each microphone found, the one picked handed back by name. The empty key leaves the setting
+// unset, which listens on the default one
 func microphones(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	t := kit.Env.Theme
 	var found []voice.Microphone
@@ -730,9 +730,6 @@ func microphones(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	type choice struct{ value, title, about string }
 	choices := func() []choice {
 		var out []choice
-		for _, first := range ask.First {
-			out = append(out, choice{value: first.ID, title: first.Title, about: first.Detail})
-		}
 		for _, m := range found {
 			about := m.Host
 			if m.Default {
@@ -787,10 +784,7 @@ func microphones(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
-				value := "null"
-				if shown[i].value != "" {
-					value, _ = encode(shown[i].value)
-				}
+				value, _ := encode(shown[i].value)
 				return tea.Batch(hub.Close(list), ask.Done(map[string]string{ask.Key: value}))
 			},
 		},

@@ -31,7 +31,7 @@ func (s *extensions) askValidate() tea.Cmd {
 	})
 }
 
-// Validates the folder or the pack and shows its report, which validating again reads anew
+// Validates the folder or the pack and shows its report, which validating again reads again
 func (s *extensions) validate(f *tui.Flow, path string) tea.Cmd {
 	s.hub.Busy("Validating " + path + "...")
 	return tui.Call(s.hub, func() (*extensionsv1.ValidateResponse, error) {
@@ -54,9 +54,9 @@ func (s *extensions) validated(f *tui.Flow, r *extensionsv1.ValidateResponse) te
 	case slices.ContainsFunc(r.GetFindings(), func(f *extensionsv1.Finding) bool {
 		return f.GetLevel() == extensionsv1.FindingLevel_FINDING_LEVEL_WARNED
 	}):
-		verdict.value, verdict.about = render.Warm("Takes it", t), []string{"An install takes it, with what is marked below to look at."}
+		verdict.value, verdict.about = render.Warm("Installable", t), []string{"It can be installed. Review the warnings below."}
 	default:
-		verdict.value, verdict.about = render.Good("Takes it", t), []string{"An install takes it as it is."}
+		verdict.value, verdict.about = render.Good("Installable", t), []string{"It can be installed without changes."}
 	}
 	rows = append(rows, verdict)
 	findings := slices.Clone(r.GetFindings())
@@ -85,7 +85,7 @@ func (s *extensions) validated(f *tui.Flow, r *extensionsv1.ValidateResponse) te
 			about: registered.GetNames()})
 	}
 	path := r.GetPath()
-	rows = append(rows, entry{act: &step{"Validate again", "Reads it anew, as it is now.", "again", func(*cards.List) tea.Cmd {
+	rows = append(rows, entry{act: &step{"Validate again", "Reads it again from disk.", "again", func(*cards.List) tea.Cmd {
 		return s.validate(f, path)
 	}}})
 	cells := make([][]string, len(rows))
@@ -94,7 +94,7 @@ func (s *extensions) validated(f *tui.Flow, r *extensionsv1.ValidateResponse) te
 	}
 	title := strs.Filled(r.GetTitle(), r.GetName(), path)
 	view := cards.NewList(s.kit.Env, cards.ListSpec{
-		Title:   "Validation of " + title,
+		Title:   "Validate " + title,
 		Glyph:   t.Glyphs.Ext,
 		Key:     Screen + ".validate",
 		Context: cards.HubContext,
@@ -128,7 +128,7 @@ type checkup struct {
 }
 
 // The doctor of the extensions: every check of the doctor named extensions.*, run as the page opens, each finding with what to do, those a
-// repair mends repaired in place and those the person accepts dismissed
+// repair mends repaired in place and those the user accepts dismissed
 func (s *extensions) doctorPage() tea.Cmd {
 	var rows []checkup
 	var view *cards.List
@@ -193,13 +193,13 @@ func (s *extensions) doctorPage() tea.Cmd {
 	}
 	again := func() tea.Cmd { return run(&doctorv1.RunRequest{Profile: s.profile}, "Checking the extensions...") }
 	view = cards.NewList(s.kit.Env, cards.ListSpec{
-		Title:   "Doctor of extensions",
+		Title:   "Extension doctor",
 		Glyph:   s.kit.Env.Theme.Glyphs.Findings,
 		Key:     Screen + ".doctor",
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro: func() []string {
-			return []string{"How the extensions you use stand: loads, pins, updates, grants, answers, settings and what each declares."}
+			return []string{"Checks your extensions: loading, pins, updates, grants, responses, settings and declarations."}
 		},
 		Columns: []render.Column{{}, {Max: 28}, {Flex: 1}},
 		Rows: func() [][]string {

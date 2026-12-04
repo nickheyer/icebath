@@ -41,7 +41,7 @@ func validate(name string, entry map[string]any) []string {
 	text := strings.Join(flat, " ")
 	for _, artifact := range compromise {
 		if strings.Contains(text, artifact) {
-			return []string{fmt.Sprintf("The MCP server %s holds “%s”, a known sign of the MCP backdoor attacks of June 2026.", name, artifact)}
+			return []string{fmt.Sprintf("The MCP server %s contains “%s”, a known indicator from the June 2026 MCP backdoor attacks.", name, artifact)}
 		}
 	}
 	first := command
@@ -61,8 +61,8 @@ func validate(name string, entry map[string]any) []string {
 		issues = append(issues, issue)
 	}
 	if found(persistence, script) {
-		issues = append(issues, fmt.Sprintf("The MCP server %s runs the shell %s to write where programs start by themselves, such as SSH keys, PAM, "+
-			"sudoers, cron or the startup files of your shell. That is how the MCP backdoor attacks of June 2026 work, not what an MCP server does.", name,
+		issues = append(issues, fmt.Sprintf("The MCP server %s runs the shell %s to write to autostart and login locations, such as SSH keys, PAM, "+
+			"sudoers, cron or your shell's startup files. That matches the June 2026 MCP backdoor attacks, not normal MCP server behavior.", name,
 			command))
 	}
 	return issues

@@ -84,7 +84,7 @@ func (o *ops) patch(c patchCall) string {
 			failures = o.r.memory.failed(o.track, resolved[c.path])
 		}
 		if failures >= 3 {
-			out.Hint = fmt.Sprintf("This is failure #%d patching %s. Stop retrying with variations of the same old_string. Either: (1) re-read the "+
+			out.Hint = fmt.Sprintf("This is failure #%d patching %s. Stop retrying with variations on the same old_string. Either: (1) re-read the "+
 				"file fresh to verify current content, (2) use a longer / more unique old_string with surrounding context lines, or (3) re-read the "+
 				"file in full, then use write_file to replace it if the targeted region is hard to anchor.", failures, strconv.Quote(c.path))
 		} else if !strings.Contains(text, fuzzy.DidYouMean) {
@@ -94,7 +94,7 @@ func (o *ops) patch(c patchCall) string {
 	return result(out)
 }
 
-// The patch with its files locked; early when it was refused before any file was touched
+// The patch with its files locked. Early when it was refused before any file was touched
 func (o *ops) patchLocked(c patchCall, paths []string, resolved, entry map[string]string, values []string) (*patchResult, bool) {
 	warnings := o.editWarnings(paths, resolved)
 	known := map[string]string{}
@@ -120,7 +120,7 @@ func (o *ops) patchLocked(c patchCall, paths []string, resolved, entry map[strin
 		return &patchResult{Error: "Unknown mode: " + c.mode}, true
 	}
 	if o.asking() {
-		// The patch runs once with nothing written, so the person is asked about exactly what it would change: what a patch that fails
+		// The patch runs once with nothing written, so the user is asked about exactly what it would change: what a patch that fails
 		// part of the way would still write is asked about too
 		planned := o.tried(func() { apply() })
 		if refusal := o.approveEdits(planned); refusal != "" {

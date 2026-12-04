@@ -3,7 +3,7 @@ syntax = "proto3";
 package icebath.terminal.v1;
 
 // Background processes the agent's commands left running, of every session of one profile: the one a request names, the terminal's for a
-// request that names none, else the one in use. A session's process that runs for another profile, such as one started before its session
+// request that names none, otherwise the one in use. A session's process that runs for another profile, such as one started before its session
 // moved there, is never listed nor stopped, so a terminal never sees nor stops the processes of another profile
 service ProcessService {
   rpc List(ListRequest) returns (ListResponse);
@@ -35,10 +35,10 @@ message Process {
 message ListRequest {
   // Session whose processes to list, every session's of the profile when empty
   string session_id = 1;
-  // One process alone, in whichever session of the profile it runs: the one of this id, or the one whose id starts with it; none when no
+  // One process alone, in whichever session of the profile it runs: the one of this id, or the one whose id starts with it. None when no
   // process or several match
   string id = 2;
-  // Profile whose processes to list, such as the one of the session a window shows: the terminal's when empty, else the one in use
+  // Profile whose processes to list, such as the one of the session a window shows: the terminal's when empty, otherwise the one in use
   string profile = 3;
 }
 
@@ -50,7 +50,7 @@ message KillRequest {
   // Id of the process, or the start of one, in whichever session of the profile it runs
   string id = 1;
   reserved 2;
-  // Profile of the process: the terminal's when empty, else the one in use
+  // Profile of the process: the terminal's when empty, otherwise the one in use
   string profile = 3;
 }
 
@@ -63,7 +63,7 @@ message KillResponse {
 message StopRequest {
   // Session whose running processes stop, those of the profile started outside a session when empty
   string session_id = 1;
-  // Profile whose processes stop: the terminal's when empty, else the one in use
+  // Profile whose processes stop: the terminal's when empty, otherwise the one in use
   string profile = 2;
 }
 
@@ -85,11 +85,11 @@ message Check {
   bool ok = 1;
   // What was checked, in a few words, such as Docker daemon
   string label = 2;
-  // What was found, a sentence; empty when the state says it all
+  // What was found, a sentence. Empty when the state says it all
   string detail = 3;
   // How it stands in a word or two, such as Running or Not set
   string state = 4;
-  // What to do about it when it failed, in a person's words
+  // What to do about it when it failed, in a user's words
   string fix = 5;
   // Key of the setting that fixes it, empty when the fix is outside icebath
   string setting = 6;
@@ -114,9 +114,9 @@ message Backend {
   bool ready = 11;
   // This computer lacks what it needs, such as its program, so nothing on its page makes it run
   bool missing = 12;
-  // What keeps it from running, a sentence; empty while it is ready
+  // What keeps it from running, a sentence. Empty while it is ready
   string why = 13;
-  // What getting it ready does, a sentence; empty when it needs nothing readied
+  // What getting it ready does, a sentence. Empty when it needs nothing readied
   string readies = 14;
 }
 
@@ -154,7 +154,7 @@ message PrepareRequest {
   // Profile whose settings the backend is readied for, the one in use when empty
   string profile = 2;
   // Folder the terminal or command that asked works in, which a backend linked to a project by its folder, such as Vercel, reads the link
-  // from; none read when empty
+  // from. None read when empty
   string folder = 3;
 }
 
@@ -168,7 +168,7 @@ message PrepareResponse {
 
 // Sudo passwords the work of icebath asks of whoever sits at a terminal, for work no place of its own asks for: an install a fix of the
 // doctor runs, a restart of a system service, a command of the agent in a run nobody watches. Every terminal of the profile of the work
-// that listens hears each ask, and only those, so a terminal never sees what the work of another profile runs; the first answer is taken,
+// that listens hears each ask, and only those, so a terminal never sees what the work of another profile runs. The first answer is taken,
 // and every terminal then hears that it was settled
 service SudoService {
   rpc Asks(SudoAsksRequest) returns (stream SudoAsksResponse);
@@ -191,7 +191,7 @@ message SudoAsk {
 }
 
 message SudoAsksRequest {
-  // Profile whose asks the terminal hears: the terminal's when empty, else the one in use
+  // Profile whose asks the terminal hears: the terminal's when empty, otherwise the one in use
   string profile = 1;
   // Ids of the asks the terminal shows already, as it listens again after its listening ended: each that no longer waits is told settled,
   // so the terminal takes its prompt away
@@ -210,7 +210,7 @@ message SudoAsksResponse {
 message AnswerSudoRequest {
   string id = 1;
   string password = 2;
-  // Profile of the work that asked: the terminal's when empty, else the one in use
+  // Profile of the work that asked: the terminal's when empty, otherwise the one in use
   string profile = 3;
 }
 

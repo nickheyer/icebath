@@ -25,7 +25,7 @@ func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
 }
 
-// A read shows its page folded, a write what it wrote and how its checks went, a patch its diff, and a search its hits folded; a read or
+// A read shows its page folded, a write what it wrote and how its checks went, a patch its diff, and a search its hits folded. A read or
 // search refused for repeating one already answered says so
 func (views) Views() []toolsapp.View {
 	return []toolsapp.View{
@@ -122,12 +122,12 @@ func rows(text string) []string {
 	return strings.Split(strings.ReplaceAll(text, "\t", "    "), "\n")
 }
 
-// A refusal of a call that repeats one already answered, which the model is told to stop and the person only that it was not run again
+// A refusal of a call that repeats one already answered, which the model is told to stop and the user only that it was not run again
 type refusal struct {
 	Repeat bool `json:"guardrail_refusal"`
 }
 
-// The page read under a head saying which lines of how many, folded; a read that found no file says so with the files of like names
+// The page read under a head saying which lines of how many, folded. A read that found no file says so with the files of like names
 func readResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		refusal
@@ -153,7 +153,7 @@ func readResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	case call.Failed:
 		shown := toolsapp.Failure(call, look)
 		if len(r.Similar) > 0 {
-			shown.Rows = append([]string{render.Dim("Files of like names", look)}, r.Similar...)
+			shown.Rows = append([]string{render.Dim("Files with similar names", look)}, r.Similar...)
 			shown.Open = true
 		}
 		return shown
@@ -270,7 +270,7 @@ func patchResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// What a search found under a head counting it, folded; a search refused for repeating the one before says so
+// What a search found under a head counting it, folded. A search refused for repeating the one before says so
 func searchResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		refusal

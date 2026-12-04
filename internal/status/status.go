@@ -1,5 +1,5 @@
-// The report of this install a person reads in System and /system: what every feature says of itself, from a line or two of each to the
-// whole of it and the checks that reach out, its secrets never let out whole, and the setup summary a person pastes when asking for help.
+// The report of this install a user reads in System and /system: what every feature says of itself, from a line or two of each to the
+// whole of it and the checks that reach out, its secrets never let out whole, and the setup summary a user pastes when asking for help.
 // What there is to say is brought by the features themselves, each registering what it reports of itself
 package status
 
@@ -21,7 +21,7 @@ import (
 type Depth int
 
 const (
-	// One screen: the line or two a person reads first of each feature, such as the model in use and the chat apps connected
+	// One screen: the line or two a user reads first of each feature, such as the model in use and the chat apps connected
 	Brief Depth = iota
 	// Every section, each feature whole, read from this computer alone
 	Full
@@ -97,7 +97,7 @@ var headings = map[string]struct {
 type Section struct {
 	// One of the names above, or a lower case name of its own, which a person asking for one section types
 	Name string
-	// What a person calls it, and its place among the sections, lower first: the host's for a name above
+	// What a user calls it, and its place among the sections, lower first: the host's for a name above
 	Title string
 	Order int
 	Rows  []Row
@@ -110,7 +110,7 @@ type Row struct {
 	// What it is, in words, no trailing period
 	Value string
 	Mark  Mark
-	// A secret the row tells of, such as an API key, which the host never lets out whole: shown by its ends where the person reads the
+	// A secret the row tells of, such as an API key, which the host never lets out whole: shown by its ends where the user reads the
 	// report on their own computer, only as set where it is pasted or read in a chat. In front of Value, or Value itself when that is
 	// empty
 	Secret string
@@ -138,7 +138,7 @@ const (
 
 type Registrant interface {
 	// Sections of the profile of the ask at its depth, none at a depth the registrant has nothing to say at. What could not be read is a
-	// row that says so; the context ends as the part's time is up
+	// row that says so. The context ends as the part's time is up
 	Sections(ctx context.Context, ask Ask) []Section
 }
 
@@ -150,7 +150,7 @@ type Logger interface {
 
 // A log file of a feature
 type Log struct {
-	// What a person calls it, such as Chat apps
+	// What a user calls it, such as Chat apps
 	Title string
 	Path  string
 	// Lines of its end the debug report carries, the report's own count when zero
@@ -225,7 +225,7 @@ func New(cfg *config.Config) *Status {
 	return &Status{config: cfg, started: time.Now()}
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (s *Status) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = s
@@ -237,13 +237,13 @@ func (s *Status) Register(registrant Registrant) {
 type Form int
 
 const (
-	// Read by the person on their own computer: each secret by its first and last four characters
+	// Read by the user on their own computer: each secret by its first and last four characters
 	Ends Form = iota
 	// Pasted or read in a chat app: each secret only as set
 	Set
 )
 
-// A report as a person reads it
+// A report as a user reads it
 type Report struct {
 	Depth    Depth
 	Sections []Section
@@ -254,7 +254,7 @@ type Report struct {
 }
 
 // The report of the profile of the settings at the depth, every secret shown in the form: of the section the name names, every section
-// for none. Every registrant is asked at once, each within the time a part has; one that breaks or answers late is left out and counted
+// for none. Every registrant is asked at once, each within the time a part has. One that breaks or answers late is left out and counted
 func (s *Status) Report(ctx context.Context, cfg *config.Config, depth Depth, form Form, section string) Report {
 	registrants := append([]Registrant{own{status: s}}, s.all()...)
 	limit := cfg.GetDuration(statusconfig.Timeout)
@@ -264,8 +264,8 @@ func (s *Status) Report(ctx context.Context, cfg *config.Config, depth Depth, fo
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	ask := Ask{Config: cfg, Depth: depth}
-	// What each registrant answered, by its place, and whether it answered at all or broke; read once the time is up, after which what a late
-	// one answers is dropped
+	// What each registrant answered, by its place, and whether it answered at all or broke. Read once the time is up, after which what a
+	// late one answers is dropped
 	var mu sync.Mutex
 	answers := make([][]Section, len(registrants))
 	answered := make([]bool, len(registrants))
@@ -314,7 +314,7 @@ func (s *Status) Report(ctx context.Context, cfg *config.Config, depth Depth, fo
 func asked(ctx context.Context, registrant Registrant, ask Ask) (sections []Section, broke bool) {
 	defer func() {
 		if p := recover(); p != nil {
-			log.Error().Str("part", fmt.Sprintf("%T", registrant)).Str("panic", fmt.Sprint(p)).Msg("A part of the report of this install broke")
+			log.Error().Str("part", fmt.Sprintf("%T", registrant)).Str("panic", fmt.Sprint(p)).Msg("An install report section panicked")
 			sections, broke = nil, true
 		}
 	}()
@@ -322,7 +322,7 @@ func asked(ctx context.Context, registrant Registrant, ask Ask) (sections []Sect
 }
 
 // The sections of every registrant as one report: those of one name together, at the place of their heading, every secret shown in the
-// form; of the named section alone when one is named, and none that says nothing
+// form. Of the named section alone when one is named, and none that says nothing
 func merged(answers [][]Section, only string, form Form) []Section {
 	var out []Section
 	at := map[string]int{}
@@ -349,7 +349,7 @@ func merged(answers [][]Section, only string, form Form) []Section {
 	return out
 }
 
-// What a setting of the profile holds as its row in the settings shows it: the title of the option it holds, else the value itself
+// What a setting of the profile holds as its row in the settings shows it: the title of the option it holds, otherwise the value itself
 func Chosen(cfg *config.Config, key string) string {
 	value := cfg.GetString(key)
 	if _, setting, ok := cfg.Setting(key); ok && setting.Options != nil {
@@ -362,7 +362,7 @@ func Chosen(cfg *config.Config, key string) string {
 	return value
 }
 
-// The sections every install has, in the order a report lists them, each of which a person may ask for alone by its name
+// The sections every install has, in the order a report lists them, each of which a user may ask for alone by its name
 func Named() []Section {
 	var out []Section
 	for name, heading := range headings {

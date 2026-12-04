@@ -158,7 +158,7 @@ func (t *throttled) Error() string { return t.err.Error() }
 func (t *throttled) Unwrap() error { return t.err }
 
 // Whether signal-cli says Signal turned a call away for sending too much, and how long it said to wait: the longest any recipient was
-// told, else what its words name
+// told, otherwise what its words name
 func throttling(code int, message string, data json.RawMessage) (time.Duration, bool) {
 	lower := strings.ToLower(message)
 	if code != rateLimited && !strings.Contains(message, "[429]") && !strings.Contains(lower, "ratelimit") &&
@@ -295,8 +295,8 @@ func measure(text string) int {
 }
 
 const hint = "You are on Signal. Bold, italic, struck text and code are shown as such, and text between two pairs of bars, ||like " +
-	"this||, is hidden until tapped; headings become bold lines, links are written out with their address and tables are shown as " +
-	"plain text. Keep replies short and conversational. To send a file, put MEDIA:/absolute/path on a line of its own, and it is " +
+	"this||, is hidden until tapped. Headings become bold lines, links are written out with their address and tables are shown as " +
+	"plain text. Keep replies short and conversational. To send a file, put MEDIA:/absolute/path on its own line, and it is " +
 	"attached to the reply."
 
 // Registers Signal with the chat apps. The speech of the computer, when there is any, is what puts the voice messages people send in a
@@ -335,7 +335,7 @@ type account struct {
 	// When the stream of events last told anything, which tells a stream that went dead from one with nothing to tell
 	heard time.Time
 	// When the messages the account sent from here were sent, the oldest first: a copy of one that comes back from the account's other
-	// devices is no message of the person's, and a quote of one quotes the bot
+	// devices is no message of the user's, and a quote of one quotes the bot
 	sent []int64
 	// The id of Signal of each phone number and the number of each id, as people's messages and the contacts told them, and when the
 	// contacts were last asked for a number they did not know
@@ -410,7 +410,7 @@ func (a *account) request(ctx context.Context, method string, params map[string]
 		if after, ok := throttling(answer.Error.Code, answer.Error.Message, answer.Error.Data); ok {
 			return &throttled{err: err, after: after}
 		}
-		// A person who is on no Signal, or a group the account left, is never reached however often it is tried
+		// A user who is on no Signal, or a group the account left, is never reached however often it is tried
 		if said := strings.ToLower(answer.Error.Message); strings.Contains(said, "unregistered") || strings.Contains(said, "not a member") ||
 			strings.Contains(said, "group not found") {
 			return gateway.Refuse(err)
@@ -438,7 +438,7 @@ func (a *account) stream(ctx context.Context) {
 			failed = 0
 		}
 		failed++
-		a.link.Log().Warn().Err(err).Msg("The stream of signal-cli fell")
+		a.link.Log().Warn().Err(err).Msg("The signal-cli stream dropped")
 		if !wire.Sleep(ctx, wire.Backoff(failed, time.Minute)) {
 			return
 		}
@@ -575,7 +575,7 @@ type dataMessage struct {
 	} `json:"remoteDelete"`
 }
 
-// One event of signal-cli: a message, or one that takes the place of a message sent earlier, which it names by when that was sent
+// One event of signal-cli: a message, or one that replaces a message sent earlier, which it names by when that was sent
 type event struct {
 	Envelope struct {
 		Source       string `json:"source"`
@@ -617,7 +617,7 @@ func parseID(id string) (int64, string) {
 }
 
 // Hands a message people wrote to the host, and an emoji they set on a message or took off it: receipts and stories are left out. Of
-// what the account's other devices sent, what the person wrote to themselves and in groups is a message like any other, while a copy
+// what the account's other devices sent, what the user wrote to themselves and in groups is a message like any other, while a copy
 // of what was sent from here is none
 func (a *account) took(data []byte) {
 	var e event
@@ -626,7 +626,7 @@ func (a *account) took(data []byte) {
 	}
 	envelope, m := e.Envelope, e.Envelope.Data
 	a.learn(envelope.SourceNumber, envelope.SourceUUID)
-	// A message its writer changed comes as a new one that names the one it takes the place of, which the host knows it by
+	// A message its writer changed comes as a new one that names the one it replaces, which the host knows it by
 	var changed int64
 	if edit := envelope.Edit; m == nil && edit != nil && edit.Data != nil {
 		m, changed = edit.Data, edit.Target
@@ -711,7 +711,7 @@ func (a *account) took(data []byte) {
 	out.Text = strings.TrimSpace(text)
 	if quote := m.Quote; quote != nil {
 		// A message is known by the number of whoever wrote it where that is known, as the host knows the messages that arrive. In the
-		// person's own chats, where they write as the account too, only what was sent from here is the bot's
+		// user's own chats, where they write as the account too, only what was sent from here is the bot's
 		id := strs.Filled(quote.UUID, quote.ACI, quote.ServiceID)
 		author := strs.Filled(quote.Number, a.numberOf(strs.Filled(id, quote.Author)), quote.Author, id)
 		out.Reply = &gateway.Quote{ID: messageID(quote.ID, author), From: gateway.Person{ID: author, Name: strs.Filled(quote.Name,
@@ -744,8 +744,8 @@ func (a *account) took(data []byte) {
 	a.link.Receive(out)
 }
 
-// Who a call is about: the group of the chat, or the person, by their id of Signal where that is known and reach says the call goes to
-// them, as it reaches a person who keeps their number to themselves
+// Who a call is about: the group of the chat, or the user, by their id of Signal where that is known and reach says the call goes to
+// them, as it reaches a user who keeps their number to themselves
 func (a *account) target(ctx context.Context, place gateway.Chat, params map[string]any, reach bool) map[string]any {
 	switch group, ok := strings.CutPrefix(place.ID, groupPrefix); {
 	case ok:
@@ -819,7 +819,7 @@ func (a *account) ours(stamp int64) bool {
 	return slices.Contains(a.sent, stamp)
 }
 
-// A person of a chat as calls reach them: by the id of Signal their number stands for, as their messages or the contacts told it, else
+// A person of a chat as calls reach them: by the id of Signal their number stands for, as their messages or the contacts told it, otherwise
 // by the number. The contacts are asked once in a while for a number nothing told the id of
 func (a *account) recipient(ctx context.Context, number string) string {
 	if !strings.HasPrefix(number, "+") {
@@ -866,7 +866,7 @@ func (c contact) id() string {
 	return strs.Filled(c.UUID, c.ServiceID)
 }
 
-// The people the account knows of, whose numbers and ids are kept together from then on; none when signal-cli would not list them
+// The people the account knows of, whose numbers and ids are kept together from then on. None when signal-cli would not list them
 func (a *account) contacts(ctx context.Context) []contact {
 	var found []contact
 	if err := a.call(ctx, "listContacts", map[string]any{"allRecipients": true}, &found); err != nil {
@@ -879,7 +879,7 @@ func (a *account) contacts(ctx context.Context) []contact {
 	return found
 }
 
-// Reads the bytes of a file a person sent, which signal-cli keeps and hands out by its id. A voice message is AAC sound with no file
+// Reads the bytes of a file a user sent, which signal-cli keeps and hands out by its id. A voice message is AAC sound with no file
 // around it, which most that read sound take only inside an MPEG-4 file: it comes in one, where ffmpeg can put it there
 func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	var found struct {
@@ -928,7 +928,7 @@ func (a *account) contained(ctx context.Context, file gateway.File, data []byte)
 	argv := []string{ffmpeg, "-v", "error", "-y", "-i", in, "-c:a", "copy", "-movflags", "+faststart", out}
 	if captured, err := speech.Run(ctx, argv, remuxLimit, job.Environ(nil)); err != nil {
 		a.link.Log().Warn().Str("error", strs.Head(speech.Detail(captured, err), 300)).
-			Msg("A voice message of Signal could not be put in an MPEG-4 file, so it is read as it came")
+			Msg("A Signal voice message could not be wrapped in an MPEG-4 file, so the original file is used")
 		return nil, false
 	}
 	made, err := os.ReadFile(out)
@@ -941,7 +941,7 @@ func (a *account) Send(ctx context.Context, place gateway.Chat, out gateway.Outg
 }
 
 // Sends a message, or a new text of the one sent at edit. Its files go as many to a message as Signal takes, the text, its styles and
-// the quote with the first; a message of the account ends the show of writing in the chat
+// the quote with the first. A message of the account ends the show of writing in the chat
 func (a *account) send(ctx context.Context, place gateway.Chat, out gateway.Outgoing, edit int64) (gateway.Sent, error) {
 	if edit == 0 {
 		a.unshow(ctx, place)
@@ -1076,7 +1076,7 @@ func (a *account) post(ctx context.Context, place gateway.Chat, params map[strin
 		}
 		if len(missed) > 0 && len(missed) == len(sent.Results) {
 			err := fmt.Errorf("Signal took the message and delivered it to nobody: %s.", strings.Join(missed, ", "))
-			// A person who is on no Signal is never reached however often it is tried
+			// A user who is on no Signal is never reached however often it is tried
 			if strings.Contains(strings.Join(missed, " "), "unregistered") {
 				return "", gateway.Refuse(err)
 			}
@@ -1105,7 +1105,7 @@ func (a *account) notice(ctx context.Context, place gateway.Chat, wait time.Dura
 		Timestamp int64 `json:"timestamp"`
 	}
 	if err := a.call(ctx, "send", a.target(ctx, place, map[string]any{"message": text}, true), &sent); err != nil {
-		a.link.Log().Warn().Str("chat", place.ID).Err(err).Msg("A chat of Signal could not be told that files wait")
+		a.link.Log().Warn().Str("chat", place.ID).Err(err).Msg("A Signal chat could not be notified about pending files")
 		return
 	}
 	a.sending(sent.Timestamp)
@@ -1157,7 +1157,7 @@ func (a *account) fetched(ctx context.Context, file gateway.File) (string, error
 func (a *account) Edit(ctx context.Context, place gateway.Chat, id string, out gateway.Outgoing) error {
 	stamp, _ := parseID(id)
 	if stamp == 0 {
-		return gateway.Refuse(errors.New("Signal names a message by when it was sent."))
+		return gateway.Refuse(errors.New("Signal identifies a message by its send time."))
 	}
 	a.mu.Lock()
 	a.aged()
@@ -1169,10 +1169,10 @@ func (a *account) Edit(ctx context.Context, place gateway.Chat, id string, out g
 	at, count := known.at, known.count
 	a.mu.Unlock()
 	if time.Since(at) > editsWithin {
-		return gateway.Refuse(errors.New("Signal shows no change of a message sent more than a day ago."))
+		return gateway.Refuse(errors.New("Signal does not show edits to messages sent more than a day ago."))
 	}
 	if count >= editsMost {
-		return gateway.Refuse(fmt.Errorf("Signal shows no more than %d changes of a message.", editsMost))
+		return gateway.Refuse(fmt.Errorf("Signal shows at most %d edits per message.", editsMost))
 	}
 	out.Reply = ""
 	if _, err := a.send(ctx, place, out, stamp); err != nil {
@@ -1205,7 +1205,7 @@ func (a *account) dated(id string) {
 	a.edits[stamp] = &change{at: time.Now()}
 }
 
-// Lets go of the messages sent more than a day ago, which Signal shows no change of; the lock held
+// Lets go of the messages sent more than a day ago, which Signal shows no change of. The lock held
 func (a *account) aged() {
 	for sent, known := range a.edits {
 		if time.Since(known.at) > editsWithin {
@@ -1256,7 +1256,7 @@ func (a *account) Unreact(ctx context.Context, place gateway.Chat, id, emoji str
 func (a *account) reaction(ctx context.Context, place gateway.Chat, id, emoji string, remove bool) error {
 	stamp, author := parseID(id)
 	if stamp == 0 || author == "" {
-		return gateway.Refuse(fmt.Errorf("%q is no id of a message of Signal as it is told here.", id))
+		return gateway.Refuse(fmt.Errorf("%q is not a valid Signal message id.", id))
 	}
 	return a.call(ctx, "sendReaction", a.target(ctx, place, map[string]any{"emoji": emoji, "targetAuthor": author, "targetTimestamp": stamp,
 		"remove": remove}, false), nil)

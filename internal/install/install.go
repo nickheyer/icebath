@@ -57,7 +57,7 @@ type Stamp struct {
 	// Commands it put on the PATH, shell startup files it added the marked PATH line to, Windows user PATH entries it added and user
 	// variables it set, and completion files it wrote
 	Launchers, RCFiles, UserPath, UserVars, Completions []string
-	// Programs the person left out of those the first start of the program installs, such as chromium
+	// Programs the user left out of those the first start of the program installs, such as chromium
 	Without []string
 	// Key of the Apps and Features entry it registered on Windows, under the current user's Uninstall key
 	Apps string
@@ -166,14 +166,14 @@ func WriteStamp(tree string, stamp Stamp) error {
 type Install struct {
 	// The running program, links followed, empty when the system can't say, and the id of its install
 	Program, ID string
-	// Folder an installer made for the program and stamped, the program's or the one above it; empty for none
+	// Folder an installer made for the program and stamped, the program's or the one above it. Empty for none
 	Tree  string
 	Stamp Stamp
-	// How it came here: the stamp's, else what owns the program, else a checkout, else a loose program
+	// How it came here: the stamp's, otherwise what owns the program, otherwise a checkout, otherwise a loose program
 	Method Method
-	// Who owns the program when icebath does not, as a person names it, such as Homebrew or a Debian package; empty when icebath owns it
+	// Who owns the program when icebath does not, as a user names it, such as Homebrew or a Debian package. Empty when icebath owns it
 	Steward string
-	// Package the system's package manager holds the program in, for the words of its removal; empty for none
+	// Package the system's package manager holds the program in, for the words of its removal. Empty for none
 	Package string
 	// Source checkout of icebath the program was built in, empty for none
 	Checkout string
@@ -247,7 +247,7 @@ func Of(exe string) Install {
 	return in
 }
 
-// Source checkout of icebath at the folder or above it: a go.mod naming the module this program was built from; empty for none
+// Source checkout of icebath at the folder or above it: a go.mod naming the module this program was built from. Empty for none
 func checkout(dir string) string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok || info.Main.Path == "" {
@@ -277,7 +277,7 @@ func module(path string) string {
 	return ""
 }
 
-// Command a person runs to install icebath with the install script on this computer
+// Command a user runs to install icebath with the install script on this computer
 func Installer() string {
 	if runtime.GOOS == "windows" {
 		return "irm https://icebath.app | iex"

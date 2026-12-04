@@ -18,8 +18,8 @@ const (
 )
 
 // Speech a voice hands over in numbered pieces as it makes them, played in their order whatever order they come in. The voice waits while
-// the pieces held come to the limit of bytes, so a fast voice never fills memory; a piece played or held already is dropped, as is every
-// piece once the pieces were stopped, such as when the person cut the speech; a voice that sends nothing for the stall ends the speech with
+// the pieces held come to the limit of bytes, so a fast voice never fills memory. A piece played or held already is dropped, as is every
+// piece once the pieces were stopped, such as when the user cut the speech. A voice that sends nothing for the stall ends the speech with
 // what was said
 type Pieces struct {
 	rate  int
@@ -44,7 +44,7 @@ type Pieces struct {
 }
 
 // Numbered pieces of PCM at the rate, holding at most limit bytes before the voice waits, the reader waiting at most first for the first
-// piece and stall for each piece after it; a limit or a wait of zero takes the host's own
+// piece and stall for each piece after it. A limit or a wait of zero takes the host's own
 func NewPieces(rate, limit int, first, stall time.Duration) *Pieces {
 	if limit <= 0 {
 		limit = piecesHeld
@@ -59,18 +59,18 @@ func NewPieces(rate, limit int, first, stall time.Duration) *Pieces {
 		done: make(chan struct{})}
 }
 
-// Wakes whoever waits on a change; the lock held
+// Wakes whoever waits on a change. The lock held
 func (p *Pieces) wake() {
 	close(p.changed)
 	p.changed = make(chan struct{})
 }
 
-// Marks the pieces over; the lock held
+// Marks the pieces over. The lock held
 func (p *Pieces) finish() {
 	p.over.Do(func() { close(p.done) })
 }
 
-// Whether the pieces are over, played or stopped; the lock held
+// Whether the pieces are over, played or stopped. The lock held
 func (p *Pieces) ended() bool {
 	select {
 	case <-p.done:
@@ -81,7 +81,7 @@ func (p *Pieces) ended() bool {
 }
 
 // Hands over the piece of the number, from 0, waiting while the pieces held come to the limit unless it is the one played next, which is
-// always taken so the speech goes on. A piece played or held already is dropped and the voice goes on; false once the pieces are over, a
+// always taken so the speech goes on. A piece played or held already is dropped and the voice goes on. false once the pieces are over, a
 // piece past the count the voice ended with, or the context ended, the piece dropped
 func (p *Pieces) Put(ctx context.Context, number int, pcm []byte) bool {
 	p.mu.Lock()
@@ -128,14 +128,14 @@ func (p *Pieces) End(count int, err error) {
 	p.wake()
 }
 
-// Stops the pieces before the end, what is held dropped and every piece put after it too; nothing once they are over
+// Stops the pieces before the end, what is held dropped and every piece put after it too. Nothing once they are over
 func (p *Pieces) Stop() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.halt(false)
 }
 
-// Stops the pieces, and says whether a stall did; the lock held
+// Stops the pieces, and says whether a stall did. The lock held
 func (p *Pieces) halt(stalled bool) {
 	if p.ended() {
 		return
@@ -199,7 +199,7 @@ func (p *Pieces) take(wait time.Duration, first bool) ([]byte, bool, error) {
 	}
 }
 
-// The pieces as PCM at their rate, played in their order as they come; the speech ends at the last piece, at the failure of the voice, at a
+// The pieces as PCM at their rate, played in their order as they come. The speech ends at the last piece, at the failure of the voice, at a
 // stall with what was said, or once the reader stops, which stops the pieces as letting go of the PCM does
 func (p *Pieces) PCM() *PCM {
 	return &PCM{Rate: p.rate, Stop: p.Stop, Chunks: func(yield func([]byte, error) bool) {

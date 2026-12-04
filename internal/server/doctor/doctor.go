@@ -29,7 +29,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 }
 
 // Whether the processes that end in the container this icebath runs in are reaped: by icebath as its first process or as the reaper of its
-// descendants, else by the first process of the container, which a shell or a program that is no init never does
+// descendants, otherwise by the first process of the container, which a shell or a program that is no init never does
 func orphans(context.Context, *config.Config) ([]doctor.Finding, error) {
 	if !proc.Contained() {
 		return nil, nil
@@ -37,7 +37,7 @@ func orphans(context.Context, *config.Config) ([]doctor.Finding, error) {
 	as, reaped := proc.Adopted()
 	switch as {
 	case proc.First:
-		return []doctor.Finding{{Status: doctor.Good, Text: "icebath is the first process of its container and reaps every process that ends in it",
+		return []doctor.Finding{{Status: doctor.Good, Text: "icebath is PID 1 in its container and reaps every process that exits in it",
 			Detail: strs.Count(int(reaped), "process") + " reaped"}}, nil
 	case proc.Adopting:
 		return []doctor.Finding{{Status: doctor.Good, Text: "icebath reaps the processes that end below it",
@@ -51,14 +51,14 @@ func orphans(context.Context, *config.Config) ([]doctor.Finding, error) {
 	if first := proc.Command(1); first != "" {
 		detail += ", first process " + first
 	}
-	return []doctor.Finding{{Status: doctor.Warn, Text: "Processes that ended wait for the first process of the container to reap them",
+	return []doctor.Finding{{Status: doctor.Warn, Text: "Exited processes are waiting for the container's PID 1 to reap them",
 		Detail: detail, Key: "unreaped",
-		Fix: "Start the container with icebath server as its first process, as the image of icebath does, or with an init such as " +
-			"docker run --init. Each process that is never reaped holds a place in the table of processes until the container stops."}}, nil
+		Fix: "Start the container with icebath server as PID 1, like the icebath image, or with an init such as " +
+			"docker run --init. Each unreaped process keeps a process table slot until the container stops."}}, nil
 }
 
 // Whether the system let this process hold open the files Open files asks for, and capped the arenas of the allocator of glibc as Memory
-// arenas or MALLOC_ARENA_MAX ask; what each came to otherwise. Nothing to say where neither asks anything this system bounds
+// arenas or MALLOC_ARENA_MAX ask. What each came to otherwise. Nothing to say where neither asks anything this system bounds
 func (c checks) limits(context.Context, *config.Config) ([]doctor.Finding, error) {
 	limits := c.server.Limits()
 	var findings []doctor.Finding
@@ -67,8 +67,8 @@ func (c checks) limits(context.Context, *config.Config) ([]doctor.Finding, error
 		asked := strconv.FormatInt(limits.FilesAsked, 10)
 		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "icebath may hold fewer files open than Open files asks for",
 			Detail: limits.FilesWhy, Key: "files",
-			Fix: "Raise the limit of this user, such as with ulimit -n " + asked + " in the shell icebath starts from, LimitNOFILE=" + asked +
-				" in the service that runs it or a line in /etc/security/limits.conf, then start icebath again. Or lower Open files in " +
+			Fix: "Raise this user's limit, such as with ulimit -n " + asked + " in the shell that starts icebath, LimitNOFILE=" + asked +
+				" in its service unit or a line in /etc/security/limits.conf, then start icebath again. Or lower Open files in " +
 				"/settings."})
 	case limits.FilesAsked > 0 && limits.Files >= 0:
 		findings = append(findings, doctor.Finding{Status: doctor.Good, Text: "icebath may hold open the files Open files asks for",

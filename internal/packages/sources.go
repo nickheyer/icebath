@@ -34,7 +34,7 @@ func pinnedSource(env httpx.Env, rawURL, dest, sha string) (Source, error) {
 	return source, nil
 }
 
-// Path of an archive of Termux's repository under any mirror, from its address on the origin; false for any other address
+// Path of an archive of Termux's repository under any mirror, from its address on the origin. false for any other address
 func termuxPool(rawURL string) (string, bool) {
 	rest, ok := strings.CutPrefix(rawURL, termux.Upstream+"/")
 	if !ok || !strings.HasPrefix(rest, "pool/") {
@@ -43,8 +43,8 @@ func termuxPool(rawURL string) (string, bool) {
 	return rest, true
 }
 
-// Registry npm resolves from in the environment, such as the profile's: its npm_config_registry, else the registry of the npmrc its
-// npm_config_userconfig names or of the user's own, else the public one
+// Registry npm resolves from in the environment, such as the profile's: its npm_config_registry, otherwise the registry of the npmrc its
+// npm_config_userconfig names or of the user's own, otherwise the public one
 func npmRegistry(env httpx.Env) string {
 	value := strings.TrimSpace(cmp.Or(env("npm_config_registry"), env("NPM_CONFIG_REGISTRY")))
 	if value == "" {

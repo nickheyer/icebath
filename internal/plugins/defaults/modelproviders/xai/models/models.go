@@ -29,8 +29,8 @@ var extras = []string{"grok-4.6", "grok-4.5", "grok-composer-2.5-fast"}
 // Headline model kept at the top of the list
 const top = "grok-4.6"
 
-// Curated xAI models, every one models.dev knows when it has read them, then what xAI lists; when it lists none, those models.dev knows call
-// tools before the curated ones. The models xAI leaves out go after the headline one, which leads
+// Curated xAI models, every one models.dev knows when it has read them, then what xAI lists. When it lists none, those models.dev knows
+// call tools before the curated ones. The models xAI leaves out go after the headline one, which leads
 func (c catalog) Catalog(ctx context.Context, env *models.Env) (models.Catalog, bool) {
 	route := env.Route
 	if route.Spec != xaiconfig.XAIName && route.Spec != xaiconfig.OAuthName {

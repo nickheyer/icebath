@@ -110,9 +110,9 @@ func reportOf(result map[string]any) (map[string]any, error) {
 		}
 	}
 	if sc, ok := result["structuredContent"].(map[string]any); ok {
-		return nil, &unavailable{"the health report of cua-driver lacks the parts icebath reads and holds only " + keysOf(sc)}
+		return nil, &unavailable{"the cua-driver health report lacks the parts icebath reads and only has " + keysOf(sc)}
 	}
-	return nil, &exchangeError{"cua-driver answered without a health report icebath can read. Its answer holds only " + keysOf(result)}
+	return nil, &exchangeError{"cua-driver answered without a readable health report. Its answer only has " + keysOf(result)}
 }
 
 // One request of an exchange, named in what its failure says
@@ -276,7 +276,7 @@ func grantRow(p *probes, platform, field, label string, bound bool) check {
 	return check{"status": "pass", "message": label + " is granted.", "data": data}
 }
 
-// Accessibility capability from the list_apps probe, else from the accessibility grant
+// Accessibility capability from the list_apps probe, otherwise from the accessibility grant
 func axRow(p *probes) check {
 	granted := p.permissions != nil && p.permissions["accessibility"] == true
 	switch {
@@ -311,7 +311,7 @@ func (d *Driver) fallback(ctx context.Context, cfg *config.Config, binary, reaso
 	if v := show(p.version); p.version != nil && v != "" {
 		status, version = "pass", v
 	}
-	short := strs.Fit(strings.TrimSpace(cmp.Or(reason, "cua-driver gave no health report")), 160, "…")
+	short := strs.Fit(strings.TrimSpace(cmp.Or(reason, "cua-driver did not return a health report")), 160, "...")
 	message := version
 	if status == "pass" {
 		message = "cua-driver " + version
@@ -328,12 +328,12 @@ func (d *Driver) fallback(ctx context.Context, cfg *config.Config, binary, reaso
 	}{
 		{"binary_version", check{"status": status, "message": message}},
 		{"platform_supported", platformRow},
-		{"session_active", check{"status": "skip", "message": "Not checked, as the doctor starts no session of cua-driver."}},
+		{"session_active", check{"status": "skip", "message": "Not checked because the doctor does not start a cua-driver session."}},
 		{"tcc_accessibility", grantRow(p, platform, "accessibility", "Accessibility", false)},
 		{"tcc_screen_recording", grantRow(p, platform, "screen_recording", "Screen Recording", true)},
 		{"ax_capability", axRow(p)},
-		{"health_report_path", check{"status": "skip", "message": "These checks come from icebath itself, as older drivers such as 0.10 give no " +
-			"health report it can read. " + strs.Full(short)}},
+		{"health_report_path", check{"status": "skip", "message": "These checks come from icebath itself, because older drivers such as 0.10 do not return a " +
+			"readable health report. " + strs.Full(short)}},
 	}
 	if out, err := d.run(ctx, cfg, binary, 8*time.Second, "doctor"); err == nil {
 		if text := strings.TrimSpace(out.stdout + out.stderr); text != "" {
@@ -368,7 +368,7 @@ func (d *Driver) fallback(ctx context.Context, cfg *config.Config, binary, reaso
 		driver = "?"
 	}
 	return map[string]any{"schema_version": "1", "platform": platform, "driver_version": driver, "overall": overall, "checks": checks, "fallback": true,
-		"fallback_reason": cmp.Or(reason, "cua-driver gave no health report")}, nil
+		"fallback_reason": cmp.Or(reason, "cua-driver did not return a health report")}, nil
 }
 
 func checksOf(r map[string]any) []map[string]any {
@@ -543,7 +543,7 @@ func sayReport(say Say, r map[string]any, identity map[string]any) {
 	}
 }
 
-// Why the driver gives no health report, as a person reads it: what is wrong, then what to do
+// Why the driver gives no health report, as a user reads it: what is wrong, then what to do
 type Unhealthy struct {
 	Text string
 	Fix  []string

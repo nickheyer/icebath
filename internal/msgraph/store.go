@@ -40,7 +40,7 @@ const (
 // A subscription of Graph the keeper made, or took over, for a feature
 type Subscription struct {
 	ID string `json:"id"`
-	// The feature and thing it is for, as the feature's want names it, and what a person calls it
+	// The feature and thing it is for, as the feature's want names it, and what a user calls it
 	Owner string `json:"owner"`
 	Title string `json:"title,omitempty"`
 	// Resource and kinds of change it tells of, and whether its notifications carry the resource encrypted
@@ -50,7 +50,7 @@ type Subscription struct {
 	// Where Graph posts its notifications and its news
 	Address   string `json:"address"`
 	Lifecycle string `json:"lifecycle,omitempty"`
-	// What each of its notifications carries to show it is Graph's, never shown; empty in what the host hands out
+	// What each of its notifications carries to show it is Graph's, never shown. Empty in what the host hands out
 	Secret string `json:"secret,omitempty"`
 	// Certificate the resource data of its notifications is encrypted for
 	Certificate string    `json:"certificate,omitempty"`
@@ -91,7 +91,7 @@ type State struct {
 	Subscriptions map[string]*Subscription `json:"subscriptions"`
 	// By the owner of the want refused
 	Refused map[string]Refusal `json:"refused,omitempty"`
-	// Certificates resource data is encrypted for, the newest last; one is let go of once no subscription names it
+	// Certificates resource data is encrypted for, the newest last. One is let go of once no subscription names it
 	Certificates []graph.Certificate `json:"certificates,omitempty"`
 	// When the keeper last looked at the subscriptions, and what that look could not do
 	Kept     time.Time `json:"kept,omitzero"`
@@ -123,7 +123,7 @@ func load(cfg *config.Config) (*State, error) {
 		return nil, err
 	default:
 		if err := json.Unmarshal(data, state); err != nil {
-			return nil, fmt.Errorf("The subscriptions of Microsoft Graph in %s can't be read: %s. Move the file away, and they are made "+
+			return nil, fmt.Errorf("The Microsoft Graph subscriptions in %s can't be read: %s. Move the file away, and they are created "+
 				"again.", statePath(cfg), err.Error())
 		}
 	}
@@ -136,7 +136,7 @@ func load(cfg *config.Config) (*State, error) {
 	return state, nil
 }
 
-// Changes what the profile keeps and writes it whole; what change returns it failed for leaves it as it was
+// Changes what the profile keeps and writes it whole. What change returns it failed for leaves it as it was
 func update(ctx context.Context, cfg *config.Config, change func(state *State) error) error {
 	stateMu.Lock()
 	defer stateMu.Unlock()
@@ -219,7 +219,7 @@ func remember(ctx context.Context, cfg *config.Config, keys []string) error {
 }
 
 // The subscriptions the profile keeps, the soonest to end first: every one for no owner, those of a feature for an owner ending in a
-// colon, else those of the owner; never with their secrets
+// colon, otherwise those of the owner. Never with their secrets
 func (g *Graph) Kept(cfg *config.Config, owner string) []Subscription {
 	state, err := load(cfg)
 	if err != nil {

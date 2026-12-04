@@ -15,7 +15,7 @@ import (
 )
 
 // Every Go file of the tree parses, so what the tree says can be read for the catalogs. Fails naming each file that does not, with where
-// and why, or why the tree could not be read; the other tests of the catalogs skip meanwhile, so one broken file is one failure
+// and why, or why the tree could not be read. The other tests of the catalogs skip meanwhile, so one broken file is one failure
 func TestEveryGoFileParses(t *testing.T) {
 	tr, err := read()
 	if err != nil {
@@ -135,9 +135,9 @@ func TestPluralFormsOfEachLanguage(t *testing.T) {
 }
 
 // Every form of every plural entry of the sixteen languages says its own words and nothing else: said for a count the language gives that
-// form, whole where one takes it and else a fraction, with arguments of the kinds the placeholders of its English take, it holds none of
-// fmt's marks of an argument too many, too few or of the wrong kind, a form that leaves the count out included. Fails naming the language,
-// the file, the entry, the form and what it said
+// form, whole where one takes it and otherwise a fraction, with arguments of the kinds the placeholders of its English take, it holds none
+// of fmt's marks of an argument too many, too few or of the wrong kind, a form that leaves the count out included. Fails naming the
+// language, the file, the entry, the form and what it said
 func TestEveryFormOfAPluralSaysOnlyItsWords(t *testing.T) {
 	root, err := moduleRoot()
 	if err != nil {
@@ -180,9 +180,9 @@ func TestEveryFormOfAPluralSaysOnlyItsWords(t *testing.T) {
 	}
 }
 
-// A count the CLDR rules of the language give the form: the smallest whole one up to a thousand or of three past a million, else a
+// A count the CLDR rules of the language give the form: the smallest whole one up to a thousand or of three past a million, otherwise a
 // fraction, as the form other of Russian and Ukrainian is the one of a count with a fraction, which a length of time hands N (1.5
-// seconds); false for a form none of them takes. lang.Needed names the same forms, so every form a catalog must hold is said here
+// seconds). false for a form none of them takes. lang.Needed names the same forms, so every form a catalog must hold is said here
 func countOf(l *lang.Language, form plural.Form) (any, bool) {
 	counts := make([]int, 0, 1004)
 	for n := range 1001 {
@@ -245,8 +245,8 @@ func formNames(forms []plural.Form) string {
 	return strings.Join(names, ", ")
 }
 
-// The bundled catalogs are the sixteen languages, each with the same domain files, every file parsing; a key in two files of a language
-// has the same words in both; no English, form or context of a key or of a site holds a character the marks of a key are made of
+// The bundled catalogs are the sixteen languages, each with the same domain files, every file parsing. A key in two files of a language
+// has the same words in both. No English, form or context of a key or of a site holds a character the marks of a key are made of
 // (lang.Marked). Fails naming what differs
 func TestCatalogFilesAreWhole(t *testing.T) {
 	tr := readTree(t)

@@ -140,7 +140,7 @@ func (a *account) mentions(ctx context.Context, place gateway.Chat, users []id.U
 }
 
 // Who wrote a message of the room and the thread it was written in: as remembered of one the host was handed or the account posted, as
-// the homeserver tells of any other; nothing when it does not hand the message out
+// the homeserver tells of any other. Nothing when it does not hand the message out
 func (a *account) from(ctx context.Context, room id.RoomID, message id.EventID) origin {
 	a.mu.Lock()
 	known, ok := a.origins.get(message)
@@ -156,7 +156,7 @@ func (a *account) from(ctx context.Context, room id.RoomID, message id.EventID) 
 }
 
 // The ids of Matrix a reply writes outside code and links and the people the host found it names there, each a person it calls on;
-// whether it writes @room there; and the reply with each such id or name a link to its person, which the apps of Matrix show as a pill
+// whether it writes @room there. And the reply with each such id or name a link to its person, which the apps of Matrix show as a pill
 func calls(markdown string, named []gateway.Mention) ([]id.UserID, bool, string) {
 	var users []id.UserID
 	everyone := false
@@ -448,7 +448,7 @@ func opus(data []byte) (time.Duration, []int) {
 	return length, wave
 }
 
-// Largest file the homeserver takes, asked once; none when it does not say or could not be asked
+// Largest file the homeserver takes, asked once. None when it does not say or could not be asked
 func (a *account) largest(ctx context.Context) int64 {
 	a.mu.Lock()
 	most := a.most
@@ -541,7 +541,7 @@ func (a *account) Delete(ctx context.Context, place gateway.Chat, target string)
 				if ctx.Err() != nil {
 					return
 				}
-				a.link.Log().Debug().Stringer("room", room).Err(err).Msg("A change of a message taken back could not be taken back too")
+				a.link.Log().Debug().Stringer("room", room).Err(err).Msg("An edit to a deleted message could not be deleted too")
 			}
 		}
 	})
@@ -561,7 +561,7 @@ func (a *account) changes(ctx context.Context, room id.RoomID, message id.EventI
 		page, err := a.client.GetRelations(asking, room, message, &mautrix.ReqGetRelations{RelationType: event.RelReplace, From: from,
 			Limit: 100})
 		if err != nil {
-			a.link.Log().Debug().Stringer("room", room).Err(err).Msg("The changes of a message could not be read")
+			a.link.Log().Debug().Stringer("room", room).Err(err).Msg("A message's edits could not be read")
 			break
 		}
 		for _, change := range page.Chunk {
@@ -615,7 +615,7 @@ func (a *account) quiet(room id.RoomID, ended <-chan struct{}) {
 	}
 }
 
-// Marks a message with the emoji, such as a keycap a person answers a question with. A mark the account set already, such as before
+// Marks a message with the emoji, such as a keycap a user answers a question with. A mark the account set already, such as before
 // icebath last started, is the mark
 func (a *account) React(ctx context.Context, place gateway.Chat, target, emoji string) error {
 	room, key := id.RoomID(place.ID), target+" "+uncoloured(emoji)
@@ -661,7 +661,7 @@ func (a *account) Unreact(ctx context.Context, place gateway.Chat, target, emoji
 }
 
 // The event by which the account marked the message with the emoji, among the marks the homeserver keeps on the message, those of an
-// encrypted room decrypted; empty when it set no such mark
+// encrypted room decrypted. Empty when it set no such mark
 func (a *account) mark(ctx context.Context, room id.RoomID, target id.EventID, emoji string) id.EventID {
 	asking, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -670,7 +670,7 @@ func (a *account) mark(ctx context.Context, room id.RoomID, target id.EventID, e
 		found, err := a.client.GetRelations(asking, room, target, &mautrix.ReqGetRelations{RelationType: event.RelAnnotation, From: from,
 			Limit: 100})
 		if err != nil {
-			a.link.Log().Debug().Stringer("room", room).Err(err).Msg("The marks of a message could not be read")
+			a.link.Log().Debug().Stringer("room", room).Err(err).Msg("A message's reactions could not be read")
 			return ""
 		}
 		for _, mark := range found.Chunk {
@@ -707,7 +707,7 @@ func uncoloured(emoji string) string {
 func (a *account) Thread(ctx context.Context, place gateway.Chat, under, name string) (gateway.Chat, error) {
 	place.Thread = ""
 	if under == "" {
-		posted, err := a.Send(ctx, place, gateway.Outgoing{Text: strs.Filled(name, "A session handed over")})
+		posted, err := a.Send(ctx, place, gateway.Outgoing{Text: strs.Filled(name, "A transferred session")})
 		if err != nil {
 			return gateway.Chat{}, err
 		}

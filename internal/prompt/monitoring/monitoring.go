@@ -36,7 +36,7 @@ func (measures) Happenings() []monitoring.Happening {
 }
 
 func (measures) Metrics() []monitoring.Metric {
-	return []monitoring.Metric{{Name: "icebath.prompt.injections", About: "Findings of injected instructions in text the agent read, by its kind " +
+	return []monitoring.Metric{{Name: "icebath.prompt.injections", About: "Injected instruction findings in text the agent read, by its kind " +
 		"and what was done", Unit: "{finding}", Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "source", Values: sources},
 		{Name: "did", Values: dids}}, From: flagged}}
 }

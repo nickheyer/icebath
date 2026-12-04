@@ -15,7 +15,7 @@ import (
 
 // Side job of the extension that runs on a helper model of the profile, its settings under Helper models as icebath's own jobs have them:
 // provider, model, effort, time limit, fallbacks and the rest. The extension runs it with Host.RunTask and never holds a key of a provider;
-// running it spends the tokens of the profile's providers, so the manifest grants the request models, which the person agrees to as the
+// running it spends the tokens of the profile's providers, so the manifest grants the request models, which the user agrees to as the
 // extension installs:
 //
 //	grants:
@@ -52,16 +52,16 @@ type AuxiliaryTask struct {
 	Name  string
 	Title string
 	About string
-	// Place of its settings among the helper models, lowest first; after icebath's own when zero
+	// Place of its settings among the helper models, lowest first. After icebath's own when zero
 	Order int
-	// How long a call may go without output when its time limit is not set, 30 seconds when zero; and the least a call gets whatever the
+	// How long a call may go without output when its time limit is not set, 30 seconds when zero. And the least a call gets whatever the
 	// limit says
 	Timeout, MinTimeout time.Duration
 	// Job whose settings it takes for those it leaves unset, one of icebath's or another of the extension's
 	Inherit string
-	// It needs a model that sees images; a call that used its whole time falls back at once rather than trying the same provider again
+	// It needs a model that sees images. A call that used its whole time falls back at once rather than trying the same provider again
 	Vision, Critical bool
-	// What its settings hold until the person sets them: how hard the model thinks (none, low, medium or high), a provider of the profile by
+	// What its settings hold until the user sets them: how hard the model thinks (none, low, medium or high), a provider of the profile by
 	// name, one of its models, and request fields as they are sent
 	Effort, Provider, Model string
 	Extra                   map[string]any
@@ -80,7 +80,7 @@ func (t AuxiliaryTask) bind() (*binding, error) {
 	}
 	extra, err := structOf(t.Extra)
 	if err != nil {
-		return nil, fmt.Errorf("the extra request fields of helper task %s are no JSON object: %w", name, err)
+		return nil, fmt.Errorf("the extra request fields for helper task %s are not a JSON object: %w", name, err)
 	}
 	spec := &protocolv1.AuxiliaryTask{Name: name, Title: t.Title, About: t.About, Order: count(t.Order), Inherit: t.Inherit, Vision: t.Vision,
 		Critical: t.Critical, Effort: t.Effort, Provider: t.Provider, Model: t.Model, Extra: extra}
@@ -104,16 +104,16 @@ const (
 
 // One call of a helper task
 type TaskCall struct {
-	// Session of the profile the call is for, whose usage counts it; none for a call of the extension's own
+	// Session of the profile the call is for, whose usage counts it. None for a call of the extension's own
 	SessionID string
 	Messages  []TaskMessage
 	// Most tokens of the answer, the model's own cap when zero
 	MaxTokens int
 	// How varied the answer is, from 0, the model's own when nil
 	Temperature *float64
-	// JSON schema object the answer follows, a structured answer; text when nil
+	// JSON schema object the answer follows, a structured answer. Text when nil
 	Schema map[string]any
-	// How hard the model thinks over the task's own effort, such as none for an answer at once; the task's own when nil
+	// How hard the model thinks over the task's own effort, such as none for an answer at once. The task's own when nil
 	Effort *string
 	// Longest the call may take, 2 minutes when zero and 10 at most
 	Timeout time.Duration
@@ -151,7 +151,7 @@ type TaskUsage struct {
 func (h *host) RunTask(ctx context.Context, task string, call TaskCall) (TaskReply, error) {
 	schema, err := structOf(call.Schema)
 	if err != nil {
-		return TaskReply{}, fmt.Errorf("the schema of the answer is no JSON object: %w", err)
+		return TaskReply{}, fmt.Errorf("the answer schema is not a JSON object: %w", err)
 	}
 	request := &protocolv1.RunTask{Task: task, Session: call.SessionID, MaxTokens: count(call.MaxTokens), Temperature: call.Temperature,
 		Schema: schema, Effort: call.Effort}

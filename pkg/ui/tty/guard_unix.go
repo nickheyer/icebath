@@ -18,10 +18,10 @@ import (
 // on 7 and 8, the shell itself named as $0. It ignores the signals meant for the program. A mover copies the capture, never stopped, into
 // the input of a holder, and the controller reading the control adds lines of its own to that input: the marker and a letter, d once the
 // control said the session ended, t two seconds after that or once the control closed, x once the program is gone without a d, with the
-// letters of what failed; the program writes the marker and e to stderr at a clean end, and the mover adds the marker and c once the
-// capture ended. The holder keeps every byte until d with e or c, or t, or x; then it shows what it held, answers unless the program is
+// letters of what failed. The program writes the marker and e to stderr at a clean end, and the mover adds the marker and c once the
+// capture ended. The holder keeps every byte until d with e or c, or t, or x. Then it shows what it held, answers unless the program is
 // gone, and passes the rest on, the marker lines cut, until its input ends. A controller that ends with q, or is gone, leaves it nothing
-// to show. A timer is a child subshell sending ALRM to the controller, which sleeps in wait; the controller signals only children it has
+// to show. A timer is a child subshell sending ALRM to the controller, which sleeps in wait. The controller signals only children it has
 // not reaped, and a timer that is told to stop with USR2 kills its own sleep only when its wait was cut short, so before reaping it
 const shellGuard = `trap '' INT TERM HUP QUIT TSTP TTIN TTOU WINCH PIPE
 m=$` + guardMarkerEnv + `

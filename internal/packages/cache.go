@@ -92,7 +92,7 @@ func archiveRoot(cache string) string {
 	return archive
 }
 
-// Unpacked cache entries uv cannot install from, by package; read only
+// Unpacked cache entries uv cannot install from, by package. Read only
 func corruptEntries(cache string) map[string][]string {
 	found := map[string][]string{}
 	archive := archiveRoot(cache)
@@ -132,7 +132,7 @@ func corruptCached(cache string) map[string]bool {
 	return out
 }
 
-// Whether a cached file shows a torn write: missing, empty, holding a NUL byte, or never carrying its header; a link or an unreadable file
+// Whether a cached file shows a torn write: missing, empty, holding a NUL byte, or never carrying its header. A link or an unreadable file
 // counts as whole
 func torn(path string, header *regexp.Regexp) bool {
 	if st, err := os.Lstat(path); err == nil && st.Mode()&fs.ModeSymlink != 0 {

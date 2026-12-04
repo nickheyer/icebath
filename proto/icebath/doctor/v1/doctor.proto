@@ -9,7 +9,7 @@ service DoctorService {
   rpc Checks(ChecksRequest) returns (ChecksResponse);
   // Runs the checks: first the plan, then the result of each check as it finishes, then what the run came to
   rpc Run(RunRequest) returns (stream RunResponse);
-  // Dismisses a finding the person accepts as it is, so no report counts it again, or takes the dismissal back
+  // Dismisses a finding the user accepts as it is, so no report counts it again, or takes the dismissal back
   rpc Dismiss(DismissRequest) returns (DismissResponse);
 }
 
@@ -63,7 +63,7 @@ message Finding {
   bool repairable = 5;
   // Name of the finding across icebath, its check and its own name after a slash, which a dismissal or a repair of it alone names
   string ref = 6;
-  // The person accepts it as it is, and no report counts it
+  // The user accepts it as it is, and no report counts it
   bool dismissed = 7;
 }
 
@@ -87,7 +87,7 @@ message Result {
   int64 took = 4;
 }
 
-// What a run came to, the findings the person dismissed counted apart
+// What a run came to, the findings the user dismissed counted apart
 message Summary {
   int32 checks = 1;
   int32 good = 2;
@@ -109,7 +109,7 @@ message Summary {
 message ChecksRequest {
   // Profile whose checks are listed, the one in use when empty
   string profile = 1;
-  // Areas, names of checks or the starts of names before a dot, any of them; every check when none
+  // Areas, names of checks or the starts of names before a dot, any of them. Every check when none
   repeated string only = 2;
   // Live checks are listed too
   bool live = 3;
@@ -127,7 +127,7 @@ message ChecksResponse {
 message RunRequest {
   // Profile checked, the one in use when empty
   string profile = 1;
-  // Areas, names of checks or the starts of names before a dot, any of them; every check when none
+  // Areas, names of checks or the starts of names before a dot, any of them. Every check when none
   repeated string only = 2;
   // Live checks run too
   bool live = 3;

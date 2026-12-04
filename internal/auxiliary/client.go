@@ -30,7 +30,7 @@ type Client struct {
 	Providers   *provider.Registry
 	Transports  *transport.Registry
 	Credentials *credentials.Registry
-	// Main model of the session, where automatic and the session's provider start; no model when the session has none it can use
+	// Main model of the session, where automatic and the session's provider start. No model when the session has none it can use
 	Main provider.Route
 	// Whether the user chose the main provider, rather than icebath taking the first one connected
 	Chosen bool
@@ -38,15 +38,15 @@ type Client struct {
 	ImageInput string
 	// Entries of the main model's fallback chain, tried after a task's own chain when icebath picks the task's route
 	Fallbacks []target.Target
-	// Accounts the session's requests go out on, which a call on the same provider takes too; nil for calls of no session
+	// Accounts the session's requests go out on, which a call on the same provider takes too. nil for calls of no session
 	Seat *credentials.Seat
 	// Scope of the provider's caches the session's requests share, which every call carries, as the session's own requests carry it; empty
 	// for calls of no session
 	Scope string
-	// Told of the tokens each call that answered took, by the task it ran for and the route it ran on; nil when nobody counts them
+	// Told of the tokens each call that answered took, by the task it ran for and the route it ran on. nil when nobody counts them
 	Used func(task string, route provider.Route, usage provider.Usage)
 	// Told the line to show while a call waits to be tried again, such as through an overload its provider reports, then an empty one once
-	// it goes on; nil when nobody watches the calls
+	// it goes on. nil when nobody watches the calls
 	Waiting func(line string)
 }
 
@@ -66,7 +66,7 @@ type Request struct {
 	Timeout time.Duration
 	// Request fields over the task's own extra fields
 	Extra map[string]any
-	// Reasoning effort over the task's own, such as none to keep a model writing a title from thinking first; the task's when nil
+	// Reasoning effort over the task's own, such as none to keep a model writing a title from thinking first. The task's when nil
 	Reasoning *string
 	// Runs on the session's main model alone, whatever the task's settings say, for a task whose own model failed it
 	Main bool
@@ -76,7 +76,7 @@ type Request struct {
 	// Told each time the reply streams more, for a caller that gives up a call that stalls
 	Progress func()
 	// Whom the call is made for under a task several share, such as the extension asking through the task of questions of extensions,
-	// which its tokens are counted to beside the task; empty for the task's own call
+	// which its tokens are counted to beside the task. Empty for the task's own call
 	For string
 }
 
@@ -87,7 +87,7 @@ type Answer struct {
 	Finish string
 	// Route that answered
 	Route provider.Route
-	// Route that failed before another answered, and why; no model when none did
+	// Route that failed before another answered, and why. No model when none did
 	Failed  provider.Route
 	Failure string
 	// Tokens the call that answered took, none when the route said nothing of them
@@ -125,7 +125,7 @@ func (c *Client) Complete(ctx context.Context, request Request) (string, error) 
 }
 
 // Answer of the task's model to the request, with the route that gave it and the one that failed before it. A call is retried and falls
-// back as Complete's does; one pinned to the main model or to an entry runs there alone
+// back as Complete's does. One pinned to the main model or to an entry runs there alone
 func (c *Client) Ask(ctx context.Context, request Request) (Answer, error) {
 	if request.Format != nil {
 		if err := schema.Check(request.Format.Schema); err != nil {
@@ -190,7 +190,7 @@ func (c *Client) resolver() target.Resolver {
 	return target.Resolver{Providers: c.Providers, Credentials: c.Credentials, Models: c.Tasks.catalog()}
 }
 
-// Reading of the account of a call about to go out: the session's account on a provider it is on, else the provider's choice
+// Reading of the account of a call about to go out: the session's account on a provider it is on, otherwise the provider's choice
 func (c *Client) read(ctx context.Context) target.Read {
 	if c.Seat != nil {
 		return c.resolver().Seated(ctx, c.Seat)
@@ -203,7 +203,7 @@ func (c *Client) pinned(ctx context.Context, request Request) (provider.Route, e
 	if request.Entry != "" {
 		route, ok := c.entry(ctx, request.Entry, c.task(request.Task).Vision)
 		if !ok {
-			return route, fmt.Errorf("%s names no provider of the profile %s with one of its models. Write it as <provider id>:<model>.",
+			return route, fmt.Errorf("%s does not match a provider and model in the profile %s. Write it as <provider id>:<model>.",
 				request.Entry, c.Config.Profile())
 		}
 		return route, nil
@@ -248,12 +248,12 @@ func (c *Client) Resolves(ctx context.Context, name string) bool {
 }
 
 // Route a call of the task pinned to the entry, "<provider id>:<model>" of the profile, runs on, as a Request's Entry pins it, read as it
-// is kept with nothing renewed; an error a person reads when the profile has no such provider, the entry names no model or the provider
+// is kept with nothing renewed. An error a user reads when the profile has no such provider, the entry names no model or the provider
 // can't take the call
 func (c *Client) Pinned(name, entry string) (provider.Route, error) {
 	id, model := c.resolver().Split(c.Config, entry)
 	if id == "" || model == "" {
-		return provider.Route{}, fmt.Errorf("%s names no provider of the profile %s with one of its models. Write it as <provider id>:<model>.",
+		return provider.Route{}, fmt.Errorf("%s does not match a provider and model in the profile %s. Write it as <provider id>:<model>.",
 			entry, c.Config.Profile())
 	}
 	_, route, err := c.resolver().At(c.Config, target.Target{Provider: id, Model: model}, c.resolver().Viewed(c.Seat))
@@ -374,7 +374,7 @@ func (c *Client) aggregator(kind string) bool {
 }
 
 // Routes a failed call goes on to: the task's fallback chain, then for a route icebath picked the session's fallback models and, while the
-// user chose no provider, any provider of the profile that can take it; for a route the task names, the session's main model
+// user chose no provider, any provider of the profile that can take it. For a route the task names, the session's main model
 func (c *Client) fallbacks(ctx context.Context, task Task, s settings, explicit bool, model string) []candidate {
 	var routes []candidate
 	for _, entry := range s.chain {
@@ -506,7 +506,7 @@ func (c *Client) free(spec provider.Spec, model string) error {
 		auxiliaryconfig.DefaultOpenRouterModel)
 }
 
-// Error of a provider the task names that can't take the call, the provider named as a person knows it
+// Error of a provider the task names that can't take the call, the provider named as a user knows it
 func missing(name string, spec provider.Spec) error {
 	if spec.Auth == provider.AuthOAuth {
 		return fmt.Errorf("%s is set for this helper job, but it has no account that can be used. Sign in in /providers, or pick another "+

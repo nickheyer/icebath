@@ -169,7 +169,7 @@ func (p *peer) serve(ctx context.Context, frame *protocolv1.Frame) (proto.Messag
 func (p *peer) load(load *protocolv1.Load) (*protocolv1.Registrations, error) {
 	if load.GetProtocol() != wire.Version {
 		return nil, fmt.Errorf("icebath speaks version %d of the protocol and this extension speaks %d. Build it again with the "+
-			"extensionsdk of this icebath", load.GetProtocol(), wire.Version)
+			"extensionsdk from this icebath", load.GetProtocol(), wire.Version)
 	}
 	p.loading.Lock()
 	defer p.loading.Unlock()
@@ -233,7 +233,7 @@ func (p *peer) call(ctx context.Context, call *protocolv1.Call) (proto.Message, 
 		return nil, wire.Unknown("the extension has no %s called %s", protoreflect.FullName(call.GetKind()).Name(), call.GetKey())
 	}
 	if call.GetRequest() == nil {
-		return nil, wire.Unknown("the call names no request")
+		return nil, wire.Unknown("the call has no request")
 	}
 	request, err := call.GetRequest().UnmarshalNew()
 	if errors.Is(err, protoregistry.NotFound) {

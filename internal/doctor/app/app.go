@@ -160,7 +160,7 @@ func (p *page) open(words string) tea.Cmd {
 			case p.err != nil:
 				return tui.Reason(p.err)
 			case len(p.plan) == 0:
-				return "No check of the doctor matches."
+				return "No doctor check matches."
 			}
 			return "All checks passed. " + p.kit.Env.Keys.Display("doctor.fine") + " shows each check."
 		},
@@ -276,7 +276,7 @@ func wrong(f *doctorv1.Finding) bool {
 	return f.GetStatus() == doctorv1.Status_STATUS_WARN || f.GetStatus() == doctorv1.Status_STATUS_FAIL
 }
 
-// Starts the run, the one going on stopped: the plan shows the checks as they wait, and each check's findings take the place of its row as
+// Starts the run, the one going on stopped: the plan shows the checks as they wait, and each check's findings replace its row as
 // it finishes. What a run that was replaced still says is dropped
 func (p *page) start(request *doctorv1.RunRequest, busy string) tea.Cmd {
 	if p.stop != nil {
@@ -354,7 +354,7 @@ func (p *page) said() tea.Cmd {
 	return nil
 }
 
-// Makes the rows anew from what the run said, the cursor kept where it was
+// Makes the rows again from what the run said, the cursor kept where it was
 func (p *page) remake() {
 	var rows []row
 	for _, check := range p.plan {
@@ -398,7 +398,7 @@ func (p *page) cells() [][]string {
 		case r.repair != nil:
 			cells[i] = []string{render.Good("✓", t), title, render.Good("Repaired: ", t) + r.repair.GetSaid()}
 		case r.quiet:
-			cells[i] = []string{render.Good("✓", t), title, render.Dim("Nothing to say", t)}
+			cells[i] = []string{render.Good("✓", t), title, ""}
 		case r.finding == nil:
 			cells[i] = []string{render.Dim("...", t), title, render.Dim("Checking...", t)}
 		default:
@@ -471,7 +471,7 @@ func (p *page) intro() []string {
 	case p.request.GetLive():
 		what = append(what, "Live checks make real calls.")
 	case p.request.GetOffline():
-		what = append(what, "Nothing reaches the network.")
+		what = append(what, "No network access.")
 	default:
 		what = append(what, "Live checks are left out: "+p.kit.Env.Keys.Display("doctor.live")+" runs them.")
 	}

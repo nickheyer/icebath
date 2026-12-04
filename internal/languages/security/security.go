@@ -22,7 +22,7 @@ func (c checks) Checks(*config.Config) []security.Check {
 }
 
 // Whether people other than the owner may change the profile's own catalogs or the catalog folder, which would change what icebath says
-// to the person, approval prompts among it
+// to the user, approval prompts among it
 func (c checks) overlay(ctx context.Context, cfg *config.Config) ([]security.Finding, error) {
 	said := lang.Of(ctx)
 	var found []security.Finding
@@ -39,7 +39,7 @@ func (c checks) overlay(ctx context.Context, cfg *config.Config) ([]security.Fin
 			About: said.T("%s may change the catalogs there, and with them what icebath tells you, approval prompts among it: a prompt "+
 				"could read Allow where it means Deny.", reach.Subject()),
 			Fix:     said.T("Make the folder yours alone in your file manager, or let icebath repair it."),
-			Repairs: said.T("Makes the folder readable and writable by you alone."),
+			Repairs: said.T("Makes the folder readable and writable only by you."),
 			Repair: func(context.Context) (string, error) {
 				if err := security.Private(dir); err != nil {
 					return "", err

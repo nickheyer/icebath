@@ -36,7 +36,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screens of the sessions list, of the session that waits for the person, and of the tree of this terminal's sessions
+// Screens of the sessions list, of the session that waits for the user, and of the tree of this terminal's sessions
 const (
 	sessionsScreen = "sessions"
 	waitingScreen  = "waiting"
@@ -49,7 +49,7 @@ const readOnlyContext = "session.readonly"
 // Actions of a session window: its model, and the clone of a session it may not write
 var sessionKeys = []keys.Action{
 	{ID: "session.model", Context: keys.Session, Label: "model", Doc: "Choose this session's model"},
-	{ID: "session.clone", Context: readOnlyContext, Label: "clone", Doc: "Clone this session into a new session of this terminal",
+	{ID: "session.clone", Context: readOnlyContext, Label: "clone", Doc: "Clone this session into a new session in this terminal",
 		Default: []string{"enter"}},
 }
 
@@ -68,7 +68,7 @@ type desk struct {
 	references referencesv1connect.ReferencesServiceClient
 	// What plugins dock above the prompt of a window for its session
 	docks []toolsapp.Dock
-	// What runs a line a person types after a mark of its own, such as a line of their shell after !
+	// What runs a line a user types after a mark of its own, such as a line of their shell after !
 	liners []toolsapp.Liner
 	// What plugins show around the transcript of the window in view, the one focused last, kept drawn until one of them changes
 	around *toolsapp.Surround
@@ -184,8 +184,8 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 			Open: func(kit *tui.Kit, argument string) tea.Cmd {
 				d.at(kit)
 				name, _ := profile.Split(argument)
-				// The app's start: the session the launch named, else the windows of the last run that came back, else the newest session
-				// of the profile where Resume newest says so, else one new session
+				// The app's start: the session the launch named, otherwise the windows of the last run that came back, otherwise the newest
+				// session of the profile where Resume newest says so, otherwise one new session
 				if !d.booted {
 					d.booted = true
 					if id := sessions.Resumed(kit.Env.Ctx); id != "" {
@@ -200,7 +200,7 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 				}
 				return kit.WM.OpenHere(d.start(nil, name))
 			},
-			// A window of the last run, made again on the session it showed; one that showed none comes back as no window
+			// A window of the last run, made again on the session it showed. One that showed none comes back as no window
 			Reopen: func(kit *tui.Kit, key string, state json.RawMessage) wm.Card {
 				var st chatState
 				if json.Unmarshal(state, &st) != nil || st.Session == "" {
@@ -283,7 +283,7 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 			ID:    ongoingScreen,
 			Group: tui.GroupSessions,
 			Order: 21,
-			Title: "Sessions of this terminal",
+			Title: "Sessions in this terminal",
 			Short: "See every session running in this terminal",
 			Open:  func(kit *tui.Kit, _ string) tea.Cmd { return d.at(kit).ongoing() },
 		},
@@ -309,7 +309,7 @@ func (d *desk) restatus() {
 	}
 }
 
-// Makes a window of the session, or of a new session on the profile; the desk knows it once a window holds it
+// Makes a window of the session, or of a new session on the profile. The desk knows it once a window holds it
 func (d *desk) start(session *sessionsv1.Session, named string) *chat {
 	d.opened++
 	c := newChat(d, "new:"+strconv.Itoa(d.opened), session, named)
@@ -335,7 +335,7 @@ func (d *desk) closed(c *chat) tea.Cmd {
 		d.terminal()
 	}
 	d.restatus()
-	// What the summary as the app quits says of its session is kept, when the person wrote to it here
+	// What the summary as the app quits says of its session is kept, when the user wrote to it here
 	d.remembered(c)
 	// Voice lets go of the window: a recording into it ends with its setting kept, and its reply is no longer read aloud
 	return d.voice.closed(c)
@@ -415,7 +415,7 @@ func (d *desk) runByOf(id string, owner *sessionsv1.Owner) string {
 	return ""
 }
 
-// Few words for who runs the session when this terminal may not write it, as a list's state column says it; empty when it may
+// Few words for who runs the session when this terminal may not write it, as a list's state column says it. Empty when it may
 func (d *desk) runnerOf(id string, owner *sessionsv1.Owner) string {
 	live := d.registry.of(id)
 	switch {
@@ -452,7 +452,7 @@ func (s deskSessions) HeldElsewhere(id string) bool {
 func (s deskSessions) Watch(tell func() tea.Cmd) func() { return s.d.registry.watch(tell) }
 func (s deskSessions) Version() uint64                  { return s.d.registry.version + uint64(s.d.windows) }
 
-// The owner a screen read, as the session store names it; nil for none
+// The owner a screen read, as the session store names it. nil for none
 func stored(owner *tui.Owner) *sessionsv1.Owner {
 	if owner == nil {
 		return nil
@@ -460,7 +460,7 @@ func stored(owner *tui.Owner) *sessionsv1.Owner {
 	return &sessionsv1.Owner{Process: owner.Process, Pid: owner.Pid, Purpose: owner.Purpose, Host: owner.Host, Here: owner.Here}
 }
 
-// Puts a window on the session in the place of the window given, its prompt holding the text; the session of that window goes on running
+// Puts a window on the session in the place of the window given, its prompt holding the text. The session of that window goes on running
 // where it ran
 func (d *desk) swap(c *chat, session *sessionsv1.Session, text string) tea.Cmd {
 	next := d.start(session, "")

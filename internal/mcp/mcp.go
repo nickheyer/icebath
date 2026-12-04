@@ -25,7 +25,7 @@ type Entry struct {
 	Trust string
 	// Repository cloned for a server run from source, nil when none is
 	Install *GitInstall
-	// What the person reads as it is installed: with the values it asks for, else with its sign-in, else once it is added
+	// What the user reads as it is installed: with the values it asks for, otherwise with its sign-in, otherwise once it is added
 	PostInstall string
 	// Manifest it was read from, empty for one a plugin registered
 	Manifest string
@@ -52,7 +52,7 @@ type Launch struct {
 type Auth struct {
 	// none, api_key or oauth
 	Type string
-	// Values the person gives at install, kept for the server's settings to name as ${NAME}
+	// Values the user gives at install, kept for the server's settings to name as ${NAME}
 	Env []EnvSpec
 	// Provider of a third party sign in it relies on, empty for the server's own OAuth
 	Provider string

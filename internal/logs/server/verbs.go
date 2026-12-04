@@ -34,7 +34,7 @@ const (
 // Longest answer one message of a chat app takes
 const chatLimit = 3500
 
-// The words of /logs as the sessions and the chat apps run them, answered in text a person reads
+// The words of /logs as the sessions and the chat apps run them, answered in text a user reads
 type Verbs struct {
 	config *config.Config
 	logs   *logs.Logs
@@ -53,7 +53,7 @@ type From struct {
 // What /logs takes
 const usage = "[list | <log>] [<lines>] [--level <level>] [--component <part>] [--session <id>] [--since <time>] [--search <words>] [--older]"
 
-// The words of /logs a person uses, each with what it does
+// The words of /logs a user uses, each with what it does
 const guide = "**/logs** — read icebath and service logs.\n" +
 	"\n" +
 	"  `/logs`                  Recent icebath log entries\n" +
@@ -82,7 +82,7 @@ type Asked struct {
 	Level, Component, Session, Since, Search string
 }
 
-// Reads the words of /logs; a usage error a person reads for words it does not take
+// Reads the words of /logs. A usage error a user reads for words it does not take
 func Ask(line string) (Asked, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -118,13 +118,13 @@ func Ask(line string) (Asked, error) {
 	return asked, nil
 }
 
-// The filter the words ask for; an error a person reads for a level or a time they say wrong
+// The filter the words ask for. An error a user reads for a level or a time they say wrong
 func (a Asked) filter() (logs.Filter, error) {
 	filter := logs.Filter{Component: strings.TrimSpace(a.Component), Session: strings.TrimSpace(a.Session), Search: a.Search}
 	if strings.TrimSpace(a.Level) != "" {
 		level, ok := logs.Weight(a.Level)
 		if !ok {
-			return logs.Filter{}, fmt.Errorf("%s is no level. Give debug, info, warn or error.", strconv.Quote(a.Level))
+			return logs.Filter{}, fmt.Errorf("%s is not a level. Use debug, info, warn or error.", strconv.Quote(a.Level))
 		}
 		filter.Level = level
 	}
@@ -154,13 +154,13 @@ func (v *Verbs) read(cfg *config.Config, asked Asked, here bool, count int) (rea
 	name := cmp.Or(strings.TrimSpace(asked.File), mainLog)
 	file, found := v.logs.Find(cfg, name)
 	if !found {
-		return reading{}, connect.NewError(connect.CodeNotFound, fmt.Sprintf("There is no log named %s. /logs list names the logs of the "+
+		return reading{}, connect.NewError(connect.CodeNotFound, fmt.Sprintf("There is no log named %s. /logs list shows the logs for the "+
 			"profile %s.", strs.Typed(name), cfg.Profile()))
 	}
 	if !here {
 		if file, found = logs.Inside(cfg, file); !found {
-			return reading{}, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf("%s is kept outside the folder of the profile, so it "+
-				"is read in the terminal app of the computer icebath runs on.", file.Title))
+			return reading{}, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf("%s is stored outside the profile's folder, so it "+
+				"can only be read in the terminal app on icebath's own computer.", file.Title))
 		}
 	}
 	filter, err := asked.filter()
@@ -188,8 +188,8 @@ func (v *Verbs) read(cfg *config.Config, asked Asked, here bool, count int) (rea
 	return reading{file: file, asked: asked, records: records, cut: cut, ends: ends}, nil
 }
 
-// Runs the words of /logs; what they answered, or an error the person reads. Read from elsewhere than the terminal app, the logs are read
-// only as the settings let them be and by a person who may run every command there, only those inside the folder of the profile, and
+// Runs the words of /logs. What they answered, or an error the user reads. Read from elsewhere than the terminal app, the logs are read
+// only as the settings let them be and by a user who may run every command there, only those inside the folder of the profile, and
 // with every secret, email address and phone number masked
 func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 	words, err := strs.Chat(line)
@@ -202,7 +202,7 @@ func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 	cfg := from.Config
 	if !from.Here {
 		if cfg.GetString(logsconfig.Chats) == logsconfig.Nobody {
-			return "", errors.New("The logs are read in the terminal app of the computer icebath runs on. Read from other places under Logs in " +
+			return "", errors.New("Logs can only be read in the terminal app on icebath's own computer. Read from other places under Logs in " +
 				"/settings lets the command admins read them here.")
 		}
 		if from.Limited {
@@ -237,7 +237,7 @@ func (v *Verbs) shown(cfg *config.Config, here bool, read reading) string {
 		if read.file.Written.IsZero() {
 			return head + "\n\nNothing is written in it yet."
 		}
-		return head + "\n\nNo record of it passes."
+		return head + "\n\nNo record matches."
 	}
 	lines := make([]string, len(read.records))
 	for i, record := range read.records {

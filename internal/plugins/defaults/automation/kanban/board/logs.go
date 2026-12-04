@@ -20,7 +20,7 @@ func (s *Store) LogPath(task string) string {
 	return filepath.Join(s.logs(), filepath.Base(task)+".log")
 }
 
-// Log of the task whole, or its last bytes from the next line on; empty for none
+// Log of the task whole, or its last bytes from the next line on. Empty for none
 func (s *Store) Log(task string, tail int) (string, error) {
 	f, err := os.Open(s.LogPath(task))
 	if errors.Is(err, fs.ErrNotExist) {

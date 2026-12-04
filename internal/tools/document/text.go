@@ -58,7 +58,7 @@ func illFormed(data []byte) int {
 }
 
 // Encoding of a text in UTF-16 or UTF-32 told by its first four bytes, a byte order mark or the zero bytes ASCII leaves in its first
-// characters, and the length of its mark; nil for UTF-8, with the length of its own mark if it has one
+// characters, and the length of its mark. nil for UTF-8, with the length of its own mark if it has one
 func detect(head []byte) (encoding.Encoding, int) {
 	switch {
 	case bytes.HasPrefix(head, []byte{0, 0, 0xFE, 0xFF}):

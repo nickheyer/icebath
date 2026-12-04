@@ -73,7 +73,7 @@ func (a *Agent) restoreOwn(ctx context.Context, r *run, values map[string]any) e
 }
 
 // Writes the values as the session's own settings, a nil value letting go of the key, a key of the session's own let go of taking what new
-// sessions of its profile take now as its base; what the store keeps after, which the caller has the run take up
+// sessions of its profile take now as its base. What the store keeps after, which the caller has the run take up
 func (a *Agent) storeOwn(ctx context.Context, r *run, values map[string]any) (*sessions.Overrides, error) {
 	store, err := a.store()
 	if err != nil {
@@ -119,11 +119,11 @@ func (a *Agent) modelWords(r *run) string {
 }
 
 // Holds the session to a model: one of the provider named, a model shortcut, which says where it runs, or with no provider one of the
-// provider in effect; none takes the provider's default model. With clear the session takes the model of new sessions again. The note the
+// provider in effect. None takes the provider's default model. With clear the session takes the model of new sessions again. The note the
 // control gives
 func (a *Agent) SetModel(ctx context.Context, id, name, model string, clear bool) (string, error) {
 	if !clear {
-		// The guards of the models host have their say before anything changes, the pick waiting for the person's answer
+		// The guards of the models host have their say before anything changes, the pick waiting for the user's answer
 		return a.SwitchModel(ctx, id, name, model, "", reach.Session)
 	}
 	r, err := a.run(id)
@@ -138,12 +138,12 @@ func (a *Agent) SetModel(ctx context.Context, id, name, model string, clear bool
 }
 
 // Settings that hold the session to the model, of the provider named or of the one in effect for the session itself, a shortcut running
-// where it says; with what a check of the model has to say of it
+// where it says. With what a check of the model has to say of it
 func (a *Agent) modelValues(ctx context.Context, r *run, name, model string) (map[string]any, string, error) {
 	settings := a.ownSettings(r)
 	model = strings.TrimSpace(model)
 	if name = strings.TrimSpace(name); name != "" {
-		// The provider as a person typed it: its id, else the first provider of the kind it names
+		// The provider as a user typed it: its id, otherwise the first provider of the kind it names
 		instance, ok := a.providers.Named(settings, name)
 		if !ok {
 			return nil, "", noProvider(settings.Profile(), name)
@@ -159,8 +159,8 @@ func (a *Agent) modelValues(ctx context.Context, r *run, name, model string) (ma
 	}
 	switch {
 	case shortcut && name == "":
-		// The shortcut runs where it says, whatever provider the session had, else on the provider in effect; the session keeps the model
-		// and provider it names now, so a later change of the shortcut reaches later picks alone
+		// The shortcut runs where it says, whatever provider the session had, otherwise on the provider in effect. The session keeps the
+		// model and provider it names now, so a later change of the shortcut reaches later picks alone
 		if found.provider == "" {
 			if current, _, _ := a.routeIn(r, settings); current.ID != "" {
 				found.provider = current.ID
@@ -203,7 +203,7 @@ func speedValue(speed string) (string, error) {
 	return provider.TierWord(tier), nil
 }
 
-// The effort as the settings keep it, refused when it is none a person may choose
+// The effort as the settings keep it, refused when it is none a user may choose
 func effortValue(effort string) (string, error) {
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	if !slices.Contains(provider.Efforts, effort) {
@@ -212,12 +212,12 @@ func effortValue(effort string) (string, error) {
 	return effort, nil
 }
 
-// Efforts a person may choose, as a list said in words
+// Efforts a user may choose, as a list said in words
 func efforts() string {
 	return strs.Or(provider.Efforts)
 }
 
-// Reasoning effort in words, as the settings name it; the model's default for none
+// Reasoning effort in words, as the settings name it. The model's default for none
 func effortWords(effort string) string {
 	if effort == "" {
 		return "The model's default"
@@ -230,8 +230,8 @@ func effortWords(effort string) string {
 	return effort
 }
 
-// Effort the session is set to in words, as ownEffort reads it: a subagent's own or the title of the level the settings set, else the text
-// the settings write when that names a variable, which is said as it is written rather than as the level the variable gives
+// Effort the session is set to in words, as ownEffort reads it: a subagent's own or the title of the level the settings set, otherwise the
+// text the settings write when that names a variable, which is said as it is written rather than as the level the variable gives
 func (a *Agent) shownEffort(r *run) string {
 	r.mu.Lock()
 	own := r.effort
@@ -243,8 +243,8 @@ func (a *Agent) shownEffort(r *run) string {
 	return effortWords(a.ownEffort(r))
 }
 
-// What enter does while the agent works in the session, in words: the title of the choice the settings make, else the text they write when
-// that names a variable, said as it is written
+// What enter does while the agent works in the session, in words: the title of the choice the settings make, otherwise the text they write
+// when that names a variable, said as it is written
 func (a *Agent) shownBusy(r *run) string {
 	settings := a.settings(r)
 	if shown := strings.TrimSpace(cast.ToString(settings.Written(agentconfig.BusyInputMode))); config.Referencing(shown) {
@@ -328,7 +328,7 @@ func (a *Agent) SetSpeed(ctx context.Context, id, speed string, clear bool) (str
 	case provider.SpeedAuto:
 		said += " Requests go fast for " + length + " after each message you send, then at normal speed."
 	case provider.SpeedCold:
-		said += " Requests go fast for " + length + " on the first reply of the session alone."
+		said += " Requests are fast for " + length + ", only on the session's first reply."
 	}
 	if _, route, err := a.current(r); err == nil && now != provider.SpeedNormal && tier == "" {
 		said += " Its model " + route.Model + " does not have it, so requests go at normal speed until you switch to one that does."
@@ -378,7 +378,7 @@ func (a *Agent) SetMixture(ctx context.Context, id, name string, clear bool) (st
 	return "Replies in this session now go through the mixture " + now + ". /moa off answers with the session's own model again.", nil
 }
 
-// What the session keeps for itself, with what is in effect for it; a session of another profile than the one asked about, the asking
+// What the session keeps for itself, with what is in effect for it. A session of another profile than the one asked about, the asking
 // window's for none, is not found. A look that never takes the session
 func (a *Agent) Chat(ctx context.Context, id, profile string) (*agentv1.ChatResponse, error) {
 	if id == "" {
@@ -435,8 +435,8 @@ func (a *Agent) Chat(ctx context.Context, id, profile string) (*agentv1.ChatResp
 
 // What a window that has no session yet shows of the session its first message makes: the settings of the profile as a new session fixes
 // them as it first runs, the provider and the model it takes with the account it is on there, how hard it thinks, how fast it answers and
-// the mixture its replies go through. Nothing is taken or renewed for it; a provider "First connected" adds to the profile meanwhile is
-// told in the next new session of the profile
+// the mixture its replies go through. Nothing is taken or renewed for it. A provider the search for the first one with credentials adds
+// to the profile meanwhile is told in the next new session of the profile
 func (a *Agent) newChat(ctx context.Context, profile string) (*agentv1.ChatResponse, error) {
 	settings, err := server.Profile(ctx, a.config, profile)
 	if err != nil {
@@ -468,7 +468,7 @@ func (a *Agent) newChat(ctx context.Context, profile string) (*agentv1.ChatRespo
 	return out, nil
 }
 
-// Name a person knows the provider of the profile by, its name there when it has none or is gone
+// Name a user knows the provider of the profile by, its name there when it has none or is gone
 func (a *Agent) providerTitle(settings *config.Config, name string) string {
 	if instance, ok := a.providers.Instance(settings, name); ok {
 		return instance.Label()

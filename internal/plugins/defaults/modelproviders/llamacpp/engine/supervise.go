@@ -33,8 +33,8 @@ var restarts = []time.Duration{time.Second, 5 * time.Second, 15 * time.Second, t
 
 // Keeps the server of the settings folder well while this icebath supervises it, which one icebath of the folder does at a time, the others
 // waiting their turn: a server that died started again after a wait growing with each death, on the next backend of the ladder when its
-// own does not start; models nothing asked for past their idle time unloaded; the server stopped once nothing was loaded past its time, or
-// on battery when the models pause; the windows planned again as the free memory moves; the catalog read again from icebath.app every
+// own does not start. Models nothing asked for past their idle time unloaded. The server stopped once nothing was loaded past its time, or
+// on battery when the models pause. The windows planned again as the free memory moves. The catalog read again from icebath.app every
 // few hours. As it ends it leaves the server to the other icebaths of the folder, and stops it when none is left
 func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 	lock := filepath.Join(e.Dir(), "supervise.lock")

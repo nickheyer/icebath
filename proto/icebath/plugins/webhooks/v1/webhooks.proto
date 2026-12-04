@@ -7,7 +7,7 @@ import "google/protobuf/timestamp.proto";
 service WebhooksService {
   // Webhooks of the profile by name, and how the listener stands
   rpc List(ListRequest) returns (ListResponse);
-  // Makes a webhook, or changes the one the original name names; a webhook made is given its secret this once
+  // Makes a webhook, or changes the one the original name names. A webhook made is given its secret this once
   rpc Save(SaveRequest) returns (SaveResponse);
   rpc Remove(NameRequest) returns (RemoveResponse);
   // Gives the webhook a new secret, given this once, the old one taken beside it for as long as webhooks.rotation_overlap says
@@ -66,15 +66,15 @@ message Hook {
   repeated string details = 25;
   // Scheme of signature it takes, a name of pkg/hooksig, auto for any
   string scheme = 26;
-  // While a rotation overlaps, until when the secret before it is taken too; unset otherwise
+  // While a rotation overlaps, until when the secret before it is taken too. Unset otherwise
   google.protobuf.Timestamp previous_until = 27;
-  // The lines a sender follows to post to it signed as it takes, for a webhook a person hands its secret to
+  // The lines a sender follows to post to it signed as it takes, for a webhook a user hands its secret to
   repeated string sender = 28;
   // It is declared in the settings, at the key setting names, rather than made here: it changes there and is never removed here
   bool declared = 29;
-  // Why it can't be changed here when an administrator declares it, in words; empty when it can
+  // Why it can't be changed here when an administrator declares it, in words. Empty when it can
   string managed = 30;
-  // Why a declared route does not read, in words naming its key; it takes no event until it does
+  // Why a declared route does not read, in words naming its key. It takes no event until it does
   string problem = 31;
   string setting = 32;
   // Folders its runs change without asking, besides the session's folder
@@ -86,7 +86,7 @@ message Scheme {
   string name = 1;
   string title = 2;
   string about = 3;
-  // A person writes the senders of it, who are shown the lines to follow
+  // A user writes the senders of it, who are shown the lines to follow
   bool written = 4;
   // It signs the body alone, so whoever saw an event can send it again
   bool replayable = 5;
@@ -97,7 +97,7 @@ message Kind {
   string name = 1;
   string title = 2;
   string about = 3;
-  // A person hands the webhook's secret to the service that posts to its address
+  // A user hands the webhook's secret to the service that posts to its address
   bool posted = 4;
 }
 
@@ -143,13 +143,13 @@ message SaveRequest {
   // Name the webhook had, empty for a new one
   string original = 2;
   Hook hook = 3;
-  // Secret of a new webhook as the service has it, one made for it when empty; never changed by a change of a webhook
+  // Secret of a new webhook as the service has it, one made for it when empty. Never changed by a change of a webhook
   string secret = 4;
 }
 
 message SaveResponse {
   Hook hook = 1;
-  // Secret of a webhook made or rotated, given this once; empty for a change
+  // Secret of a webhook made or rotated, given this once. Empty for a change
   string secret = 2;
 }
 

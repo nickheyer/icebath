@@ -66,7 +66,7 @@ var (
 	valueEscape = strings.NewReplacer(`\`, `\\`, "\n", `\n`, `"`, `\"`)
 )
 
-// Labels as the text format writes them, each opaque value as its id, and the more given after them; empty for none
+// Labels as the text format writes them, each opaque value as its id, and the more given after them. Empty for none
 func (m *Monitoring) scrapeLabels(labels []Pair, more ...string) string {
 	var parts []string
 	for _, label := range labels {
@@ -90,7 +90,7 @@ func (m *Monitoring) Scrape(ctx context.Context) []byte {
 	for _, attribute := range attributes {
 		info = append(info, unnamed.ReplaceAllString(attribute.Key, "_"), attribute.Value)
 	}
-	out.WriteString("# HELP target_info What every measure of this process is of\n# TYPE target_info gauge\n")
+	out.WriteString("# HELP target_info Target metadata\n# TYPE target_info gauge\n")
 	out.WriteString("target_info" + m.scrapeLabels(nil, info...) + " 1\n")
 	for _, measure := range m.Measure(ctx) {
 		if len(measure.Points) == 0 {
@@ -153,11 +153,11 @@ func (m *Monitoring) Admits(r *http.Request) (bool, int, string) {
 	}
 	token, err := m.Token()
 	if err != nil {
-		return false, http.StatusServiceUnavailable, "The token of /metrics could not be kept: " + err.Error() + "."
+		return false, http.StatusServiceUnavailable, "The /metrics token could not be saved: " + err.Error() + "."
 	}
 	if len(token) < tokenLength {
-		return false, http.StatusUnauthorized, "The token of /metrics is shorter than " + strconv.Itoa(tokenLength) + " characters, so it lets " +
-			"nobody in. Set " + monitoringconfig.TokenVariable + " to a longer one in the .env of the profile the server runs on."
+		return false, http.StatusUnauthorized, "The /metrics token is shorter than " + strconv.Itoa(tokenLength) + " characters, so every " +
+			"request is refused. Set " + monitoringconfig.TokenVariable + " to a longer value in the server profile's .env."
 	}
 	given, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !bearer {
@@ -178,7 +178,7 @@ func local(remote string) bool {
 	return httpx.Loopback(host)
 }
 
-// Answers a request of /metrics: the measures in the text format to a request the settings let in, else the status and why
+// Answers a request of /metrics: the measures in the text format to a request the settings let in, otherwise the status and why
 func (m *Monitoring) Serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")

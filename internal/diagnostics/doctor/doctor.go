@@ -28,7 +28,7 @@ func Register(host *doctor.Doctor, di *diagnostics.Diagnostics) {
 
 func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
-		{Name: "diagnostics.memory", Title: "Memory of icebath", Area: doctor.AreaSystem, Order: 50, Run: c.memory},
+		{Name: "diagnostics.memory", Title: "Memory use", Area: doctor.AreaSystem, Order: 50, Run: c.memory},
 		{Name: "diagnostics.dumps", Title: "Memory dumps", Area: doctor.AreaStorage, Order: 90, Run: c.dumps},
 	}
 }
@@ -40,13 +40,13 @@ func (c checks) memory(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	detail := strs.Size(float64(heap)) + " of " + strs.Size(float64(levels.Budget))
 	switch {
 	case heap >= levels.High:
-		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The memory of icebath is above 70% of what it may use",
-			Detail: detail, Key: "high", Fix: "Close the sessions you no longer need, or start icebath again. /heapdump writes a dump of what " +
-				"holds the memory, to share with the person who helps you."})
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Memory use is above 70% of the limit",
+			Detail: detail, Key: "high", Fix: "Close sessions you no longer need, or restart icebath. /heapdump writes a memory dump " +
+				"that you can share for support."})
 	case heap >= levels.Warn:
-		findings = append(findings, doctor.Finding{Status: doctor.Note, Text: "The memory of icebath is large", Detail: detail, Key: "large"})
+		findings = append(findings, doctor.Finding{Status: doctor.Note, Text: "Memory use is high", Detail: detail, Key: "large"})
 	default:
-		findings = append(findings, doctor.Finding{Status: doctor.Good, Text: "The memory of icebath is well within what it may use",
+		findings = append(findings, doctor.Finding{Status: doctor.Good, Text: "Memory use is well within the limit",
 			Detail: detail})
 	}
 	if !cfg.GetBool(diagnosticsconfig.Watch) {
@@ -58,8 +58,8 @@ func (c checks) memory(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 		if dump.Trigger == diagnostics.Last && time.Since(dump.At) < recent {
 			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "icebath ended itself for lack of memory in the last week",
 				Detail: strs.Rounded(time.Since(dump.At)) + " ago, " + fsx.Tilde(dump.Main()), Key: "ended",
-				Fix: "Share the dump with the person who helps you, as /debug shares the logs; it holds the names of the code and its " +
-					"numbers alone."})
+				Fix: "Share the dump for support, the same way /debug shares logs. It contains only code names and " +
+					"numbers."})
 			break
 		}
 	}
@@ -76,14 +76,14 @@ func (c checks) watch(cfg *config.Config) func(context.Context) (string, error) 
 	}
 }
 
-// What the memory dumps take and whether their folder takes writes; repairing deletes every dump
+// What the memory dumps take and whether their folder takes writes. Repairing deletes every dump
 func (c checks) dumps(context.Context, *config.Config) ([]doctor.Finding, error) {
 	folder := c.diagnostics.Folder()
 	if info, err := os.Stat(folder); err == nil && !info.IsDir() {
-		return []doctor.Finding{{Status: doctor.Warn, Text: "The folder of the memory dumps is a file", Detail: fsx.Tilde(folder), Key: "file",
+		return []doctor.Finding{{Status: doctor.Warn, Text: "The memory dump folder is a file", Detail: fsx.Tilde(folder), Key: "file",
 			Fix: "Point Dump folder in /settings at a folder, or move the file away."}}, nil
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return []doctor.Finding{{Status: doctor.Warn, Text: "The folder of the memory dumps can't be read", Detail: doctor.Said(err),
+		return []doctor.Finding{{Status: doctor.Warn, Text: "The memory dump folder can't be read", Detail: doctor.Said(err),
 			Key: "unreadable", Fix: "Make the folder readable by the user icebath runs as, or point Dump folder in /settings elsewhere."}}, nil
 	}
 	dumps := c.diagnostics.Dumps()
@@ -96,7 +96,7 @@ func (c checks) dumps(context.Context, *config.Config) ([]doctor.Finding, error)
 	}
 	return []doctor.Finding{{Status: doctor.Note, Text: "Memory dumps are kept", Key: "kept",
 		Detail: strs.Count(len(dumps), "dump") + ", " + strs.Size(float64(total)) + ", in " + fsx.Tilde(folder),
-		Fix:    "Delete them once nobody needs them. The oldest go by themselves past Dump space.",
+		Fix:    "Delete them when they are no longer needed. The oldest are deleted automatically past Dump space.",
 		Repair: func(context.Context) (string, error) {
 			var errs []error
 			for _, dump := range dumps {

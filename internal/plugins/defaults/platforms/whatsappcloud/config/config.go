@@ -14,7 +14,7 @@ const (
 	// Secret of the Meta app, which signs every post of Meta's, and the word Meta proves it is Meta with when the address is set up
 	AppSecret   = Key + ".app_secret"
 	VerifyToken = Key + ".verify_token"
-	// Template sent once the person last wrote more than a day ago, the code of its language, and whether the start of the reply that
+	// Template sent once the user last wrote more than a day ago, the code of its language, and whether the start of the reply that
 	// waits fills its variable
 	Template         = Key + ".template_name"
 	TemplateLanguage = Key + ".template_language"
@@ -26,7 +26,7 @@ const (
 	WebhookListen = Key + ".webhook_listen"
 	WebhookPath   = Key + ".webhook_path"
 	HealthPath    = Key + ".health_path"
-	// Id of the WhatsApp Business account the number is of, whose posts alone are taken; those of any account when empty
+	// Id of the WhatsApp Business account the number is of, whose posts alone are taken. Those of any account when empty
 	BusinessID = Key + ".waba_id"
 	// Version of the Graph API, and where it is
 	APIVersion = Key + ".api_version"

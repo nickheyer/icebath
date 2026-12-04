@@ -147,7 +147,7 @@ func browse(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 				}
 				if a := response.GetAnswered(); a != nil && c.Colored() {
 					done = append(done, a.GetSource()+" "+number(a.GetCount()))
-					fmt.Fprintf(c.Out(), "\r\033[KAsking the registries for skills… Answered: %s", strings.Join(done, ", "))
+					fmt.Fprintf(c.Out(), "\r\033[KAsking the registries for skills... Answered: %s", strings.Join(done, ", "))
 				}
 				if response.GetPage() != nil {
 					result = response.GetPage()
@@ -193,7 +193,7 @@ func renderBrowse(c *cli.Console, page *skillsv1.BrowsePage, source string) {
 	table := tabwriter.NewWriter(c.Out(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(table, "Number\tName\tWhat it does\tFrom\tTrust\tIdentifier")
 	for i, skill := range page.GetSkills() {
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", strs.Number(float64(int(page.GetStart())+i+1)), skill.GetName(), strs.Fit(strs.Line(skill.GetDescription()), 44, "…"),
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", strs.Number(float64(int(page.GetStart())+i+1)), skill.GetName(), strs.Fit(strs.Line(skill.GetDescription()), 44, "..."),
 			skill.GetLabel(), trustCell(skill, "Official"), skill.GetIdentifier())
 	}
 	table.Flush()
@@ -242,7 +242,7 @@ func search(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 			c := cli.NewConsole(cmd)
 			if !asJSON {
 				fmt.Fprintln(c.Out())
-				say(c, skillsv1.Tone_TONE_HEADING, "Searching for “%s”…", args[0])
+				say(c, skillsv1.Tone_TONE_HEADING, "Searching for “%s”...", args[0])
 			}
 			response, err := service.Search(cmd.Context(), &skillsv1.SearchRequest{Scope: here(cmd.Context()), Query: args[0], Source: source, Limit: int32(limit)})
 			if err != nil {
@@ -267,7 +267,7 @@ func search(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 			table := tabwriter.NewWriter(c.Out(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(table, "Name\tWhat it does\tFrom\tTrust\tIdentifier")
 			for _, skill := range response.GetSkills() {
-				fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", skill.GetName(), strs.Fit(strs.Line(skill.GetDescription()), 60, "…"), skill.GetLabel(), trustCell(skill, "Official"),
+				fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", skill.GetName(), strs.Fit(strs.Line(skill.GetDescription()), 60, "..."), skill.GetLabel(), trustCell(skill, "Official"),
 					skill.GetIdentifier())
 			}
 			table.Flush()
@@ -290,7 +290,7 @@ type installOptions struct {
 
 var categoryName = regexp.MustCompile(`^[a-z][a-z0-9_/-]*$`)
 
-// Installs a skill: fetched, quarantined and scanned by the server, then the name, category and yes asked here when needed; Failed when
+// Installs a skill: fetched, quarantined and scanned by the server, then the name, category and yes asked here when needed. Failed when
 // it was not installed
 func installSkill(c *cli.Console, service skillsv1connect.SkillsServiceClient, identifier string, o installOptions) (skillsv1.Outcome, error) {
 	ctx := c.Context()
@@ -352,7 +352,7 @@ func drain[R any](receive func() (*R, error), parts func(*R) (*skillsv1.Line, bo
 	}
 }
 
-// Asks the category of a skill at a URL, then for the yes to install; installs it or drops it
+// Asks the category of a skill at a URL, then for the yes to install. Installs it or drops it
 func commit(c *cli.Console, service skillsv1connect.SkillsServiceClient, pending *skillsv1.Pending) (skillsv1.Outcome, error) {
 	ctx := c.Context()
 	discard := func() (skillsv1.Outcome, error) {
@@ -667,7 +667,7 @@ func snapshot(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	return root
 }
 
-// Adds a snapshot's taps and installs its skills, each asked about unless forced; fails when one was not installed
+// Adds a snapshot's taps and installs its skills, each asked about unless forced. Fails when one was not installed
 func importSnapshot(c *cli.Console, service skillsv1connect.SkillsServiceClient, input string, force bool) error {
 	path := filepath.Clean(input)
 	data, err := os.ReadFile(path)
@@ -701,7 +701,7 @@ func importSnapshot(c *cli.Console, service skillsv1connect.SkillsServiceClient,
 		say(c, skillsv1.Tone_TONE_DIM, "The snapshot lists no skills to install.")
 		return nil
 	}
-	say(c, skillsv1.Tone_TONE_HEADING, "Installing %s from the snapshot…", strs.Count(len(snap.Skills), "skill"))
+	say(c, skillsv1.Tone_TONE_HEADING, "Installing %s from the snapshot...", strs.Count(len(snap.Skills), "skill"))
 	var failed []string
 	for _, skill := range snap.Skills {
 		if skill.Identifier == "" {

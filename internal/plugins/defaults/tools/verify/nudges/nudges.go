@@ -31,7 +31,7 @@ var (
 	settingsNames      = []string{"dockerfile", "makefile", "procfile", ".env", ".editorconfig", ".gitignore", ".gitattributes"}
 )
 
-// Kind of a changed file, as Files to check names it: prose, configuration, else code
+// Kind of a changed file, as Files to check names it: prose, configuration, otherwise code
 func Kind(path string) string {
 	ext, name := strings.ToLower(filepath.Ext(path)), strings.ToLower(filepath.Base(path))
 	switch {
@@ -66,7 +66,7 @@ func Due(changed, kinds []string) []string {
 	return out
 }
 
-// The instruction the agent is told: the project's own words over the person's over the built-in ones, those of no words skipped
+// The instruction the agent is told: the project's own words over the user's over the built-in ones, those of no words skipped
 func Words(project, own, builtIn string) string {
 	for _, words := range []string{project, own} {
 		if words = strings.TrimSpace(words); words != "" {

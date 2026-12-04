@@ -8,7 +8,7 @@ import (
 
 type blank struct{}
 
-// Registers what the blank slate does of memory: the agent's notes and what it keeps of the person, both off
+// Registers what the blank slate does of memory: the agent's notes and what it keeps of the user, both off
 func Register(host *setup.Setup) {
 	host.Register(blank{})
 }

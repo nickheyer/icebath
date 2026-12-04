@@ -5,13 +5,14 @@ import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 // Name of the app, which its sessions record as their source
 const Name = "homeassistant"
 
-// Settings each profile has for the person's Home Assistant
+// Settings each profile has for the user's Home Assistant
 const (
 	Key = gatewayconfig.Key + "." + Name
-	// Address of Home Assistant, and a long-lived access token of the person's account there
+	// Address of Home Assistant, and a long-lived access token of the user's account there
 	URL   = Key + ".url"
 	Token = Key + ".token"
-	// Things whose changes arrive as messages: every entity of the domains, the entities named, or every entity there is; never those ignored
+	// Things whose changes arrive as messages: every entity of the domains, the entities named, or every entity there is. Never those
+	// ignored
 	WatchDomains   = Key + ".watch_domains"
 	WatchEntities  = Key + ".watch_entities"
 	IgnoreEntities = Key + ".ignore_entities"

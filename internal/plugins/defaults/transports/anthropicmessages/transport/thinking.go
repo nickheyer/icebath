@@ -120,7 +120,7 @@ func (r *rejections) add(session string, fingerprints []string) {
 	}
 }
 
-// Thinking blocks of the request's messages, those already refused taken out; the fingerprints of those sent, and how many were taken
+// Thinking blocks of the request's messages, those already refused taken out. The fingerprints of those sent, and how many were taken
 func strip(messages []map[string]any, refused map[string]bool, every bool) ([]string, int) {
 	var sent []string
 	removed := 0

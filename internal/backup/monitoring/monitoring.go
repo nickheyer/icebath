@@ -60,7 +60,7 @@ func (m measures) Metrics() []monitoring.Metric {
 			Read: func(ctx context.Context) []monitoring.Point {
 				return []monitoring.Point{{Value: float64(len(archives(ctx)))}}
 			}},
-		{Name: "icebath.backup.archives.size", About: "Bytes the backup archives kept take", Unit: "By", Kind: monitoring.Gauge,
+		{Name: "icebath.backup.archives.size", About: "Total size of backup archives", Unit: "By", Kind: monitoring.Gauge,
 			Read: func(ctx context.Context) []monitoring.Point {
 				var size int64
 				for _, archive := range archives(ctx) {

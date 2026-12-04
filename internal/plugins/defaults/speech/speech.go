@@ -24,7 +24,7 @@ import (
 )
 
 // Built in services in the order tts.provider offers them, the first of a name winning so a program of yours under tts.providers or
-// stt.providers never shadows one; the order of recognizers stt.provider offers and falls back through is their rank, and so is that of the
+// stt.providers never shadows one. The order of recognizers stt.provider offers and falls back through is their rank, and so is that of the
 // wake engines
 func Register(registries *plugins.Registries) {
 	edge.Register(registries)

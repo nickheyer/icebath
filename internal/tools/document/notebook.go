@@ -126,7 +126,7 @@ func outputs(cell *node, path, name string) string {
 	if name != "" {
 		hint = ". Full output: jq -r '" + path + "' " + strs.Quote(name)
 	}
-	return strs.Head(text, maxOutputChars) + fmt.Sprintf("\n… [%s output chars truncated%s]", strs.Thousands(total-maxOutputChars), hint)
+	return strs.Head(text, maxOutputChars) + fmt.Sprintf("\n... [%s output chars truncated%s]", strs.Thousands(total-maxOutputChars), hint)
 }
 
 // One output as compact text with heavy payloads replaced by their size, empty for one of no known type
@@ -155,7 +155,7 @@ func outputText(out *node) string {
 	return ""
 }
 
-// Payloads of a result by MIME type: the data object, else the text and the image and HTML keys nbformat 3 keeps on the output
+// Payloads of a result by MIME type: the data object, otherwise the text and the image and HTML keys nbformat 3 keeps on the output
 func bundle(out *node) *node {
 	if data := out.get("data"); data != nil && data.kind == '{' {
 		return data
@@ -176,7 +176,7 @@ func bundle(out *node) *node {
 	return b
 }
 
-// A result as its plain or Markdown text, else a placeholder naming what was left out
+// A result as its plain or Markdown text, otherwise a placeholder naming what was left out
 func richOutput(data *node) string {
 	if data.has("application/vnd.jupyter.widget-view+json") {
 		return "[interactive widget, omitted]"

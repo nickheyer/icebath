@@ -66,7 +66,7 @@ func Register(cfg *config.Config, tools func() []config.Option, sets func(values
 		About:  "Find rarely used tools by search to save context",
 		Order:  5,
 		Settings: []config.Setting{
-			{Key: SearchEnabled, Title: "When", About: "When to load tools through search instead of including the full catalog.",
+			{Key: SearchEnabled, Title: "Mode", About: "When to load tools through search instead of including the full catalog.",
 				Help: "The agent searches for tools, reads their definitions and calls them as needed. Automatic enables search at the context threshold below.", Default: SearchAuto, Apply: config.NextMessage, Options: config.Options(
 					config.Option{Value: SearchAuto, Title: "Automatic", About: "When tool definitions reach the context threshold"},
 					config.Option{Value: SearchOn, Title: "Always", About: "Use search for every eligible tool"},
@@ -100,6 +100,6 @@ func Edits() []config.Option {
 		{Value: EditsOff, Title: "Never", About: "Change files without asking"},
 		{Value: EditsAsk, Title: "Always", About: "Ask before every change to a file"},
 		{Value: EditsWorkspace, Title: "Outside writable", About: "Ask outside the session's folder and the Writable folders"},
-		{Value: EditsSession, Title: "Protected files only", About: "Ask for secret files and files under .git"},
+		{Value: EditsSession, Title: "Protected files", About: "Ask for secret files and files under .git"},
 	}
 }

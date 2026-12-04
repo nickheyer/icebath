@@ -286,7 +286,7 @@ func hostAPI(index int) (HostAPI, error) {
 	return HostAPI{Name: native.Text(info.name)}, nil
 }
 
-// Device at an index, false when there is none; a name that is not UTF-8 decoded the way its host API encodes names
+// Device at an index, false when there is none. A name that is not UTF-8 decoded the way its host API encodes names
 func deviceAt(index int) (Device, bool) {
 	if index < 0 || index > math.MaxInt32 {
 		return Device{}, false
@@ -325,7 +325,7 @@ func resolve(selector any, dir Direction) (int, error) {
 	return 0, fmt.Errorf("portaudio device selector of type %T, want nil, an int index or a name", selector)
 }
 
-// The one device with channels in the direction whose "name, host API" holds every word of the query in order; among several, the one the
+// The one device with channels in the direction whose "name, host API" holds every word of the query in order. Among several, the one the
 // query names exactly
 func match(devices []Device, query string, dir Direction) (int, error) {
 	words := strings.Fields(strings.ToLower(query))

@@ -104,7 +104,7 @@ func (m *Memory) Journey(cfg *config.Config) Journey {
 	}
 	shared := make([]int, len(skillNodes))
 	store := StoreOf(cfg)
-	// Each entry is dated by its own writing where the record kept it, else by the last change of its file
+	// Each entry is dated by its own writing where the record kept it, otherwise by the last change of its file
 	stamps := store.Written()
 	for _, target := range Targets() {
 		path := store.Path(target)
@@ -155,7 +155,7 @@ func (m *Memory) Journey(cfg *config.Config) Journey {
 	return journey
 }
 
-// When a skill was learned: made, else first seen, else its file's time
+// When a skill was learned: made, otherwise first seen, otherwise its file's time
 func learned(record *skills.Record, path string) time.Time {
 	for _, stamp := range []string{record.CreatedAt, record.FirstSeenAt} {
 		if at, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
@@ -214,7 +214,7 @@ func (m *Memory) skillOf(cfg *config.Config, id string) (string, string, error) 
 // Most bytes of a SKILL.md the journey reads: the most characters a skill may hold, each in its longest encoding
 const maxSkill = skills.MaxContent * utf8.UTFMax
 
-// The whole text of a node: the entry of the notes, or the SKILL.md of the skill; whether it is a skill
+// The whole text of a node: the entry of the notes, or the SKILL.md of the skill. Whether it is a skill
 func (m *Memory) NodeText(cfg *config.Config, id string) (string, bool, error) {
 	if strings.HasPrefix(id, NodeSkill+":") {
 		name, path, err := m.skillOf(cfg, id)
@@ -231,7 +231,7 @@ func (m *Memory) NodeText(cfg *config.Config, id string) (string, bool, error) {
 			return "", true, err
 		}
 		if len(data) > maxSkill {
-			return "", true, errors.New(name + " is larger than a skill may be, so it is not shown here. Open " + fsx.Tilde(path) +
+			return "", true, errors.New(name + " is over the skill size limit, so it is not shown here. Open " + fsx.Tilde(path) +
 				" in an editor instead.")
 		}
 		return string(data), true, nil
@@ -241,7 +241,7 @@ func (m *Memory) NodeText(cfg *config.Config, id string) (string, bool, error) {
 }
 
 // Puts the text in place of the node, as the user wrote it: the whole SKILL.md of a skill through the skill tools, so the change is logged,
-// or the entry of the notes; what the store answered for an entry
+// or the entry of the notes. What the store answered for an entry
 func (m *Memory) EditNode(ctx context.Context, cfg *config.Config, id, text string) (Result, error) {
 	if strings.HasPrefix(id, NodeSkill+":") {
 		name, _, err := m.skillOf(cfg, id)
@@ -271,7 +271,7 @@ func (m *Memory) EditNode(ctx context.Context, cfg *config.Config, id, text stri
 	return StoreOf(cfg).Set(ctx, target, entry, text)
 }
 
-// Removes the node: the entry from the notes, or the skill to the archive, a pinned skill left as it is; what became of it for a skill,
+// Removes the node: the entry from the notes, or the skill to the archive, a pinned skill left as it is. What became of it for a skill,
 // what the store answered for an entry
 func (m *Memory) DeleteNode(ctx context.Context, cfg *config.Config, id string) (string, Result, error) {
 	if strings.HasPrefix(id, NodeSkill+":") {

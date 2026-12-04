@@ -48,7 +48,7 @@ func FromJSON(data []byte) (*Pipeline, error) {
 	case "2.0":
 		p.dialect = pattern.Fancy
 	default:
-		return nil, fmt.Errorf("tokenizers: tokenizer.json is of version %s, where 1.0 and 2.0 are the versions the format has", doc.Version)
+		return nil, fmt.Errorf("tokenizers: tokenizer.json has version %s, and only 1.0 and 2.0 are supported", doc.Version)
 	}
 	t := &Pipeline{added: newAdded(), roles: map[string]string{}}
 	var err error
@@ -285,7 +285,7 @@ func (t *Pipeline) Truncation() *Truncation { return t.truncation }
 // The padding the file sets, nil for none
 func (t *Pipeline) Padding() *Padding { return t.padding }
 
-// Ids of a text, or of a pair when b is given, cut to fit as the truncation says; what is cut off is in Overflowing, each part as long
+// Ids of a text, or of a pair when b is given, cut to fit as the truncation says. What is cut off is in Overflowing, each part as long
 // as the rest allow with stride ids of the part before repeated
 func (t *Pipeline) Truncated(a string, b *string, opts Options, trunc Truncation) (*Encoding, error) {
 	first, err := t.sequence(a, opts)

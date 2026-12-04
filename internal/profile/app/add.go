@@ -38,7 +38,7 @@ type adding struct {
 }
 
 // Adds a profile in steps: how, then its name, then for a new one what it starts from, which profile it copies when there are several, and
-// after a copy whether its keys and sign-ins come too and whether its chat apps do; for a file the file, for a distribution where it comes
+// after a copy whether its keys and sign-ins come too and whether its chat apps do. For a file the file, for a distribution where it comes
 // from and what it brings. The profile is made by the last step alone, with a shell command of its own, and is in hand on the list once it is
 func (p *profiles) add() tea.Cmd {
 	flow := p.kit.Flow(p.hub, "Add a profile")
@@ -54,7 +54,7 @@ func (p *profiles) add() tea.Cmd {
 	})
 }
 
-// Asks the name of the new profile: needed for a new one, else the name the file or the distribution gives when left empty
+// Asks the name of the new profile: needed for a new one, otherwise the name the file or the distribution gives when left empty
 func (p *profiles) askName(flow *tui.Flow, a *adding) tea.Cmd {
 	field := cards.Field{ID: "name", Label: "Profile name", Required: a.way == wayMake, Help: "Lowercase letters, digits and dashes.",
 		Check: p.checkName(a.way != wayMake)}
@@ -114,7 +114,7 @@ func (p *profiles) askStart(flow *tui.Flow, a *adding) tea.Cmd {
 			}
 			sources = append(sources, choice)
 		}
-		return flow.Pick("The profile "+a.name+" is a copy of.", sources, p.active().GetName(), func(choice tui.Choice) tea.Cmd {
+		return flow.Pick("Copy "+a.name+" from", sources, p.active().GetName(), func(choice tui.Choice) tea.Cmd {
 			a.from = choice.ID
 			return p.askKeys(flow, a)
 		})
@@ -151,7 +151,7 @@ func (p *profiles) askSkills(flow *tui.Flow, a *adding) tea.Cmd {
 		{ID: "all", Title: "Built-in skills", Detail: "Every skill that comes with icebath"},
 		{ID: "essential", Title: "Essential", Detail: "Only the skills icebath needs. Copy the others later in /skills"},
 	}
-	return flow.PickVerb("Skills of "+a.name+".", choices, "all", "Add", func(choice tui.Choice) tea.Cmd {
+	return flow.PickVerb("Skills for "+a.name, choices, "all", "Add", func(choice tui.Choice) tea.Cmd {
 		return p.create(flow, a, false, choice.ID == "essential")
 	})
 }
@@ -257,12 +257,12 @@ func planLines(plan *profilev1.Plan, t theme.Theme) []string {
 	lines = append(lines, "", "From: "+plan.GetProvenance(), "Goes to: "+fsx.Tilde(plan.GetTarget()))
 	if plan.GetExisting() {
 		if plan.GetDistribution() {
-			lines = append(lines, "", "A profile of that name is there already. Only the files this distribution owns are replaced.")
+			lines = append(lines, "", "A profile with that name already exists. Only this distribution's files are replaced.")
 		} else {
-			lines = append(lines, "", render.Warm("A profile of that name is there already, and it is not a distribution. Its SOUL.md, its mcp.json, and any "+
-				"skill or scheduled job of the same name are replaced. Your memories, sessions, sign-ins and keys file stay.", t))
+			lines = append(lines, "", render.Warm("A profile with that name already exists, and it is not a distribution. Its SOUL.md, its mcp.json, and any "+
+				"skill or scheduled job with a matching name are replaced. Your memories, sessions, sign-ins and keys file stay.", t))
 		}
-		// An install writes the distribution's settings over the profile's; only an update leaves them
+		// An install writes the distribution's settings over the profile's. Only an update leaves them
 		if !plan.GetPreservesConfig() {
 			lines = append(lines, render.Warm("Its settings in config.yaml are replaced with the distribution's when it brings them.", t))
 		}
@@ -273,7 +273,7 @@ func planLines(plan *profilev1.Plan, t theme.Theme) []string {
 	return lines
 }
 
-// Last step of installing a distribution: what it would do, installed on enter, a profile of that name replaced after a question; the flow
+// Last step of installing a distribution: what it would do, installed on enter, a profile of that name replaced after a question. The flow
 // ends with the profile in hand and what to do next, when anything is, in the note
 func (p *profiles) planPage(flow *tui.Flow, plan *profilev1.Plan, source, name string) *cards.Page {
 	t := p.kit.Env.Theme
@@ -320,8 +320,8 @@ func (p *profiles) planPage(flow *tui.Flow, plan *profilev1.Plan, source, name s
 				if !plan.GetExisting() {
 					return install()
 				}
-				page.Confirm(cards.Question{Text: "Replace " + filepath.Base(plan.GetTarget()) + " with " + m.GetName() + "? The files the distribution " +
-					"brings are written over, and your sessions, memories and keys stay.", Verb: "Replace"}, install)
+				page.Confirm(cards.Question{Text: "Replace " + filepath.Base(plan.GetTarget()) + " with " + m.GetName() + "? The distribution's files " +
+					"are overwritten, and your sessions, memories and keys stay.", Verb: "Replace"}, install)
 				return nil
 			},
 		},

@@ -619,7 +619,7 @@ func gitWorktree(args []string, cwd, root string) string {
 }
 
 // Alias git knows for the subcommand in the folder, read in the environment of the session's commands with the variables the command
-// sets before git over it, so the user's config is the one the command would read; empty when none
+// sets before git over it, so the user's config is the one the command would read. Empty when none
 func gitAlias(executable, target, alias string, env map[string]string, session func() map[string]string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -760,7 +760,7 @@ func findRewrite(command, cwd, root string, depth int, session func() map[string
 	return ""
 }
 
-// Refusal of a command of the session that would rewrite the checkout icebath runs from, with git in the folder given; empty when it may
+// Refusal of a command of the session that would rewrite the checkout icebath runs from, with git in the folder given. Empty when it may
 // run. The aliases it runs are read with git in the environment of the session's commands on this machine. Only on Windows, where the
 // files of a running program are locked
 func SelfRepo(cfg *config.Config, host *terminal.Terminal, session, command, cwd string) string {

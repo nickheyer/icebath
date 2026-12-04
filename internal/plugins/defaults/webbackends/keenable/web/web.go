@@ -181,7 +181,7 @@ func freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web
 }
 
 // Calls a public endpoint of the free plan for the profile of the settings and reads the JSON answer into v. A failing status is a
-// FreeError, naming the page's own answer when Keenable says the page answered so, else the status and the start of what Keenable said
+// FreeError, naming the page's own answer when Keenable says the page answered so, otherwise the status and the start of what Keenable said
 func public(ctx context.Context, cfg *config.Config, method, path string, query url.Values, body, v any) error {
 	response, err := web.Send(ctx, cfg, web.Request{
 		Method:  method,
@@ -230,7 +230,7 @@ type found struct {
 	} `json:"results"`
 }
 
-// Results in Keenable's order, the snippet else the description as their text
+// Results in Keenable's order, the snippet otherwise the description as their text
 func (f found) hits() []web.Hit {
 	hits := make([]web.Hit, len(f.Results))
 	for i, row := range f.Results {

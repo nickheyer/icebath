@@ -34,7 +34,7 @@ func restart(ctx context.Context, sup install.Supervisor, self bool, _ func(ctx 
 	}
 	manager, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
 	if err != nil {
-		return fmt.Errorf("The service manager of Windows can't be reached: %w", err)
+		return fmt.Errorf("The Windows service manager can't be reached: %w", err)
 	}
 	defer windows.CloseServiceHandle(manager)
 	service, err := windows.OpenService(manager, name, windows.SERVICE_STOP|windows.SERVICE_START|windows.SERVICE_QUERY_STATUS)

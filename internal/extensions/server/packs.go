@@ -27,7 +27,7 @@ func (s *service) ShowPack(ctx context.Context, request *extensionsv1.ShowPackRe
 	return packReview(r), nil
 }
 
-// A pack waiting for the person's word as the app shows it
+// A pack waiting for the user's word as the app shows it
 func packReview(r *extensions.PackReview) *extensionsv1.PackReview {
 	out := &extensionsv1.PackReview{Token: r.Token, Name: r.Pack.Name, Description: r.Pack.Description, Author: r.Pack.Author,
 		Version: r.Pack.Version, Source: r.Source}
@@ -106,7 +106,7 @@ func writePack(path string, text []byte) (string, error) {
 	path = fsx.ExpandHome(path)
 	if !filepath.IsAbs(path) {
 		// The server may run in another folder than the window, so a file is named whole
-		return "", errors.New("Give the whole path of the file to write the pack to, such as ~/packs/mine.yaml.")
+		return "", errors.New("Give an absolute path for the pack file, such as ~/packs/mine.yaml.")
 	}
 	path = filepath.Clean(path)
 	if err := fsx.Write(path, text, 0o644); err != nil {

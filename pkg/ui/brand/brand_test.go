@@ -168,7 +168,7 @@ func TestBannerHoldsTheArtWithTheWordmarkInItsOpenSpace(t *testing.T) {
 		if !cells[0][0].Clear() {
 			t.Errorf("the banner %d across holds %+v in its top left corner, which the art leaves open", cols, cells[0][0])
 		}
-		// The art leaves the wordmark's place open but for the name written there in its stead, and the wordmark fills it
+		// The art leaves the wordmark's place open but for the name written there instead, and the wordmark fills it
 		box := markCells(cols)
 		if n := filled(bare, box); n > len([]rune(Name)) {
 			t.Errorf("the art %d across holds %d cells where the wordmark goes, want only the name written there", cols, n)
@@ -462,7 +462,7 @@ func TestPictureOfAFileIsDrawnAsLargeAsItsWindowAllows(t *testing.T) {
 		if last := back.Cells[tc.rows-1]; !near(last[len(last)-1].Bg, red) {
 			t.Errorf("%s does not draw the picture into its corner", tc.what)
 		}
-		// The wordmark of icebath stands at the art wherever the window has room for it; where it has not, its name is written on the
+		// The wordmark of icebath stands at the art wherever the window has room for it. Where it has not, its name is written on the
 		// picture
 		if tc.mark {
 			if all(back.Cells, red) {

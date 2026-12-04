@@ -56,7 +56,7 @@ func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out ver
 	}
 	// The folder is the caller's own, which only a whole path names: the server's working folder is no caller's
 	if !filepath.IsAbs(request.GetFolder()) {
-		return connect.NewError(connect.CodeInvalidArgument, "Name the folder of the project by its whole path.")
+		return connect.NewError(connect.CodeInvalidArgument, "Give the project folder's absolute path.")
 	}
 	o := verifytools.Defaults()
 	o.Phases, o.SkipStart, o.Save, o.DetectOnly = request.GetPhases(), request.GetSkipStart(), request.GetSave(), request.GetDetectOnly()

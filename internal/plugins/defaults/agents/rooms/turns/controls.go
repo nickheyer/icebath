@@ -33,7 +33,7 @@ func refuse(kind *room.Refusal, format string, args ...any) error {
 }
 
 // Stops the work of the room under the id of the stop: the stop is written to the log, which ends every discussion started before
-// it; every reply that waits or was put off is cancelled; and every one that runs or was lost is noted as being stopped and its run
+// it. Every reply that waits or was put off is cancelled. And every one that runs or was lost is noted as being stopped and its run
 // asked to stop wherever it goes on, the worker of the room cancelling it once the run ended. The event of the stop, how many replies
 // it reached, and whether the stop was written under that id before. Safe from an icebath that does not run the replies of the room
 func (r *Runtime) Halt(ctx context.Context, binding room.Binding, cancel string) (room.Event, int, bool, error) {
@@ -62,7 +62,7 @@ func (r *Runtime) Halt(ctx context.Context, binding room.Binding, cancel string)
 	return event, reached, replayed, nil
 }
 
-// Stops one reply under the id of the stop as it stands, read again when it changed first, a few times; false for one that was over
+// Stops one reply under the id of the stop as it stands, read again when it changed first, a few times. false for one that was over
 // before the stop reached it
 func (r *Runtime) stop(ctx context.Context, found room.Room, identity room.Identity, cancel string) (bool, error) {
 	var err error
@@ -111,7 +111,7 @@ func (r *Runtime) interrupt(found room.Room, task room.Task, why string) {
 	}
 }
 
-// The task of the id in the room, however it stands; ErrNoTask when the room has none
+// The task of the id in the room, however it stands. ErrNoTask when the room has none
 func (r *Runtime) pending(ctx context.Context, binding room.Binding, id string) (room.Task, error) {
 	tasks, err := r.store.Tasks(ctx, binding.Room)
 	if err != nil {
@@ -139,7 +139,7 @@ func fence(task room.Task, generation, cancels int64) (int64, int64) {
 func (r *Runtime) Retry(ctx context.Context, binding room.Binding, task string, generation, cancels int64) (*room.Task, error) {
 	if seq, named := strings.CutPrefix(task, preparation); named {
 		if _, err := strconv.ParseUint(seq, 10, 63); err != nil {
-			return nil, refuse(room.ErrInvalid, "%s names no preparation of a room. It is tried again as prepare: and the newest event of "+
+			return nil, refuse(room.ErrInvalid, "%s is not a room preparation. Retry it as prepare: followed by the latest event in "+
 				"the log, such as prepare:12.", task)
 		}
 		stall, err := r.store.Stalled(ctx, binding.Room)
@@ -163,11 +163,11 @@ func (r *Runtime) Retry(ctx context.Context, binding room.Binding, task string, 
 	switch {
 	case current.Status == room.Indeterminate:
 		return nil, refuse(room.ErrTransition, "It is not known yet whether that reply ended, so it can't be tried again. Wait for it "+
-			"to be found, or let it go.")
+			"to be found, or discard it.")
 	case current.Status != room.Deferred:
 		return nil, refuse(room.ErrTransition, "That reply is %s, so there is nothing to try again.", current.Status)
 	case current.Generation > 0 && r.live(member.Profile, room.Origin(current.Identity, current.Generation)):
-		return nil, refuse(room.ErrTransition, "The member is still at the try that was put off. Stop the work of the room, or wait "+
+		return nil, refuse(room.ErrTransition, "The member is still on its deferred try. Stop the room's work, or wait "+
 			"for it to end, then try again.")
 	}
 	generation, cancels = fence(current, generation, cancels)
@@ -206,18 +206,18 @@ func (r *Runtime) Discard(ctx context.Context, binding room.Binding, task string
 		discarded, err = r.store.ResolveCancel(ctx, current.Identity, binding, generation, cancels, cancel)
 	case room.Cancelled:
 		if current.Cancel != cancel {
-			return room.Task{}, refuse(room.ErrTransition, "That reply was stopped already, so there is nothing to let go.")
+			return room.Task{}, refuse(room.ErrTransition, "That reply was already stopped, so there is nothing to discard.")
 		}
 		return current, nil
 	default:
-		return room.Task{}, refuse(room.ErrTransition, "That reply is %s, so it can't be let go. Stop the work of the room to stop it.",
+		return room.Task{}, refuse(room.ErrTransition, "That reply is %s, so it can't be discarded. Stop the room's work to stop it.",
 			current.Status)
 	}
 	if err != nil {
 		return room.Task{}, err
 	}
 	if err := files.Clear(r.config, current); err != nil {
-		log.Warn().Str("room", found.ID).Str("task", current.Task).Err(err).Msg("The files handed to a reply that was let go stay behind")
+		log.Warn().Str("room", found.ID).Str("task", current.Task).Err(err).Msg("A discarded reply's input files were not cleaned up")
 	}
 	return discarded, nil
 }

@@ -34,7 +34,7 @@ func (e Entry) Fresh(ttl time.Duration) bool {
 	return ttl > 0 && time.Since(e.Fetched) < ttl
 }
 
-// Entry of a cache file's {"secrets", "fetched_at"} object, false when it is not one; only text values are kept
+// Entry of a cache file's {"secrets", "fetched_at"} object, false when it is not one. Only text values are kept
 func Decode(payload map[string]any) (Entry, bool) {
 	raw, ok := payload["secrets"].(map[string]any)
 	if !ok {
@@ -86,7 +86,7 @@ func (c *Cache) Path(dir string) string {
 	return filepath.Join(dir, c.Name)
 }
 
-// Fresh entry of the key in the file, false when it is another key's, stale, or no entry; an error naming the file only for bytes that are
+// Fresh entry of the key in the file, false when it is another key's, stale, or no entry. An error naming the file only for bytes that are
 // not text
 func (c *Cache) Read(dir, key string, ttl time.Duration) (Entry, bool, error) {
 	if ttl <= 0 {
@@ -125,7 +125,7 @@ func (c *Cache) Write(dir, key string, entry Entry, ttl time.Duration) {
 	_ = WriteJSON(c.Path(dir), payload)
 }
 
-// Fresh entry of the key from this process, else from the file, or from read when one is given, which this process keeps from then on
+// Fresh entry of the key from this process, otherwise from the file, or from read when one is given, which this process keeps from then on
 func (c *Cache) Lookup(dir, key string, ttl time.Duration, read func() (Entry, bool)) (Entry, bool, error) {
 	c.mu.Lock()
 	held, ok := c.memory[key]

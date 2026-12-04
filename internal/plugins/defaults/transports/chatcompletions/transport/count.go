@@ -83,7 +83,7 @@ func (c *client) llamaCount(ctx context.Context, p *prepared, root string) (int,
 	return len(tokenized.Tokens), nil
 }
 
-// Posts a body to the server with the request's headers and reads its answer; a server without the method answers ErrNoCount
+// Posts a body to the server with the request's headers and reads its answer. A server without the method answers ErrNoCount
 func (c *client) post(ctx context.Context, p *prepared, address string, body map[string]any, answer any) error {
 	payload, err := json.Marshal(body)
 	if err != nil {

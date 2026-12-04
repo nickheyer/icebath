@@ -7,7 +7,7 @@ import (
 )
 
 // The runtime of the rooms looks at them while the server runs and has the replies their members owe answered as runs of the source of
-// rooms; its replies of a profile stop before that profile's folder moves or goes, and all of them as icebath stops. The syncs of the
+// rooms. Its replies of a profile stop before that profile's folder moves or goes, and all of them as icebath stops. The syncs of the
 // rooms shared with peers run beside it
 func Register(registry *runner.Registry, runtime *turns.Runtime, pump *server.Pump) {
 	registry.Register(runtime)

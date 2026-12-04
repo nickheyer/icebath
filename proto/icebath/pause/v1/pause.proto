@@ -20,14 +20,14 @@ service PauseService {
 message Stop {
   // Profile it holds, empty for a stop of every profile
   string profile = 1;
-  // Who put it in force, as a person reads it, such as "you in the app" or "Alice on Telegram"
+  // Who put it in force, as a user reads it, such as "you in the app" or "Alice on Telegram"
   string by = 2;
   google.protobuf.Timestamp at = 3;
-  // Why, as the person gave it
+  // Why, as the user gave it
   string reason = 4;
-  // What it holds, as a person reads it: icebath, or the profile of the name
+  // What it holds, as a user reads it: icebath, or the profile of the name
   string scope = 5;
-  // What a person who writes to icebath while it holds is told
+  // What a user who writes to icebath while it holds is told
   string notice = 6;
 }
 
@@ -55,7 +55,7 @@ message GetResponse {
 
 message PauseRequest {
   string profile = 1;
-  // The stop holds every profile; else the profile asked about alone
+  // The stop holds every profile. Otherwise the profile asked about alone
   bool everything = 2;
   string reason = 3;
 }
@@ -64,13 +64,13 @@ message PauseResponse {
   Stop stop = 1;
   // A stop of that scope was in force already
   bool already = 2;
-  // What to tell the person
+  // What to tell the user
   string said = 3;
 }
 
 message UnpauseRequest {
   string profile = 1;
-  // Lift the stop of everything alone, or the stop of the profile alone; with neither, every stop that holds the profile
+  // Lift the stop of everything alone, or the stop of the profile alone. With neither, every stop that holds the profile
   bool everything = 2;
   bool only_profile = 3;
 }

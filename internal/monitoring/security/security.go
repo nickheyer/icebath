@@ -70,7 +70,7 @@ func (c checks) scrape(_ context.Context, cfg *config.Config) ([]security.Findin
 	}
 	return []security.Finding{{Severity: security.Medium, Title: "Metrics are publicly accessible",
 		About: "Anyone who can reach the server can read agent activity, chat app and job metrics without a token.",
-		Fix:   "Set Access to Token required in /settings monitoring.", Repairs: "Sets metrics Access to Token required.",
+		Fix:   "Set Access to Token in /settings monitoring.", Repairs: "Sets metrics Access to Token.",
 		Repair: func(context.Context) (string, error) {
 			if err := root.Set(monitoringconfig.Access, monitoringconfig.Token); err != nil {
 				return "", err

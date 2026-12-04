@@ -9,7 +9,7 @@ import (
 )
 
 // The terminal's writer shows no record before Show said from which level it shows them, then those from that level up, a record handed
-// over with no level among them, and never one whose words the person was told on the terminal already
+// over with no level among them, and never one whose words the user was told on the terminal already
 func TestTheTerminalShowsFromTheLevelSaid(t *testing.T) {
 	var drawn bytes.Buffer
 	terminal := shown{console: zerolog.ConsoleWriter{Out: &drawn, NoColor: true}}

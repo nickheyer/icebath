@@ -57,7 +57,7 @@ const captionObserverJS = `
 
 // Turns captions on with the key Meet gives them, as alpha's bot did
 const enableCaptionsJS = "(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', " +
-	"{ key: 'c', code: 'KeyC', keyCode: 67, which: 67, bubbles: true })); return true; })()"
+	"{ key: 'c', code: 'KeyC', keyCode: 67, which: 67, bubbles: true }));return true})()"
 
 // The lines of captions queued since the last drain
 const drainJS = "window.__icebathMeetDrain ? window.__icebathMeetDrain() : []"
@@ -148,7 +148,7 @@ const chatJS = `
 `
 
 // The microphone of the page as a voice the bot feeds, put in before Meet's own scripts run: a stream of WebAudio that carries silence
-// until the bot plays speech into it, PCM pieces as they stream or whole clips, stopped at once when a person speaks over it
+// until the bot plays speech into it, PCM pieces as they stream or whole clips, stopped at once when a user speaks over it
 const voiceJS = `
 (() => {
   if (window.__icebathVoice) return;

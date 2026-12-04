@@ -31,7 +31,7 @@ const requestDeadline = 15 * time.Second
 // Most of a body read
 const bodyLimit = 64 << 20
 
-// Kind whose routes list their models at a fixed address, or at the models path of their base URL when none is given; a public list is
+// Kind whose routes list their models at a fixed address, or at the models path of their base URL when none is given. A public list is
 // asked for without the route's key
 type Listed struct {
 	Provider string
@@ -90,7 +90,7 @@ type routing struct {
 type routingKey struct{}
 
 // Context whose requests to the route's own host carry the route's headers under their own and its Query parameters, the latter none for a
-// route AWS signs; how the host asks every registrant about a route, so no listing, probe or usage reading of a provider goes without them
+// route AWS signs. How the host asks every registrant about a route, so no listing, probe or usage reading of a provider goes without them
 func Routed(ctx context.Context, cfg *config.Config, route provider.Route) context.Context {
 	r := routing{host: provider.BaseHost(route.BaseURL), headers: route.Headers}
 	if route.Sign == nil && route.Provider != "" {
@@ -125,7 +125,7 @@ func carried(ctx context.Context, target string, headers map[string]string) (str
 }
 
 // Why a provider gave no list of models of its own, as the requests of its listing met it: the address asked last, and the error status it
-// answered with, the failure to reach it or an answer that holds no list; an answer with no models when none of those
+// answered with, the failure to reach it or an answer that holds no list. An answer with no models when none of those
 type Unlisted struct {
 	URL    string
 	Status int
@@ -153,7 +153,7 @@ func (u Unlisted) Refused() bool {
 	return u.Err != nil || u.Status == http.StatusUnauthorized || u.Status == http.StatusForbidden
 }
 
-// Why the provider with the name has no models of its own to pick, then what to do, in sentences a person reads
+// Why the provider with the name has no models of its own to pick, then what to do, in sentences a user reads
 func (u Unlisted) Reason(name string) string {
 	at := ""
 	if u.URL != "" {
@@ -166,13 +166,13 @@ func (u Unlisted) Reason(name string) string {
 	case u.Status == http.StatusUnauthorized || u.Status == http.StatusForbidden:
 		return fmt.Sprintf("%s refused to list its models%s, with HTTP status %d. Check its API key.", name, at, u.Status)
 	case u.Status == http.StatusNotFound:
-		return fmt.Sprintf("%s has no list of models%s, as it answered with HTTP status 404. Check its address.", name, at)
+		return fmt.Sprintf("%s has no model list%s: it answered with HTTP status 404. Check its address.", name, at)
 	case u.Status != 0:
 		return fmt.Sprintf("%s answered with HTTP status %d when asked for its models%s. Try again later.", name, u.Status, at)
 	case u.Shape:
 		return fmt.Sprintf("%s answered%s with something other than a list of models. Check its address.", name, at)
 	}
-	return fmt.Sprintf("%s lists no models%s.", name, at)
+	return fmt.Sprintf("%s returned an empty model list%s.", name, at)
 }
 
 // What reaching an address failed on, as the end of a sentence
@@ -254,7 +254,7 @@ func (a *answer) json() (any, error) {
 	return data, nil
 }
 
-// Body when it is a JSON object, else an empty one
+// Body when it is a JSON object, otherwise an empty one
 func (a *answer) object() map[string]any {
 	data, _ := a.json()
 	if object, ok := data.(map[string]any); ok {
@@ -359,7 +359,7 @@ func bearer(key string) map[string]string {
 }
 
 // JSON object one request is answered with, asked through the proxy and authorities of the profile's environment, empty for an empty
-// body; a StatusError for any status but success. Redirects are followed, without the credentials when they lead to another origin
+// body. A StatusError for any status but success. Redirects are followed, without the credentials when they lead to another origin
 func Request(ctx context.Context, cfg *config.Config, method, target string, headers map[string]string, body []byte, timeout time.Duration) (map[string]any,
 	error) {
 	reply, err := send(ctx, cfg.Getenv, method, target, headers, body, timeout, true)

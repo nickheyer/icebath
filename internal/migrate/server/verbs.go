@@ -14,24 +14,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The words of /migrate as a session or a chat app runs them, answered in text a person reads
+// The words of /migrate as a session or a chat app runs them, answered in text a user reads
 type Verbs struct {
 	migrate *migrate.Migrate
 }
 
 // Who runs words of /migrate
 type From struct {
-	// Typed at this computer, in a session of the terminal app: where a plan, which names the person's files, is shown, and where an import,
+	// Typed at this computer, in a session of the terminal app: where a plan, which names the user's files, is shown, and where an import,
 	// which reads them and writes keys, runs
 	Here bool
 }
 
-// What a person types after the slash to reach the verbs
+// What a user types after the slash to reach the verbs
 const Command = "migrate"
 
 // What /migrate takes
-const Usage = "[list] | plan|run <program> [--keys] [--overwrite|--rename] [--with|--without <part>…] [--preset <name>] [--into <profile>] " +
-	"[--place <path>] [--part <name>…] | paste <program> [--run] <reply> | again [<program>] [--anyway] | undo <program> | " +
+const Usage = "[list] | plan|run <program> [--keys] [--overwrite|--rename] [--with|--without <part>...] [--preset <name>] [--into <profile>] " +
+	"[--place <path>] [--part <name>...] | paste <program> [--run] <reply> | again [<program>] [--anyway] | undo <program> | " +
 	"clean <program> [--dry] [--anyway] | prompt <program> | help"
 
 // What /migrate help answers
@@ -41,7 +41,7 @@ const guide = "**/migrate** — import another agent app's settings, credentials
 	"  `/migrate plan <program>`      Preview sources, destinations and conflicts\n" +
 	"  `/migrate run <program>`       Import after taking a snapshot of every profile\n" +
 	"     `--keys`                    Include keys, tokens and passwords in the profile's .env\n" +
-	"     `--overwrite`, `--rename`   Resolve conflicts by overwriting or renaming; default keeps existing values\n" +
+	"     `--overwrite`, `--rename`   Resolve conflicts by overwriting or renaming (default: keep existing values)\n" +
 	"     `--with <part>`, `--without <part>`  Include or exclude a category, such as --without sessions\n" +
 	"     `--preset <name>`           Use a category preset, such as OpenClaw's user-data\n" +
 	"     `--into <profile>`          Import into a separate profile\n" +
@@ -60,7 +60,7 @@ const guide = "**/migrate** — import another agent app's settings, credentials
 // Options the verbs that read a setup take
 var asking = slash.Options{Flags: "keys overwrite rename anyway run dry", Values: "preset into place", Lists: "with without part take leave"}
 
-// Runs the words after /migrate on the profile of the settings; what they answered, or an error the person reads
+// Runs the words after /migrate on the profile of the settings. What they answered, or an error the user reads
 func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line string) (string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -103,7 +103,7 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line str
 		return v.run(ctx, cfg, ask)
 	case "paste":
 		if len(given.Words) < 2 {
-			return "", given.Wrong("Name the program, then paste its reply after it.")
+			return "", given.Wrong("Give the program, then paste its reply.")
 		}
 		ask, err := v.ask(given, given.Text(1))
 		if err != nil {
@@ -116,7 +116,7 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line str
 	case "again", "sync":
 		return v.again(ctx, cfg, given)
 	case "undo", "back":
-		name, err := given.One("Name the program whose newest import to take back.")
+		name, err := given.One("Give the program to undo the newest import for.")
 		if err != nil {
 			return "", err
 		}
@@ -126,7 +126,7 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line str
 		}
 		return said("Took back the import of "+name, result), nil
 	case "clean":
-		name, err := given.One("Name the program whose folder to put aside.")
+		name, err := given.One("Give the program to rename the folder for.")
 		if err != nil {
 			return "", err
 		}
@@ -136,7 +136,7 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line str
 		}
 		return cleanSaid(cleaned, given.Has("dry")), nil
 	case "prompt":
-		name, err := given.One("Name the program whose export prompt to show.")
+		name, err := given.One("Give the program to show the export prompt for.")
 		if err != nil {
 			return "", err
 		}
@@ -145,7 +145,7 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, from From, line str
 		case !ok:
 			return "", fmt.Errorf("icebath brings in no program named %s.", name)
 		case source.Prompt == "":
-			return "", fmt.Errorf("%s needs no export: icebath reads its files as they are.", source.Title)
+			return "", fmt.Errorf("%s needs no export. icebath reads its files directly.", source.Title)
 		}
 		return "Send " + source.Title + " this message, then paste its reply with /migrate paste " + source.Name + " or on the Migrate page:\n\n" +
 			source.Prompt, nil
@@ -182,10 +182,10 @@ func placed(cfg *config.Config, path string) string {
 // Reads the words of plan, run and paste as an ask: the program named first, its options after it
 func (v *Verbs) ask(given slash.Given, text string) (migrate.Ask, error) {
 	if len(given.Words) == 0 {
-		return migrate.Ask{}, given.Wrong("Name the program: " + strs.Or(v.names()) + ".")
+		return migrate.Ask{}, given.Wrong("Give the program: " + strs.Or(v.names()) + ".")
 	}
 	if text == "" && len(given.Words) > 1 {
-		return migrate.Ask{}, given.Wrong("Name one program, its options after it.")
+		return migrate.Ask{}, given.Wrong("Give one program, followed by its options.")
 	}
 	ask := migrate.Ask{Source: strings.ToLower(given.Words[0]), Place: given.Value("place"), Text: text, With: given.All("with"),
 		Without: given.All("without"), Preset: given.Value("preset"), Parts: given.All("part"), Keys: given.Has("keys"), Into: given.Value("into"),
@@ -210,7 +210,7 @@ func (v *Verbs) ask(given slash.Given, text string) (migrate.Ask, error) {
 	return ask, nil
 }
 
-// The programs found and the setups the profile brought in, each with how it stands against its source; at this computer with where each is
+// The programs found and the setups the profile brought in, each with how it stands against its source. At this computer with where each is
 func (v *Verbs) list(ctx context.Context, cfg *config.Config, from From) (string, error) {
 	found := v.migrate.Found(cfg)
 	standings, err := v.migrate.Standings(ctx, cfg)
@@ -220,7 +220,7 @@ func (v *Verbs) list(ctx context.Context, cfg *config.Config, from From) (string
 	var b strings.Builder
 	b.WriteString("**Other agents**\n")
 	if len(found) == 0 {
-		b.WriteString("  No setup of another agent program was found on this computer.\n")
+		b.WriteString("  No other agent's setup was found on this computer.\n")
 	}
 	for _, f := range found {
 		for _, spot := range f.Places {
@@ -280,7 +280,7 @@ func mark(item migrate.Item) string {
 	return "·"
 }
 
-// Writes out the plan of the ask as text a person reads
+// Writes out the plan of the ask as text a user reads
 func (v *Verbs) plan(ctx context.Context, cfg *config.Config, ask migrate.Ask) (string, error) {
 	plan, err := v.migrate.Plan(ctx, cfg, ask)
 	if err != nil {
@@ -289,7 +289,7 @@ func (v *Verbs) plan(ctx context.Context, cfg *config.Config, ask migrate.Ask) (
 	return Described(plan, true), nil
 }
 
-// A plan as text: what comes and from where, by kind, then what to know; with hints, the words that change it
+// A plan as text: what comes and from where, by kind, then what to know. With hints, the words that change it
 func Described(plan migrate.Plan, hints bool) string {
 	var b strings.Builder
 	into := plan.Profile
@@ -343,16 +343,16 @@ func Described(plan migrate.Plan, hints bool) string {
 		case item.Fit.State == migrate.Same:
 			line += ". Held already"
 		case item.Again == migrate.Edited:
-			line += ". Changed here since it was brought in, so it stays as it is here"
+			line += ". Changed locally since the import, so the local version stays"
 		case item.Fit.State == migrate.Differs && !item.Comes():
-			line += ". Differs from what this profile holds (" + item.Fit.Held + "), which stays"
+			line += ". Differs from this profile's value (" + item.Fit.Held + "), which stays"
 		case item.Comes():
 			line += ". " + strs.Filled(item.Fit.Does, "Comes in")
 			if item.Fit.State == migrate.Differs {
 				line += ", over " + item.Fit.Held
 			}
 		case item.Fit.Ask != "" && !item.Take:
-			line += ". " + strings.TrimSuffix(item.Fit.Ask, ".") + "; it comes with --take " + item.Thing.Key
+			line += ". " + strings.TrimSuffix(item.Fit.Ask, ".") + ". Import it with --take " + item.Thing.Key
 		case item.Thing.Secret && !item.Take:
 			line += ". A key, left unless keys come"
 			keys = true
@@ -398,7 +398,7 @@ func (v *Verbs) run(ctx context.Context, cfg *config.Config, ask migrate.Ask) (s
 		return "", err
 	}
 	if len(result.Outcomes) == 0 {
-		return "Nothing of it would come in, so nothing changed. /migrate plan " + ask.Source + " says why.", nil
+		return "Nothing can be imported, so nothing changed. /migrate plan " + ask.Source + " explains why.", nil
 	}
 	return said("Brought in "+ask.Source, result), nil
 }

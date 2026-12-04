@@ -91,7 +91,7 @@ func bounded(ctx context.Context, cfg *config.Config) (context.Context, context.
 }
 
 // Files a call that went well wrote and that are still there, as its tool says of itself and its result says it landed, made whole against
-// the folder the session works in; and the name Claude's hooks give such a tool, Write for one that writes whole files and Edit for one
+// the folder the session works in. And the name Claude's hooks give such a tool, Write for one that writes whole files and Edit for one
 // that changes them
 func (p *points) landed(cfg *config.Config, o hooks.Outcome, cwd string) ([]string, string) {
 	if o.Status != "" && o.Status != "ok" {
@@ -121,7 +121,7 @@ func (p *points) landed(cfg *config.Config, o hooks.Outcome, cwd string) ([]stri
 }
 
 // After a write that went well: Impeccable's findings on each file it wrote and Hallmark's lint failures, each under its pack's name in the
-// result when that is an object of JSON, else after it
+// result when that is an object of JSON, otherwise after it
 func (p *points) written(ctx context.Context, cfg *config.Config, o hooks.Outcome, impeccable, hallmark bool) *hooks.Result {
 	cwd := hooks.TurnOf(ctx).Cwd
 	paths, tool := p.landed(cfg, o, cwd)
@@ -285,7 +285,7 @@ func outcome(found bool) string {
 	return packs.Clean
 }
 
-// Folder a check runs in: the session's, else that of the file
+// Folder a check runs in: the session's, otherwise that of the file
 func workdir(cwd, path string) string {
 	if cwd != "" {
 		return cwd
@@ -293,7 +293,7 @@ func workdir(cwd, path string) string {
 	return filepath.Dir(path)
 }
 
-// Runs a hook program in the folder with the event as JSON on its input, the answer it prints as an object of JSON; nil when it prints
+// Runs a hook program in the folder with the event as JSON on its input, the answer it prints as an object of JSON. nil when it prints
 // nothing. Its exit code is its own to give, as Claude's hooks take it
 func run(ctx context.Context, cmd *exec.Cmd, dir string, event *jsonx.Object) (*jsonx.Object, error) {
 	data, err := jsonx.Encode(event)
@@ -339,7 +339,7 @@ func extra(answer *jsonx.Object) string {
 	return strings.TrimSpace(text)
 }
 
-// The result with the findings under the key when it is an object of JSON, else after it past a blank line
+// The result with the findings under the key when it is an object of JSON, otherwise after it past a blank line
 func findings(result, key, text string) string {
 	if value, err := jsonx.Decode([]byte(result)); err == nil {
 		if object, ok := value.(*jsonx.Object); ok {

@@ -1,5 +1,5 @@
 // Memory: what the agent keeps between sessions. The built-in notes of each profile, MEMORY.md and USER.md, with the writes that wait for
-// the user; the outside memory services plugins bring, one of which a profile may use beside them; and the journey of what the agent
+// the user. The outside memory services plugins bring, one of which a profile may use beside them. And the journey of what the agent
 // learned across its notes and its skills
 package memory
 
@@ -26,17 +26,17 @@ type Kind struct {
 	About string
 	// Where an account or a key is had
 	Site string
-	// Package of the program the service runs, which installs from Programs; empty for none
+	// Package of the program the service runs, which installs from Programs. Empty for none
 	Program string
 	// Keys of its settings the Memory screen shows on its page, the secret ones asked for when it is picked
 	Settings []string
-	// What it lacks for the profile in a person's words, such as its API key, read from the settings alone; empty when it can run
+	// What it lacks for the profile in a user's words, such as its API key, read from the settings alone. Empty when it can run
 	Lacks func(cfg *config.Config) string
-	// Tools it gives the model, offered while the profile uses the kind; a call is handled by the service open for the calling session's
+	// Tools it gives the model, offered while the profile uses the kind. A call is handled by the service open for the calling session's
 	// profile, which then implements Handler
 	Tools []tools.Def
 	// Text of the system prompt about the service and its tools, read from the profile's own settings alone so building a prompt never opens
-	// the service; nil for none
+	// the service. nil for none
 	Prompt func(cfg *config.Config) string
 	// The service of the profile of the settings, which are the profile's own and never a session's
 	Open func(cfg *config.Config) (Service, error)
@@ -53,7 +53,7 @@ type Exchange struct {
 // Outside service open for one profile, which every session of the profile uses. What it may do besides is an ability of its own: Handler,
 // Checkpointer, Starter, Queuer, Delegator
 type Service interface {
-	// What the service recalls for the turn's message, which the turn's message carries; empty for nothing. The ask holds the message and
+	// What the service recalls for the turn's message, which the turn's message carries. Empty for nothing. The ask holds the message and
 	// the query memory is searched with, a question a helper model made of the message, the message itself when none was made
 	Recall(ctx context.Context, session string, ask Ask) (string, error)
 	// Keeps one finished exchange
@@ -73,9 +73,9 @@ type Handler interface {
 	Handle(ctx context.Context, call *tools.Call) string
 }
 
-// Service told before a session's context is compacted, handed what is about to be folded away, the exchanges of the person and the agent
-// alone, so it keeps what matters of it: what it hands the summary to keep, empty for nothing; alpha's on_pre_compress. A kind that
-// Checkpoints keeps it durably whenever it answers, which a person's Require a checkpoint counts on: required says the settings ask for
+// Service told before a session's context is compacted, handed what is about to be folded away, the exchanges of the user and the agent
+// alone, so it keeps what matters of it: what it hands the summary to keep, empty for nothing. Alpha's on_pre_compress. A kind that
+// Checkpoints keeps it durably whenever it answers, which a user's Require a checkpoint counts on: required says the settings ask for
 // one before every compaction, so its failure stops the compaction. Another is asked as best it can, its failure let be
 type Checkpointer interface {
 	Checkpoint(ctx context.Context, session string, conversation []Exchange, required bool) (string, error)
@@ -201,7 +201,7 @@ func New(cfg *config.Config, stores *sessions.Sessions, skillset *skills.Skills)
 	return m
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (m *Memory) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = m
@@ -223,7 +223,7 @@ func (m *Memory) Own(cfg *config.Config) *config.Config {
 	return m.config.In(cfg.Profile())
 }
 
-// Kind of service the profile uses, read from its own settings; false when it uses none, names one not registered or one that lacks what
+// Kind of service the profile uses, read from its own settings. false when it uses none, names one not registered or one that lacks what
 // it needs
 func (m *Memory) Uses(cfg *config.Config) (Kind, bool) {
 	own := m.Own(cfg)
@@ -234,7 +234,7 @@ func (m *Memory) Uses(cfg *config.Config) (Kind, bool) {
 	return kind, true
 }
 
-// The outside service the profile uses, opened from the profile's own settings the first time it is asked for; false when it uses none,
+// The outside service the profile uses, opened from the profile's own settings the first time it is asked for. false when it uses none,
 // the one it names can't run, or memory is closed
 func (m *Memory) Service(cfg *config.Config) (Service, bool) {
 	profile := cfg.Profile()
@@ -273,7 +273,7 @@ func closeQuietly(o opened) {
 }
 
 // The messages of the session as exchanges of what the user sent and what the agent answered last, read from the store the settings of
-// its profile name; a session of another profile is not there, so no profile's service ever hears another's messages
+// its profile name. A session of another profile is not there, so no profile's service ever hears another's messages
 func (m *Memory) Conversation(ctx context.Context, cfg *config.Config, session string, view sessions.View) ([]Exchange, error) {
 	store, err := m.sessions.Of(cfg)
 	if err != nil {

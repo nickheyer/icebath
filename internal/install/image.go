@@ -15,16 +15,16 @@ type Provenance struct {
 	Schema int `json:"schema"`
 	// Image it was published as, such as ghcr.io/nickheyer/icebath
 	Image string `json:"image"`
-	// Version and commit of the program it was built with, the version without its v; empty when the build named none
+	// Version and commit of the program it was built with, the version without its v. Empty when the build named none
 	Version  string `json:"version"`
 	Revision string `json:"revision"`
 	// Program that runs its containers as the image was built for, docker unless the marker names another
 	Manager string `json:"manager"`
-	// The program of icebath the image carries, which the marker describes and no other; empty in a marker that names none
+	// The program of icebath the image carries, which the marker describes and no other. Empty in a marker that names none
 	Program string `json:"program"`
 }
 
-// File the container image of icebath carries, naming the image it is; one that does not parse still marks an image
+// File the container image of icebath carries, naming the image it is. One that does not parse still marks an image
 const provenance = "/etc/icebath/image-provenance.json"
 
 // Image of icebath that is published, named in the words of an image whose marker names none
@@ -75,7 +75,8 @@ func Contained() bool {
 	return fsx.Lexists("/.dockerenv") || fsx.Lexists("/run/.containerenv")
 }
 
-// Program that runs the containers of the image: Podman where it marked the container, else the program the marker names, else docker
+// Program that runs the containers of the image: Podman where it marked the container, otherwise the program the marker names, otherwise
+// docker
 func imageEngine() string {
 	if fsx.Lexists("/run/.containerenv") {
 		return "podman"

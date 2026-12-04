@@ -22,7 +22,7 @@ const (
 	FetchLimit = 15 * time.Second
 )
 
-// Name an export gives a pack when the person gives none
+// Name an export gives a pack when the user gives none
 const DefaultName = "my-icebath-pack"
 
 // Mark some editors put at the start of a file of UTF-8, which a pack is read without
@@ -50,10 +50,10 @@ var (
 var reservedKeys = []string{"granted_capabilities", "capabilities_consent"}
 
 // Words of the section of an extension the host keeps for itself, which a pack never sets: whether it loads, what its services use and what
-// the person allows it
+// the user allows it
 var ownWords = extensionsconfig.Reserved
 
-// A pack: a named set of extensions, each pinned to a commit, the settings it seeds for them and the skills it brings, as a person installs
+// A pack: a named set of extensions, each pinned to a commit, the settings it seeds for them and the skills it brings, as a user installs
 // them in one go
 type Pack struct {
 	Name, Description, Author, Version string
@@ -72,7 +72,7 @@ type Entry struct {
 	Ref string
 }
 
-// What a person calls the entry: its name, else its repository with its folder
+// What a user calls the entry: its name, otherwise its repository with its folder
 func (e Entry) Shown() string {
 	switch {
 	case e.Name != "":
@@ -83,8 +83,8 @@ func (e Entry) Shown() string {
 	return e.Repo
 }
 
-// Address the repository of the entry is fetched from: the GitHub repository of a shorthand, else the address as given; empty for an entry
-// of the catalog
+// Address the repository of the entry is fetched from: the GitHub repository of a shorthand, otherwise the address as given. Empty for an
+// entry of the catalog
 func (e Entry) Address() string {
 	if shorthand.MatchString(e.Repo) {
 		return "https://github.com/" + e.Repo
@@ -110,7 +110,7 @@ func (p *Pack) Seed(name string) (Seed, bool) {
 }
 
 // Why a key may never travel in a pack: reserved for what grants trust or for the host's own words, secret for one that says it holds a
-// secret; empty when it may
+// secret. Empty when it may
 func Forbidden(key string, top bool) string {
 	switch {
 	case slices.Contains(reservedKeys, key), strings.HasPrefix(key, "allow_"), top && slices.Contains(ownWords, key):
@@ -193,11 +193,11 @@ func sortedKeys(values map[string]any) []string {
 // Reads a pack from the bytes of its file, refused in words that name the line of what is wrong: larger than a pack may be, not UTF-8, not
 // YAML, no mapping, a key no pack takes, no name, no extensions, an extension with neither a name nor a repository or pinned to what is no
 // full commit, a seed that sets a key reserved for what grants trust or one that says it holds a secret, a value that holds a secret, a key
-// that is not text. The source is how the person named the pack, which the refusals say
+// that is not text. The source is how the user named the pack, which the refusals say
 func Read(data []byte, source string) (*Pack, error) {
 	source = strs.Filled(strings.TrimSpace(source), "pack")
 	if len(data) > MaxBytes {
-		return nil, fmt.Errorf("The pack %s is larger than %s, the most a pack may be.", source, strs.Size(MaxBytes))
+		return nil, fmt.Errorf("The pack %s is larger than the %s limit.", source, strs.Size(MaxBytes))
 	}
 	if !utf8.Valid(data) {
 		return nil, fmt.Errorf("The pack %s is not text icebath can read: it holds bytes that are not UTF-8.", source)
@@ -212,7 +212,7 @@ func Read(data []byte, source string) (*Pack, error) {
 	}
 	root := doc.Content[0]
 	if root.Kind != yaml.MappingNode {
-		return nil, refuse(root, "The pack %s is no mapping of keys. A pack names itself and lists its extensions under plugins.", source)
+		return nil, refuse(root, "The pack %s is not a YAML mapping. A pack has a name and lists its extensions under plugins.", source)
 	}
 	r := reader{source: source}
 	pack := &Pack{}
@@ -300,7 +300,7 @@ func (r reader) mapping(node *yaml.Node, keys []string, where string) (map[strin
 	return out, nil
 }
 
-// Text of a scalar node, trimmed; empty for none
+// Text of a scalar node, trimmed. Empty for none
 func (r reader) text(node *yaml.Node, key string) (string, error) {
 	if blank(node) {
 		return "", nil
@@ -339,14 +339,14 @@ func (r reader) author(node *yaml.Node) (string, error) {
 // Extensions the pack lists under plugins, at least one, each pinned
 func (r reader) entries(node, root *yaml.Node) ([]Entry, error) {
 	if blank(node) {
-		return nil, refuse(root, "The pack %s lists no extension. List them under plugins, each with its name in the catalog or its "+
+		return nil, refuse(root, "The pack %s has no extensions. List them under plugins, each with its catalog name or its "+
 			"repository, and the commit it is pinned to under ref.", r.source)
 	}
 	if node.Kind != yaml.SequenceNode {
-		return nil, refuse(node, "Plugins of the pack %s must be a list of extensions.", r.source)
+		return nil, refuse(node, "plugins in the pack %s must be a list of extensions.", r.source)
 	}
 	if len(node.Content) == 0 {
-		return nil, refuse(node, "The pack %s lists no extension under plugins.", r.source)
+		return nil, refuse(node, "The pack %s has no extensions under plugins.", r.source)
 	}
 	var out []Entry
 	for i, item := range node.Content {
@@ -359,7 +359,7 @@ func (r reader) entries(node, root *yaml.Node) ([]Entry, error) {
 	return out, nil
 }
 
-// What one item of plugins is called in a refusal: its name or repository, else its place in the list
+// What one item of plugins is called in a refusal: its name or repository, otherwise its place in the list
 func label(item *yaml.Node, index int) string {
 	if item.Kind == yaml.MappingNode {
 		for _, want := range []string{"name", "repo", "source"} {
@@ -378,18 +378,18 @@ func label(item *yaml.Node, index int) string {
 func (r reader) entry(item *yaml.Node, index int) (Entry, error) {
 	named := label(item, index)
 	if item.Kind != yaml.MappingNode {
-		return Entry{}, refuse(item, "The extension %s of the pack %s must be a mapping with its name or repo and its ref.", named, r.source)
+		return Entry{}, refuse(item, "The extension %s in the pack %s must be a mapping with its name or repo and its ref.", named, r.source)
 	}
 	fields, err := r.mapping(item, entryKeys, "in the extension "+named)
 	if err != nil {
 		return Entry{}, err
 	}
 	if fields["repo"] != nil && fields["source"] != nil {
-		return Entry{}, refuse(fields["source"], "The extension %s of the pack %s gives both repo and source, which name one thing. Keep repo.",
+		return Entry{}, refuse(fields["source"], "The extension %s in the pack %s has both repo and source, which mean the same thing. Keep repo.",
 			named, r.source)
 	}
 	if fields["ref"] != nil && fields["version"] != nil {
-		return Entry{}, refuse(fields["version"], "The extension %s of the pack %s gives both ref and version, which name one thing. Keep ref.",
+		return Entry{}, refuse(fields["version"], "The extension %s in the pack %s has both ref and version, which mean the same thing. Keep ref.",
 			named, r.source)
 	}
 	var e Entry
@@ -405,7 +405,7 @@ func (r reader) entry(item *yaml.Node, index int) (Entry, error) {
 	}
 	e.Repo = strings.TrimSpace(strings.TrimPrefix(e.Repo, "github:"))
 	if e.Name == "" && e.Repo == "" {
-		return Entry{}, refuse(item, "The extension %s of the pack %s has neither a name nor a repo. Give its name in the catalog, or its "+
+		return Entry{}, refuse(item, "The extension %s in the pack %s has neither a name nor a repo. Give its catalog name, or its "+
 			"repository as owner/repo or a git address.", named, r.source)
 	}
 	pin := fields["ref"]
@@ -413,15 +413,15 @@ func (r reader) entry(item *yaml.Node, index int) (Entry, error) {
 		pin = fields["version"]
 	}
 	if blank(pin) {
-		return Entry{}, refuse(item, "The extension %s of the pack %s is pinned to nothing. Pin it under ref to the full 40-character "+
-			"commit it is installed at, so the pack installs the same code every time.", named, r.source)
+		return Entry{}, refuse(item, "The extension %s in the pack %s has no pin. Set ref to its full 40-character "+
+			"commit so the pack installs the same code every time.", named, r.source)
 	}
 	if e.Ref, err = r.text(pin, "ref"); err != nil {
 		return Entry{}, err
 	}
 	if !commit.MatchString(e.Ref) {
-		return Entry{}, refuse(pin, "The extension %s of the pack %s is pinned to %s, which is no commit. Branches and tags move, so a pack "+
-			"pins each extension to the full 40-character commit it is installed at.", named, r.source, strs.Typed(pin.Value))
+		return Entry{}, refuse(pin, "The extension %s in the pack %s is pinned to %s, which is not a commit. Branches and tags move, so a pack "+
+			"must pin each extension to a full 40-character commit.", named, r.source, strs.Typed(pin.Value))
 	}
 	e.Ref = strings.ToLower(e.Ref)
 	if node := fields["subdir"]; node != nil && node.Tag != "!!null" {
@@ -429,12 +429,12 @@ func (r reader) entry(item *yaml.Node, index int) (Entry, error) {
 			return Entry{}, err
 		}
 		if e.Subdir = strings.Trim(e.Subdir, "/"); e.Subdir == "" {
-			return Entry{}, refuse(node, "The extension %s of the pack %s names no folder under subdir. Name the folder of the repository "+
+			return Entry{}, refuse(node, "The extension %s in the pack %s has an empty subdir. Give the repository folder "+
 				"the extension is in, or leave subdir out.", named, r.source)
 		}
 		if e.Repo == "" {
-			return Entry{}, refuse(node, "The extension %s of the pack %s names a folder under subdir but no repository. The catalog says "+
-				"the folder of an extension it lists.", named, r.source)
+			return Entry{}, refuse(node, "The extension %s in the pack %s has a subdir but no repository. The catalog already knows "+
+				"the folder for its own entries.", named, r.source)
 		}
 	}
 	return e, nil
@@ -446,17 +446,17 @@ func (r reader) seeds(node *yaml.Node) ([]Seed, error) {
 		return nil, nil
 	}
 	if node.Kind != yaml.MappingNode {
-		return nil, refuse(node, "Config of the pack %s must be a mapping of extension names to their settings.", r.source)
+		return nil, refuse(node, "config in the pack %s must map extension names to their settings.", r.source)
 	}
 	var out []Seed
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key, value := node.Content[i], node.Content[i+1]
 		if key.Kind != yaml.ScalarNode || key.Tag != "!!str" || strings.TrimSpace(key.Value) == "" {
-			return nil, refuse(key, "Config of the pack %s has the key %s, which is no name of an extension.", r.source, strs.Typed(key.Value))
+			return nil, refuse(key, "config in the pack %s has the key %s, which is not an extension name.", r.source, strs.Typed(key.Value))
 		}
 		name := strings.TrimSpace(key.Value)
 		if slices.ContainsFunc(out, func(s Seed) bool { return s.Extension == name }) {
-			return nil, refuse(key, "Config of the pack %s gives the settings of %s twice.", r.source, name)
+			return nil, refuse(key, "config in the pack %s lists settings for %s twice.", r.source, name)
 		}
 		seed, err := r.seed(name, value)
 		if err != nil {
@@ -473,7 +473,7 @@ func (r reader) seed(name string, node *yaml.Node) (Seed, error) {
 		node = node.Alias
 	}
 	if node.Kind != yaml.MappingNode {
-		return Seed{}, refuse(node, "The settings the pack %s seeds for %s must be a mapping of their keys to values.", r.source, name)
+		return Seed{}, refuse(node, "The settings that the pack %s seeds for %s must map keys to values.", r.source, name)
 	}
 	if err := r.keys(name, node, "", true); err != nil {
 		return Seed{}, err
@@ -483,7 +483,7 @@ func (r reader) seed(name string, node *yaml.Node) (Seed, error) {
 		key, value := node.Content[i].Value, node.Content[i+1]
 		var decoded any
 		if err := value.Decode(&decoded); err != nil {
-			return Seed{}, refuse(value, "The setting %s the pack %s seeds for %s does not read: %s.", key, r.source, name,
+			return Seed{}, refuse(value, "The setting %s that the pack %s seeds for %s is invalid: %s.", key, r.source, name,
 				strings.TrimSuffix(strs.Line(err.Error()), "."))
 		}
 		seed.Keys = append(seed.Keys, key)
@@ -526,7 +526,7 @@ func (r reader) keys(name string, node *yaml.Node, path string, top bool) error 
 		}
 	case yaml.ScalarNode:
 		if node.Tag == "!!str" && redact.Holds(node.Value) {
-			return refuse(node, "The pack %s seeds %s of %s with what reads as a secret, such as a key or a token. Secrets never travel in "+
+			return refuse(node, "The pack %s seeds %s for %s with a value that looks like a secret, such as a key or a token. Secrets never travel in "+
 				"packs: the extension asks for its keys as it installs.", r.source, strings.TrimSuffix(path, "."), name)
 		}
 	}
@@ -539,12 +539,12 @@ func (r reader) skills(node *yaml.Node) ([]string, error) {
 		return nil, nil
 	}
 	if node.Kind != yaml.SequenceNode {
-		return nil, refuse(node, "Skills of the pack %s must be a list of the identifiers of skills.", r.source)
+		return nil, refuse(node, "skills in the pack %s must be a list of skill identifiers.", r.source)
 	}
 	var out []string
 	for _, item := range node.Content {
 		if item.Kind != yaml.ScalarNode {
-			return nil, refuse(item, "Each skill of the pack %s must be the identifier of a skill, such as official/devops/docker.", r.source)
+			return nil, refuse(item, "Each skill in the pack %s must be a skill identifier, such as official/devops/docker.", r.source)
 		}
 		if id := strings.TrimSpace(item.Value); id != "" && !slices.Contains(out, id) {
 			out = append(out, id)
@@ -553,7 +553,7 @@ func (r reader) skills(node *yaml.Node) ([]string, error) {
 	return out, nil
 }
 
-// What a person calls the repository of an address in a pack: the GitHub shorthand of a GitHub address, else the address
+// What a user calls the repository of an address in a pack: the GitHub shorthand of a GitHub address, otherwise the address
 func Repository(address string) string {
 	if m := github.FindStringSubmatch(strings.TrimSpace(address)); m != nil {
 		return m[1] + "/" + m[2]
@@ -562,7 +562,7 @@ func Repository(address string) string {
 }
 
 // The YAML of a pack, as an export writes it: a comment line first for each part left out and why, then the name, description, author and
-// version, the extensions with their pins, the settings seeded and the skills; what is empty left out
+// version, the extensions with their pins, the settings seeded and the skills. What is empty left out
 func Write(p *Pack, left []string) ([]byte, error) {
 	doc := &yaml.Node{Kind: yaml.MappingNode}
 	put := func(key string, value *yaml.Node) {

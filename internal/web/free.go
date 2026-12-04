@@ -129,8 +129,8 @@ func failover(message string) bool {
 }
 
 // Free ring in the order a call starting at the backend walks it, without those pinned paid. A backend chosen or pinned free starts it
-// where it is, the start of the ring when it is not on it; any other backend on the ring starts it where it is too, so the one picked
-// answers first; anything else enters it at a random place. While neither Free, Automatic nor Fallback lets other services answer, the
+// where it is, the start of the ring when it is not on it. Any other backend on the ring starts it where it is too, so the one picked
+// answers first. Anything else enters it at a random place. While neither Free, Automatic nor Fallback lets other services answer, the
 // backend's own free plan is the whole walk
 func (r *Registry) order(cfg *config.Config, name string) []Backend {
 	ring := r.ring(cfg, 0)
@@ -198,7 +198,7 @@ func (r *Registry) Rescues(cfg *config.Config, backend Backend) bool {
 	return rescueOn(cfg) && (backend.Free == nil || backend.Free.Used == nil || !backend.Free.Used(cfg))
 }
 
-// Search the free ring answers in place of the backend that failed it, saying so, else the failure of both
+// Search the free ring answers in place of the backend that failed it, saying so, otherwise the failure of both
 func (r *Registry) RescueSearch(ctx context.Context, cfg *config.Config, name, failure, query string, limit int) (*Results, error) {
 	rescued, err := r.FreeSearch(ctx, cfg, name, query, limit)
 	if err != nil {

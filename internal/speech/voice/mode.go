@@ -203,7 +203,7 @@ func (m *Mode) Transcribing() bool {
 	return m.stopping
 }
 
-// Starts recording until the speaker falls silent, the transcript sent to the app; rearmed after each one when restart is set. False while
+// Starts recording until the speaker falls silent, the transcript sent to the app. Rearmed after each one when restart is set. False while
 // the last recording still transcribes
 func (m *Mode) Record(ctx context.Context, restart bool) (bool, error) {
 	m.mu.Lock()
@@ -345,7 +345,7 @@ func (m *Mode) tally(spoke, held bool, where string) (bool, int) {
 	return false, m.silent
 }
 
-// Tells the app voice mode ended: by a stop phrase, else by silence
+// Tells the app voice mode ended: by a stop phrase, otherwise by silence
 func (m *Mode) halt(stop bool, said string) {
 	switch {
 	case stop && m.events.Stopped != nil:
@@ -366,7 +366,7 @@ var (
 	heardSilence = ending{where: "_continuous_on_silence", failed: "continuous transcription failed: %s", halts: "ending loop", trace: true}
 )
 
-// Transcript of a finished recording, whether it was only a stop phrase, and that phrase; the file removed. A live transcription that heard
+// Transcript of a finished recording, whether it was only a stop phrase, and that phrase. The file removed. A live transcription that heard
 // nothing gives way to transcribing the file
 func (m *Mode) heard(ctx context.Context, got capture, e ending) (string, bool, string) {
 	if got.path == "" {
@@ -383,7 +383,7 @@ func (m *Mode) heard(ctx context.Context, got capture, e ending) (string, bool, 
 			if t.Error != "" {
 				reason = t.Error
 			}
-			log.Info().Msgf("Live STT gave no transcript (%s); transcribing the recording", reason)
+			log.Info().Msgf("Live STT returned an empty transcript (%s), transcribing the recording", reason)
 			got.live = nil
 		}
 	}
@@ -543,7 +543,7 @@ type Turn struct {
 
 // Opens the speech of a reply now being written in a session on the profile, as the profile's own settings say, read as the reply starts:
 // its words read aloud as they arrive while Speak replies is on and a voice can read them, whether the message was typed or spoken and
-// whether voice input is on or off; the thinking sound meanwhile, which belongs to reading a reply aloud; and talking over it heard while
+// whether voice input is on or off. The thinking sound meanwhile, which belongs to reading a reply aloud. And talking over it heard while
 // voice input is on with Interrupt by talking. Speech that sounds is cut first
 func (m *Mode) Reply(ctx context.Context, profile string) *Turn {
 	m.Cut()
@@ -560,7 +560,7 @@ func (t *Turn) open(ctx context.Context) {
 	m := t.mode
 	settings, err := m.backend.client.Voice(ctx, &speechv1.VoiceRequest{Profile: t.profile})
 	if err != nil {
-		log.Debug().Msgf("voice: settings of the reply's profile could not be read, so it is not read aloud: %s", err)
+		log.Debug().Msgf("voice: the reply's profile settings could not be read, so it is not read aloud: %s", err)
 	}
 	mode, speaking := settings.GetMode(), settings.GetSpeaking()
 	t.mu.Lock()
@@ -718,7 +718,7 @@ func (m *Mode) drop() {
 	m.mu.Unlock()
 }
 
-// Whether the next message cuts a spoken reply off or follows one that was, the latch cleared; the speech of the reply before cut first,
+// Whether the next message cuts a spoken reply off or follows one that was, the latch cleared. The speech of the reply before cut first,
 // what plays and what was still to come of it
 func (m *Mode) TakeInterrupted() bool {
 	m.Cut()

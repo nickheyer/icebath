@@ -52,7 +52,7 @@ const membership = "icebath-buzz-membership"
 // What may follow a name after an at sign that calls someone: the end of a word or of a sentence, or a closing bracket
 const closers = " \t\n\r,;.!?:)]}"
 
-// A file the relay itself keeps, as a message names it: on its own, or as a picture written in Markdown; and the spaces and the empty
+// A file the relay itself keeps, as a message names it: on its own, or as a picture written in Markdown. And the spaces and the empty
 // lines taking one out leaves behind
 var (
 	media         = `https?://[^\s<>\[\]()]+/media/[0-9a-f]{64}(?:\.[a-z0-9]{1,10})?(?:\?[^\s<>\[\]()]*)?`
@@ -81,7 +81,7 @@ func references(event map[string]any) [][2]string {
 	return out
 }
 
-// The message an event answers, and the first message of the thread it is in; empty for a message that answers none. The tags say which
+// The message an event answers, and the first message of the thread it is in. Empty for a message that answers none. The tags say which
 // is which, or, written the older way, the first names the thread and the last the message answered
 func answers(event map[string]any) (parent, root string) {
 	var reply, marked, first, last string
@@ -111,7 +111,7 @@ func mentions(event map[string]any) []string {
 	return out
 }
 
-// Whether an event names the person in its tags
+// Whether an event names the user in its tags
 func addressed(event map[string]any, key string) bool {
 	return slices.Contains(mentions(event), key)
 }
@@ -216,7 +216,7 @@ func (a *account) mentioned(content string) bool {
 	return callAt(folded, fold(name)) >= 0
 }
 
-// The text without the name that calls the account at its start, which is no part of what the person asks
+// The text without the name that calls the account at its start, which is no part of what the user asks
 func (a *account) unnamed(content string) string {
 	content = strings.TrimSpace(content)
 	a.mu.Lock()
@@ -265,8 +265,8 @@ func (a *account) latch(id string, state *channel, event map[string]any) {
 	a.link.Log().Info().Str("channel", id).Msg("A Buzz channel is a chat with one person")
 }
 
-// What a person is called, asked of the relay when it was not asked lately: the name the person shows, else the name of their profile,
-// else the start of their npub
+// What a user is called, asked of the relay when it was not asked lately: the name the user shows, otherwise the name of their profile,
+// otherwise the start of their npub
 func (a *account) name(ctx context.Context, key string) string {
 	a.mu.Lock()
 	held, ok := a.people[key]
@@ -577,7 +577,7 @@ func (s *spent) Close() error {
 	return err
 }
 
-// Reads the bytes of a file a person sent: one the relay keeps is fetched by the buzz program, which signs in for it, and any other over
+// Reads the bytes of a file a user sent: one the relay keeps is fetched by the buzz program, which signs in for it, and any other over
 // the web from a host files are fetched from. What arrives has to hash to what the message said
 func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	address := strs.Filled(file.ID, file.URL)
@@ -615,7 +615,7 @@ func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, 
 		}
 		if hex.EncodeToString(hash.Sum(nil)) != digest {
 			fetched.Close()
-			return nil, errors.New("the file that arrived is not the one the message named")
+			return nil, errors.New("the received file does not match the file in the message")
 		}
 		if _, err := held.Seek(0, io.SeekStart); err != nil {
 			fetched.Close()
@@ -629,7 +629,7 @@ func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, 
 // the message said
 func (a *account) download(ctx context.Context, address string, size int64, target string) error {
 	if !a.hosts[origin(address)] {
-		return errors.New("the file is kept on a host Buzz files are not fetched from")
+		return errors.New("the file's host is not allowed for Buzz file downloads")
 	}
 	body, length, err := a.link.Open(ctx, gateway.File{URL: address})
 	if err != nil {
@@ -637,7 +637,7 @@ func (a *account) download(ctx context.Context, address string, size int64, targ
 	}
 	defer body.Close()
 	if size > 0 && length >= 0 && length != size {
-		return errors.New("the file is not of the size the message said")
+		return errors.New("the file's size does not match the message")
 	}
 	out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -653,7 +653,7 @@ func (a *account) download(ctx context.Context, address string, size int64, targ
 	case copied > fileLimit:
 		return fmt.Errorf("the file is more than the %s taken from Buzz", strs.Size(fileLimit))
 	case size > 0 && copied != size:
-		return errors.New("the file is not of the size the message said")
+		return errors.New("the file's size does not match the message")
 	}
 	return nil
 }
@@ -666,7 +666,7 @@ func (a *account) socket() (string, error) {
 	}
 	scheme := strs.Filled(map[string]string{"http": "ws", "https": "wss"}[parsed.Scheme], parsed.Scheme)
 	if scheme != "ws" && scheme != "wss" || parsed.Host == "" {
-		return "", errors.New("the relay's address is no web address")
+		return "", errors.New("the relay's address is not a web address")
 	}
 	return (&url.URL{Scheme: scheme, Host: parsed.Host, Path: parsed.Path, RawPath: parsed.RawPath, RawQuery: parsed.RawQuery}).String(), nil
 }
@@ -691,7 +691,7 @@ func (a *account) listen(ctx context.Context, ready chan<- error) bool {
 	})
 	// Unless the profile wants the connection alone, the account asks every so often instead
 	if err != nil && a.transport != buzzconfig.TransportSocket {
-		a.link.Log().Info().Err(err).Msg("Buzz keeps no connection open to the relay, so it asks every so often")
+		a.link.Log().Info().Err(err).Msg("Buzz can't keep a connection open to the relay, so it polls")
 		return false
 	}
 	return true

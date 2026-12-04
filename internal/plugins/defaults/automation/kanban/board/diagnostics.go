@@ -33,7 +33,7 @@ type Diagnosis struct {
 	Data                                map[string]any
 }
 
-// What a person can do of a warning: a /kanban command, or an action of the screen
+// What a user can do of a warning: a /kanban command, or an action of the screen
 type Action struct {
 	Kind, Label, Command string
 	Suggested            bool
@@ -134,7 +134,7 @@ func linksOf(ctx context.Context, q sqlitex.Querier, task string) ([]taskLink, e
 	}, links, linked...)
 }
 
-// Warnings of the tasks from what was read of them, most urgent first, under limits bounded already; whether an attempt holds a task is
+// Warnings of the tasks from what was read of them, most urgent first, under limits bounded already. Whether an attempt holds a task is
 // asked of alive
 func (s *Store) judge(ctx context.Context, tasks []Task, events []Event, runs []Run, edges []taskLink, health Health,
 	alive func(Task) bool) []Diagnosis {
@@ -188,21 +188,21 @@ func urgency(severity string) int {
 	return slices.Index([]string{Warning, Error, Critical}, severity)
 }
 
-// Why the ready task waits for a worker as far as the board can tell, with what a person can do of it: its assignee is no profile of this
+// Why the ready task waits for a worker as far as the board can tell, with what a user can do of it: its assignee is no profile of this
 // computer, the board may not start tasks as it, no icebath of this computer starts tasks, or the dispatcher's guard holds it back for
-// now; empty when none of those does
+// now. Empty when none of those does
 func (s *Store) cause(ctx context.Context, task Task, shared *config.Config) (string, []Action) {
 	dispatch := Action{Kind: ActionCommand, Label: "Look at Task board › Dispatch in /settings"}
 	allowed := shared.GetStringSlice(kanbanconfig.Profiles)
 	switch {
 	case !s.boards.known(task.Assignee):
-		return fmt.Sprintf("%s is no profile of this computer, so no icebath starts the task as it. The name may be misspelled, or the "+
+		return fmt.Sprintf("%s is not a profile on this computer, so no icebath can start the task. The name may be misspelled, or the "+
 			"profile deleted.", task.Assignee), nil
 	case len(allowed) > 0 && !slices.Contains(allowed, task.Assignee):
 		return fmt.Sprintf("the board may not start tasks as %s, which Allowed profiles under Task board › Dispatch in /settings leaves "+
 			"out.", task.Assignee), []Action{dispatch}
 	case !shared.GetBool(kanbanconfig.Enabled):
-		return "Start tasks is off under Task board › Dispatch in /settings, so no icebath of this computer starts tasks.",
+		return "Start tasks is off under Task board › Dispatch in /settings, so no icebath on this computer starts tasks.",
 			[]Action{dispatch}
 	}
 	reason, err := s.Guard(ctx, task.ID, Ready, shared.GetDuration(kanbanconfig.Cooldown))
@@ -215,11 +215,11 @@ func (s *Store) cause(ctx context.Context, task Task, shared *config.Config) (st
 			"before it starts again."
 		return words, []Action{{Kind: ActionCommand, Label: "Read the log: /kanban log " + task.ID, Command: "log " + task.ID}}
 	case "rate_limit_cooldown":
-		return "its provider limited the requests of its last run, so it waits out the Rate limit pause under Task board › Dispatch in " +
+		return "its provider rate limited its last run, so it waits for the Rate limit pause under Task board › Dispatch in " +
 			"/settings before it starts again.", nil
 	case "blocker_auth":
 		words := fmt.Sprintf("its last failure says its provider refused a credential, a quota or an access, which starting it again "+
-			"would only repeat. Once the sign-in of the profile is fixed in /providers, give the task to nobody and back to %s, which "+
+			"would only repeat. After you fix the profile's sign-in in /providers, unassign the task and assign it to %s again, which "+
 			"clears that failure.", task.Assignee)
 		nobody, back := "assign "+task.ID+" none", "assign "+task.ID+" "+task.Assignee
 		return words, []Action{{Kind: ActionCommand, Label: "Fix the profile's sign-in: /providers", Suggested: true},
@@ -228,7 +228,7 @@ func (s *Store) cause(ctx context.Context, task Task, shared *config.Config) (st
 	case "recent_success":
 		return "it completed less than an hour ago and nothing has put it back to work since, so it waits for that hour to pass.", nil
 	case "active_pr":
-		return "a comment of the last day names a pull request and nothing has handed the task on since, so it waits a day from that " +
+		return "a comment from the last day mentions a pull request and the task has not moved since, so it waits a day from that " +
 			"comment rather than start a second worker on the same change.", nil
 	}
 	return "", nil
@@ -236,7 +236,7 @@ func (s *Store) cause(ctx context.Context, task Task, shared *config.Config) (st
 
 // What the rules of the warnings read of one task: its events and runs oldest first, its parents and children with their statuses, the
 // limits, the time of the look, whether an attempt holds it, whether an icebath of this computer starts tasks, and why it waits in ready
-// with what a person can do of that, empty when the board can't tell
+// with what a user can do of that, empty when the board can't tell
 type symptoms struct {
 	task              Task
 	events            []Event
@@ -291,7 +291,7 @@ func (f symptoms) unplaced() []Diagnosis {
 		return nil
 	}
 	detail := fmt.Sprintf("This task came from a board exported on another computer, where it worked in a %s. That folder is not on this "+
-		"computer, so the import parked the task in triage, and the board's splits leave it alone. Point it at a folder of this computer "+
+		"computer, so the import parked the task in triage, and the board's splits leave it alone. Point it at a folder on this computer "+
 		"with /kanban workspace %s dir:<path>, or at a git repository with /kanban workspace %s worktree:<path>, then move it on with "+
 		"/kanban specify %s.", workspaceNoun(f.task.Workspace.Kind), f.task.ID, f.task.ID, f.task.ID)
 	actions := []Action{{Kind: ActionCommand, Label: "Point its workspace: /kanban workspace " + f.task.ID + " dir:<path>", Suggested: true},
@@ -310,7 +310,7 @@ func (f symptoms) unplaced() []Diagnosis {
 	}}
 }
 
-// What a person calls a workspace of the kind
+// What a user calls a workspace of the kind
 func workspaceNoun(kind string) string {
 	switch kind {
 	case Worktree:
@@ -345,7 +345,7 @@ func (f symptoms) triageModel() []Diagnosis {
 		actions = append(actions, f.command("Specify manually", "specify "+f.task.ID, false))
 	}
 	detail := "This task is still in triage and no helper model can take it. " + path + " A helper model left on its default runs on a " +
-		"provider of the planner profile, and that profile has none. Pick a model for the helper under Helper models in /settings, or add " +
+		"provider from the planner profile, and that profile has no providers. Pick a model for the helper under Helper models in /settings, or add " +
 		"a provider to the planner profile in /providers so the helper can run on it."
 	return []Diagnosis{{
 		Task:     f.task.ID,
@@ -423,7 +423,7 @@ func (f symptoms) failures() []Diagnosis {
 	var title, detail string
 	switch {
 	case terminal:
-		title = "Provider rejected this profile's credential or model — blocked after one attempt"
+		title = "Provider rejected this profile's credential or model, blocked after one attempt"
 		detail = fmt.Sprintf("The worker's provider call failed with an error a retry cannot fix (revoked or invalid API key, model not "+
 			"found), so the dispatcher blocked the task instead of spending the %d-attempt retry budget on it. Full last error:\n\n%s\n\n"+
 			"Fix the assignee profile's provider credentials/model, then unblock the task.", limit, snippet)
@@ -604,7 +604,7 @@ func (f symptoms) stuckBlocked() []Diagnosis {
 	}
 	hours := int64(age / time.Hour)
 	detail := fmt.Sprintf("This task transitioned to blocked %dh ago and has had no comments or unblock attempts since. Blocked tasks are "+
-		"waiting for human input — check the block reason and either unblock with feedback or answer with a comment.", hours)
+		"waiting for human input. Check the block reason and either unblock with feedback or answer with a comment.", hours)
 	return []Diagnosis{{
 		Task:     f.task.ID,
 		Kind:     "stuck_in_blocked",
@@ -646,7 +646,7 @@ func (f symptoms) cycling() []Diagnosis {
 		return nil
 	}
 	detail := fmt.Sprintf("This task has been blocked %d times after being unblocked, suggesting the unblock is not addressing the root "+
-		"cause and the worker keeps hitting the same wall. Review the block reasons in the event history; a different intervention "+
+		"cause and the worker keeps hitting the same wall. Review the block reasons in the event history. A different intervention "+
 		"(reassign, change scope, archive) may be needed.", cycles)
 	return []Diagnosis{{
 		Task:     f.task.ID,
@@ -675,8 +675,8 @@ func (f symptoms) stranded() []Diagnosis {
 	shown := ageText(age)
 	cause := f.cause
 	if cause == "" {
-		cause = fmt.Sprintf("no icebath of this computer that runs the schedules of %s has taken it. Such an icebath may not be running, "+
-			"or Tasks at once and Tasks per profile under Task board › Dispatch in /settings may hold it back.", f.task.Assignee)
+		cause = fmt.Sprintf("no icebath on this computer that runs schedules for %s has claimed it. That icebath may not be running, "+
+			"or Tasks at once and Tasks per profile under Task board › Dispatch in /settings may be limiting it.", f.task.Assignee)
 	}
 	actions := append([]Action{{Kind: ActionReassign, Label: "Reassign to a different worker"}}, f.remedies...)
 	actions = append(actions, f.command("Check dispatcher status", "diagnostics", false))
@@ -696,7 +696,7 @@ func (f symptoms) stranded() []Diagnosis {
 	}}
 }
 
-// When the assigned ready task no attempt holds began to wait for a worker; false for any other task
+// When the assigned ready task no attempt holds began to wait for a worker. false for any other task
 func (f symptoms) readySince() (time.Time, bool) {
 	if f.task.Status != Ready || f.task.Claim != "" || strings.TrimSpace(f.task.Assignee) == "" {
 		return time.Time{}, false
@@ -818,16 +818,16 @@ func latestOf(times ...time.Time) time.Time {
 	return newest
 }
 
-// First 500 characters of an error trimmed, with an ellipsis when it was longer; empty for none
+// First 500 characters of an error trimmed, with an ellipsis when it was longer. Empty for none
 func errorSnippet(text string) string {
 	text = strings.TrimSpace(text)
 	if head := strs.Head(text, 500); len(head) < len(text) {
-		return head + "…"
+		return head + "..."
 	}
 	return text
 }
 
-// A length of time as a warning shows it: hours with one decimal from an hour on, else whole minutes
+// A length of time as a warning shows it: hours with one decimal from an hour on, otherwise whole minutes
 func ageText(age time.Duration) string {
 	if age >= time.Hour {
 		return fmt.Sprintf("%.1fh", age.Hours())
@@ -835,7 +835,7 @@ func ageText(age time.Duration) string {
 	return fmt.Sprintf("%dm", int64(age/time.Minute))
 }
 
-// Severity of a wait past its limit: a warning, an error from twice the limit and critical from six times; a warning for no limit
+// Severity of a wait past its limit: a warning, an error from twice the limit and critical from six times. A warning for no limit
 func ageSeverity(age, limit time.Duration) string {
 	switch {
 	case limit <= 0:
@@ -867,7 +867,7 @@ func payloadFlag(event Event, key string) bool {
 	return false
 }
 
-// Ids the payloads of the events list under the key, each once in the order first seen; never nil
+// Ids the payloads of the events list under the key, each once in the order first seen. Never nil
 func payloadIDs(events []Event, key string) []string {
 	ids := []string{}
 	for _, event := range events {

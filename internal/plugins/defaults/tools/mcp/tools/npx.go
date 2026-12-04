@@ -79,8 +79,8 @@ func npxCached(env map[string]string, args []string) (string, []string, bool) {
 	return "", nil, false
 }
 
-// Cache folder npm uses with the environment: the one it names, else the default under the home it gives, which on Windows is in its local
-// application data
+// Cache folder npm uses with the environment: the one it names, otherwise the default under the home it gives, which on Windows is in its
+// local application data
 func npmCache(env map[string]string) string {
 	for name, value := range env {
 		if strings.EqualFold(name, "npm_config_cache") && value != "" {
@@ -97,7 +97,7 @@ func npmCache(env map[string]string) string {
 	return filepath.Join(cmp.Or(env["HOME"], fsx.ExpandHome("~")), ".npm")
 }
 
-// Decodes a JSON file, a leading BOM dropped; false when it is missing or not JSON
+// Decodes a JSON file, a leading BOM dropped. false when it is missing or not JSON
 func readJSON(path string, into any) bool {
 	data, err := os.ReadFile(path)
 	if err != nil {

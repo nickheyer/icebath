@@ -117,7 +117,7 @@ func (d *dave) Open(version int, self, channel string) (Session, error) {
 		sources: map[uint32]bool{}, decryptors: map[string]uintptr{}, staged: map[int]int{}}
 	if s.handle == 0 || s.encryptor == 0 {
 		s.Close()
-		return nil, errors.New("libdave opened no keys for the call")
+		return nil, errors.New("libdave did not create a session for the call")
 	}
 	runtime.SetFinalizer(s, func(s *daveSession) { s.Close() })
 	s.Restart(version, self, channel)
@@ -286,21 +286,21 @@ func (s *daveSession) Proposals(data []byte) []byte {
 
 func (s *daveSession) Commit(data []byte) error {
 	if len(data) == 0 {
-		return errors.New("the change of the call's keys is blank")
+		return errors.New("the call's key transition is empty")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.handle == 0 {
-		return errors.New("the keys of the call are closed")
+		return errors.New("the call's key session is closed")
 	}
 	result := s.api.sessionCommit(s.handle, unsafe.Pointer(&data[0]), uintptr(len(data)))
 	runtime.KeepAlive(data)
 	if result == 0 {
-		return errors.New("libdave could not read the change of the call's keys")
+		return errors.New("libdave could not read the call's key transition")
 	}
 	defer s.api.commitDestroy(result)
 	if s.api.commitFailed(result) {
-		return errors.New("libdave refused the change of the call's keys")
+		return errors.New("libdave refused the call's key transition")
 	}
 	if !s.api.commitIgnored(result) {
 		s.ready = true
@@ -315,7 +315,7 @@ func (s *daveSession) Welcome(data []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.handle == 0 {
-		return errors.New("the keys of the call are closed")
+		return errors.New("the call's key session is closed")
 	}
 	ids, addresses := s.people()
 	result := s.api.sessionWelcome(s.handle, unsafe.Pointer(&data[0]), uintptr(len(data)), unsafe.Pointer(&addresses[0]), uintptr(len(addresses)))
@@ -341,7 +341,7 @@ func (s *daveSession) KeyPackage() []byte {
 	return s.api.take(out, length)
 }
 
-// Moves what decrypts one person's frames to the keys of a version of the protocol, or to taking frames as they are for version 0.
+// Moves what decrypts one user's frames to the keys of a version of the protocol, or to taking frames as they are for version 0.
 // Called with the session held
 func (s *daveSession) keys(user string, version int) {
 	decryptor, ok := s.decryptors[user]
@@ -423,7 +423,7 @@ func (s *daveSession) Encrypt(ssrc uint32, frame []byte) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.encryptor == 0 {
-		return nil, errors.New("the keys of the call are closed")
+		return nil, errors.New("the call's key session is closed")
 	}
 	if !s.sources[ssrc] {
 		s.api.encryptorSource(s.encryptor, ssrc, daveOpus)
@@ -452,7 +452,7 @@ func marked(frame []byte) bool {
 }
 
 // A frame that was not encrypted arrived while such frames are not taken
-var errUnencrypted = errors.New("a frame arrived unencrypted while the call takes none that are")
+var errUnencrypted = errors.New("an unencrypted frame arrived while the call requires encryption")
 
 func (s *daveSession) Decrypt(user string, frame []byte) ([]byte, error) {
 	if len(frame) == 0 {

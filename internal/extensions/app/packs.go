@@ -50,9 +50,9 @@ func (s *extensions) packsPage() tea.Cmd {
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			rows = []entry{
-				{act: &step{"Install a pack", "From a file of this computer or an https address. You see what it does first.", "install",
+				{act: &step{"Install a pack", "From a local file or an https URL. You review it first.", "install",
 					func(*cards.List) tea.Cmd { return s.askPack(reload) }}},
-				{act: &step{"Export your extensions", "A pack of your extensions at their commits, their settings and your skills.", "export",
+				{act: &step{"Export your extensions", "A pack with your extensions pinned to their commits, their settings and your skills.", "export",
 					func(*cards.List) tea.Cmd { return s.exportPack() }}},
 			}
 			for _, record := range records {
@@ -149,7 +149,7 @@ func packAbout(record *extensionsv1.Pack) []string {
 func (s *extensions) askPack(reload func() tea.Cmd) tea.Cmd {
 	f := s.kit.Flow(s.hub, "Install a pack")
 	fields := []cards.Field{{ID: "source", Label: "Pack", Required: true, Path: cards.PathFile,
-		Help: "A YAML file of this computer, or its https address."}}
+		Help: "A local YAML file, or an https URL."}}
 	return f.Ask("Where the pack is.", fields, "Read", func(values map[string]string) tea.Cmd {
 		return s.showPack(f, strings.TrimSpace(values["source"]), reload)
 	})
@@ -167,8 +167,8 @@ func (s *extensions) showPack(f *tui.Flow, source string, reload func() tea.Cmd)
 	})
 }
 
-// What installing a pack does, part by part: each extension with its pin, its tier, what it may do and what needs the person's own word;
-// each setting from what to what; each skill. Nothing is installed until the person says so, and what the pack fetched is let go of when
+// What installing a pack does, part by part: each extension with its pin, its tier, what it may do and what needs the user's own word;
+// each setting from what to what. Each skill. Nothing is installed until the user says so, and what the pack fetched is let go of when
 // they turn it down or leave
 func (s *extensions) packReview(f *tui.Flow, r *extensionsv1.PackReview, reload func() tea.Cmd) tea.Cmd {
 	t := s.kit.Env.Theme
@@ -300,7 +300,7 @@ func (s *extensions) packPart(part *extensionsv1.PackPart) entry {
 	return e
 }
 
-// Asks the person's own word for each part that needs it, then the values each part needs, then installs the pack with what they said
+// Asks the user's own word for each part that needs it, then the values each part needs, then installs the pack with what they said
 func (s *extensions) decidePack(f *tui.Flow, r *extensionsv1.PackReview, reload func() tea.Cmd) tea.Cmd {
 	var agreed, anyway []string
 	values := map[string]*extensionsv1.PackValues{}
@@ -314,7 +314,7 @@ func (s *extensions) decidePack(f *tui.Flow, r *extensionsv1.PackReview, reload 
 				continue
 			}
 			name, title, at := part.GetName(), strs.Filled(part.GetTitle(), part.GetName()), i
-			question := title + " needs your own word beside the pack's.\n" + strings.Join(part.GetAsks(), "\n")
+			question := title + " needs your approval as well.\n" + strings.Join(part.GetAsks(), "\n")
 			yes := tui.Choice{ID: "yes", Title: "Install it", Detail: "It goes in with the pack"}
 			if part.GetReview().GetDangerous() {
 				yes = tui.Choice{ID: "anyway", Title: "Install it anyway", Detail: "The scan found something dangerous in it"}
@@ -360,7 +360,7 @@ func (s *extensions) decidePack(f *tui.Flow, r *extensionsv1.PackReview, reload 
 	return ask(0)
 }
 
-// Installs a pack as the person answered for it, then shows what became of each part
+// Installs a pack as the user answered for it, then shows what became of each part
 func (s *extensions) putPack(f *tui.Flow, r *extensionsv1.PackReview, request *extensionsv1.InstallPackRequest,
 	reload func() tea.Cmd) tea.Cmd {
 	s.hub.Busy("Installing the pack " + r.GetName() + "...")
@@ -407,7 +407,7 @@ func (s *extensions) packSteps(name string, steps []*extensionsv1.PackStep) *car
 		}})
 }
 
-// Lets go of a pack the person turned down
+// Lets go of a pack the user turned down
 func (s *extensions) cancelPack(token string) tea.Cmd {
 	delete(s.packsWaiting, token)
 	return tui.Call(s.hub, func() (*extensionsv1.CancelPackResponse, error) {
@@ -415,7 +415,7 @@ func (s *extensions) cancelPack(token string) tea.Cmd {
 	}, func(*extensionsv1.CancelPackResponse) tea.Cmd { return nil })
 }
 
-// Lets go of the packs the page read that the person left without installing or turning down, as the page leaves the screen
+// Lets go of the packs the page read that the user left without installing or turning down, as the page leaves the screen
 func (s *extensions) letGoPacks() tea.Cmd {
 	if len(s.packsWaiting) == 0 {
 		return nil
@@ -429,7 +429,7 @@ func (s *extensions) letGoPacks() tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		for _, token := range tokens {
 			if _, err := service.CancelPack(ctx, &extensionsv1.CancelPackRequest{Profile: name, Token: token}); err != nil {
-				log.Warn().Err(err).Msg("A pack read for review was not let go of")
+				log.Warn().Err(err).Msg("A pack loaded for review was not released")
 			}
 		}
 		return func() tea.Cmd { return nil }
@@ -444,7 +444,7 @@ func (s *extensions) exportPack() tea.Cmd {
 		{ID: "on", Label: "Only enabled", Kind: cards.FieldBool, Value: "false"},
 		{ID: "path", Label: "Destination", Path: cards.PathFile},
 	}
-	return f.Ask("A pack of your extensions at the commits they are installed at, the settings you changed and your skills. Secrets "+
+	return f.Ask("A pack with your extensions pinned to their installed commits, your changed settings and your skills. Secrets "+
 		"never go in it.", fields, "Export", func(values map[string]string) tea.Cmd {
 		request := &extensionsv1.ExportPackRequest{Profile: s.profile, Name: strings.TrimSpace(values["name"]), On: values["on"] == "true",
 			Path: strings.TrimSpace(values["path"])}
@@ -471,7 +471,7 @@ func (s *extensions) exportPack() tea.Cmd {
 func (s *extensions) removePack(record *extensionsv1.Pack, reload func() tea.Cmd) tea.Cmd {
 	name := record.GetName()
 	f := s.kit.Flow(s.hub, "Remove the pack "+name)
-	choices := []tui.Choice{{ID: "keep", Title: "Keep installed", Detail: "Remove the pack entry; keep its extensions and skills",
+	choices := []tui.Choice{{ID: "keep", Title: "Keep installed", Detail: "Remove the pack entry but keep its extensions and skills",
 		Verb: "Remove"}}
 	if only := slices.Concat(record.GetOnly(), record.GetOnlySkills()); len(only) > 0 {
 		choices = append(choices, tui.Choice{ID: "take", Title: "Remove its parts", Detail: strs.And(only), Verb: "Remove"})

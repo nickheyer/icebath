@@ -148,10 +148,10 @@ type API struct {
 	providers *provider.Registry
 	// What lists the providers of a profile and the models each offers, nil until Listing names it
 	listing Providers
-	// Where the commands of each profile run, which says how a sandbox sees the files kept for it; nil where every path is as it is
+	// Where the commands of each profile run, which says how a sandbox sees the files kept for it. nil where every path is as it is
 	terminal *terminal.Terminal
 	// The tools and the skills of the profiles, which the API lists, and the chat apps, which it tells the state of and hands what
-	// they are posted; each nil where there is none
+	// they are posted. Each nil where there is none
 	tools   *tools.Tools
 	skills  *skills.Registry
 	apps    Apps
@@ -183,7 +183,7 @@ func New(cfg *config.Config, host *runner.Runner, stores *sessions.Registry, pro
 	return a
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (a *API) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = a
@@ -234,7 +234,7 @@ func (a *API) Mount(mux *http.ServeMux, keyed func(http.Handler) http.Handler) {
 	// A browser asks first whether a page may call, which is answered without the key
 	asked := a.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	// Anything else under the places of the API is none of its routes, which a program is told in the shape it reads rather than asked
-	// for the password of the server; a path served for other methods names them
+	// for the password of the server. A path served for other methods names them
 	missed := a.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var allowed []string
 		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete} {
@@ -258,7 +258,8 @@ func (a *API) Mount(mux *http.ServeMux, keyed func(http.Handler) http.Handler) {
 	}
 }
 
-// Settings of the profile a request is for: the one whose key it carried, else the one its path names, else the one the server runs on
+// Settings of the profile a request is for: the one whose key it carried, otherwise the one its path names, otherwise the one the server
+// runs on
 func (a *API) profile(r *http.Request) (*config.Config, error) {
 	if cfg := server.Routed(r.Context()); cfg != nil {
 		return cfg, nil
@@ -292,7 +293,7 @@ func (a *API) answer(handle Handler) http.Handler {
 		cfg, err := a.profile(r)
 		if err == nil && !cfg.GetBool(apiconfig.Enabled) {
 			err = &failure{Status: http.StatusNotFound, Kind: notFound, Code: "api_disabled", Message: "The profile " + cfg.Profile() +
-				" answers no programs. Turn on Answer programs in /settings api."}
+				" does not accept API requests. Turn on Answer programs in /settings api."}
 		}
 		if err == nil {
 			err = handle(w, r, cfg)

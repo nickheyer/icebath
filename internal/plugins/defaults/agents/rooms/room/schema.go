@@ -3,7 +3,7 @@ package room
 // Id the file of the rooms carries in its header, ROOM, which tells it from the files of other programs
 const application = 1380929357
 
-// Tables and indexes of the file of the rooms, each made where it is missing; the shape sqlitex keeps the file in is read from them.
+// Tables and indexes of the file of the rooms, each made where it is missing. The shape sqlitex keeps the file in is read from them.
 // Every time is whole milliseconds since 1970. The rooms, their logs, who runs their replies and what the policy and the files keep
 // of them are one file, so one write changes them together and a room that goes takes everything of it along
 const schema = `

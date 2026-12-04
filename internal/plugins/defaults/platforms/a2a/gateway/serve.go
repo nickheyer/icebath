@@ -26,7 +26,7 @@ const (
 	keepAlive = 5 * time.Second
 )
 
-// What each request is called, under the names the protocol had over its versions; the first of each is the one of version 1.0
+// What each request is called, under the names the protocol had over its versions. The first of each is the one of version 1.0
 var methods = map[string][]string{
 	"send":       {"SendMessage", "message/send"},
 	"stream":     {"SendStreamingMessage", "message/stream"},
@@ -74,7 +74,7 @@ func caller(r *http.Request) string {
 }
 
 // Answers a request at the address: by the agent of this icebath whose path it starts with, by an agent another icebath of this computer
-// serves under that path, else by the agent at the top, which a request may name another agent to by its tenant
+// serves under that path, otherwise by the agent at the top, which a request may name another agent to by its tenant
 func (e *exchange) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a, path := e.routed(r.URL.Path)
 	head, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
@@ -142,7 +142,7 @@ func (a *agent) allows(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // Who sent a request the agent takes, false for one it refused, which is answered: whoever sent it has to prove who they are, and while
-// no token guards the agent, a request a browser made is refused, as a page a person has open must not ask the agent on their behalf
+// no token guards the agent, a request a browser made is refused, as a page a user has open must not ask the agent on their behalf
 func (a *agent) sender(w http.ResponseWriter, r *http.Request) (string, bool) {
 	who, ok := a.security.authenticate(r.Header.Get("Authorization"), caller(r))
 	if !ok {
@@ -295,7 +295,7 @@ func (a *agent) begin(params object, peer string) (object, *waiting) {
 		}
 	}
 	if said == "" {
-		return end(rejected, "Empty task — nothing to do.")
+		return end(rejected, "Empty task, nothing to do.")
 	}
 	a.records.audit("inbound", peer, id, said)
 	if !again {
@@ -352,7 +352,7 @@ func (a *agent) notify(task, talk, state, said string) {
 	if !safeCallback(address, a.security.local()) {
 		a.metrics.pushFailed.Add(1)
 		a.link.Log().Warn().Str("address", address).
-			Msg("A notice of a task was not sent, as the address it was asked to go to is inside this network")
+			Msg("A task notice was not sent because its target address is inside this network")
 		return
 	}
 	signature, body := a.security.sign(statusUpdate(task, talk, state, strs.Clip(said, 2000)))
@@ -368,7 +368,7 @@ func (a *agent) notify(task, talk, state, said string) {
 	}
 	if err != nil {
 		a.metrics.pushFailed.Add(1)
-		a.link.Log().Warn().Str("address", address).Err(err).Msg("A notice of a task could not be sent")
+		a.link.Log().Warn().Str("address", address).Err(err).Msg("A task notice could not be sent")
 		return
 	}
 	a.metrics.pushed.Add(1)

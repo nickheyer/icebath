@@ -81,7 +81,7 @@ func row(voice map[string]any) map[string]any {
 		out["category"] = voice["category"]
 	}
 	if speech.Held(voice["description"]) {
-		out["description"] = strs.Fit(strs.Line(speech.Text(voice["description"])), describeChars, "…")
+		out["description"] = strs.Fit(strs.Line(speech.Text(voice["description"])), describeChars, "...")
 	}
 	if rate, ok := voice["rate"]; ok && rate != nil {
 		if f, isNumber := rate.(float64); !isNumber || f != 1 {
@@ -229,7 +229,7 @@ func find(ctx context.Context, job *speech.Job, query map[string]any) (map[strin
 	return result, nil
 }
 
-// Voices of the account, then the most used of the library, by voice id with the name a person knows each by; the reason when neither could
+// Voices of the account, then the most used of the library, by voice id with the name a user knows each by. The reason when neither could
 // be read
 func listVoices(ctx context.Context, job *speech.Job) ([]speech.Pick, error) {
 	var picks []speech.Pick

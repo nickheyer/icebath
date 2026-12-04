@@ -29,7 +29,7 @@ import (
 // Screen of the vault, the page of its area
 const Screen = "vault"
 
-// Arguments of the screen that open a page inside it: the vault key, and before its handle an item of this vault; the name of a password
+// Arguments of the screen that open a page inside it: the vault key, and before its handle an item of this vault. The name of a password
 // manager opens its page
 const (
 	KeyOf  = "key"
@@ -331,7 +331,7 @@ func (p *page) hints(r row) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.add", Label: "add"}}
 }
 
-// Goes where the page was opened at: the vault key, a password manager, else the vault searched for the words
+// Goes where the page was opened at: the vault key, a password manager, otherwise the vault searched for the words
 func (p *page) reach(target string) tea.Cmd {
 	if target = strings.TrimSpace(target); target == "" {
 		return nil
@@ -388,7 +388,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			p.refresh()
 			switch {
 			case err != nil && p.hub.Top() != p.root:
-				// The first view says why in place of its rows; a view over it has the reason under it
+				// The first view says why in place of its rows. A view over it has the reason under it
 				return p.hub.Fail(tui.Reason(err))
 			case then == nil || err != nil:
 				return nil
@@ -398,7 +398,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Reads the vault and the option rows again at the person's asking, the hub saying so until the vault answers
+// Reads the vault and the option rows again at the user's asking, the hub saying so until the vault answers
 func (p *page) again() tea.Cmd {
 	p.hub.Busy("Reading the vault again...")
 	cmd := p.load(nil)
@@ -435,12 +435,12 @@ func (p *page) source(name string) *vaultv1.Source {
 	return nil
 }
 
-// Removes an item of this vault after a question that says it is gone for good; an item of a password manager is not removed here
+// Removes an item of this vault after a question that says it is gone for good. An item of a password manager is not removed here
 func (p *page) remove(l *cards.List, item *vaultv1.Item) tea.Cmd {
 	if item == nil || !item.GetLocal() {
 		return nil
 	}
-	question := cards.Question{Text: "Remove " + item.GetLabel() + "? The agent can no longer fill it in, and what it holds is gone for good.",
+	question := cards.Question{Text: "Remove " + item.GetLabel() + "? The agent can no longer fill it in, and its contents are permanently deleted.",
 		Verb: "Remove", Deletes: true}
 	l.Confirm(question, func() tea.Cmd {
 		return p.change("Removing "+item.GetLabel()+"...", func() (string, error) {

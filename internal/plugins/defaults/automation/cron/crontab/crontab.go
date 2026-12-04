@@ -43,7 +43,7 @@ var (
 		"november": 11, "december": 12}
 	days = map[string]int{"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6, "sunday": 0, "monday": 1, "tuesday": 2,
 		"tues": 2, "wednesday": 3, "weds": 3, "thursday": 4, "thur": 4, "thurs": 4, "friday": 5, "saturday": 6}
-	// Names of the fields as a person reads them
+	// Names of the fields as a user reads them
 	fieldNames = [7]string{"minute", "hour", "day of the month", "month", "day of the week", "second", "year"}
 
 	bandRe    = regexp.MustCompile(`^([^-]+)-([^-/]+)(/(\d+))?$`)
@@ -119,8 +119,8 @@ func bad(i int, token, why string) error {
 	return fmt.Errorf("The %s field %q is not valid: %s", fieldNames[i], token, why)
 }
 
-// Expands the expression, H taking its values from the hash id given, a job's id; an empty one refuses H. R is drawn here, so each
-// expansion draws anew
+// Expands the expression, H taking its values from the hash id given, a job's id. An empty one refuses H. R is drawn here, so each
+// expansion draws again
 func Parse(text, hash string) (*Expr, error) {
 	lower := strings.ToLower(strings.TrimSpace(text))
 	if alias, ok := aliases[lower]; ok {
@@ -145,7 +145,7 @@ func Parse(text, hash string) (*Expr, error) {
 				return nil, bad(i, token, "? stands alone in its field.")
 			}
 			if i != dayField && i != dowField {
-				return nil, bad(i, token, "? is for the day of the month or the day of the week alone.")
+				return nil, bad(i, token, "? is only valid for the day of the month or the day of the week.")
 			}
 			expanded = "*"
 		}
@@ -223,7 +223,7 @@ func (e *Expr) hash(i int, token, id string) (string, error) {
 	return strconv.Itoa(pick(low, high)), nil
 }
 
-// The expression's H forms worked out from the hash id, R left to draw, for what reads cron elsewhere; the text as it is when it can't be
+// The expression's H forms worked out from the hash id, R left to draw, for what reads cron elsewhere. The text as it is when it can't be
 func Hashed(text, hash string) string {
 	lower := strings.ToLower(strings.TrimSpace(text))
 	if alias, ok := aliases[lower]; ok {
@@ -562,7 +562,7 @@ func moved(t time.Time, years, months int, set [6]int, by time.Duration) (time.T
 // The fields of the time of day set from the hour down, the rest kept
 func clock(hour, minute, second int) [6]int { return [6]int{-1, -1, -1, hour, minute, second} }
 
-// Distance from x up to the next value of the field, wrapping by the span given; false for a field that does not wrap and has none
+// Distance from x up to the next value of the field, wrapping by the span given. false for a field that does not wrap and has none
 func nearestDiff(x int, check field, span int, wraps bool) (int, bool) {
 	for _, v := range check {
 		d := v.n
@@ -820,7 +820,7 @@ func (e *Expr) Next(t time.Time) (time.Time, error) {
 
 // The first moment the expression runs after the base, read in the zone as alpha reads it: the next wall clock after the base's, then of
 // its two readings in the zone the first that comes after the base, trying twice. A time a change of the clock skips runs at the wall
-// clock read in the offset before the change, such as 03:30 for 02:30 on a spring-forward night; a time that comes twice runs once, at its
+// clock read in the offset before the change, such as 03:30 for 02:30 on a spring-forward night. A time that comes twice runs once, at its
 // first coming, unless the base lies between the two
 func (e *Expr) After(base time.Time, zone *time.Location) (time.Time, error) {
 	if zone == nil {

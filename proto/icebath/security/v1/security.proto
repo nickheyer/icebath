@@ -11,7 +11,7 @@ service SecurityService {
   rpc Report(ReportRequest) returns (ReportResponse);
   // Puts right the findings icebath can put right, then audits again
   rpc Repair(RepairRequest) returns (RepairResponse);
-  // Dismisses findings the person chose to keep, or takes them back
+  // Dismisses findings the user chose to keep, or takes them back
   rpc Dismiss(DismissRequest) returns (DismissResponse);
 }
 
@@ -28,9 +28,9 @@ message Finding {
   string about = 6;
   // What to do about it
   string fix = 7;
-  // What a repair does, empty when only the person can put it right
+  // What a repair does, empty when only the user can put it right
   string repairs = 8;
-  // The person chose to keep it: listed, and counting for nothing
+  // The user chose to keep it: listed, and counting for nothing
   bool dismissed = 9;
   // Its check looks at this computer or at what every profile shares
   bool global = 10;

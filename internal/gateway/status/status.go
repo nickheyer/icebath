@@ -20,7 +20,7 @@ func Register(host *status.Status, gw *gateway.Gateway) {
 	host.Register(report{gateway: gw})
 }
 
-// The chat apps of the profile: those connected and those failing in the brief report; each app turned on with how its connection stands,
+// The chat apps of the profile: those connected and those failing in the brief report. Each app turned on with how its connection stands,
 // the account it is signed in as and its home chat in the full one, the long chats that could not be shortened, and how many apps are
 // turned off
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
@@ -55,7 +55,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		rows = append(rows, status.Row{Label: "Turned off", Value: strs.Count(off, "app"), Mark: status.Off})
 	}
 	if len(statuses) > 0 && !statuses[0].Here {
-		rows = append(rows, status.Row{Label: "Kept by", Value: "Another icebath of this computer",
+		rows = append(rows, status.Row{Label: "Kept by", Value: "Another icebath on this computer",
 			Notes: []string{"The icebath that runs the schedules of " + cfg.Profile() + " keeps its chat apps connected, such as icebath server."}})
 	}
 	return []status.Section{{Name: status.Chats, Rows: rows}}
@@ -67,7 +67,7 @@ func (report) Logs(cfg *config.Config) []status.Log {
 	if !fsx.Exists(path) {
 		return nil
 	}
-	return []status.Log{{Title: "Tool calls of the chat apps", Path: path}}
+	return []status.Log{{Title: "Chat app tool calls", Path: path}}
 }
 
 // Row of the chats whose cleanup before a reply failed, each with how many times in a row and when it is tried again
@@ -144,7 +144,7 @@ func (r report) app(cfg *config.Config, app gateway.Status) status.Row {
 	default:
 		row.Value = "Connecting"
 		if !app.Here {
-			row.Value, row.Mark = "Connected by another icebath of this computer", status.Good
+			row.Value, row.Mark = "Connected by another icebath on this computer", status.Good
 		}
 	}
 	if app.Problem != "" {

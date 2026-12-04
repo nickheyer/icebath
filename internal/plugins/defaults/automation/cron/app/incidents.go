@@ -30,7 +30,7 @@ type incidentsRead struct {
 }
 
 // The incidents of a job on a page, newest activity first, each with its last error, under what the one ledger of the runner keeps of its
-// failed attempts; one picked that is open is acknowledged
+// failed attempts. One picked that is open is acknowledged
 func (j *jobs) incidents(job *cronv1.Job) tea.Cmd {
 	j.hub.Busy("Reading the incidents of " + job.GetTitle() + "...")
 	return tui.Call(j.hub, func() (incidentsRead, error) {
@@ -53,7 +53,7 @@ func (j *jobs) incidents(job *cronv1.Job) tea.Cmd {
 		j.hub.Quiet()
 		found := read.incidents.GetIncidents()
 		if len(found) == 0 {
-			return j.hub.Done(job.GetTitle() + " had no incidents: none of its failures was told.")
+			return j.hub.Done(job.GetTitle() + " has no incidents.")
 		}
 		notes := []string{"Pick an open one to stop telling its failures."}
 		if n := len(read.failed); n > 0 {
@@ -66,7 +66,7 @@ func (j *jobs) incidents(job *cronv1.Job) tea.Cmd {
 				Detail: strs.Count(int(incident.GetFailures()), "failure") + ", last " + render.Relative(incident.GetLast().AsTime()) + ": " +
 					strs.Clip(strs.Line(incident.GetError()), 160)}
 		}
-		return j.kit.PickFrom(j.hub, "Incidents of "+job.GetTitle(), notes, "Acknowledge", choices, "", func(choice tui.Choice) tea.Cmd {
+		return j.kit.PickFrom(j.hub, job.GetTitle()+" incidents", notes, "Acknowledge", choices, "", func(choice tui.Choice) tea.Cmd {
 			for _, incident := range found {
 				if incident.GetId() == choice.ID {
 					return j.ack(incident)
@@ -77,7 +77,7 @@ func (j *jobs) incidents(job *cronv1.Job) tea.Cmd {
 	})
 }
 
-// Acknowledges an open incident after the question, so its failures are no longer told; one closed already is said to be
+// Acknowledges an open incident after the question, so its failures are no longer told. One closed already is said to be
 func (j *jobs) ack(incident *cronv1.Incident) tea.Cmd {
 	if incident == nil {
 		return nil
@@ -85,7 +85,7 @@ func (j *jobs) ack(incident *cronv1.Incident) tea.Cmd {
 	if incident.GetState() != "detected" && incident.GetState() != "alerted" {
 		return j.hub.Done("Incident " + incident.GetId() + " is " + incident.GetState() + " already.")
 	}
-	j.list.Confirm(cards.Question{Text: "Acknowledge incident " + incident.GetId() + "? Failures of its kind are no longer told; a failure with " +
+	j.list.Confirm(cards.Question{Text: "Acknowledge incident " + incident.GetId() + "? Failures with the same error are no longer reported. A failure with " +
 		"another error opens a new incident.", Verb: "Acknowledge"}, func() tea.Cmd {
 		j.hub.Busy("Acknowledging...")
 		return tui.Call(j.hub, func() (*cronv1.AckResponse, error) {

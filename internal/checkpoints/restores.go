@@ -25,7 +25,7 @@ type Restore struct {
 	// Folder put back, as the settings write it, and the checkpoint it went back to
 	Folder string `json:"folder"`
 	To     string `json:"to"`
-	// File of the folder put back alone, empty for more; files a safe restore put back, relative to the folder, none when every file of
+	// File of the folder put back alone, empty for more. Files a safe restore put back, relative to the folder, none when every file of
 	// the folder went back
 	File  string   `json:"file,omitempty"`
 	Files []string `json:"files,omitempty"`
@@ -33,7 +33,7 @@ type Restore struct {
 	At time.Time `json:"at"`
 }
 
-// Paths the restore put back, each whole; none for every file of its folder
+// Paths the restore put back, each whole. None for every file of its folder
 func (r Restore) Paths() []string {
 	switch {
 	case r.File != "":
@@ -61,7 +61,7 @@ func (s *Store) noteRestore(restore Restore) {
 		return nil
 	})
 	if err != nil {
-		log.Warn().Err(err).Msg("The restore of a checkpoint could not be kept for the other sessions of its folder")
+		log.Warn().Err(err).Msg("A checkpoint restore could not be recorded for other sessions in the same folder")
 	}
 }
 

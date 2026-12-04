@@ -16,7 +16,7 @@ func Register(cfg *config.Config) {
 		{Key: Homeserver, Title: "Homeserver", About: "Matrix homeserver URL.", Default: "",
 			Starts: []string{"http://", "https://"}, Env: []string{"MATRIX_HOMESERVER"}},
 		{Key: UserID, Title: "Account", About: "Matrix ID for the bot account.",
-			Help: "Use @name:server format. Required for password login; access tokens identify the account automatically.", Default: "",
+			Help: "Use @name:server format. Required for password login. Access tokens identify the account automatically.", Default: "",
 			Starts: []string{"@"}, Env: []string{"MATRIX_USER_ID"}},
 		{Key: AccessToken, Title: "Access token", About: "Access token to use instead of a password.",
 			Help: "Use a token created for icebath. Sharing a token with another app also shares its device, breaking encrypted rooms in both apps.", Default: "", Secret: true, Env: []string{"MATRIX_ACCESS_TOKEN"}},

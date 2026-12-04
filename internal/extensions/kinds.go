@@ -101,7 +101,7 @@ func (h *Extensions) Trusted(m *Manifest) []Kind {
 	return out
 }
 
-// What the extension may do, one line each in a person's words: what its grants reach, then what each kind of trust it brings and each
+// What the extension may do, one line each in a user's words: what its grants reach, then what each kind of trust it brings and each
 // request it is granted may do, a strong right said as such, and the kinds and requests its manifest grants that this build takes none of
 func (h *Extensions) Allows(m *Manifest) []string {
 	out := m.Lines()

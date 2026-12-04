@@ -24,7 +24,7 @@ func (checks) Checks(*config.Config) []security.Check {
 }
 
 // The program the command runs, found on the search path when it names one bare, and every file its words name, each checked for others
-// who could change it: what it prints becomes the keys of the profile, and it runs as the person whenever icebath starts
+// who could change it: what it prints becomes the keys of the profile, and it runs as the user whenever icebath starts
 func command(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	line := strings.TrimSpace(cfg.GetString(commandconfig.Command))
 	if !cfg.GetBool(commandconfig.Enabled) || line == "" {

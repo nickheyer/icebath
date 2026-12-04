@@ -10,7 +10,7 @@ const (
 	Key = gatewayconfig.Key + "." + Name
 	// Token BotFather gave the bot
 	Token = Key + ".token"
-	// Address of the Bot API, Telegram's own unless a server of the person's stands in for it, and the address its files are read from,
+	// Address of the Bot API, Telegram's own unless a server of the user's stands in for it, and the address its files are read from,
 	// either naming where the token goes as TokenMark
 	BaseURL = Key + ".base_url"
 	FileURL = Key + ".base_file_url"
@@ -27,7 +27,7 @@ const (
 	Fallbacks     = Key + ".fallback_ips"
 	Discover      = Key + ".discover_ips"
 	DiscoverLimit = Key + ".discover_timeout"
-	// How long photos a person sends one after another are waited for, so they go on as one message
+	// How long photos a user sends one after another are waited for, so they go on as one message
 	PhotoWait = Key + ".media_batch_delay"
 	// The bot's profile says whether icebath runs, and the words it says that with
 	Status        = Key + ".status_indicator"
@@ -76,6 +76,6 @@ const MenuMost = 100
 // Addresses Telegram's own Bot API answers at, tried where its name can't be reached
 var DefaultFallbacks = []string{"149.154.167.220", "149.154.166.110"}
 
-// Commands the menu of the bot lists first, those a person reaches for most
+// Commands the menu of the bot lists first, those a user reaches for most
 var DefaultMenuFirst = []string{"help", "new", "stop", "status", "egress", "resume", "model", "approve", "deny", "queue", "steer", "background",
 	"btw", "reasoning", "usage", "profile", "whoami"}

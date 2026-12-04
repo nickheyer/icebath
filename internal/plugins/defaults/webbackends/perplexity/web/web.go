@@ -63,7 +63,7 @@ func key(cfg *config.Config) string {
 }
 
 // Posts to Perplexity and reads the JSON answer into v. A missing key, or what Perplexity said with a failing status, is the failure,
-// given to the model as it is; the error is anything else that went wrong
+// given to the model as it is. The error is anything else that went wrong
 func post(ctx context.Context, cfg *config.Config, endpoint string, payload, v any) (string, error) {
 	key := key(cfg)
 	if key == "" {
@@ -167,7 +167,7 @@ var reference = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.\-]*:)?(?://([^/?#]*
 var separators = strings.NewReplacer("-", " ", "_", " ", "/", " ")
 
 // Query the snippets are picked by: the lower cased words of the URLs' paths, without ;parameters and numbers, and the host of a URL
-// without a path; the URLs themselves when that leaves nothing
+// without a path. The URLs themselves when that leaves nothing
 func relevance(urls []string) string {
 	var words []string
 	seen := map[string]bool{}

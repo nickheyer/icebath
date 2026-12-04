@@ -14,7 +14,7 @@ import (
 
 // One window of a provider's rate limits, such as its requests or its input tokens
 type Bucket struct {
-	// What the window counts, as a person reads it
+	// What the window counts, as a user reads it
 	Name      string
 	Limit     int
 	Remaining int
@@ -53,8 +53,8 @@ type RateLimits struct {
 // Windows of rate limits vendors state in the headers of their answers, each by what it counts and the names of its limit, remaining and
 // reset headers, as each vendor's documentation names them (fetched Dec 1, 2026):
 //   - OpenAI, and Azure OpenAI the same way: x-ratelimit-limit-requests, x-ratelimit-reset-tokens "6m0s", x-ratelimit-limit-project-tokens
-//     (developers.openai.com/api/docs/guides/rate-limits); Azure's resets are counts of seconds, "10" and "300"
-//     (learn.microsoft.com/azure/foundry/openai/how-to/quota); the hour windows of OpenAI compatible servers beside them
+//     (developers.openai.com/api/docs/guides/rate-limits). Azure's resets are counts of seconds, "10" and "300"
+//     (learn.microsoft.com/azure/foundry/openai/how-to/quota). The hour windows of OpenAI compatible servers beside them
 //   - Anthropic: anthropic-ratelimit-requests, -tokens, -input-tokens and -output-tokens, the Priority Tier's anthropic-priority-input-tokens
 //     and -output-tokens, each reset "provided in RFC 3339 format" (platform.claude.com/docs/en/api/rate-limits), and fast mode's
 //     anthropic-fast-input-tokens and -output-tokens (platform.claude.com/docs/en/build-with-claude/fast-mode)
@@ -91,7 +91,7 @@ const (
 )
 
 // Time until the reset a vendor wrote, in any of the forms vendors write it: an RFC 3339 time (Anthropic), a duration such as 6m0s or 20ms
-// (OpenAI), milliseconds or seconds since the epoch (OpenRouter's milliseconds), a count of seconds (Azure), or an HTTP date; never below
+// (OpenAI), milliseconds or seconds since the epoch (OpenRouter's milliseconds), a count of seconds (Azure), or an HTTP date. Never below
 // zero. False for an empty value or one of no such form
 func ResetIn(value string, now time.Time) (time.Duration, bool) {
 	value = strings.TrimSpace(value)
@@ -121,7 +121,7 @@ func ResetIn(value string, now time.Time) (time.Duration, bool) {
 }
 
 // Wait an answer asks for before the next try, as its vendor writes it: retry-after-ms, then Retry-After, then the X-RateLimit-Reset
-// OpenRouter puts on the error of a limit hit; false when it asks for none. The windows an answer states every time are not read here, as
+// OpenRouter puts on the error of a limit hit. false when it asks for none. The windows an answer states every time are not read here, as
 // they say nothing of whether waiting helps: Anthropic's refusal at the spend cap states them and lifts only next month
 func Wait(header http.Header, now time.Time) (time.Duration, bool) {
 	if ms, err := strconv.ParseFloat(strings.TrimSpace(header.Get(retryAfterMS)), 64); err == nil && ms >= 0 {
@@ -133,8 +133,8 @@ func Wait(header http.Header, now time.Time) (time.Duration, bool) {
 	return ResetIn(header.Get("x-ratelimit-reset"), now)
 }
 
-// Wait until the windows an answer states let a request through again: the latest reset of the windows it has spent, else the earliest
-// reset of those it states; false when it states no reset of a window
+// Wait until the windows an answer states let a request through again: the latest reset of the windows it has spent, otherwise the earliest
+// reset of those it states. false when it states no reset of a window
 func Refill(header http.Header, now time.Time) (time.Duration, bool) {
 	var spent, earliest time.Duration
 	anySpent, anyReset := false, false
@@ -158,8 +158,8 @@ func Refill(header http.Header, now time.Time) (time.Duration, bool) {
 	return earliest, anyReset
 }
 
-// Wait before the next try of a refused request, as its headers say: the wait it asks for, else the refill of the windows it states; 0 when
-// they say nothing
+// Wait before the next try of a refused request, as its headers say: the wait it asks for, otherwise the refill of the windows it states; 0
+// when they say nothing
 func RetryWait(header http.Header, now time.Time) time.Duration {
 	if wait, ok := Wait(header, now); ok {
 		return wait
@@ -210,7 +210,7 @@ func count(value string) int {
 }
 
 // Lines of the windows that have a limit under a title saying whose they are and how old: how much each has used and when it resets,
-// then a warning for each nearly spent; none before any answer stated limits
+// then a warning for each nearly spent. None before any answer stated limits
 func (l *RateLimits) Lines(now time.Time) []string {
 	if l == nil || l.Captured.IsZero() {
 		return nil

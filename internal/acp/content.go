@@ -87,7 +87,7 @@ func local(address string) (string, bool) {
 	return filepath.Clean(named), true
 }
 
-// What an attached thing is called where the prompt tells of it: its title and its name, else the last part of its address
+// What an attached thing is called where the prompt tells of it: its title and its name, otherwise the last part of its address
 func called(address, name, title string) string {
 	name, title = strings.TrimSpace(name), strings.TrimSpace(title)
 	switch {
@@ -215,7 +215,7 @@ func (a *ACP) prompted(ctx context.Context, cfg *config.Config, blocks []acp.Con
 			name, title, mime := block.Link.Name, block.Link.Title, block.Link.MimeType
 			file, here := local(address)
 			if !here {
-				parts = append(parts, attached(address, "[Resource link only; icebath cannot read non-file ACP resource URIs directly.]", name, title, ""))
+				parts = append(parts, attached(address, "[Resource link only. icebath cannot read non-file ACP resource URIs directly.]", name, title, ""))
 				continue
 			}
 			if why := a.tools.Unreadable(cfg, file); why != "" {

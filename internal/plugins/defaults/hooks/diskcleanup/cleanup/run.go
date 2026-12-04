@@ -27,7 +27,7 @@ const (
 const (
 	// Deleted without asking
 	Auto = "auto"
-	// Deleted once a person says so
+	// Deleted once a user says so
 	Ask = "ask"
 	// Left tracked until it is due
 	Keep = "keep"
@@ -163,8 +163,8 @@ func (c *Cleanup) release(profile string) {
 // Error of a run asked for while one goes on
 var ErrRunning = errors.New("A cleanup of this profile is going on already. Wait for it to end.")
 
-// Deletes what is due without asking: test files, temporary files and output of jobs old enough; drops from the record what is gone and
-// what may never go, saying why in the audit log; keeps the rest. What it did is kept as the last run of the record
+// Deletes what is due without asking: test files, temporary files and output of jobs old enough. Drops from the record what is gone and
+// what may never go, saying why in the audit log. Keeps the rest. What it did is kept as the last run of the record
 func (c *Cleanup) Run(ctx context.Context, cfg *config.Config, why string) (Run, error) {
 	return c.sweep(ctx, cfg, why, func(item Item) bool { return item.Due == Auto })
 }
@@ -185,7 +185,7 @@ func (c *Cleanup) Delete(ctx context.Context, cfg *config.Config, path string) (
 }
 
 // One pass over the record: what chosen picks deleted, a checkpoint of each project holding some of it taken first, the folders it emptied
-// up to where it was tracked removed; what is gone or dropped leaves the record, the rest stays
+// up to where it was tracked removed. What is gone or dropped leaves the record, the rest stays
 func (c *Cleanup) sweep(ctx context.Context, cfg *config.Config, why string, chosen func(item Item) bool) (Run, error) {
 	profile := cfg.Profile()
 	if !c.hold(profile) {

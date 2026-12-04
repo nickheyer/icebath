@@ -23,7 +23,7 @@ const matchLimit = time.Second
 const (
 	// The write goes through and the agent is handed the guidance with its result
 	Warn = "warn"
-	// The first such write of each file and rule in a session is refused with the guidance; the same write again goes through
+	// The first such write of each file and rule in a session is refused with the guidance. The same write again goes through
 	First = "first"
 	// Every such write is refused with the guidance
 	Block = "block"
@@ -93,7 +93,7 @@ func On(cfg *config.Config) bool {
 	return cfg.GetBool(securityguidanceconfig.Enabled) && !flag(cfg.Getenv("SECURITY_GUIDANCE_DISABLE"))
 }
 
-// How the guidance acts for the profile: Block when SECURITY_GUIDANCE_BLOCK of its environment says so, else its setting
+// How the guidance acts for the profile: Block when SECURITY_GUIDANCE_BLOCK of its environment says so, otherwise its setting
 func Mode(cfg *config.Config) string {
 	if flag(cfg.Getenv("SECURITY_GUIDANCE_BLOCK")) {
 		return Block
@@ -126,8 +126,8 @@ func flag(value string) bool {
 	return false
 }
 
-// Whether a rule fires on the path and the content: a path check on the path alone, else substrings and the pattern once the path filter
-// lets the path through. A pattern that runs out of time counts as no match
+// Whether a rule fires on the path and the content: a path check on the path alone, otherwise substrings and the pattern once the path
+// filter lets the path through. A pattern that runs out of time counts as no match
 func (c compiled) matches(path, content string) bool {
 	if c.PathCheck != nil {
 		return c.PathCheck(path)
@@ -147,7 +147,7 @@ func (c compiled) matches(path, content string) bool {
 	return err == nil && matched
 }
 
-// Rules that fire on the content written to the path, each once, those the profile leaves out skipped; none for empty content or content
+// Rules that fire on the content written to the path, each once, those the profile leaves out skipped. None for empty content or content
 // past Largest scanned
 func (g *Guidance) Scan(cfg *config.Config, path, content string) []Finding {
 	if content == "" || len(content) > cfg.GetInt(securityguidanceconfig.MaxSize) {
@@ -189,7 +189,7 @@ func (g *Guidance) rule(name string) Rule {
 	return Rule{}
 }
 
-// Lines a write adds when its text is a patch, in unified diff or in the patch format of the file tools; the text itself when it is none
+// Lines a write adds when its text is a patch, in unified diff or in the patch format of the file tools. The text itself when it is none
 func Added(text string) string {
 	lines := strings.Split(text, "\n")
 	patch := slices.ContainsFunc(lines, func(line string) bool {
@@ -207,7 +207,7 @@ func Added(text string) string {
 	return strings.Join(added, "\n")
 }
 
-// Findings the session was not shown yet for the file, now noted as shown; every finding when repeat is on
+// Findings the session was not shown yet for the file, now noted as shown. Every finding when repeat is on
 func (g *Guidance) Fresh(session, path string, findings []Finding, repeat bool) []Finding {
 	g.mu.Lock()
 	defer g.mu.Unlock()

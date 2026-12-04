@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// How long an answer of Program that installs nothing is kept, so a program a person puts on the search path meanwhile is found once it
+// How long an answer of Program that installs nothing is kept, so a program a user puts on the search path meanwhile is found once it
 // passed
 const programKept = 2 * time.Second
 
@@ -31,9 +31,9 @@ type programLookup struct {
 }
 
 // Program a feature runs for the profile: the one of the command's name on the search path of the profile's commands, which it runs with,
-// else the package's in the store, else, when asked and the profile allows installs on demand, the package installed now. Empty when there
-// is none. An answer that installs nothing is kept for programKept, one lookup of it made at a time, and forgotten once anything installs
-// or removes a program
+// otherwise the package's in the store, otherwise, when asked and the profile allows installs on demand, the package installed now. Empty
+// when there is none. An answer that installs nothing is kept for programKept, one lookup of it made at a time, and forgotten once anything
+// installs or removes a program
 func (h *Packages) Program(ctx context.Context, cfg *config.Config, name, command string, install bool) string {
 	if install {
 		return h.program(ctx, cfg, name, command, true)
@@ -68,7 +68,7 @@ func (h *Packages) Program(ctx context.Context, cfg *config.Config, name, comman
 	return lookup.found
 }
 
-// Drops the answers of Program kept past programKept, and every one made when that leaves too many; held under looking
+// Drops the answers of Program kept past programKept, and every one made when that leaves too many. Held under looking
 func (h *Packages) evictLookups() {
 	for key, lookup := range h.lookups {
 		select {
@@ -91,7 +91,7 @@ func (h *Packages) evictLookups() {
 	}
 }
 
-// Forgets every answer of Program kept, as a program was installed or removed; a lookup under way answers its own callers alone
+// Forgets every answer of Program kept, as a program was installed or removed. A lookup under way answers its own callers alone
 func (h *Packages) forgetPrograms() {
 	h.looking.Lock()
 	defer h.looking.Unlock()
@@ -111,8 +111,8 @@ func (h *Packages) program(ctx context.Context, cfg *config.Config, name, comman
 	return found
 }
 
-// File of the package in the store a feature uses, such as a library it loads that no search path holds: the one installed, else, when
-// asked and the profile allows installs on demand, the package installed now; why there is none when there is none
+// File of the package in the store a feature uses, such as a library it loads that no search path holds: the one installed, otherwise, when
+// asked and the profile allows installs on demand, the package installed now. Why there is none when there is none
 func (h *Packages) Stored(ctx context.Context, cfg *config.Config, name string, install bool) (string, error) {
 	if got, err := h.Installed(name, false); err == nil && got != nil && got.Binary != "" {
 		return got.Binary, nil
@@ -133,7 +133,7 @@ func (h *Packages) Stored(ctx context.Context, cfg *config.Config, name string, 
 	return got.Binary, nil
 }
 
-// Installs a package as a person asked, its entry hashed again and repaired, and answers its program
+// Installs a package as a user asked, its entry hashed again and repaired, and answers its program
 func (h *Packages) Provide(ctx context.Context, cfg *config.Config, name string) (string, error) {
 	defer h.forgetPrograms()
 	if _, err := h.Ensure(ctx, cfg, name, Ensuring{Explicit: true}); err != nil {

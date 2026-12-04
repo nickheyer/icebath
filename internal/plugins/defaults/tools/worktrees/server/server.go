@@ -57,8 +57,8 @@ type root struct {
 	at   time.Time
 }
 
-// Top of the checkout the folder lies in as git found it within rootFresh, else as git finds it on being asked. One asked as the context
-// ended is not kept, and the folders not asked of within rootFresh are let go of as each is kept
+// Top of the checkout the folder lies in as git found it within rootFresh, otherwise as git finds it on being asked. One asked as the
+// context ended is not kept, and the folders not asked of within rootFresh are let go of as each is kept
 func (r *roots) of(ctx context.Context, dir string) string {
 	asked := time.Now()
 	r.mu.Lock()
@@ -85,8 +85,8 @@ func (r *roots) of(ctx context.Context, dir string) string {
 	return repo
 }
 
-// Repository a folder is in, a refusal the user reads outside one: as the reads of the page found it within rootFresh for a read, else as
-// git finds it on being asked, such as for a change
+// Repository a folder is in, a refusal the user reads outside one: as the reads of the page found it within rootFresh for a read, otherwise
+// as git finds it on being asked, such as for a change
 func (s *service) repository(ctx context.Context, dir string, read bool) (string, error) {
 	repo := ""
 	if read {
@@ -100,8 +100,8 @@ func (s *service) repository(ctx context.Context, dir string, read bool) (string
 	return "", connect.NewError(connect.CodeFailedPrecondition, "This folder is not inside a git repository.")
 }
 
-// Settings of the profile a request names, else of the terminal it came from, else the one in use, whose worktree settings and records the
-// request works on
+// Settings of the profile a request names, otherwise of the terminal it came from, otherwise the one in use, whose worktree settings and
+// records the request works on
 func (s *service) profile(ctx context.Context, name string) (*config.Config, error) {
 	return server.Profile(ctx, s.config, name)
 }
@@ -303,7 +303,7 @@ func (s *service) Prune(ctx context.Context, request *worktreesv1.PruneRequest) 
 	return response, nil
 }
 
-// Trees of an audit the attended reclaim may take: none the user keeps; after a sweep, none it decided on and none a process works in
+// Trees of an audit the attended reclaim may take: none the user keeps. After a sweep, none it decided on and none a process works in
 func (s *service) attended(cfg *config.Config, records []worktrees.TreeRecord, plan []*worktrees.Decision, keep string, sweep bool) []worktrees.TreeRecord {
 	var free []worktrees.TreeRecord
 	owned := map[string]bool{}
@@ -340,7 +340,7 @@ func (s *service) Restore(ctx context.Context, request *worktreesv1.RestoreReque
 		return nil, err
 	}
 	if request.GetName() == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Name the archived worktree to bring back.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Give the archived worktree to restore.")
 	}
 	restored, err := s.worktrees.Restore(ctx, repo, request.GetName(), request.GetPath())
 	if failure, ok := errors.AsType[*worktrees.ArchiveError](err); ok {
@@ -378,8 +378,8 @@ func (s *service) Create(ctx context.Context, request *worktreesv1.CreateRequest
 	return response, nil
 }
 
-// Settings of the profile named, else of the terminal's, the store and the folder of the session of the id, which must be of that profile
-// so a terminal never moves the sessions of another
+// Settings of the profile named, otherwise of the terminal's, the store and the folder of the session of the id, which must be of that
+// profile so a terminal never moves the sessions of another
 func (s *service) session(ctx context.Context, profile, id string) (*config.Config, sessions.Store, string, error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {
@@ -411,7 +411,7 @@ func (s *service) Enter(ctx context.Context, request *worktreesv1.EnterRequest) 
 			return nil, err
 		}
 		s.worktrees.Record(cfg, made)
-		response.Lines = append(response.Lines, "New sessions of this terminal start in the worktree.")
+		response.Lines = append(response.Lines, "New sessions in this terminal start in the worktree.")
 		return response, nil
 	}
 	cfg, _, _, err := s.session(ctx, request.GetProfile(), request.GetSessionId())
@@ -419,7 +419,7 @@ func (s *service) Enter(ctx context.Context, request *worktreesv1.EnterRequest) 
 		return nil, err
 	}
 	// The session moves the one way every move of a session's folder goes: its commands follow where the place they run in reaches the
-	// worktree, the person is told where they start, and every feature hears of it
+	// worktree, the user is told where they start, and every feature hears of it
 	moved, err := s.projects.Move(ctx, cfg, request.GetSessionId(), made.Path, false)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())

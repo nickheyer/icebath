@@ -15,8 +15,8 @@ func Register(host *backup.Backup) {
 // the processes running now and the sandboxes they run in belong to this computer alone
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
-		{Path: "home", Title: "Home of commands"},
-		{Path: "bin", Title: "Programs of the profile"},
+		{Path: "home", Title: "Command home folder"},
+		{Path: "bin", Title: "Profile programs"},
 		{Path: "jobs", Kind: backup.Never},
 		{Path: "sandboxes", Kind: backup.Never},
 		{Path: "sandboxes", Shared: true, Kind: backup.Never},

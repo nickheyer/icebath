@@ -8,7 +8,7 @@ import (
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 )
 
-// A personality of the person's own is listed as it is written, every ${NAME} kept, while what the agent is told reads the variable
+// A personality of the user's own is listed as it is written, every ${NAME} kept, while what the agent is told reads the variable
 func TestPersonalitiesAreListedAsWritten(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: agentconfig.Key, Title: "Agent"}, {Key: agentconfig.PromptKey, Parent: agentconfig.Key, Title: "Prompt",

@@ -1,6 +1,6 @@
 // Prefixes of @ references the code of the extensions of a session's profile brings, such as @jira:PROJ-12: what each attaches, the values
 // that complete it in the composer and the references a word typed with no prefix matches. They are listed from the extensions the host
-// made for the profile, so listing starts nothing; a reference of one whose code stopped starts it again, so a message waiting to be
+// made for the profile, so listing starts nothing. A reference of one whose code stopped starts it again, so a message waiting to be
 // expanded loses nothing but what the extension can't give, which is said in words
 package references
 
@@ -119,7 +119,7 @@ func (p prefixes) prefix(e *extensions.Extension, item extensions.Item[*protocol
 }
 
 // Offers the extension answers a request of completion with, each the whole reference with its value written as the message reads it
-// back; none when its code does not run or does not answer in time, as completion never waits on a start
+// back. None when its code does not run or does not answer in time, as completion never waits on a start
 func (p prefixes) offers(ctx context.Context, ask references.Ask, extension, key, name string, request proto.Message) []references.Offer {
 	guest, ok := p.host.Runs(ask.Config.Profile(), extension)
 	if !ok {
@@ -137,8 +137,8 @@ func (p prefixes) offers(ctx context.Context, ask references.Ask, extension, key
 	return offers
 }
 
-// The value as a message writes it after its prefix: bare when the parser reads it back whole, else between the first quote mark it holds
-// none of
+// The value as a message writes it after its prefix: bare when the parser reads it back whole, otherwise between the first quote mark it
+// holds none of
 func written(value string) string {
 	if value != "" && !strings.ContainsFunc(value, unicode.IsSpace) && !strings.ContainsAny(value[:1], "`\"'") &&
 		strings.TrimRight(value, ",.;!?)]}") == value {

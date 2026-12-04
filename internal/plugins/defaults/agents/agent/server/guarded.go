@@ -15,9 +15,9 @@ import (
 
 // How a pick of a model is answered where the guards of the models host warn of it, as the context of the pick says
 type picking struct {
-	// Token of the confirmation the person gave where they picked, such as in the picker of the app; empty for none
+	// Token of the confirmation the user gave where they picked, such as in the picker of the app. Empty for none
 	confirmed string
-	// The pick is a run's, which no person made there and then: the switch of a session it holds is no person's switch
+	// The pick is a run's, which no person made there and then: the switch of a session it holds is no user's switch
 	run bool
 	// Nobody can be asked: a run nobody watches
 	unattended bool
@@ -30,7 +30,7 @@ type picking struct {
 type pickingKey struct{}
 
 // The context of a pick a person made through a window or a program: the token of the confirmation they gave where they made it, empty
-// for none; unattended where nobody is there to answer, such as a query of the command line
+// for none. Unattended where nobody is there to answer, such as a query of the command line
 func pickedBy(ctx context.Context, token string, unattended bool) context.Context {
 	if token == "" && !unattended {
 		return ctx
@@ -44,7 +44,7 @@ func runPick(ctx context.Context, unattended bool) context.Context {
 }
 
 // What the guards of the models host say of the session landing on the values, answered as the context of the pick says: with nothing
-// said it goes ahead; with the token of the person's confirmation it goes ahead; else the person is asked where they picked, the pick
+// said it goes ahead. With the token of the user's confirmation it goes ahead. Otherwise the user is asked where they picked, the pick
 // waiting for the answer; else, nobody to ask, it goes ahead only on what the settings let a run nobody watches use. The note to add to
 // what the pick says, or the refusal that keeps the model the session had
 func (a *Agent) vetPick(ctx context.Context, r *run, values map[string]any) (string, error) {
@@ -80,7 +80,7 @@ func (a *Agent) vetPick(ctx context.Context, r *run, values map[string]any) (str
 		if err := host.Allow(a.config.In(r.profileName()), g); err != nil {
 			return "", err
 		}
-		return "icebath won't ask about " + route.Model + " again, as the profile picked it.", nil
+		return "icebath won't ask about " + route.Model + " again because it is the profile's model.", nil
 	}
 	if g.Confirmed(how.confirmed) {
 		host.Answered(g, models.AnsweredOnce)
@@ -90,7 +90,7 @@ func (a *Agent) vetPick(ctx context.Context, r *run, values map[string]any) (str
 		subject := "Switch this session to " + g.Picked()
 		switch how.reach {
 		case reach.Global:
-			subject = "Make " + g.Picked() + " the model of the profile"
+			subject = "Make " + g.Picked() + " the profile's model"
 		case reach.Once:
 			subject = "Answer your next message with " + g.Picked()
 		}
@@ -104,7 +104,7 @@ func (a *Agent) vetPick(ctx context.Context, r *run, values map[string]any) (str
 				if err := host.Allow(a.config.In(r.profileName()), g); err != nil {
 					return "", err
 				}
-				return "icebath won't ask about " + route.Model + " again: Models not asked about, in Model guards of /settings, lists it.", nil
+				return "icebath won't ask about " + route.Model + " again: it is listed in Models not asked about, under Model guards in /settings.", nil
 			}
 			host.Answered(g, models.AnsweredNo)
 			return "", errors.New("Nothing changed: you chose to keep " + a.modelWords(r) + " rather than " + g.Picked() + ".")
@@ -128,7 +128,7 @@ func warnedOf(warnings []models.Warning) string {
 	return strings.Join(said, ", ")
 }
 
-// Where the person of the session is asked about the pick, the window or the chat app the session is shown in, what the pick does said as the
+// Where the user of the session is asked about the pick, the window or the chat app the session is shown in, what the pick does said as the
 // subject: their answer, and whether anyone could be asked
 func (a *Agent) affirmPick(ctx context.Context, r *run, g models.Guarded, subject string) (string, bool) {
 	c, ok := a.asked(ctx, r)
@@ -143,7 +143,7 @@ func (a *Agent) affirmPick(ctx context.Context, r *run, g models.Guarded, subjec
 		Lasting: lasting})
 }
 
-// Who the session's prompts are put to, as its turns put them; false when its record can't be read
+// Who the session's prompts are put to, as its turns put them. false when its record can't be read
 func (a *Agent) asked(ctx context.Context, r *run) (approvals.Context, bool) {
 	store, err := a.store()
 	if err != nil {

@@ -20,7 +20,7 @@ func Register(registry *status.Registry, c *cleanup.Cleanup) {
 	registry.Register(report{cleanup: c})
 }
 
-// Disk cleanup of the profile among the facts of this computer: on or off, what it tracks and what it freed at every depth; each kind, the
+// Disk cleanup of the profile among the facts of this computer: on or off, what it tracks and what it freed at every depth. Each kind, the
 // last run and the next in the full report
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config

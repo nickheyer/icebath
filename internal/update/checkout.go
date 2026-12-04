@@ -30,14 +30,14 @@ var gitUnderWay = []struct{ file, what string }{
 	{"REVERT_HEAD", "revert"}, {"BISECT_LOG", "bisect"},
 }
 
-// Variables of the person a fetch from their origin and a build of their checkout read besides this computer's: git's and ssh's config, the
+// Variables of the user a fetch from their origin and a build of their checkout read besides this computer's: git's and ssh's config, the
 // proxy and authorities of the network, and where Go keeps its toolchain, modules and builds
 var personal = []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_CONFIG_GLOBAL", "HTTPS_PROXY",
 	"HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "GOPATH",
 	"GOROOT", "GOCACHE", "GOMODCACHE", "GOPROXY", "GOPRIVATE", "GONOPROXY", "GONOSUMDB", "GOSUMDB", "GOFLAGS", "GOTOOLCHAIN", "GOMEMLIMIT",
 	"GOTMPDIR", "CC", "CXX", "PKG_CONFIG_PATH"}
 
-// Environment of git in a checkout of the person's: this computer's variables and the person's of git, ssh and the network, with nothing
+// Environment of git in a checkout of the user's: this computer's variables and the user's of git, ssh and the network, with nothing
 // ever asked at a terminal or in an editor
 func gitEnv() map[string]string {
 	env := proc.Machine(personal...)
@@ -47,7 +47,7 @@ func gitEnv() map[string]string {
 	return env
 }
 
-// Runs git in the checkout; its trimmed output, or an error a person reads with what git said
+// Runs git in the checkout. Its trimmed output, or an error a user reads with what git said
 func gitIn(ctx context.Context, root string, args ...string) (string, error) {
 	result, err := git.Run(ctx, root, gitEnv(), gitTimeout, nil, args...)
 	if err != nil {
@@ -67,7 +67,7 @@ func tail(text string, n int) string {
 }
 
 // The target of a checkout and its order against what the checkout holds: the commit of the channel's release or the tip of its branch,
-// ordered by GitHub's compare, else by git's own when the commit is in the checkout already
+// ordered by GitHub's compare, otherwise by git's own when the commit is in the checkout already
 func (u *Updater) planCheckout(ctx context.Context, p *Plan, gh *github, branch string) error {
 	root := p.Install.Checkout
 	head, err := gitIn(ctx, root, "rev-parse", "HEAD")
@@ -125,7 +125,7 @@ type checkoutState struct {
 	made bool
 }
 
-// Moves the checkout to the plan's target and builds the program there into the staged file beside the program; the staged program, and
+// Moves the checkout to the plan's target and builds the program there into the staged file beside the program. The staged program, and
 // the undoing of the move, which also puts back the changes set aside. Nothing of the checkout is left moved when this fails
 func (r *run) buildCheckout(ctx context.Context) (string, *checkoutState, error) {
 	p := r.plan
@@ -136,7 +136,7 @@ func (r *run) buildCheckout(ctx context.Context) (string, *checkoutState, error)
 	}
 	for _, under := range gitUnderWay {
 		if exists(filepath.Join(gitDir, under.file)) {
-			return "", nil, fmt.Errorf("A git %s is under way in %s. Finish it or abort it, then update again.", under.what, root)
+			return "", nil, fmt.Errorf("A git %s is in progress in %s. Finish it or abort it, then update again.", under.what, root)
 		}
 	}
 	st := &checkoutState{root: root}
@@ -144,7 +144,7 @@ func (r *run) buildCheckout(ctx context.Context) (string, *checkoutState, error)
 		return "", nil, err
 	}
 	st.branch, _ = gitIn(ctx, root, "symbolic-ref", "--short", "-q", "HEAD")
-	r.say("Fetching " + p.Target.Version + " into the checkout at " + root + "…")
+	r.say("Fetching " + p.Target.Version + " into the checkout at " + root + "...")
 	if err := r.fetchCheckout(ctx, root); err != nil {
 		return "", nil, err
 	}
@@ -186,7 +186,7 @@ func (r *run) fetchCheckout(ctx context.Context, root string) error {
 		return nil
 	}
 	if _, err := gitIn(ctx, root, "cat-file", "-e", p.Target.Commit+"^{commit}"); err != nil {
-		return fmt.Errorf("The checkout's origin did not give the commit %s of %s, so the checkout was left as it was.", p.Target.Commit,
+		return fmt.Errorf("The checkout's origin does not have the commit %s for %s, so the checkout was not changed.", p.Target.Commit,
 			p.Channel)
 	}
 	return nil
@@ -202,7 +202,7 @@ func (r *run) setAside(ctx context.Context, st *checkoutState) error {
 		if _, err := gitIn(ctx, st.root, "clean", "-f", "-d", "-q"); err != nil {
 			return err
 		}
-		r.step("changes", true, "Threw away the changes not committed in the checkout, as the settings say.")
+		r.step("changes", true, "Discarded the checkout's uncommitted changes, per the settings.")
 		return nil
 	}
 	if _, err := gitIn(ctx, st.root, "stash", "push", "--include-untracked", "-m", "icebath update "+r.receipt.ID); err != nil {
@@ -217,7 +217,7 @@ func (r *run) setAside(ctx context.Context, st *checkoutState) error {
 	return nil
 }
 
-// Moves the checkout to the target: the commit of a release left detached, the person's branch as it is; a branch brought forward, the
+// Moves the checkout to the target: the commit of a release left detached, the user's branch as it is. A branch brought forward, the
 // checkout switched to it first or the branch checked out brought to it, as the settings say
 func (r *run) move(ctx context.Context, st *checkoutState) error {
 	p := r.plan
@@ -226,7 +226,7 @@ func (r *run) move(ctx context.Context, st *checkoutState) error {
 		if _, err := gitIn(ctx, st.root, "checkout", "-q", "--detach", p.Target.Commit); err != nil {
 			return err
 		}
-		r.step("checkout", true, "Checked out "+p.Target.Version+" ("+p.Target.Commit[:7]+"), detached; your branches are as they were.")
+		r.step("checkout", true, "Checked out "+p.Target.Version+" ("+p.Target.Commit[:7]+"), detached. Your branches were not changed.")
 		return nil
 	}
 	if st.branch != target {
@@ -257,7 +257,7 @@ func (r *run) move(ctx context.Context, st *checkoutState) error {
 			st.moved, st.from = st.branch, st.head
 			if _, err := gitIn(ctx, st.root, "merge", "--no-edit", "-q", "origin/"+target); err != nil {
 				gitIn(ctx, st.root, "merge", "--abort")
-				return fmt.Errorf("The commits of %s don't merge into %s without conflicts, so the checkout was left as it was: %w", target,
+				return fmt.Errorf("The commits from %s don't merge into %s without conflicts, so the checkout was not changed: %w", target,
 					st.branch, err)
 			}
 			r.step("checkout", true, "Brought the commits of "+target+" into "+st.branch+".")
@@ -308,7 +308,7 @@ func (r *run) undo(ctx context.Context, st *checkoutState) error {
 	return nil
 }
 
-// Puts the changes set aside back, leaving them in the stash with words when they no longer fit, or when the person asked to keep them
+// Puts the changes set aside back, leaving them in the stash with words when they no longer fit, or when the user asked to keep them
 // there
 func (r *run) restore(ctx context.Context, st *checkoutState) error {
 	if st.stash == "" {
@@ -361,7 +361,7 @@ func (r *run) build(ctx context.Context, root string) (string, error) {
 		args = append(args, "-ldflags", flags)
 	}
 	args = append(args, "./cmd/icebath")
-	r.say("Building icebath in " + root + "…")
+	r.say("Building icebath in " + root + "...")
 	ctx, cancel := context.WithTimeout(ctx, buildTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program, args...)
@@ -384,7 +384,7 @@ func (r *run) build(ctx context.Context, root string) (string, error) {
 	head, _ := gitIn(ctx, root, "rev-parse", "HEAD")
 	if built.Commit != "" && head != "" && built.Commit != head {
 		os.Remove(staged)
-		return "", fmt.Errorf("The program built in %s names the commit %s, not %s that the checkout holds.", root, built.Commit, head)
+		return "", fmt.Errorf("The program built in %s reports the commit %s, but the checkout is at %s.", root, built.Commit, head)
 	}
 	r.step("build", true, "Built "+built.Shown()+" in "+root+".")
 	return staged, nil

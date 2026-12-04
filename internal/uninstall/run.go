@@ -47,14 +47,14 @@ type Account struct {
 	Later string
 	// This process ends now that the account is told, as the program or every profile's data went and no window of it asked
 	Ends bool
-	// Words for the person the registrants have once it ended, such as how to install icebath again
+	// Words for the user the registrants have once it ended, such as how to install icebath again
 	Notes []string
 }
 
 // Words of why a held file goes later
-const heldWhy = "Windows keeps the files of a running program, so it goes once icebath closes."
+const heldWhy = "Windows locks a running program's files, so it is removed when icebath closes."
 
-// Stops and removes what the scope takes once the person typed the word that confirms it, the name of the computer, telling each step as it
+// Stops and removes what the scope takes once the user typed the word that confirms it, the name of the computer, telling each step as it
 // goes. One uninstall runs at a time, and one that started runs to its end whoever stops listening
 func (u *Uninstall) Run(ctx context.Context, scope Scope, confirm string, told func(Step)) (Account, error) {
 	u.mu.Lock()
@@ -130,7 +130,7 @@ func (r *run) settle(it Item, outcome Outcome, why string) {
 	r.done(done)
 }
 
-// Error as a sentence a person reads
+// Error as a sentence a user reads
 func sentence(err error) string {
 	return strs.Sentence(err.Error())
 }
@@ -245,7 +245,7 @@ func (r *run) remove(ctx context.Context, it Item, outcome Outcome) {
 }
 
 // Removes the data of the profiles the scope takes: every feature removes what it keeps of each profile elsewhere, then the folder goes.
-// All of them go with the folder of the settings; a named one goes as a delete of it does, the windows on it moved to the default
+// All of them go with the folder of the settings. A named one goes as a delete of it does, the windows on it moved to the default
 // profile, and the default profile is emptied and made again
 func (r *run) wipe() {
 	scope := r.plan.Scope
@@ -260,11 +260,11 @@ func (r *run) wipe() {
 		}
 	}
 	if scope.All {
-		r.doing("Removing the data of every profile")
+		r.doing("Removing data for every profile")
 		broken := map[string]string{}
 		for _, name := range r.plan.Profiles {
 			if err := r.u.profiles.Registry.Delete(name); err != nil {
-				broken[name] = "What icebath keeps of the profile elsewhere could not all be removed: " + sentence(err)
+				broken[name] = "Some profile data stored elsewhere could not be removed: " + sentence(err)
 			}
 		}
 		err := removePath(r.u.config.Dir())

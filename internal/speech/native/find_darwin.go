@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// First dylib of the name in the dyld library paths, Homebrew and MacPorts, else its framework, on disk or in the dyld shared cache
+// First dylib of the name in the dyld library paths, Homebrew and MacPorts, otherwise its framework, on disk or in the dyld shared cache
 func find(name string) string {
 	libs := dyldDirs("DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "lib", "/usr/local/lib", "/lib", "/usr/lib")
 	libs = append(libs, "/opt/homebrew/lib", "/opt/local/lib")
@@ -24,7 +24,7 @@ func find(name string) string {
 	return present(frameworks, filepath.Join(name+".framework", name))
 }
 
-// Directories of a dyld search variable, then of its fallback, else the home relative fallback and the system ones
+// Directories of a dyld search variable, then of its fallback, otherwise the home relative fallback and the system ones
 func dyldDirs(key, fallbackKey, home string, system ...string) []string {
 	dirs := envDirs(key)
 	if fallback := envDirs(fallbackKey); len(fallback) > 0 {

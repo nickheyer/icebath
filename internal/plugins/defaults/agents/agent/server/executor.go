@@ -50,7 +50,7 @@ type pending struct {
 	args  map[string]any
 	// Why its arguments could not be read, empty when they could
 	invalid string
-	// What a tool_call runs, each tool it names with its arguments or why that one does not run, and why it runs nothing at all; none for
+	// What a tool_call runs, each tool it names with its arguments or why that one does not run, and why it runs nothing at all. None for
 	// any other call
 	bridged []tools.Bridged
 	refusal string
@@ -62,14 +62,14 @@ type ran struct {
 	display string
 	media   []*sessionsv1.Media
 	failed  bool
-	// Folder the call moved the session to, as the tool set the folder of its environment; empty when it stayed
+	// Folder the call moved the session to, as the tool set the folder of its environment. Empty when it stayed
 	cwd string
 	// Given up after a stop or a timeout, the result the agent's own, though the call may have moved the session all the same
 	abandoned bool
 	// What registrants of the tools add after the result, such as the instruction files of a folder the call first reached, kept apart so
 	// no saving aside of a long result cuts it off
 	added string
-	// Tool the result is of when the call ran another under its own id, as a tool_call of one tool does; the call's own when empty
+	// Tool the result is of when the call ran another under its own id, as a tool_call of one tool does. The call's own when empty
 	tool string
 	// What the scanner of injected instructions found in the result, kept on the message beside it
 	injections []*sessionsv1.Injection
@@ -87,7 +87,7 @@ type executor struct {
 	commit func(message *sessionsv1.Message) error
 	// Notes the turn adds to the last result of the batch, such as how much of its budget is spent
 	tail func() string
-	// Longest a batch of calls together, and one call alone, may take; zero for no limit
+	// Longest a batch of calls together, and one call alone, may take. Zero for no limit
 	batch, single time.Duration
 	// Characters the results of the reply stored so far take in the session, against the budget of all of them
 	spent int
@@ -228,8 +228,8 @@ func (x *executor) admit(p *pending) ([]string, bool, bool) {
 	return nil, false, def.Parallel
 }
 
-// Path made absolute against the session's folder, ~ expanded and links resolved where they exist; a relative one of a session with no folder
-// stays relative, as no other folder is the session's
+// Path made absolute against the session's folder, ~ expanded and links resolved where they exist. A relative one of a session with no
+// folder stays relative, as no other folder is the session's
 func canonicalPath(path, cwd string) string {
 	if path = fsx.ExpandHome(path); !filepath.IsAbs(path) && cwd != "" {
 		path = filepath.Join(cwd, path)
@@ -246,14 +246,14 @@ func overlap(a, b string) bool {
 	return a == b || fsx.Within(a, b) || fsx.Within(b, a)
 }
 
-// Runs the calls one after another, each under the single call limit; once the user stops the reply, the calls not started are skipped
+// Runs the calls one after another, each under the single call limit. Once the user stops the reply, the calls not started are skipped
 func (x *executor) inTurn(ctx context.Context, calls []*pending, last bool) error {
 	for i, p := range calls {
 		final := last && i == len(calls)-1
 		if ctx.Err() != nil {
 			x.a.tell(x.r, fmt.Sprintf("The reply was stopped, so %s did not run.", strs.Count(len(calls)-i, "tool call")))
 			for j, rest := range calls[i:] {
-				// Calls cut off before any ran were cancelled; those after one that ran were never started
+				// Calls cut off before any ran were cancelled. Those after one that ran were never started
 				text := fmt.Sprintf("[Tool execution cancelled: %s was skipped. %s]", toolName(rest), stopWording)
 				if i > 0 {
 					text = fmt.Sprintf("[Tool execution skipped: %s was not started. %s]", toolName(rest), stopWording)
@@ -289,7 +289,7 @@ func (x *executor) moved(result ran) {
 	}
 }
 
-// Runs one call on its own under its deadline, the time spent waiting on the user left out of it; a call the user stops is given a
+// Runs one call on its own under its deadline, the time spent waiting on the user left out of it. A call the user stops is given a
 // little while to end, then given up, a result of the agent's put in place of its own
 func (x *executor) alone(ctx context.Context, p *pending) ran {
 	limit := x.limit(p, x.single)
@@ -332,7 +332,7 @@ func (x *executor) alone(ctx context.Context, p *pending) ran {
 	}
 }
 
-// Runs the calls at once, at most maxWorkers of them or fewer as a tool of the batch asks, starting in their order; their results are
+// Runs the calls at once, at most maxWorkers of them or fewer as a tool of the batch asks, starting in their order. Their results are
 // stored in that order once every one finished, the batch limit ran out or the user stopped the reply
 func (x *executor) together(ctx context.Context, calls []*pending, last bool) error {
 	results := make([]*ran, len(calls))
@@ -442,7 +442,7 @@ func (x *executor) workers(calls []*pending) int {
 	return n
 }
 
-// Saves the largest of the results to files, their start kept, until all the results of the reply fit the turn's budget; those stored
+// Saves the largest of the results to files, their start kept, until all the results of the reply fit the turn's budget. Those stored
 // already are as they were
 func (x *executor) fit(calls []*pending, results []*ran) {
 	budget := tools.BudgetFor(x.env.Config, x.env.Window)
@@ -477,7 +477,7 @@ func (x *executor) fit(calls []*pending, results []*ran) {
 	x.spent = total
 }
 
-// Deadline of a call: the tool's own budget when longer, none for a tool watching its own liveness; for a tool_call, those of the tools it
+// Deadline of a call: the tool's own budget when longer, none for a tool watching its own liveness. For a tool_call, those of the tools it
 // runs together
 func (x *executor) limit(p *pending, base time.Duration) time.Duration {
 	if p.bridged != nil {
@@ -526,9 +526,9 @@ func waitFor[T any](w *waiting, fn func() T) T {
 	return fn()
 }
 
-// Runs one call: refused by the guardrails or a bad call, else its tool on the environment given, the call's own copy of the turn's, whose
-// questions to the user count as waiting, its progress shown as it goes; the result folded through the guardrails and, when it comes from
-// outside, handed over as data, with the folder the call moved the session to
+// Runs one call: refused by the guardrails or a bad call, otherwise its tool on the environment given, the call's own copy of the turn's,
+// whose questions to the user count as waiting, its progress shown as it goes. The result folded through the guardrails and, when it comes
+// from outside, handed over as data, with the folder the call moved the session to
 func (x *executor) dispatch(ctx context.Context, p *pending, env tools.Env, waits *waiting) ran {
 	name := p.call.GetName()
 	switch {

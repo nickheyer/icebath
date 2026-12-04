@@ -24,7 +24,7 @@ func Apps(string) bool { return false }
 
 func RemoveApps(string) (bool, error) { return false, nil }
 
-// Gives a file written anew the owner it had, where this process may, such as one an uninstall run with sudo changes in a user's home
+// Gives a file written again the owner it had, where this process may, such as one an uninstall run with sudo changes in a user's home
 func keepOwner(path string, info os.FileInfo) {
 	if stat, ok := info.Sys().(*syscall.Stat_t); ok && (int(stat.Uid) != os.Getuid() || int(stat.Gid) != os.Getgid()) {
 		os.Chown(path, int(stat.Uid), int(stat.Gid))

@@ -17,13 +17,13 @@ func Register(host *doctor.Doctor) {
 
 func (checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
-		{Name: "install.package", Title: "Package of icebath", Area: doctor.AreaInstall, Order: 40, Run: held},
+		{Name: "install.package", Title: "icebath package", Area: doctor.AreaInstall, Order: 40, Run: held},
 		{Name: "install.image", Title: "Image of icebath", Area: doctor.AreaInstall, Order: 45, Run: image},
 	}
 }
 
 // Whether the package manager that holds the program still knows it, records the version in its folder, and whether the program it put
-// there since is the one running; nothing to say of a program no package manager holds
+// there since is the one running. Nothing to say of a program no package manager holds
 func held(_ context.Context, _ *config.Config) ([]doctor.Finding, error) {
 	in := install.Current()
 	h, ok := in.Held()
@@ -41,7 +41,7 @@ func held(_ context.Context, _ *config.Config) ([]doctor.Finding, error) {
 	}
 	disk, err := install.Read(in.Program)
 	if err != nil {
-		return append(out, doctor.Finding{Status: doctor.Fail, Text: "The program " + h.By + " keeps is no program of icebath", Detail: doctor.Said(err),
+		return append(out, doctor.Finding{Status: doctor.Fail, Text: "The program installed by " + h.By + " is not an icebath program", Detail: doctor.Said(err),
 			Key: "unreadable", Fix: h.Repair}), nil
 	}
 	if h.Version != "" && disk.Version != "" && install.Compare(h.Version, disk.Version) != 0 {

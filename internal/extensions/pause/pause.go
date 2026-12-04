@@ -21,7 +21,7 @@ func Register(host *pause.Pause, ex *extensions.Extensions) {
 }
 
 func (held) Holds(*config.Config) []pause.Hold {
-	return []pause.Hold{{Title: "Requests of extensions", Waiting: -1,
-		Resume: "What an extension asks that starts work, such as a message to a session, a subagent or a call of a model or a tool, is " +
-			"refused. Its questions to you and its look at what runs go through."}}
+	return []pause.Hold{{Title: "Extension requests", Waiting: -1,
+		Resume: "Extension requests that start work are refused, such as a session message, a subagent, or a model or tool call. " +
+			"Questions to you and status reads still work."}}
 }

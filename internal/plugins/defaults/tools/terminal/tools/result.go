@@ -139,8 +139,8 @@ func promote(out string, requested, ceiling int) string {
 }
 
 const promotedNote = "Requested foreground timeout {requested}s exceeds the {cap}s cap, so this command was started as a tracked background process " +
-	"with notify_on_complete=true instead of being refused. Do NOT re-run it. Its completion (exit code + output tail) arrives as a notification; " +
-	"poll with process_manage(action=\"poll\", session_id=...) if you need it sooner."
+	"with notify_on_complete=true instead of being refused. Do NOT re-run it. Its completion (exit code + output tail) arrives as a notification. " +
+	"Poll with process_manage(action=\"poll\", session_id=...) if you need it sooner."
 
 const promotedPollOnly = "Requested foreground timeout {requested}s exceeds the {cap}s cap, so this command was started as a tracked background " +
 	"process instead of being refused. Do NOT re-run it. This session cannot receive completion notifications, so poll it with " +
@@ -268,7 +268,7 @@ var outputHints = []outputHint{
 	quoted(`(?:ModuleNotFoundError|ImportError): No module named '?([\w.]+)`, "Python cannot import '{0}'. Most often the wrong interpreter is running: activate the project venv (e.g. `source .venv/bin/activate`) or invoke its python directly. Only pip install if the package is genuinely absent from that venv."),
 	quoted(`(?:fatal|error):.*?'([^']+)' already exists`, "'{0}' already exists, so retrying unchanged will keep failing. Reuse it, choose another name, or delete it first if it is genuinely stale."),
 	quoted(`API rate limit|was submitted too quickly`, "GitHub API rate limit hit, so immediate retries will keep failing. Continue with other work and retry this operation later."),
-	quoted(`Permission denied|EACCES`, "Permission denied. Check ownership/mode of the target path (`ls -la`) and prefer a user-writable location. Only escalate to sudo if the task genuinely requires it."),
+	quoted(`Permission denied|EACCES`, "Permission denied. Check the target path's ownership/mode (`ls -la`) and prefer a user-writable location. Only escalate to sudo if the task genuinely requires it."),
 }
 
 // Hints of exit codes the semantics above leave out, the foreground ceiling quoted
@@ -301,8 +301,8 @@ func failureHint(code int, output string, ceiling int) string {
 
 // Notes for command shapes whose exit code hides the status of what ran before
 var maskingNotes = [2]string{
-	"exit_code 0 here is the status of the last pipeline command (tail/head/cat/...), NOT of the command before the pipe, and the output contains failure indicators. Treat this run as FAILED until proven otherwise: re-run the command WITHOUT the pipe (output is auto-truncated and the full text is saved to a file, so piping through tail/head is never needed) to get the real exit code.",
-	"exit_code 0 here is the status of the `||` fallback (echo/true), NOT of the command before it, and the output contains failure indicators. Treat this run as FAILED until proven otherwise: re-run the command bare to get its real exit code.",
+	"exit_code 0 here is the last pipeline command's status (tail/head/cat/...), NOT the status from the command before the pipe, and the output contains failure indicators. Treat this run as FAILED until proven otherwise: re-run the command WITHOUT the pipe (output is auto-truncated and the full text is saved to a file, so piping through tail/head is never needed) to get the real exit code.",
+	"exit_code 0 here is the `||` fallback's status (echo/true), NOT the status from the command before it, and the output contains failure indicators. Treat this run as FAILED until proven otherwise: re-run the command bare to get its real exit code.",
 }
 
 var (

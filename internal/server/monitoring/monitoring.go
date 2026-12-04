@@ -54,7 +54,7 @@ func (m measures) Metrics() []monitoring.Metric {
 			Kind: monitoring.Gauge, Read: func(ctx context.Context) []monitoring.Point {
 				return []monitoring.Point{{Value: flag(m.health(ctx).Well())}}
 			}},
-		{Name: "icebath.server.problems", About: "What of icebath is not well", Unit: "{problem}", Kind: monitoring.Gauge,
+		{Name: "icebath.server.problems", About: "Current icebath health problems", Unit: "{problem}", Kind: monitoring.Gauge,
 			Read: func(ctx context.Context) []monitoring.Point {
 				return []monitoring.Point{{Value: float64(len(m.health(ctx).Problems))}}
 			}},
@@ -82,8 +82,8 @@ func flag(on bool) float64 {
 func (measures) Happenings() []monitoring.Happening {
 	name := []monitoring.Label{{Name: "name"}}
 	return []monitoring.Happening{
-		{Name: unwell, About: "Something of icebath is not well", Severity: monitoring.Warning, Labels: name},
-		{Name: well, About: "Something of icebath is well again", Severity: monitoring.Info, Labels: name},
+		{Name: unwell, About: "An icebath health check failed", Severity: monitoring.Warning, Labels: name},
+		{Name: well, About: "An icebath health check recovered", Severity: monitoring.Info, Labels: name},
 	}
 }
 

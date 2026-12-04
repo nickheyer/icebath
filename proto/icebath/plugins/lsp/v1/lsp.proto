@@ -11,7 +11,7 @@ service LspService {
   rpc Install(InstallRequest) returns (stream InstallEvent);
   // Program a server runs from
   rpc Which(WhichRequest) returns (WhichResponse);
-  // Stops the running servers of a profile; the next edit starts them again
+  // Stops the running servers of a profile. The next edit starts them again
   rpc Stop(StopRequest) returns (StopResponse);
   // Adds a server of your own: its name, the command that starts it and the file types it checks
   rpc Add(AddRequest) returns (AddResponse);
@@ -52,7 +52,7 @@ message Server {
   string state = 4;
   // Where its program is, empty when it is not there
   string path = 5;
-  // What a person reads about installing it: that icebath installs it the first time a file needs it, or how to install it yourself; empty
+  // What a user reads about installing it: that icebath installs it the first time a file needs it, or how to install it yourself; empty
   // once it is there
   string install = 6;
   // Not there, and icebath can install it
@@ -66,7 +66,7 @@ message Server {
   repeated string running = 11;
   repeated string failed = 12;
   repeated string skipped = 13;
-  // When a failed server is tried again, in words; empty for not until icebath restarts
+  // When a failed server is tried again, in words. Empty for not until icebath restarts
   string retry = 14;
 }
 
@@ -132,7 +132,7 @@ message Need {
 message Outcome {
   repeated Installed installed = 1;
   repeated Need needs = 2;
-  // The servers installed by name, those that were there already, or that every server is; empty when none was
+  // The servers installed by name, those that were there already, or that every server is. Empty when none was
   string done = 3;
 }
 

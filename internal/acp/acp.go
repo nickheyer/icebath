@@ -1,6 +1,6 @@
 // Package acp serves the agent to code editors over the Agent Client Protocol: an editor makes sessions in the folders of its projects,
 // sends them what its person writes, and is told what each session does as it happens, the changes to files and the commands the agent
-// wants to run among it, which the person answers in the editor. An editor is a window on the sessions it follows, as the app is
+// wants to run among it, which the user answers in the editor. An editor is a window on the sessions it follows, as the app is
 package acp
 
 import (
@@ -31,28 +31,28 @@ const (
 	Thought = "thought_level"
 )
 
-// Something a person sets on a session from their editor, such as the model that answers it
+// Something a user sets on a session from their editor, such as the model that answers it
 type Option struct {
-	// Id editors know the option by, and what a person calls it
+	// Id editors know the option by, and what a user calls it
 	ID, Title string
-	// Kind of option an editor shows it as, one of the kinds above; empty for an option listed with the rest
+	// Kind of option an editor shows it as, one of the kinds above. Empty for an option listed with the rest
 	Kind string
-	// What a person picks from, in the order an editor lists it, and what the session is at
+	// What a user picks from, in the order an editor lists it, and what the session is at
 	Choices []Choice
 	Value   string
-	// What a session an editor makes starts at, when that is not what the session is at; empty for an option that starts as it is
+	// What a session an editor makes starts at, when that is not what the session is at. Empty for an option that starts as it is
 	Starts string
-	// Has the session take one of the choices, with what the person is told of it beside the choice, empty for nothing
+	// Has the session take one of the choices, with what the user is told of it beside the choice, empty for nothing
 	Set func(ctx context.Context, value string) (string, error)
 }
 
-// One thing a person may pick: a choice of an option, or an answer to an approval prompt
+// One thing a user may pick: a choice of an option, or an answer to an approval prompt
 type Choice struct {
 	Value, Title, About string
 }
 
 type Registrant interface {
-	// What a person sets on the session from their editor, as it stands for the session now
+	// What a user sets on the session from their editor, as it stands for the session now
 	Options(cfg *config.Config, session *sessionsv1.Session) []Option
 }
 
@@ -72,10 +72,10 @@ type Window interface {
 	// What the session does from when the window opened, in order: closed once the window is, the agent lets go of the session or
 	// the editor falls too far behind
 	Events() <-chan Event
-	// Sends what a person wrote, as a window's message goes: a command runs, anything else waits its turn, steers the reply or stops
+	// Sends what a user wrote, as a window's message goes: a command runs, anything else waits its turn, steers the reply or stops
 	// it as the session's settings say. Events tells under the id of the message once what it started has ended
 	Send(ctx context.Context, said Said) error
-	// Stops what the message of the id started, its reply while that runs or the message itself while it waits; with no id, the
+	// Stops what the message of the id started, its reply while that runs or the message itself while it waits. With no id, the
 	// reply running in the session
 	Stop(id string)
 	// Answers the approval prompt of the id with one of the choices it takes, deny among them
@@ -88,7 +88,7 @@ type Window interface {
 
 // What a session showed as a window opened on it
 type Shown struct {
-	// Messages a person is shown, in order
+	// Messages a user is shown, in order
 	Messages []*sessionsv1.Message
 	// What the reply being written said and thought so far, and whether a reply runs, whose calls of tools the last of the messages
 	// made may be running still
@@ -96,7 +96,7 @@ type Shown struct {
 	Busy              bool
 }
 
-// What a person wrote in an editor
+// What a user wrote in an editor
 type Said struct {
 	// Id the editor knows the message by, which the session keeps with it
 	ID   string
@@ -110,7 +110,7 @@ type Event struct {
 	// Text and reasoning the reply being written grew by, and whether what was written of it so far was dropped first
 	Delta, Reasoning string
 	Restart          bool
-	// A message the session stored: what a person sent, what the agent wrote, with the tools it calls, or what a tool gave back
+	// A message the session stored: what a user sent, what the agent wrote, with the tools it calls, or what a tool gave back
 	Message *sessionsv1.Message
 	// How far a tool the agent runs got
 	Progress *Progress
@@ -124,7 +124,7 @@ type Event struct {
 	Continued string
 	// Something told beside the reply, such as what a command answered
 	Notice string
-	// The reply running was stopped, or failed for the reason given; sent when a message the window sent started the reply, whose end
+	// The reply running was stopped, or failed for the reason given. Sent when a message the window sent started the reply, whose end
 	// tells the failure in place of the reply
 	Stopped bool
 	Failure string
@@ -158,7 +158,7 @@ type Progress struct {
 	Call, Message string
 }
 
-// A risky command or action waiting for a person's answer
+// A risky command or action waiting for a user's answer
 type Approval struct {
 	ID string
 	// What would run or change, what it was flagged as, and the heading of a prompt that is no approval of a command
@@ -173,7 +173,7 @@ type Approval struct {
 type Questions struct {
 	ID        string
 	Questions []Question
-	// Who asks, as a person reads it, such as the extension Foo; empty for the agent
+	// Who asks, as a user reads it, such as the extension Foo. Empty for the agent
 	From string
 }
 
@@ -192,14 +192,14 @@ type Servers interface {
 	// under them, which takes back what an editor handed before
 	Settings(cfg *config.Config, cwd string, servers []acp.MCPServer) map[string]any
 	// Connects the servers for the sessions of the profile that work in the folder and keep the settings that point at them, and holds
-	// them connected until they are let go of; nil for no servers
+	// them connected until they are let go of. nil for no servers
 	Lend(cfg *config.Config, cwd string, servers []acp.MCPServer) Loan
 }
 
 // What reads the plan the agent works to out of what a tool gave back: the plugin of the tool that keeps the agent's list of things to
 // do, which says so by having this too
 type Planner interface {
-	// The steps of the plan the result of a call tells of, in order; false for a result that tells none, such as one of another tool
+	// The steps of the plan the result of a call tells of, in order. false for a result that tells none, such as one of another tool
 	Plan(result *sessionsv1.Message) ([]Step, bool)
 }
 
@@ -219,7 +219,7 @@ type Loan interface {
 }
 
 // Told an editor that asks of a session while nothing answers sessions here
-var ErrNoAgent = errors.New("Nothing answers sessions here, so editors have nothing to follow.")
+var ErrNoAgent = errors.New("Editor sessions are unavailable here.")
 
 type Registry struct {
 	registrants []Registrant
@@ -286,7 +286,7 @@ type ACP struct {
 }
 
 // Makes the host on the session stores editors make and list sessions in, the tools whose calls an editor is shown and whose guards
-// say which files a prompt may attach, the commands a person types in an editor, and the place the commands of its sessions run
+// say which files a prompt may attach, the commands a user types in an editor, and the place the commands of its sessions run
 func New(cfg *config.Config, stores *sessions.Registry, toolset *tools.Registry, commands *slash.Registry, shells *terminal.Terminal) *ACP {
 	acpconfig.Register(cfg)
 	a := &ACP{sessions: stores, tools: toolset, commands: commands, terminal: shells}
@@ -294,7 +294,7 @@ func New(cfg *config.Config, stores *sessions.Registry, toolset *tools.Registry,
 	return a
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (a *ACP) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = a

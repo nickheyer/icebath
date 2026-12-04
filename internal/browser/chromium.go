@@ -32,7 +32,7 @@ func Pinned(cfg *config.Config) string {
 	return os.Expand(fsx.ExpandHome(strings.TrimSpace(cfg.GetString(browserconfig.ExecutablePath))), cfg.Getenv)
 }
 
-// Profile folder browser.user_data_dir keeps for every session, ~ expanded; empty for none
+// Profile folder browser.user_data_dir keeps for every session, ~ expanded. Empty for none
 func ProfileDir(cfg *config.Config) string {
 	return fsx.ExpandHome(strings.TrimSpace(cfg.GetString(browserconfig.UserDataDir)))
 }
@@ -61,7 +61,7 @@ func (b *Browser) Shipped() (string, bool) {
 	return exe, true
 }
 
-// Program a name is: an explicit path, ~ expanded, when it is absolute and runs; else the one found on PATH; empty for none
+// Program a name is: an explicit path, ~ expanded, when it is absolute and runs. Otherwise the one found on PATH. Empty for none
 func Locate(name string) string {
 	name = strings.TrimSpace(name)
 	if strings.ContainsRune(name, os.PathSeparator) || runtime.GOOS == "windows" && strings.Contains(name, "/") {
@@ -88,9 +88,9 @@ func system() string {
 	return ""
 }
 
-// Chromium to run: the program of the settings when it may override; in the image the Chromium the image pins and no other, never one
-// fetched or put in its place while the container runs; else the package manager's, then a distribution's where the package manager builds
-// none; empty when there is none
+// Chromium to run: the program of the settings when it may override. In the image the Chromium the image pins and no other, never one
+// fetched or put in its place while the container runs. Otherwise the package manager's, then a distribution's where the package manager
+// builds none. Empty when there is none
 func (b *Browser) Executable(cfg *config.Config, override bool) string {
 	if override {
 		if pinned := Pinned(cfg); pinned != "" {
@@ -109,7 +109,7 @@ func (b *Browser) Executable(cfg *config.Config, override bool) string {
 	return ""
 }
 
-// Chromium that runs on disk, the pin found on PATH when it is a bare name; empty when there is none
+// Chromium that runs on disk, the pin found on PATH when it is a bare name. Empty when there is none
 func (b *Browser) Resolved(cfg *config.Config) string {
 	exe := b.Executable(cfg, true)
 	if exe == "" {
@@ -135,7 +135,7 @@ func (b *Browser) MissingHint(cfg *config.Config) string {
 		return lost
 	}
 	if b.Unbuilt() {
-		return "icebath has no Chromium for this computer. Install the chromium package of your system, or set Program in /browser to a browser " +
+		return "icebath has no Chromium for this computer. Install your system's chromium package, or set Program in /browser to a browser " +
 			"you have."
 	}
 	return "Chromium is not installed. Install it in /programs."
@@ -184,7 +184,7 @@ func NamesProfile(pid int, profile string) bool {
 	return false
 }
 
-// Browser process, never one of its --type helpers, whose command line names the profile folder; false when none runs on it
+// Browser process, never one of its --type helpers, whose command line names the profile folder. false when none runs on it
 func Holder(profile string) (int, bool) {
 	for _, pid := range terminal.Pids() {
 		argv := terminal.Cmdline(pid)

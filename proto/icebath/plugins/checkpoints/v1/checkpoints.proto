@@ -35,7 +35,7 @@ message Checkpoint {
 
 message ListRequest {
   string session_id = 1;
-  // Profile the session runs on, the one in use when empty; a session of another profile is not found
+  // Profile the session runs on, the one in use when empty. A session of another profile is not found
   string profile = 2;
 }
 
@@ -55,7 +55,7 @@ message DiffRequest {
   string session_id = 1;
   // Number of the snapshot in the listing, counted from one, or its hash
   string checkpoint = 2;
-  // Profile the session runs on, the one in use when empty; a session of another profile is not found
+  // Profile the session runs on, the one in use when empty. A session of another profile is not found
   string profile = 3;
 }
 
@@ -69,11 +69,11 @@ message RestoreRequest {
   string session_id = 1;
   // Number of the snapshot in the listing, counted from one, or its hash
   string checkpoint = 2;
-  // File of the project to put back alone, relative to it; empty for all of them
+  // File of the project to put back alone, relative to it. Empty for all of them
   string file = 3;
   // Put back the files the user changed since too
   bool all = 4;
-  // Profile the session runs on, the one in use when empty; a session of another profile is not found
+  // Profile the session runs on, the one in use when empty. A session of another profile is not found
   string profile = 5;
 }
 

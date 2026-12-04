@@ -39,7 +39,7 @@ const (
 )
 
 // What a call is told that names no task and makes none of its own
-const noTask = "task_id is required: this session has no task of its own to default to. Pass an explicit task_id; kanban_list shows the " +
+const noTask = "task_id is required: this session has no default task. Pass an explicit task_id. kanban_list shows the " +
 	"ids."
 
 // The tools of the shared task board, for the workers it starts and the profiles that plan on it: the boards, the host whose judge rules
@@ -66,7 +66,7 @@ func planner(env *tools.Env) bool {
 
 // What a tool of the board lacks for a session that is neither a worker nor a planner
 func lacks(*tools.Env) string {
-	return "It is for workers of the task board, and for profiles with Planner tools on under Task board in /settings."
+	return "It is for task board workers, and for profiles with Planner tools on under Task board in /settings."
 }
 
 // What a tool only planners have lacks for a session that is no planner, or a worker of the board
@@ -83,16 +83,16 @@ type spec struct {
 	// Only reads the board, so a call may be stopped or repeated and runs beside the other calls of its reply
 	reads bool
 	// Longest a call may take when the agent's own limit is shorter, for a tool with a budget of its own: negative for one that watches
-	// its own liveness and ends itself, which the agent gives no limit; the agent's limit for none
+	// its own liveness and ends itself, which the agent gives no limit. The agent's limit for none
 	limit time.Duration
 	run   func(ctx context.Context, c *call) (string, error)
 }
 
 func (r registrant) Tools() []tools.Def {
 	specs := []spec{
-		{name: "kanban_show", title: "Show task", about: "Read a task of the board whole", icon: tools.IconRead, subject: "task_id",
+		{name: "kanban_show", title: "Show task", about: "Read a full board task", icon: tools.IconRead, subject: "task_id",
 			schema: showSchema(), reads: true, run: r.show},
-		{name: "kanban_list", title: "List tasks", about: "List the tasks of the board", icon: tools.IconFind, subject: "status",
+		{name: "kanban_list", title: "List tasks", about: "List the board's tasks", icon: tools.IconFind, subject: "status",
 			schema: listSchema(), planning: true, reads: true, run: r.list},
 		{name: "kanban_complete", title: "Complete task", about: "Mark the task done with a handoff", icon: tools.IconRecord,
 			subject: "summary", schema: completeSchema(), run: r.complete},
@@ -104,7 +104,7 @@ func (r registrant) Tools() []tools.Def {
 			subject: "summary", schema: reviewSchema(), run: r.review},
 		{name: "kanban_request_changes", title: "Ask for changes", about: "Send a reviewed task back with changes to make",
 			icon: tools.IconEdit, subject: "reason", schema: changesSchema(), run: r.changes},
-		{name: "kanban_heartbeat", title: "Heartbeat", about: "Tell the board the work goes on", icon: tools.IconRecord, subject: "note",
+		{name: "kanban_heartbeat", title: "Heartbeat", about: "Tell the board the work is still running", icon: tools.IconRecord, subject: "note",
 			schema: heartbeatSchema(), run: r.heartbeat},
 		{name: "kanban_comment", title: "Comment", about: "Add a note to a task", icon: tools.IconWrite, subject: "task_id",
 			schema: commentSchema(), run: r.comment},
@@ -149,7 +149,7 @@ type call struct {
 	tool string
 	// Profile that makes the call, which the board records as the actor of what it changes
 	actor string
-	// Attempt of a worker of the board, which its turn carries; the zero attempt for any other caller
+	// Attempt of a worker of the board, which its turn carries. The zero attempt for any other caller
 	attempt board.Attempt
 	worker  bool
 	// A session of the board whose turn carries no attempt and whose profile has no planner tools, so it proves no run of its own
@@ -166,7 +166,7 @@ func (r registrant) handle(name string, schema map[string]any, run func(ctx cont
 		defer func() {
 			if p := recover(); p != nil {
 				log.Error().Str("tool", name).Str("panic", fmt.Sprint(p)).Str("stack", string(debug.Stack())).
-					Msg("A tool of the task board failed")
+					Msg("A task board tool failed")
 				result = tools.ErrorResult(fmt.Errorf("%s: %v", name, p))
 			}
 		}()
@@ -203,20 +203,20 @@ type refused string
 
 func (r refused) Error() string { return string(r) }
 
-// Result of a call that failed: a refusal in the tool's own words as it is, anything else after the tool's name; a failure that is no
+// Result of a call that failed: a refusal in the tool's own words as it is, anything else after the tool's name. A failure that is no
 // refusal of the board and names no board or task that is missing logged
 func failed(name string, err error) string {
 	if _, plain := errors.AsType[refused](err); plain {
 		return tools.ErrorResult(err)
 	}
 	if _, ok := errors.AsType[*board.Refusal](err); !ok && !errors.Is(err, board.ErrNoTask) && !errors.Is(err, board.ErrNoBoard) {
-		log.Debug().Str("tool", name).Err(err).Msg("A tool of the task board failed")
+		log.Debug().Str("tool", name).Err(err).Msg("A task board tool failed")
 	}
 	return tools.ErrorResult(errors.New(name + ": " + err.Error()))
 }
 
 // A refusal of the board in the words the tool gives it, the task's id and the refusal's words filled into them, a task not on the board
-// said so in them too; any other error as it is
+// said so in them too. Any other error as it is
 func wrapped(err error, words, id string) error {
 	if refusal, ok := errors.AsType[*board.Refusal](err); ok {
 		return refused(fmt.Sprintf(words, id, refusal.Message))
@@ -235,7 +235,8 @@ func absent(err error, id string) error {
 	return err
 }
 
-// Store of the board the call works on: a worker's own, which a board it names must be; else the board it names, else the board in use
+// Store of the board the call works on: a worker's own, which a board it names must be. Otherwise the board it names, otherwise the board
+// in use
 func (r registrant) store(c *call) (*board.Store, error) {
 	named := c.text("board")
 	if c.worker {
@@ -254,7 +255,7 @@ func (r registrant) store(c *call) (*board.Store, error) {
 	return r.boards.Open(slug)
 }
 
-// Task the call names, else a worker's own; false when there is neither
+// Task the call names, otherwise a worker's own. false when there is neither
 func (c *call) target() (string, bool) {
 	if id := c.text("task_id"); id != "" {
 		return id, true
@@ -262,7 +263,7 @@ func (c *call) target() (string, bool) {
 	return c.attempt.Task, c.worker
 }
 
-// Task the call names, else a worker's own; the refusal given when there is neither
+// Task the call names, otherwise a worker's own. The refusal given when there is neither
 func (c *call) task(missing string) (string, error) {
 	if id, ok := c.target(); ok {
 		return id, nil
@@ -279,24 +280,24 @@ func (c *call) own(id string) error {
 	return nil
 }
 
-// Run a hand-off closes: a worker's own, zero for a caller that holds none, which changes a task no live attempt holds; a session of the
+// Run a hand-off closes: a worker's own, zero for a caller that holds none, which changes a task no live attempt holds. A session of the
 // board that proves no run is refused
 func (c *call) run() (int64, error) {
 	if c.unbound {
-		return 0, refused(c.tool + " refused: this worker cannot resolve its run id, so it cannot prove ownership of the card's current " +
-			"run. A stale or unbound worker must not terminate a run a live successor owns. Re-run through the dispatcher so the run id is " +
-			"pinned, or use /kanban or a profile with Planner tools on, which change a task only while no live worker holds it.")
+		return 0, refused(c.tool + " refused: this worker cannot resolve its run id, so it cannot prove that it owns the card's current " +
+			"run. A stale or unbound worker must not terminate a run owned by a live successor. Re-run through the dispatcher so the run id is " +
+			"pinned, or use /kanban or a profile with Planner tools on, which change a task only while no live worker owns it.")
 	}
 	return c.attempt.Run, nil
 }
 
 // Refusal of a tool of planners that a worker reached
 func orchestrating(tool string) error {
-	return refused(tool + " is orchestrator-only; dispatcher-spawned workers must use kanban_complete, kanban_request_review, " +
+	return refused(tool + " is orchestrator-only. Dispatcher-spawned workers must use kanban_complete, kanban_request_review, " +
 		"kanban_request_changes, kanban_block, kanban_heartbeat, or kanban_comment for their assigned task.")
 }
 
-// Text an argument's value holds: a number as it reads, a list or an object as JSON; nothing for null
+// Text an argument's value holds: a number as it reads, a list or an object as JSON. Nothing for null
 func textOf(value any) string {
 	switch value := value.(type) {
 	case nil:
@@ -333,7 +334,7 @@ func kind(value any) string {
 	return fmt.Sprintf("%T", value)
 }
 
-// Text the argument holds, trimmed; empty when it is left out
+// Text the argument holds, trimmed. Empty when it is left out
 func (c *call) text(name string) string {
 	return strings.TrimSpace(textOf(c.Args[name]))
 }
@@ -346,7 +347,7 @@ func (c *call) kept(name string) string {
 // Words a boolean argument may be given as
 var flags = map[string]bool{"true": true, "1": true, "yes": true, "false": false, "0": false, "no": false}
 
-// Boolean the argument holds as true or false, 0 or 1, or one of the words of flags; false when it is left out
+// Boolean the argument holds as true or false, 0 or 1, or one of the words of flags. false when it is left out
 func (c *call) flag(name string) (bool, error) {
 	switch value := c.Args[name].(type) {
 	case nil:
@@ -408,7 +409,7 @@ func (c *call) list(name, what string) ([]string, bool, error) {
 }
 
 // Object the metadata argument holds with the secrets in its words masked through its JSON, nil when it is left out. A strict call refuses
-// metadata whose masked JSON no longer reads; any other keeps it as given, for the board masks each of its values
+// metadata whose masked JSON no longer reads. Any other keeps it as given, for the board masks each of its values
 func (c *call) metadata(strict bool) (map[string]any, error) {
 	value := c.Args["metadata"]
 	if value == nil {
@@ -513,7 +514,7 @@ func moved(ctx context.Context, store *board.Store, landed board.Landed, more ..
 		{"status", landed.Status}}, more...)...)
 }
 
-// Run a change closed, else the newest run of the task, zero for a task that never ran
+// Run a change closed, otherwise the newest run of the task, zero for a task that never ran
 func newest(ctx context.Context, store *board.Store, landed board.Landed) int64 {
 	if landed.Run != 0 {
 		return landed.Run

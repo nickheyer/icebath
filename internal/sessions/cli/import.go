@@ -28,8 +28,8 @@ const importListed = 25
 func addImport(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var from string
 	command := &cobra.Command{Use: "import [path]", Short: "Import a session from another coding agent",
-		Long: "Copies a conversation of another coding agent of the server's computer into icebath, so you can resume it from the sessions " +
-			"screen. Give the path of its file, or none to pick one from a list. icebath only reads those files and never changes them.",
+		Long: "Copies a conversation from another coding agent on the server's computer into icebath, so you can resume it from the sessions " +
+			"screen. Give its file path, or omit it to pick from a list. icebath only reads those files and never changes them.",
 		Example: "  icebath sessions import\n  icebath sessions import --from codex",
 		Args:    cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			r := at(cmd)
@@ -55,11 +55,11 @@ func addImport(parent *cobra.Command, at func(*cobra.Command) *run) {
 			}
 			return r.adopt(path, name)
 		}}
-	command.Flags().StringVar(&from, "from", "", "Agent to import from, instead of every one icebath reads")
+	command.Flags().StringVar(&from, "from", "", "Agent to import from (default: every supported agent)")
 	parent.AddCommand(command)
 }
 
-// Conversation the person picks from those of the agent named, or of every agent, newest first, with the name of its agent; none when
+// Conversation the user picks from those of the agent named, or of every agent, newest first, with the name of its agent. None when
 // cancelled
 func (r *run) pick(importers []*sessionsv1.Importer, name string) (string, string, error) {
 	type found struct {
@@ -94,7 +94,7 @@ func (r *run) pick(importers []*sessionsv1.Importer, name string) (string, strin
 		}
 		return "", "", nil
 	}
-	r.printf("Sessions of %s, newest first:", label)
+	r.printf("%s sessions, newest first:", label)
 	var table [][]string
 	for i, f := range all {
 		c := f.conversation
@@ -108,7 +108,7 @@ func (r *run) pick(importers []*sessionsv1.Importer, name string) (string, strin
 	}
 	cli.NewConsole(r.cmd).Table([]string{"Number", "Changed", "From", "Title", "Folder", "Messages"}, table)
 	if !term.IsTerminal(os.Stdin.Fd()) {
-		r.print("There is no terminal to pick in. Give the path of the file instead:\n  icebath sessions import [path]\n")
+		r.print("There is no terminal for the picker. Give the file path instead:\n  icebath sessions import [path]\n")
 		return "", "", nil
 	}
 	fmt.Fprintf(r.cmd.OutOrStdout(), "Session to import, from 1 to %s, or press enter to cancel: ", strs.Number(float64(len(all))))
@@ -127,7 +127,7 @@ func (r *run) pick(importers []*sessionsv1.Importer, name string) (string, strin
 }
 
 // Stores the conversation of the file as a new session of the profile with where it came from, unless the profile imported it before, and
-// says how to continue it in the profile it went to; a file whose path names no agent, or several, asks which made it first
+// says how to continue it in the profile it went to. A file whose path names no agent, or several, asks which made it first
 func (r *run) adopt(path, importer string) error {
 	adopted, err := r.service.Adopt(r.ctx(), &sessionsv1.AdoptRequest{Path: path, Importer: importer})
 	if err != nil {
@@ -149,7 +149,7 @@ func (r *run) adopt(path, importer string) error {
 	return nil
 }
 
-// Agent the person picks of those the file could be of, each with where it keeps its sessions, then the import of the file as that agent's;
+// Agent the user picks of those the file could be of, each with where it keeps its sessions, then the import of the file as that agent's;
 // with no terminal to pick in, the agents and what to add instead
 func (r *run) which(path string, choices []*sessionsv1.Importer) error {
 	items := make([]string, len(choices))

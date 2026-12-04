@@ -20,7 +20,7 @@ func Register(registry *uninstall.Registry, codex *codexapptransport.Codex) {
 }
 
 // The app servers of the Codex app running for the sessions of the profile, stopped before anything goes, and the Codex threads of its
-// sessions, which Codex keeps in its own folder beside the person's own threads: they go with the data of the profile, Codex's own threads,
+// sessions, which Codex keeps in its own folder beside the user's own threads: they go with the data of the profile, Codex's own threads,
 // settings and sign-in staying as they are
 func (l left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover

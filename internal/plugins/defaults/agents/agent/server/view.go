@@ -125,7 +125,7 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 			return connect.NewError(connect.CodeUnavailable, "icebath is shutting down.")
 		case <-wake:
 		case <-due:
-			// One test of the owner's lock; the session is read again, and only its state told, once that process is gone
+			// One test of the owner's lock. The session is read again, and only its state told, once that process is gone
 			if owner := told.GetOwner(); owner != nil && !owner.GetHere() && !running.Live(a.config.Dir(), owner.GetProcess()) {
 				if read, err := store.Get(ctx, id); err == nil {
 					if err := tellState(read); err != nil {

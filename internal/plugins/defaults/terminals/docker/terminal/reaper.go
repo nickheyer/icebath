@@ -33,7 +33,7 @@ var workspaceTask = regexp.MustCompile(`:ws:([0-9a-f]{16})$`)
 
 var workspaceDigest = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
-// Removes the exited containers of the profile left by earlier runs, once per profile and run, unless the setting keeps them; those that
+// Removes the exited containers of the profile left by earlier runs, once per profile and run, unless the setting keeps them. Those that
 // sat stopped for less than twice the idle limit, and stopped workspace containers waiting for their sessions, stay
 func (r *registrant) reap(ctx context.Context, cfg *config.Config, docker engine, shared string) {
 	if !cfg.GetBool(dockerconfig.OrphanReaper) {

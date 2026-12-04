@@ -66,7 +66,7 @@ func declared(cfg *config.Config) []setup {
 	return out
 }
 
-// What a person calls the app, and where its settings are
+// What a user calls the app, and where its settings are
 func (s setup) called() (string, string) {
 	if s.name == "" {
 		return "the WeCom app", "/settings wecom app"
@@ -93,7 +93,7 @@ type app struct {
 	accounts []*account
 
 	mu sync.Mutex
-	// The app each person last wrote to, by the organisation and the person
+	// The app each person last wrote to, by the organisation and the user
 	wrote map[string]*account
 	// The app each card of choices went out through by the card's task, the oldest let go first
 	cards map[string]*account
@@ -223,8 +223,8 @@ func (a *app) named(name string) *account {
 	return a.accounts[0]
 }
 
-// The app a message to the chat goes out through: the one the person last wrote to in the chat's organisation, else the first of that
-// organisation; for a chat that names no organisation, the one the person last wrote to where that is one app alone; else the first app
+// The app a message to the chat goes out through: the one the user last wrote to in the chat's organisation, otherwise the first of that
+// organisation. For a chat that names no organisation, the one the user last wrote to where that is one app alone. Otherwise the first app
 func (a *app) through(chat gateway.Chat) *account {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -325,8 +325,8 @@ func (a *app) Posted(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "The signature is wrong.", http.StatusForbidden)
 }
 
-// Hands a post to the host: a message as what the person wrote and sent, a tapped choice of a card as a press, and a tapped button of
-// the app's menu as what the button carries, as if the person wrote it
+// Hands a post to the host: a message as what the user wrote and sent, a tapped choice of a card as a press, and a tapped button of
+// the app's menu as what the button carries, as if the user wrote it
 func (a *app) arrived(one *account, m message) {
 	if m.From == "" {
 		return
@@ -349,9 +349,9 @@ func (a *app) arrived(one *account, m message) {
 	case "video":
 		out.Files = []gateway.File{{Kind: gateway.Video, Name: "video.mp4", ID: one.name + "|" + m.Media}}
 	case "location":
-		out.Text = fmt.Sprintf("[The person shared a place: %s at %v, %v]", m.Label, m.Latitude, m.Longitude)
+		out.Text = fmt.Sprintf("[The user shared a place: %s at %v, %v]", m.Label, m.Latitude, m.Longitude)
 	case "link":
-		out.Text = strings.TrimSpace(fmt.Sprintf("[The person shared a link: %s %s]\n%s", m.Title, m.URL, m.Description))
+		out.Text = strings.TrimSpace(fmt.Sprintf("[The user shared a link: %s %s]\n%s", m.Title, m.URL, m.Description))
 	case "event":
 		if m.EventKey == "" {
 			return
@@ -391,7 +391,7 @@ func (a *app) Acknowledge(ctx context.Context, press gateway.Press, text string)
 		"response_code": press.Token, "button": map[string]string{"replace_name": strs.Clip(strs.Line(text), 30)}}, nil)
 }
 
-// Reads the bytes of a file a person sent, which WeCom keeps for three days, through the app the person sent it to
+// Reads the bytes of a file a user sent, which WeCom keeps for three days, through the app the user sent it to
 func (a *app) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	name, media := "", file.ID
 	if at := strings.LastIndex(file.ID, "|"); at >= 0 {
@@ -416,12 +416,12 @@ func (a *app) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 		response.Body.Close()
 		var failed status
 		json.Unmarshal(said, &failed)
-		return nil, fmt.Errorf("WeCom would not hand the file out: %s.", strs.Filled(failed.Message, response.Status))
+		return nil, fmt.Errorf("WeCom refused the file download: %s.", strs.Filled(failed.Message, response.Status))
 	}
 	return response.Body, nil
 }
 
-// Posts one message to the person the chat is with, through the app
+// Posts one message to the user the chat is with, through the app
 func (a *app) say(ctx context.Context, one *account, chat gateway.Chat, kind string, content any) (string, error) {
 	var sent struct {
 		ID      string `json:"msgid"`
@@ -437,7 +437,7 @@ func (a *app) say(ctx context.Context, one *account, chat gateway.Chat, kind str
 	return sent.ID, nil
 }
 
-// Posts the message through the app the person last wrote to: its text, its choices as a card of buttons, then each file by its kind
+// Posts the message through the app the user last wrote to: its text, its choices as a card of buttons, then each file by its kind
 // with what the chat is told of one that went as a document though it was of another kind
 func (a *app) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	one := a.through(chat)

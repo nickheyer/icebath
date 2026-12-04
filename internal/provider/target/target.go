@@ -1,5 +1,5 @@
 // Package target is where a piece of work runs: a provider of the profile by its id and a model of it, with how hard and how fast the
-// model works and the models it falls back to; and the one resolver that turns a target into the provider and the route a request takes.
+// model works and the models it falls back to. And the one resolver that turns a target into the provider and the route a request takes.
 // The main model of a session, a mixture, a model shortcut, a helper model and a subagent are each a target
 package target
 
@@ -93,7 +93,7 @@ func (r Resolver) Viewed(seat *credentials.Seat) Read {
 }
 
 // Instance and route of the target on the profile of cfg, the account read as read gives: a model naming one of the profile's shortcuts
-// runs where the shortcut says; the provider by its id; the model given, else the provider's default model. An error a person reads when
+// runs where the shortcut says. The provider by its id. The model given, otherwise the provider's default model. An error a user reads when
 // the target names no provider, the profile has no provider of the id, or the provider can't take the request
 func (r Resolver) Resolve(cfg *config.Config, t Target, read Read) (provider.Instance, provider.Route, error) {
 	return r.At(cfg, r.Expand(cfg, t), read)
@@ -129,12 +129,12 @@ func (r Resolver) At(cfg *config.Config, t Target, read Read) (provider.Instance
 	return instance, route, err
 }
 
-// Shortcuts of the profile by name, each a target of a provider and a model; the provider empty for one that runs on the provider in effect
+// Shortcuts of the profile by name, each a target of a provider and a model. The provider empty for one that runs on the provider in effect
 func (r Resolver) Shortcuts(cfg *config.Config) map[string]Target {
 	return ReadShortcuts(cfg, r.Providers.ShortcutsKey())
 }
 
-// Shortcuts the settings keep under the key, by lowercased name, each a target of a provider and a model; one with no model left out
+// Shortcuts the settings keep under the key, by lowercased name, each a target of a provider and a model. One with no model left out
 func ReadShortcuts(cfg *config.Config, key string) map[string]Target {
 	if key == "" {
 		return nil
@@ -158,7 +158,7 @@ const (
 	ShortcutProvider = "provider"
 )
 
-// The target a model naming one of the profile's shortcuts stands for; false for a model that names none
+// The target a model naming one of the profile's shortcuts stands for. false for a model that names none
 func (r Resolver) Shortcut(cfg *config.Config, model string) (Target, bool) {
 	name := strings.ToLower(strings.TrimSpace(model))
 	if name == "" {
@@ -180,7 +180,7 @@ func (r Resolver) Split(cfg *config.Config, item string) (providerID, model stri
 	return "", item
 }
 
-// Targets of the fallback list, each entry a provider of the profile and a model; an entry that names no provider of the profile or no
+// Targets of the fallback list, each entry a provider of the profile and a model. An entry that names no provider of the profile or no
 // model is left out
 func (r Resolver) Fallbacks(cfg *config.Config, entries []string) []Target {
 	var out []Target
@@ -194,21 +194,21 @@ func (r Resolver) Fallbacks(cfg *config.Config, entries []string) []Target {
 	return out
 }
 
-// Id of the provider the text a person typed names: an id of the profile's, else the first provider of the kind, or of the kind of the
-// alias, it names; false for none
+// Id of the provider the text a user typed names: an id of the profile's, otherwise the first provider of the kind, or of the kind of the
+// alias, it names. false for none
 func (r Resolver) ProviderID(cfg *config.Config, text string) (string, bool) {
 	instance, ok := r.Providers.Named(cfg, strings.TrimSpace(text))
 	return instance.ID, ok
 }
 
-// An item of a list of models as the settings keep it, "<provider id>:<model>", from what a person typed: the part before the first colon
-// names the provider by its id, its kind or an alias of its kind. An error a person reads when it names no provider of the profile or no
+// An item of a list of models as the settings keep it, "<provider id>:<model>", from what a user typed: the part before the first colon
+// names the provider by its id, its kind or an alias of its kind. An error a user reads when it names no provider of the profile or no
 // model follows
 func (r Resolver) Canonical(cfg *config.Config, item string) (string, error) {
 	item = strings.TrimSpace(item)
 	before, after, ok := strings.Cut(item, ":")
 	if !ok {
-		return "", fmt.Errorf("%s names no provider. Write it as <provider id>:<model>.", item)
+		return "", fmt.Errorf("%s has no provider. Write it as <provider id>:<model>.", item)
 	}
 	id, found := r.ProviderID(cfg, before)
 	if !found {
@@ -216,12 +216,12 @@ func (r Resolver) Canonical(cfg *config.Config, item string) (string, error) {
 	}
 	model := strings.TrimSpace(after)
 	if model == "" {
-		return "", fmt.Errorf("%s names no model. Write it as <provider id>:<model>.", item)
+		return "", fmt.Errorf("%s has no model. Write it as <provider id>:<model>.", item)
 	}
 	return providerconfig.Pair(id, model), nil
 }
 
-// A value a person writes to a setting holding a provider, as the settings keep it: the id of the provider the text names, the words
+// A value a user writes to a setting holding a provider, as the settings keep it: the id of the provider the text names, the words
 // given as they are, a reference to a variable as it is written
 func (r Resolver) ProviderValue(cfg *config.Config, value any, words ...string) any {
 	text, ok := value.(string)
@@ -239,7 +239,7 @@ func (r Resolver) ProviderValue(cfg *config.Config, value any, words ...string) 
 }
 
 // Why a value kept in a setting holding a provider can't be used, nil when it can: a provider of the profile by its id, one of the words
-// given, or nothing; a reference to a variable judged by what it names
+// given, or nothing. A reference to a variable judged by what it names
 func (r Resolver) CheckProvider(cfg *config.Config, value any, words ...string) error {
 	text, _ := cfg.Expanded(value).(string)
 	if text = strings.TrimSpace(text); text == "" || slices.Contains(words, text) {
@@ -251,8 +251,8 @@ func (r Resolver) CheckProvider(cfg *config.Config, value any, words ...string) 
 	return fmt.Errorf("The profile %s has no provider %s. Add it in /providers.", cfg.Profile(), text)
 }
 
-// A list of models a person writes, as the settings keep it: every item "<provider id>:<model>", a reference to a variable as it is
-// written; an error a person reads for an item that names no provider of the profile or no model
+// A list of models a user writes, as the settings keep it: every item "<provider id>:<model>", a reference to a variable as it is
+// written. An error a user reads for an item that names no provider of the profile or no model
 func (r Resolver) CanonicalList(cfg *config.Config, value any) (any, error) {
 	var items []any
 	switch list := value.(type) {
@@ -284,8 +284,8 @@ func (r Resolver) CanonicalList(cfg *config.Config, value any) (any, error) {
 	return out, nil
 }
 
-// Guard of a setting holding a provider of the profile, such as the provider of subagents: what a person types is kept as the id of the
-// provider it names; one the profile has not got is refused. The words given are taken as they are
+// Guard of a setting holding a provider of the profile, such as the provider of subagents: what a user types is kept as the id of the
+// provider it names. One the profile has not got is refused. The words given are taken as they are
 func (r Resolver) ProviderGuard(words ...string) config.Guard {
 	check := func(cfg *config.Config, _ string, value any) error {
 		return r.CheckProvider(cfg, value, words...)
@@ -299,7 +299,7 @@ func (r Resolver) ProviderGuard(words ...string) config.Guard {
 	}}
 }
 
-// Guard of a list of models, such as fallback models: every item a person types is kept as "<provider id>:<model>"; an item that names
+// Guard of a list of models, such as fallback models: every item a user types is kept as "<provider id>:<model>". An item that names
 // no provider of the profile or no model is refused
 func (r Resolver) ListGuard() config.Guard {
 	return config.Guard{

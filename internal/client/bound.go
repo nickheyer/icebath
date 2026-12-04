@@ -21,18 +21,18 @@ import (
 const pingAnswer = 15 * time.Second
 
 // Asks the server over the connection whether it still answers, within the context: nil, or any refusal, when it answered. The window is
-// handed one by whoever knows the server's services (main.go hands over the server facet's); with none, a stream is never let go for
+// handed one by whoever knows the server's services (main.go hands over the server facet's). With none, a stream is never let go for
 // going quiet, and its connection is kept alive by its transport alone
 type Pinger func(ctx context.Context, conn *connect.Client) error
 
-// What the calls of a window wait as the window says: the wait set, read as each call is made, and what asks the person whether a call
-// its server did not answer in time goes again, false for one given up; a window with no one to ask gives such a call up at once
+// What the calls of a window wait as the window says: the wait set, read as each call is made, and what asks the user whether a call
+// its server did not answer in time goes again, false for one given up. A window with no one to ask gives such a call up at once
 type waiting struct {
 	wait func() time.Duration
 	ask  func(*calls.TimedOut) bool
 }
 
-// Has the calls of the window wait as the wait set says from the next one on, and ask the person through ask about a call its server did
+// Has the calls of the window wait as the wait set says from the next one on, and ask the user through ask about a call its server did
 // not answer in time
 func (w *Window) Waits(wait func() time.Duration, ask func(*calls.TimedOut) bool) {
 	w.waiting.Store(&waiting{wait: wait, ask: ask})
@@ -65,7 +65,7 @@ func (w *Window) waited() time.Duration {
 	return 0
 }
 
-// Whether the call its server did not answer in time goes again, as the person says; false where no one is asked
+// Whether the call its server did not answer in time goes again, as the user says. false where no one is asked
 func (w *Window) asked(timed *calls.TimedOut) bool {
 	if w == nil {
 		return false
@@ -128,8 +128,8 @@ func (b *bounds) answered() {
 	b.heard.Store(time.Now().UnixNano())
 }
 
-// Whether the server of the connection still answers: so when a call was answered within the wait, else as it answers being asked now,
-// within the wait. One asking goes on at a time, its answer shared by every stream that asked meanwhile; a context that ends first takes
+// Whether the server of the connection still answers: so when a call was answered within the wait, otherwise as it answers being asked now,
+// within the wait. One asking goes on at a time, its answer shared by every stream that asked meanwhile. A context that ends first takes
 // the server as answering, so nothing is let go for it
 func (b *bounds) answers(ctx context.Context, wait time.Duration) bool {
 	if time.Since(time.Unix(0, b.heard.Load())) < wait {
@@ -176,7 +176,7 @@ func (b *bounds) probe(wait time.Duration) bool {
 	return err == nil || ctx.Err() == nil
 }
 
-// A call answered at once, given up once its deadline passed: the person is asked whether it goes again, and it goes again as it went, its
+// A call answered at once, given up once its deadline passed: the user is asked whether it goes again, and it goes again as it went, its
 // caller none the wiser but for the time it took
 type prompted struct {
 	bounds   *bounds
@@ -223,7 +223,7 @@ func (p *prompted) timedOut() error {
 }
 
 // The call as one its server did not answer in time: one that may change something, as calls.Repeatable has it, is said to have perhaps
-// been done already, both where the person is asked whether it goes again and where it is given up
+// been done already, both where the user is asked whether it goes again and where it is given up
 func (p *prompted) unanswered() *calls.TimedOut {
 	repeatable := calls.Repeatable(p.spec.Procedure, p.spec.IdempotencyLevel != connect.IdempotencyUnknown)
 	return &calls.TimedOut{Procedure: p.spec.Procedure, Wait: p.deadline, Changes: !repeatable}
@@ -258,7 +258,7 @@ func (p *prompted) failed(err error) error {
 	return err
 }
 
-// Reads the answer; a call its server did not answer in time goes again for as long as the person asks it to, else is given up
+// Reads the answer. A call its server did not answer in time goes again for as long as the user asks it to, otherwise is given up
 func (p *prompted) Receive(msg any) error {
 	for {
 		stream, _ := p.now()
@@ -274,7 +274,7 @@ func (p *prompted) Receive(msg any) error {
 		p.mu.Lock()
 		request, sent, closeSent := p.request, p.sent, p.closeSent
 		p.mu.Unlock()
-		// The person is asked knowing whether it may have been done already, and alone decides that it goes again
+		// The user is asked knowing whether it may have been done already, and alone decides that it goes again
 		if !sent || !p.bounds.window.asked(p.unanswered()) || p.parent.Err() != nil {
 			return p.timedOut()
 		}
@@ -298,7 +298,7 @@ func (p *prompted) Receive(msg any) error {
 	}
 }
 
-// Lets the call go; a call given up for its deadline closes without a word of its own, its caller told why already
+// Lets the call go. A call given up for its deadline closes without a word of its own, its caller told why already
 func (p *prompted) Close() error {
 	stream, expired := p.now()
 	err := stream.Close()

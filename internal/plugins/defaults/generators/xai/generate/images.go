@@ -45,7 +45,7 @@ var pictures = []picture{
 
 var aspectRatios = map[string]string{"landscape": "16:9", "square": "1:1", "portrait": "9:16"}
 
-// Picture models as the live list gives them with the known ones' text, the known ones it leaves out after them; the known ones alone
+// Picture models as the live list gives them with the known ones' text, the known ones it leaves out after them. The known ones alone
 // when the list can't be read
 type catalog struct {
 	order  []string
@@ -114,7 +114,7 @@ func (s *Services) imageModels(ctx context.Context, cfg *config.Config) []genera
 	return out
 }
 
-// Model the call draws with: the one image_gen.xai.model names when the catalog has it, else the default
+// Model the call draws with: the one image_gen.xai.model names when the catalog has it, otherwise the default
 func (s *Services) model(c catalog, name string) string {
 	if _, ok := c.models[strings.TrimSpace(name)]; ok && strings.TrimSpace(name) != "" {
 		return strings.TrimSpace(name)
@@ -122,7 +122,7 @@ func (s *Services) model(c catalog, name string) string {
 	return defaultImageModel
 }
 
-// Model an edit takes: the one image_gen.xai.model names when it reads pictures, else the quality model
+// Model an edit takes: the one image_gen.xai.model names when it reads pictures, otherwise the quality model
 func (s *Services) editing(c catalog, name string) string {
 	chosen := strings.TrimSpace(name)
 	if p, ok := c.models[chosen]; ok && slices.Contains(p.inputs, "image") {
@@ -172,8 +172,8 @@ func field(job *generation.Job, source string) (map[string]any, error) {
 	return map[string]any{"url": generation.DataURL("image/"+extension, data), "type": "image_url"}, nil
 }
 
-// Draws through images/generations or edits through images/edits, the picture kept in xAI storage with a public link when it is on, else
-// in the cache
+// Draws through images/generations or edits through images/edits, the picture kept in xAI storage with a public link when it is on,
+// otherwise in the cache
 func (s *Services) draw(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	cfg := job.Config
 	bearer, ok := s.bearer(ctx, cfg)

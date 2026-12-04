@@ -37,7 +37,7 @@ const (
 	reviewSkills = 8
 	reviewGoal   = "Act as an independent senior reviewer. Thoroughly review the work presented in the conversation excerpt provided in your context: " +
 		"investigate any code, pull request, branch, commit, documentation, design, or other artifact it references (open the PR, read the diff, run " +
-		"the code or tests where feasible) rather than judging from the excerpt alone. Produce a full, structured review: what the work does, whether " +
+		"the code or tests where feasible) rather than judging only from the excerpt. Produce a full, structured review: what the work does, whether " +
 		"it is correct and complete, concrete defects or risks found (with file/line references where possible), what was verified vs. only read, and " +
 		"a clear final verdict with recommended next steps."
 )
@@ -193,7 +193,7 @@ func reviewBrief(snapshot [][2]string, instructions string, skills []string) (st
 		goal = "Review: " + focus
 	}
 	goal = strs.Fit(goal, 80, "...")
-	lines := []string{reviewGoal, "", "You were spawned by the /review command. The following is an excerpt of the most recent conversation between the user " +
+	lines := []string{reviewGoal, "", "You were spawned by the /review command. The following is an excerpt from the most recent conversation between the user " +
 		"and their primary agent. It is your starting evidence, and the work to review is referenced in it.", "", "--- Recent conversation (oldest first) ---"}
 	for _, m := range snapshot {
 		label := "[PRIMARY AGENT]"

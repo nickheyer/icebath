@@ -42,7 +42,7 @@ type scope struct {
 	ctx context.Context
 	cfg *config.Config
 	env *tools.Env
-	// Call it runs for, which a screenshot shows the person a thumbnail through; nil outside a call
+	// Call it runs for, which a screenshot shows the user a thumbnail through. nil outside a call
 	call *tools.Call
 }
 
@@ -189,7 +189,7 @@ type connectionError struct{ err error }
 func (e *connectionError) Error() string { return e.err.Error() }
 func (e *connectionError) Unwrap() error { return e.err }
 
-// Request address of an http or https address with a host, else why it can't be sent
+// Request address of an http or https address with a host, otherwise why it can't be sent
 func prepare(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -202,7 +202,7 @@ func prepare(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("The Camofox address “%s” starts with %s://, but it must start with http:// or https://.", raw, u.Scheme)
 	}
 	if u.Host == "" {
-		return nil, fmt.Errorf("The Camofox address “%s” names no computer. Give one such as http://localhost:9377.", raw)
+		return nil, fmt.Errorf("The Camofox address “%s” has no host. Give an address such as http://localhost:9377.", raw)
 	}
 	return u, nil
 }
@@ -231,7 +231,7 @@ func readIdle(body io.ReadCloser, limit time.Duration) ([]byte, error) {
 	}
 }
 
-// Address of Camofox as the settings write it, every ${NAME} kept, which an error says in the place of the address it comes to; empty when
+// Address of Camofox as the settings write it, every ${NAME} kept, which an error says in the place of the address it comes to. Empty when
 // none is set
 func (s *scope) shownURL() string {
 	if s.url() == "" {
@@ -240,7 +240,7 @@ func (s *scope) shownURL() string {
 	return strings.TrimRight(strings.TrimSpace(cast.ToString(s.cfg.Written(camofoxconfig.URL))), "/")
 }
 
-// One HTTP call, the connect and each read held to the timeout; direct skips proxies and redirects. An error says the address of Camofox
+// One HTTP call, the connect and each read held to the timeout. Direct skips proxies and redirects. An error says the address of Camofox
 // as the settings write it
 func (s *scope) send(method, raw string, headers http.Header, params url.Values, body any, timeout int64, direct bool) (answer *reply,
 	err error) {
@@ -383,7 +383,7 @@ func (s *scope) connectionMessage() string {
 	return fmt.Sprintf("Cannot connect to Camofox at %s. Is the server running? Start with: npm start (in camofox-browser dir) or: %s", s.url(), dockerHint)
 }
 
-// Field of a decoded object, def when missing; an error for a value that is no object
+// Field of a decoded object, def when missing. An error for a value that is no object
 func field(v any, key string, def any) (any, error) {
 	if o, ok := v.(map[string]any); ok {
 		if val, has := o[key]; has {
@@ -662,9 +662,9 @@ func (s *scope) cleanupTask(task string) {
 func (s *scope) identityMode() string {
 	switch {
 	case s.identityOverride("") != nil:
-		return "The user you chose, as User on the Camofox page of /browser or with CAMOFOX_USER_ID"
+		return "The user from User on the Camofox page in /browser, or from CAMOFOX_USER_ID"
 	case s.managed():
-		return "One user for every session of this profile, so sign-ins last"
+		return "One user for every session in this profile, so sign-ins last"
 	}
 	return "A new user for each session"
 }

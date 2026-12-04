@@ -41,7 +41,7 @@ func (n *Notifier) Sources() []runner.Source { return nil }
 
 // The notifier as a service of this icebath
 func (n *Notifier) Service() runner.Service {
-	return runner.Service{Name: "kanban.news", Title: "Kanban news", About: "Tells the chats and sessions that follow tasks what became of them",
+	return runner.Service{Name: "kanban.news", Title: "Kanban news", About: "Sends task updates to the chats and sessions that follow them",
 		Claims: true}
 }
 
@@ -87,9 +87,9 @@ func (n *Notifier) look(ctx context.Context) bool {
 	if off := !n.config.GetBool(kanbanconfig.Notify); off != n.off {
 		n.off = off
 		if off {
-			log.Info().Msg("The chats and sessions that follow tasks are not told what became of them while the settings turn that off")
+			log.Info().Msg("Task updates for following chats and sessions are turned off in the settings")
 		} else {
-			log.Info().Msg("The chats and sessions that follow tasks are told what became of them again")
+			log.Info().Msg("Task updates for following chats and sessions are turned on again")
 		}
 	}
 	if n.off {
@@ -122,7 +122,7 @@ func (n *Notifier) look(ctx context.Context) bool {
 func (n *Notifier) board(ctx context.Context, slug string, served map[string]bool) bool {
 	store, err := n.boards.Open(slug)
 	if err != nil {
-		log.Debug().Str("board", slug).Err(err).Msg("A board whose follows are told could not be opened")
+		log.Debug().Str("board", slug).Err(err).Msg("A board with pending follow updates could not be opened")
 		return false
 	}
 	if time.Since(n.swept[slug]) >= sweep {
@@ -131,15 +131,15 @@ func (n *Notifier) board(ctx context.Context, slug string, served map[string]boo
 		purged, err := store.Purge(ctx, retention)
 		switch {
 		case err != nil:
-			log.Debug().Str("board", slug).Err(err).Msg("The follows of tasks done or blocked a while could not be dropped")
+			log.Debug().Str("board", slug).Err(err).Msg("The follows for long-done or long-blocked tasks could not be dropped")
 		case purged > 0:
 			log.Info().Str("board", slug).Int("follows", purged).Dur("retention", retention).
-				Msg("Dropped the follows of tasks done or blocked longer than the settings keep them")
+				Msg("Dropped the follows for tasks done or blocked past the configured retention")
 		}
 	}
 	subs, err := store.Subscriptions(ctx, "", nil)
 	if err != nil {
-		log.Warn().Str("board", slug).Err(err).Msg("The follows of a board could not be read")
+		log.Warn().Str("board", slug).Err(err).Msg("A board's follows could not be read")
 		return false
 	}
 	// Newest event of each followed task a follow is told of, read once a look
@@ -186,7 +186,7 @@ func (n *Notifier) reached(sub board.Subscription) bool {
 func (n *Notifier) latest(ctx context.Context, store *board.Store, task string) int64 {
 	events, _, err := store.Events(ctx, board.EventQuery{Task: task, Kinds: kinds, Limit: 1})
 	if err != nil {
-		log.Debug().Str("board", store.Slug()).Str("task", task).Err(err).Msg("The news of a followed task could not be read")
+		log.Debug().Str("board", store.Slug()).Str("task", task).Err(err).Msg("A followed task's updates could not be read")
 		return 0
 	}
 	if len(events) == 0 {

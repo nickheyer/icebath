@@ -8,7 +8,7 @@ import (
 	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
 )
 
-// The default strategy: every task runs where the delegation settings say, else where the agent that delegated runs
+// The default strategy: every task runs where the delegation settings say, otherwise where the agent that delegated runs
 type backend struct{}
 
 func Register(registry *delegation.Registry) {
@@ -19,7 +19,7 @@ func (backend) Backends() []delegation.Backend {
 	return []delegation.Backend{{
 		Name:    delegation.Default,
 		Title:   "Built-in",
-		Summary: "Run subagents on the subagent settings, else on the agent's model",
+		Summary: "Run subagents on the subagent settings, otherwise on the agent's model",
 		Route:   route,
 	}}
 }

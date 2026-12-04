@@ -5,7 +5,7 @@ package icebath.plugins.web.v1;
 service WebService {
   // Web backends of a profile and how each of them stands
   rpc List(ListRequest) returns (ListResponse);
-  // Chooses what a backend is used for and its plan, clearing what the choice replaces, and says what is in use for what now; no backend
+  // Chooses what a backend is used for and its plan, clearing what the choice replaces, and says what is in use for what now. No backend
   // leaves every choice to Automatic
   rpc Choose(ChooseRequest) returns (ChooseResponse);
 }
@@ -23,7 +23,7 @@ message Plan {
   // What to ask for the key, and where to get one
   string prompt = 6;
   string link = 7;
-  // What a person gives before the plan works
+  // What a user gives before the plan works
   Needs needs = 8;
   // Kind of provider whose sign-in the plan runs on, empty for none
   string sign_in = 9;
@@ -35,7 +35,7 @@ enum Needs {
   // Nothing: it answers as it is
   NEEDS_NOTHING = 1;
   NEEDS_API_KEY = 2;
-  // The address of a server of the person's own
+  // The address of a server of the user's own
   NEEDS_ADDRESS = 3;
   // A sign-in at a provider
   NEEDS_SIGN_IN = 4;
@@ -62,7 +62,7 @@ message Backend {
   bool rotating = 11;
   // Used only once chosen by name
   bool explicit = 12;
-  // Settings a person sets to use it
+  // Settings a user sets to use it
   repeated string settings = 13;
   repeated Plan plans = 14;
   // How it stands in the state words, such as In use, Ready, Free or Needs an API key
@@ -110,7 +110,7 @@ message ChooseRequest {
   // Backend chosen, empty for Automatic
   string backend = 2;
   Use use = 3;
-  // Plan of the backend: free, paid or auto; empty leaves it as it is
+  // Plan of the backend: free, paid or auto. Empty leaves it as it is
   string plan = 4;
 }
 

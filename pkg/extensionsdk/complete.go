@@ -22,11 +22,11 @@ type CompleteCall struct {
 	SchemaName string
 	// Pictures the question is about, at most 16 and 20 MB in all
 	Images []CompleteImage
-	// Session of the profile the call is for, whose usage counts it; none for a call of the extension's own
+	// Session of the profile the call is for, whose usage counts it. None for a call of the extension's own
 	SessionID string
 }
 
-// A picture of a question: its bytes and their type, such as image/png, told from the bytes when empty; or the path of a file the grants
+// A picture of a question: its bytes and their type, such as image/png, told from the bytes when empty. Or the path of a file the grants
 // of the manifest let the extension read, its own data folder among them, in place of the bytes
 type CompleteImage struct {
 	Mime string
@@ -35,7 +35,7 @@ type CompleteImage struct {
 }
 
 // What a helper model answered: its text, for a question with a schema the JSON alone and that JSON read into JSON as encoding/json reads
-// it; why it stopped, the provider and model that answered, what it took, and the dollars it cost where the price of its model is known
+// it. Why it stopped, the provider and model that answered, what it took, and the dollars it cost where the price of its model is known
 type CompleteReply struct {
 	Text                    string
 	JSON                    any
@@ -47,7 +47,7 @@ type CompleteReply struct {
 func (h *host) Completion(ctx context.Context, call CompleteCall) (CompleteReply, error) {
 	schema, err := structOf(call.Schema)
 	if err != nil {
-		return CompleteReply{}, fmt.Errorf("the schema of the answer is no JSON object: %w", err)
+		return CompleteReply{}, fmt.Errorf("the answer schema is not a JSON object: %w", err)
 	}
 	request := &protocolv1.Complete{System: call.System, Prompt: call.Prompt, MaxTokens: count(call.MaxTokens), Schema: schema,
 		SchemaName: call.SchemaName, Session: call.SessionID}

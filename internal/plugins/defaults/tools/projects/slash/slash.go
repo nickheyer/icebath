@@ -19,7 +19,7 @@ func Register(registry *slash.Registry, verbs *server.Verbs) {
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
 		{Name: "projects", Usage: "[list|show|create|switch|use|rename|describe|icon|add|remove|main|label|bind|unbind|archive|restore|" +
-			"delete] …", Help: "Named groups of folders this session can work in", Run: c.projects},
+			"delete] ...", Help: "Named groups of folders this session can work in", Run: c.projects},
 		{Name: "cd", Usage: "[folder]", Help: "Move this session to work in another folder", Run: c.cd},
 	}
 }

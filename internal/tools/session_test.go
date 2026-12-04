@@ -6,8 +6,8 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// A command of a session of a chat app is told the chat as the gateway recorded it and the person where the session is theirs alone,
-// one of a session the person keeps here its id alone, and every other name is cleared
+// A command of a session of a chat app is told the chat as the gateway recorded it and the user where the session is theirs alone,
+// one of a session the user keeps here its id alone, and every other name is cleared
 func TestCommandsAreToldTheChatOfTheirSession(t *testing.T) {
 	group := `{"platform":"telegram","chat_id":"-100","chat_name":"Crew","chat_type":"group","thread_id":"7","scope_id":"s1",` +
 		`"user_id":"42","user_name":"Ada"}`

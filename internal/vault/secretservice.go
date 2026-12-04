@@ -48,7 +48,7 @@ func nativeKeyring() (keyring, error) {
 }
 
 // Longest what viable found stands before the session bus is asked again. It finds whether the bus answers and whether the Secret Service
-// runs or can be started, which a person changes only by starting, stopping or installing it; whether the keychain is locked is no part of
+// runs or can be started, which a user changes only by starting, stopping or installing it. Whether the keychain is locked is no part of
 // it, every read and write of an entry asking that of the service itself
 const viableFor = 5 * time.Second
 
@@ -61,7 +61,7 @@ var viability struct {
 	probing chan struct{}
 }
 
-// What viable finds for the session bus of this process, as it found within viableFor; one probe runs at a time, and calls that come while
+// What viable finds for the session bus of this process, as it found within viableFor. One probe runs at a time, and calls that come while
 // it runs take its answer
 func reachable() error {
 	address := os.Getenv("DBUS_SESSION_BUS_ADDRESS")
@@ -119,7 +119,7 @@ func viable() error {
 	if names, _ := out[0].([]any); slices.Contains(names, any(ssBus)) {
 		return nil
 	}
-	return errors.New("The Secret Service, the keychain of your desktop, is not running and can't be started.")
+	return errors.New("The Secret Service, your desktop's keychain, is not running and can't be started.")
 }
 
 // Failures of the Secret Service under the classes they mean

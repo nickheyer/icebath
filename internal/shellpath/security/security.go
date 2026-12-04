@@ -16,14 +16,14 @@ type checks struct {
 	shells *shellpath.ShellPath
 }
 
-// Registers the check of the folders icebath puts on the person's PATH
+// Registers the check of the folders icebath puts on the user's PATH
 func Register(host *security.Security, sh *shellpath.ShellPath) {
 	c := checks{shells: sh}
 	host.Register(security.Checks{{Name: "shellpath.folders", Title: "Folders icebath put on PATH", Global: true, Run: c.folders}})
 }
 
-// Whether others may change what is in a folder icebath put first on the person's PATH, so they could put a program of their own there
-// under the name of icebath or of any command the person types, which then runs as the person
+// Whether others may change what is in a folder icebath put first on the user's PATH, so they could put a program of their own there
+// under the name of icebath or of any command the user types, which then runs as the user
 func (c checks) folders(context.Context, *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, dir := range c.shells.Folders() {
@@ -32,8 +32,8 @@ func (c checks) folders(context.Context, *config.Config) ([]security.Finding, er
 			continue
 		}
 		finding := security.Finding{Key: dir, Severity: security.High, Title: "Others can put programs in a folder icebath put on PATH",
-			About: "Others may change what is in " + open + ", which holds " + dir + ", a folder your shells look in first: a program they put " +
-				"there under the name of icebath, or of a command you type, runs as you.",
+			About: "Others may change the contents of " + open + ", which contains " + dir + ", a folder your shells search first. A program they put " +
+				"there named icebath, or named like any command you type, runs as you.",
 			Fix: "Let only you, or the administrators, change " + open + "."}
 		if security.Owned(open) {
 			finding.Repairs = "Takes the right to change what is in " + open + " away from everyone but you."

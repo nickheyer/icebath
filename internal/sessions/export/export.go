@@ -54,7 +54,7 @@ func seconds(t *timestamppb.Timestamp) any {
 	return float64(t.AsTime().UnixNano()) / 1e9
 }
 
-// Messages a person reads of a stored transcript: those taken back by an undo left out
+// Messages a user reads of a stored transcript: those taken back by an undo left out
 func Kept(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return slices.DeleteFunc(slices.Clone(messages), func(m *sessionsv1.Message) bool { return m.GetRemoved() })
 }
@@ -286,7 +286,7 @@ func DefaultName(id, format string) string {
 	return "icebath_session_" + kept + "." + format
 }
 
-// Messages of a transcript a person reads: the system ones left out
+// Messages of a transcript a user reads: the system ones left out
 func shown(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return slices.DeleteFunc(slices.Clone(messages), func(m *sessionsv1.Message) bool { return m.GetRole() == sessionsv1.Role_ROLE_SYSTEM })
 }
@@ -423,8 +423,8 @@ func frontValue(value any) string {
 	return string(data)
 }
 
-// Markdown or QMD export of a session, or of its compression lineage oldest first, that carries a digest of itself; and how many messages it
-// holds
+// Markdown or QMD export of a session, or of its compression lineage oldest first, that carries a digest of itself. And how many messages
+// it holds
 func Memory(segments []*sessionsv1.Transcript, format string, at time.Time) ([]byte, int) {
 	head := segments[len(segments)-1].GetSession()
 	root := segments[0].GetSession()
@@ -518,7 +518,7 @@ func Verify(data []byte, id string, count int) error {
 	case !strings.Contains(text, fmt.Sprintf("- Exported messages: `%d`", count)):
 		return errors.New("the file holds another number of messages than the session")
 	case !strings.Contains(text, "- Session id: `"+id+"`"):
-		return errors.New("the file names another session")
+		return errors.New("the file belongs to another session")
 	}
 	return nil
 }

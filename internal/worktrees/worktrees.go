@@ -18,7 +18,7 @@ import (
 
 // What a feature that works in trees adds to their upkeep, each part left nil when it has none
 type Hooks struct {
-	// Why the feature still needs the tree, such as a scheduled job that runs in it; empty when it doesn't
+	// Why the feature still needs the tree, such as a scheduled job that runs in it. Empty when it doesn't
 	Holds func(ctx context.Context, tree string) string
 	// Lets go of what the feature keeps rooted in the tree, such as language servers, before the tree is removed
 	Release func(tree string)
@@ -117,7 +117,7 @@ func (w *Worktrees) github(cfg *config.Config) map[string]string {
 	return w.terminal.ChildEnv(cfg, extra)
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (w *Worktrees) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = w
@@ -131,7 +131,7 @@ type Settings struct {
 	ArchiveDirty bool
 	// Largest untracked file in MB an archive takes, any for zero
 	ArchiveMaxFileMB float64
-	// Days an archive is kept, for good for zero, and that length in words as a person is told it: as the settings write it when they name
+	// Days an archive is kept, for good for zero, and that length in words as a user is told it: as the settings write it when they name
 	// a variable, so no log shows the variable's value
 	ArchiveRetentionDays float64
 	ArchiveRetention     string

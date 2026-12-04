@@ -181,7 +181,7 @@ func extract(reply string) ([]*sessionsv1.ToolCall, string) {
 }
 
 // How much of a reply being written can be shown now: all of it up to where a call starts, or could be starting, since calls are for
-// icebath to run and never for the person to read
+// icebath to run and never for the user to read
 func shown(reply string) int {
 	if at := strings.Index(reply, opening); at >= 0 {
 		return at

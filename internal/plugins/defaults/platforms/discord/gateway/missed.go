@@ -110,7 +110,7 @@ func (b *bot) bookPath() string {
 	return ""
 }
 
-// The ledger, read from its file the first time, nil while the bot's own user is not known; the lock held
+// The ledger, read from its file the first time, nil while the bot's own user is not known. The lock held
 func (b *bot) kept() *ledger {
 	if b.book != nil {
 		return b.book
@@ -122,7 +122,7 @@ func (b *bot) kept() *ledger {
 	book := &ledger{}
 	if data, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(data, book); err != nil {
-			b.link.Log().Warn().Err(err).Msg("What the catch up on missed messages of Discord kept could not be read, so it starts anew")
+			b.link.Log().Warn().Err(err).Msg("The saved Discord catch-up state could not be read, so catch-up starts over")
 			book = &ledger{}
 		}
 	}
@@ -323,11 +323,11 @@ func (b *bot) write() {
 		err = fsx.Write(path, data, 0o600)
 	}
 	if err != nil {
-		b.link.Log().Warn().Err(err).Msg("What the catch up on missed messages of Discord keeps could not be written")
+		b.link.Log().Warn().Err(err).Msg("The Discord catch-up state could not be written")
 	}
 }
 
-// Discord said the bot is ready, as it does once a gateway opened anew: what was sent meanwhile is caught up on, where the profile has
+// Discord said the bot is ready, as it does once a gateway opened again: what was sent meanwhile is caught up on, where the profile has
 // it so, once the servers Discord has yet to tell of came
 func (b *bot) ready(r *discordgo.Ready) {
 	if r == nil || !b.link.Config.GetBool(discordconfig.Missed) {
@@ -403,7 +403,7 @@ func (b *bot) catchUp(ctx context.Context) {
 		if !ok {
 			continue
 		}
-		// What calls for no answer is handed on all the same, as what was said in the chat; what calls for one is answered once
+		// What calls for no answer is handed on all the same, as what was said in the chat. What calls for one is answered once
 		addressed := out.Mentioned || out.Chat.Kind == gateway.Direct || !mention || b.free(out.Chat) || b.started(out.Chat)
 		if addressed && b.replied(ctx, m) {
 			b.answered(m.ID)
@@ -445,7 +445,7 @@ func (b *bot) unanswered(ctx context.Context, since time.Time, tries int) []*dis
 		m, err := b.session.ChannelMessage(each.channel, each.id, discordgo.WithContext(ctx))
 		if err != nil {
 			// A message that is gone, or a channel the bot no longer reads, is answered no more
-			b.link.Log().Debug().Str("channel", each.channel).Err(err).Msg("A missed message of Discord could not be read again")
+			b.link.Log().Debug().Str("channel", each.channel).Err(err).Msg("A missed Discord message could not be fetched again")
 			continue
 		}
 		if channel, err := b.channel(each.channel); err == nil && m.GuildID == "" {
@@ -513,7 +513,7 @@ func (b *bot) catchable() []*discordgo.Channel {
 				copied := *channel
 				add(&copied)
 			} else {
-				b.link.Log().Debug().Str("channel", name).Err(err).Msg("A catch-up channel of Discord could not be read")
+				b.link.Log().Debug().Str("channel", name).Err(err).Msg("A Discord catch-up channel could not be read")
 			}
 		default:
 			for _, channel := range all {
@@ -585,7 +585,7 @@ func (b *bot) threads(ctx context.Context, channel *discordgo.Channel, since tim
 	for ctx.Err() == nil {
 		page, err := b.session.ThreadsArchived(channel.ID, before, 100, discordgo.WithContext(ctx))
 		if err != nil {
-			b.link.Log().Debug().Str("channel", channel.ID).Err(err).Msg("The archived threads of a channel of Discord could not be read")
+			b.link.Log().Debug().Str("channel", channel.ID).Err(err).Msg("A Discord channel's archived threads could not be read")
 			break
 		}
 		for _, thread := range page.Threads {
@@ -625,7 +625,7 @@ func (b *bot) after(ctx context.Context, channel *discordgo.Channel, since time.
 		asked := min(most-len(found), 100)
 		page, err := b.session.ChannelMessages(channel.ID, asked, before, "", "", discordgo.WithContext(ctx))
 		if err != nil {
-			b.link.Log().Debug().Str("channel", channel.ID).Err(err).Msg("A channel of Discord could not be read for missed messages")
+			b.link.Log().Debug().Str("channel", channel.ID).Err(err).Msg("A Discord channel could not be read for missed messages")
 			break
 		}
 		done := len(page) < asked

@@ -33,7 +33,7 @@ type row struct {
 	advanced bool
 }
 
-// Heading the row is listed under: the feature of its program, else upkeep or the options
+// Heading the row is listed under: the feature of its program, otherwise upkeep or the options
 func (r row) group() string {
 	switch {
 	case r.program != nil:
@@ -50,7 +50,7 @@ type job struct {
 	run                func(l *cards.List) tea.Cmd
 }
 
-// Shows the page, then reads the programs and the options; an argument opens the page of that program
+// Shows the page, then reads the programs and the options. An argument opens the page of that program
 func (p *page) open(argument string) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
@@ -134,7 +134,7 @@ func same[R comparable](rows, before []R, cells, was [][]string) [][]string {
 // Opens the page of the program the argument names, saying so when there is none of that name
 func (p *page) opened(name string) tea.Cmd {
 	if p.program(name) == nil {
-		return p.hub.Fail("No feature of icebath needs a program called " + name + ".")
+		return p.hub.Fail("No icebath feature needs a program called " + name + ".")
 	}
 	return p.programPage(name)
 }
@@ -327,9 +327,9 @@ func (p *page) jobs() []*job {
 				})
 				return nil
 			}},
-		{title: "Variables", about: "What other programs need to run the installed ones", verb: "show",
+		{title: "Variables", about: "Environment variables for running the installed programs", verb: "show",
 			run: func(*cards.List) tea.Cmd { return p.variables("Variables", nil) }},
-		{title: "History", about: "What the installs, checks and updates of this profile did", verb: "open",
+		{title: "History", about: "This profile's installs, checks and updates", verb: "open",
 			run: func(*cards.List) tea.Cmd { return p.history() }},
 	}
 }

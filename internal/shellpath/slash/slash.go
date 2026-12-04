@@ -45,13 +45,13 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 
 // help returns what /path does.
 func help() string {
-	return "/path\nSays how the shells of this computer find icebath, the commands of your profiles and the completions."
+	return "/path\nShows how this computer's shells find icebath, your profile commands and the completions."
 }
 
 // said returns the report as text, by its parts, with what to do about each thing that is wrong.
 func said(report shellpath.Report) string {
 	var b strings.Builder
-	b.WriteString("How the shells of this computer find icebath:\n")
+	b.WriteString("How this computer's shells find icebath:\n")
 	group := ""
 	for _, it := range report.Items {
 		if it.Group != group {
@@ -75,7 +75,7 @@ func said(report shellpath.Report) string {
 		for i, file := range files {
 			named[i] = fsx.Tilde(file)
 		}
-		b.WriteString("\nThe /path page of a terminal of icebath on this computer writes " + strs.And(named) + ".")
+		b.WriteString("\nThe /path page in an icebath terminal on this computer writes " + strs.And(named) + ".")
 	}
 	if report.Running != "" {
 		b.WriteString("\nThis shell: " + report.Running)

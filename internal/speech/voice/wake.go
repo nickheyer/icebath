@@ -430,7 +430,7 @@ func (d *detector) run(stop chan struct{}, ready chan error) {
 			}
 			if stream == nil {
 				if !stopped() {
-					log.Warn().Msg("wake word: microphone recovery exhausted; toggle wake word to retry")
+					log.Warn().Msg("wake word: microphone recovery exhausted, toggle wake word to retry")
 					failed = true
 				}
 				return
@@ -485,7 +485,7 @@ func (m *Mode) engine(settings *speechv1.VoiceReply) (speech.Engine, bool) {
 	return Listener(m.speech, Here(m.speech, settings.GetProfile()), settings.GetWake())
 }
 
-// Settings of the profile on this machine, whose own wake engines are listed with those every profile has; nil when this machine has no
+// Settings of the profile on this machine, whose own wake engines are listed with those every profile has. nil when this machine has no
 // profile of the name, which lists only those
 func Here(sp *speech.Speech, profile string) *config.Config {
 	cfg, err := sp.Profile(profile)
@@ -495,8 +495,8 @@ func Here(sp *speech.Speech, profile string) *config.Config {
 	return cfg
 }
 
-// Engine the wake settings of the profile pick on this machine: auto taking the open vocabulary engine unless a model file is set; false for
-// a name no engine has
+// Engine the wake settings of the profile pick on this machine: auto taking the open vocabulary engine unless a model file is set. false
+// for a name no engine has
 func Listener(sp *speech.Speech, cfg *config.Config, w *speechv1.Wake) (speech.Engine, bool) {
 	model := false
 	for _, e := range sp.Engines(cfg) {
@@ -518,11 +518,11 @@ type WakeCheck struct {
 	Input         bool
 	Key           bool
 	STT           bool
-	// What keeps it from listening, a clause; empty when nothing does
+	// What keeps it from listening, a clause. Empty when nothing does
 	Cause string
 	// What to do, a sentence naming the row of the page of the wake word that does it
 	Fix string
-	// That row, as AtListener, AtMicrophone or AtRecognition name it, empty for none on the page; and what to do there first, said when
+	// That row, as AtListener, AtMicrophone or AtRecognition name it, empty for none on the page. And what to do there first, said when
 	// turning the wake word on lands there
 	Row, First string
 }
@@ -670,7 +670,7 @@ const (
 	WakeOwned       = "owned"
 )
 
-// What arming the wake word came to: listening for the phrase with the engine of the title, else why not, with what to do
+// What arming the wake word came to: listening for the phrase with the engine of the title, otherwise why not, with what to do
 type WakeStart struct {
 	Started bool
 	Reason  string
@@ -679,8 +679,8 @@ type WakeStart struct {
 	Engine  string
 }
 
-// Arms the wake word on this surface, the machine wide lease taken; refused while disabled, scoped elsewhere, owned or not ready. Enabled
-// tells it the person just turned it on
+// Arms the wake word on this surface, the machine wide lease taken. Refused while disabled, scoped elsewhere, owned or not ready. Enabled
+// tells it the user just turned it on
 func (m *Mode) StartWake(ctx context.Context, surface string, enabled bool) WakeStart {
 	settings := m.Settings()
 	w := settings.GetWake()

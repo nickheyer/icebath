@@ -1,4 +1,4 @@
-// Package clip puts text on the clipboard of the person at the terminal and asks the terminal for what its clipboard holds
+// Package clip puts text on the clipboard of the user at the terminal and asks the terminal for what its clipboard holds
 package clip
 
 import (
@@ -21,7 +21,8 @@ const toolTimeout = 2 * time.Second
 // Clipboard query of the terminal, answered with the clipboard sequence holding the text
 const querySequence = "\x1b]52;c;?\x07"
 
-// Whether copies write the terminal's clipboard sequence whatever the connection, as the window's settings say; nil leaves it to the connection
+// Whether copies write the terminal's clipboard sequence whatever the connection, as the window's settings say. nil leaves it to the
+// connection
 var forcedSequence atomic.Pointer[bool]
 
 // Sets whether copies write the terminal's clipboard sequence whatever the connection, nil leaving that to the connection
@@ -220,7 +221,8 @@ func copyWith(ctx context.Context, text, platform string, env Lookup, start Star
 	return "\x1b]52;c;" + b64 + "\x07"
 }
 
-// Copies text for the person at the terminal: the clipboard tool of this machine where it is theirs, the tmux buffer inside tmux, and the terminal's clipboard sequence
+// Copies text for the user at the terminal: the clipboard tool of this machine where it is theirs, the tmux buffer inside tmux, and the
+// terminal's clipboard sequence
 func Copy(text string) tea.Cmd {
 	return func() tea.Msg {
 		seq := copyWith(context.Background(), text, runtime.GOOS, os.LookupEnv, StartCommand)

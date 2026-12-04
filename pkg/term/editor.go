@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Editor a person set in EDITOR or VISUAL, else the first of the usual ones found on this machine, empty when there is none. It looks
+// Editor a person set in EDITOR or VISUAL, otherwise the first of the usual ones found on this machine, empty when there is none. It looks
 // through PATH, so the app calls it off the UI loop
 func Editor() string {
 	for _, name := range []string{"EDITOR", "VISUAL"} {
@@ -46,7 +46,7 @@ func EditorWords(editor string) []string {
 	return words
 }
 
-// Command that runs the editor on the file with the words it was set with. The editor is the person's own, run in their terminal, so it
+// Command that runs the editor on the file with the words it was set with. The editor is the user's own, run in their terminal, so it
 // starts with the environment of the terminal icebath was started in, which carries no profile's variables
 func EditorCommand(ctx context.Context, editor, path string) *exec.Cmd {
 	words := EditorWords(editor)

@@ -153,7 +153,7 @@ func (s *service) change(ctx context.Context, request *loopsv1.LoopRequest, verb
 		return nil, err
 	}
 	if kind := request.GetKind(); kind != KindLoop && kind != KindHeartbeat {
-		return nil, refused(errors.New("Name a loop or a heartbeat."))
+		return nil, refused(errors.New("Give a loop or a heartbeat."))
 	}
 	said, err := s.loops.Control(ctx, cfg, request.GetSession(), request.GetKind(), verb)
 	if err != nil {

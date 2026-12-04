@@ -39,7 +39,7 @@ func scanAttachment(row scanner) (Attachment, error) {
 }
 
 // Name an attachment is kept under: the last part of the name given, its unprintable characters and leading dots taken out, at most 200
-// characters; empty when nothing is left of it
+// characters. Empty when nothing is left of it
 func safeName(raw string) string {
 	parts := strings.Split(strings.ReplaceAll(raw, `\`, "/"), "/")
 	var kept strings.Builder
@@ -105,7 +105,7 @@ func (s *Store) Attach(ctx context.Context, task, name, contentType string, data
 		err = closed
 	}
 	if err == nil && size > AttachmentLimit {
-		err = fmt.Errorf("The file is larger than %s, the most one attachment holds.", strs.Size(AttachmentLimit))
+		err = fmt.Errorf("The file is over the %s attachment limit.", strs.Size(AttachmentLimit))
 	}
 	if err != nil {
 		os.Remove(path)
@@ -159,7 +159,7 @@ func (s *Store) Attachment(ctx context.Context, id int64) (Attachment, error) {
 
 // Refusal of an attachment id that is not on the board
 func noAttachment(id int64) error {
-	return fmt.Errorf("There is no attachment %d on the board. /kanban attachments lists those of a task.", id)
+	return fmt.Errorf("There is no attachment %d on the board. /kanban attachments lists a task's attachments.", id)
 }
 
 // Removes the attachment, and its file once nothing else keeps it
@@ -190,7 +190,7 @@ func (s *Store) Detach(ctx context.Context, id int64) (Attachment, error) {
 	// Only a file the board keeps is removed, whatever path the row names
 	if !shared && fsx.Below(kept.Path, s.attachments()) && fsx.IsFile(kept.Path) {
 		if err := os.Remove(kept.Path); err != nil {
-			log.Warn().Str("path", kept.Path).Err(err).Msg("The file of an attachment taken off its task could not be removed")
+			log.Warn().Str("path", kept.Path).Err(err).Msg("A removed attachment's file could not be deleted")
 		}
 	}
 	return kept, nil

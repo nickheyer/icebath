@@ -159,7 +159,7 @@ type page struct {
 	views cards.Watched
 }
 
-// Reads the programs and the options, a spinner showing while the programs are read when the person waits on them and no other work of the
+// Reads the programs and the options, a spinner showing while the programs are read when the user waits on them and no other work of the
 // page shows one, then draws every list of the page again and runs then once both are read, so the rows it goes to are the rows shown
 func (p *page) load(busy bool, then func() tea.Cmd) tea.Cmd {
 	waiting := 2
@@ -190,7 +190,7 @@ func (p *page) load(busy bool, then func() tea.Cmd) tea.Cmd {
 	return tea.Batch(read, p.options.Load(done))
 }
 
-// Programs by the feature that needs them, then by what a person calls them
+// Programs by the feature that needs them, then by what a user calls them
 func sorted(programs []*packagesv1.Program) []*packagesv1.Program {
 	out := slices.Clone(programs)
 	slices.SortStableFunc(out, func(a, b *packagesv1.Program) int {

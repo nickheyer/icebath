@@ -142,7 +142,7 @@ func (b *bot) sendVoiceNote(ctx context.Context, place gateway.Chat, out gateway
 		// A server or a chat that takes no voice messages still takes the recording as a file
 		if refused, ok := errors.AsType[*discordgo.RESTError](err); ok && refused.Response != nil && refused.Response.StatusCode/100 == 4 &&
 			refused.Response.StatusCode != http.StatusTooManyRequests {
-			b.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Discord took no voice message here, so the recording goes as a file")
+			b.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Discord refused a voice message here, so the recording is sent as a file")
 			return "", false, nil
 		}
 		return "", false, settled(err)

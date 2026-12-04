@@ -24,7 +24,7 @@ func Register(registry *skills.Registry, kinds *extensions.Registry) {
 	registry.Register(sources{host: kinds.Host()})
 }
 
-// Skills folders of the extensions of the profile that are on, each inside its extension's folder; those an extension's code registered
+// Skills folders of the extensions of the profile that are on, each inside its extension's folder. Those an extension's code registered
 // while it runs, none started for them
 func (s sources) Sources(cfg *config.Config) []skills.Source {
 	var out []skills.Source

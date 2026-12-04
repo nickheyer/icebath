@@ -25,7 +25,7 @@ import (
 const (
 	// Text of a tool result cleared to save room
 	prunedPlaceholder = "[Old tool output cleared to save context space]"
-	// Text of a picture taken out of an older tool result, and of one the person attached
+	// Text of a picture taken out of an older tool result, and of one the user attached
 	screenshotPlaceholder = "[screenshot removed to save context]"
 	attachedPlaceholder   = "[Attached image stripped after compression]"
 	// Shortest tool result worth cutting down
@@ -59,7 +59,7 @@ var (
 	autoSkill    = regexp.MustCompile(`\[IMPORTANT: The "([^"]*)" skill is auto-loaded`)
 )
 
-// Skills a message of the person loaded: one invoked, those of a bundle, those loaded by the settings
+// Skills a message of the user loaded: one invoked, those of a bundle, those loaded by the settings
 func loadedSkills(text string) []string {
 	if strings.HasPrefix(text, `[IMPORTANT: The "`) {
 		var out []string
@@ -88,7 +88,7 @@ func loadedSkills(text string) []string {
 	return nil
 }
 
-// What the person typed in a message, a skill's loaded text read back as the command that loaded it
+// What the user typed in a message, a skill's loaded text read back as the command that loaded it
 func typed(text string) string {
 	if len(loadedSkills(text)) > 0 {
 		described, _ := sessions.DescribeSkill(text, " ")
@@ -108,7 +108,7 @@ func summaryLine(text string) bool {
 	return strings.HasPrefix(s, "[") && strings.Contains(s, " chars)") && utf8.RuneCountInString(s) < 400 || demoted(s)
 }
 
-// Failure a tool result reports with an error or success false, as a suffix of its summary; empty when it reports none
+// Failure a tool result reports with an error or success false, as a suffix of its summary. Empty when it reports none
 func failureOf(content string) string {
 	var payload map[string]any
 	if json.Unmarshal([]byte(content), &payload) != nil {
@@ -366,7 +366,7 @@ func browse(name string, args map[string]any, content string, length, _ int) str
 	return "[" + name + "]" + detail + " (" + strs.Thousands(length) + " chars)" + failureOf(content)
 }
 
-// Summary of a call an approval or a guard refused, below the shortest result worth pruning; false for any other call
+// Summary of a call an approval or a guard refused, below the shortest result worth pruning. false for any other call
 func refusedSummary(name string, args map[string]any, content string) (string, bool) {
 	var payload map[string]any
 	_ = json.Unmarshal([]byte(content), &payload)
@@ -490,7 +490,7 @@ func withSkillMarkers(summary string, names []string) string {
 	return summary + masked("\n\n"+prunedSkillsHead+"\n"+strings.Join(missing, "\n"))
 }
 
-// Skills loaded recently, or named by a message of the person in the tail, whose loaded text is never pruned, lower case
+// Skills loaded recently, or named by a message of the user in the tail, whose loaded text is never pruned, lower case
 func protectedSkills(messages []*sessionsv1.Message, boundary int) map[string]bool {
 	out := map[string]bool{}
 	if len(messages) == 0 {
@@ -531,7 +531,7 @@ func stripToolImages(m *sessionsv1.Message) *sessionsv1.Message {
 	return out
 }
 
-// Cuts the tool result at the index to its one line summary, the loaded text of a protected skill spared; whether it changed it
+// Cuts the tool result at the index to its one line summary, the loaded text of a protected skill spared. Whether it changed it
 func demote(messages []*sessionsv1.Message, i int, byID map[string]*sessionsv1.ToolCall, minChars int, protected map[string]bool) bool {
 	m := messages[i]
 	if !isTool(m) {
@@ -696,7 +696,7 @@ func (c *compressor) pressureDemote(messages []*sessionsv1.Message, boundary, ke
 }
 
 // Copy of the messages with old tool results cut to one line summaries, duplicates noted, older pictures dropped and the tail cut down
-// when it runs over; how many changed
+// when it runs over. How many changed
 func (c *compressor) pruneResults(messages []*sessionsv1.Message, keepCount, keepTokens, minChars int) ([]*sessionsv1.Message, int) {
 	if len(messages) == 0 {
 		return messages, 0

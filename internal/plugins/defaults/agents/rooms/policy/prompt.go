@@ -21,14 +21,14 @@ const quoted = "[member-quoted "
 // What a member is sent for one reply
 const (
 	// Opening, before the messages it repeats
-	opening = "Messages of the room since your last reply, oldest first:"
+	opening = "Room messages since your last reply, oldest first:"
 	// Line that stands for the earlier messages left out
 	omitted = "  [Earlier messages were left out to fit this reply.]"
 	// What it is asked of a reply it may pass on
 	mayPass = "Reply with one message when you have something new to add. If you have nothing new to add, reply with exactly \"(pass)\"."
-	// What it is asked of a reply the person addressed it for directly
-	mustAnswer = "The person addressed you directly. Reply with your answer, your result, or what keeps you from it. Do not reply " +
-		"\"(pass)\": if you can't go on, say why and what you need from the person."
+	// What it is asked of a reply the user addressed it for directly
+	mustAnswer = "The user addressed you directly. Reply with your answer, your result, or what keeps you from it. Do not reply " +
+		"\"(pass)\": if you can't continue, say why and what you need from the user."
 )
 
 // What the member is sent for one reply: the messages of the window, the newest of them a prompt holds, and what it is asked of the
@@ -74,7 +74,7 @@ func lineOf(found room.Room, event room.Event, member room.Member) string {
 	var who, text string
 	switch said := event.Payload.(type) {
 	case room.Message:
-		who, text = "The person", said.Text
+		who, text = "The user", said.Text
 		if name := strs.Line(event.Actor.Name); name != "" {
 			who += " (" + name + ")"
 		}
@@ -114,22 +114,22 @@ func Instructions(found room.Room, member room.Member) string {
 			others = append(others, called(seat))
 		}
 	}
-	others = append(others, "the person, who sends the messages the room discusses")
+	others = append(others, "the user, who sends the messages the room discusses")
 	return strings.Join([]string{
 		fmt.Sprintf("You are %s, a member of the room \"%s\". With you sit %s.", called(member), strs.Line(found.Name), strs.And(others)),
 		"",
 		"How the room works:",
-		"- Each message of the person starts a discussion. The members answer it one at a time, in rounds, and each is sent what was " +
+		"- Each user message starts a discussion. The members answer it one at a time, in rounds, and each gets everything " +
 			"said since its last reply.",
 		"- Address a member by its @handle to bring it into the next round, or every member at once with @all or @everyone. Do not " +
 			"repeat what was said already.",
 		"- Reply with one message, and only when you have something new to add. With nothing new to add, reply with exactly \"(pass)\". " +
-			"When the person addresses you directly, answer: give your answer, your result, or what keeps you from it, and do not pass.",
-		fmt.Sprintf("- To share a file, put MEDIA: and its absolute path on a line of its own, such as MEDIA:/path/to/report.pdf, the "+
-			"path in quotes when it holds a space. A reply shares up to %d files, %s each and %s together, with every member and the "+
-			"person.", room.MaxMessageFiles, strs.Size(room.MaxFileBytes), strs.Size(room.MaxMessageBytes)),
-		"- Files the others share come with their messages: images you see, and each other file as a line \"[Shared attachment] file:\" " +
-			"with where it was put for you.",
+			"When the user addresses you directly, answer: give your answer, your result, or what keeps you from it, and do not pass.",
+		fmt.Sprintf("- To share a file, put MEDIA: and its absolute path on a separate line, such as MEDIA:/path/to/report.pdf, with the "+
+			"path in quotes if it contains a space. A reply shares up to %d files, %s each and %s in total, with every member and the "+
+			"user.", room.MaxMessageFiles, strs.Size(room.MaxFileBytes), strs.Size(room.MaxMessageBytes)),
+		"- Files shared by others arrive with their messages: you see images directly, and every other file is a line \"[Shared attachment] file:\" " +
+			"followed by its local path.",
 		fmt.Sprintf("- A reply longer than %s is cut, so share a longer result as a file.", strs.Size(MaxTextBytes)),
 		"- Your reply is posted in the room as you write it. Never reveal what was said in your other conversations.",
 	}, "\n")

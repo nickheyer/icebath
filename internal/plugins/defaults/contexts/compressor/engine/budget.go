@@ -72,7 +72,7 @@ func leanTailBudget(window, threshold int) int {
 	return max(floor, term)
 }
 
-// Trigger share of the model from the table: the longest key the model holds wins, a provider:model key over a bare one; the default
+// Trigger share of the model from the table: the longest key the model holds wins, a provider:model key over a bare one. The default
 // when none does
 func resolveModelThreshold(model string, table map[string]float64, def float64, providerName string) float64 {
 	if len(table) == 0 || model == "" {
@@ -166,7 +166,7 @@ func codexSpark(route provider.Route) bool {
 	return (route.Spec == "openai-codex" || route.Provider == "openai-codex") && bare(route.Model) == "gpt-5.3-codex-spark"
 }
 
-// Trigger share a model of the route needs, over the setting's; false when the setting stands
+// Trigger share a model of the route needs, over the setting's. false when the setting stands
 func modelThreshold(route provider.Route, autoraise bool) (float64, bool) {
 	switch {
 	case bare(route.Model) == "trinity-large-thinking":

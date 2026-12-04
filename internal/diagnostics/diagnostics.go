@@ -35,7 +35,7 @@ type Diagnostics struct {
 	mu sync.Mutex
 	// What lets go of caches at the high level, each a feature's, all of them at the last level
 	shedders []func(all bool)
-	// Ends the process as a stop signal ends it, and tells the person on a profile something once; nil until main hands them over
+	// Ends the process as a stop signal ends it, and tells the user on a profile something once. nil until main hands them over
 	end  func()
 	tell func(profile, text string)
 	// Stops the profile and the watch, and waits for them
@@ -55,8 +55,8 @@ type Ended struct {
 }
 
 func (e *Ended) Error() string {
-	return fmt.Sprintf("icebath ended itself, as its memory neared what it may use: %s of live heap, %s resident. The dump is %s.",
-		strs.Size(float64(e.Heap)), strs.Size(float64(e.Resident)), cmp.Or(e.Dump, "missing, as it could not be written"))
+	return fmt.Sprintf("icebath exited because it neared its memory limit: %s live heap, %s resident. The dump is %s.",
+		strs.Size(float64(e.Heap)), strs.Size(float64(e.Resident)), cmp.Or(e.Dump, "missing because it could not be written"))
 }
 
 // Status the process exits with
@@ -83,7 +83,7 @@ func (d *Diagnostics) Ending(end func()) {
 	d.end = end
 }
 
-// Takes how the person is told what the watch found, in the sessions of the profile of the process
+// Takes how the user is told what the watch found, in the sessions of the profile of the process
 func (d *Diagnostics) Telling(tell func(profile, text string)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -117,7 +117,7 @@ func (d *Diagnostics) Start() {
 	d.done.Go(func() { d.watch(ctx) })
 }
 
-// Stops the profile, writing it whole a last time, and the watch; the process ended itself for lack of memory when it says so, as an
+// Stops the profile, writing it whole a last time, and the watch. The process ended itself for lack of memory when it says so, as an
 // *Ended
 func (d *Diagnostics) Close() error {
 	d.mu.Lock()

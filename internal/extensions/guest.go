@@ -126,7 +126,7 @@ func (g *Guest) Fetching() func() {
 	return func() { g.fetching.Add(-1) }
 }
 
-// Guests of the extensions of the profile that are on and run code, each started, those that fail to start left with why; none in safe
+// Guests of the extensions of the profile that are on and run code, each started, those that fail to start left with why. None in safe
 // mode. Asked through the settings of a request some extension asks as part of its load, those still starting are left starting rather
 // than waited for, as they may be waiting on that load. The profile is looked after in the background from then on
 func (h *Extensions) Guests(cfg *config.Config) []*Guest {
@@ -202,7 +202,7 @@ func (h *Extensions) asked(cfg *config.Config) bool {
 	return h.askers[cfg] > 0
 }
 
-// Guests of the profile whose code runs now, by name; none of them is started
+// Guests of the profile whose code runs now, by name. None of them is started
 func (h *Extensions) Running(profile string) []*Guest {
 	out := slices.DeleteFunc(h.Known(profile), func(g *Guest) bool { return !g.Running() })
 	slices.SortFunc(out, func(a, b *Guest) int { return strings.Compare(a.extension.Name, b.extension.Name) })
@@ -233,7 +233,7 @@ func (h *Extensions) Known(profile string) []*Guest {
 	return out
 }
 
-// Guest of an extension of the profile, made the first time; one whose folder changed since is made again
+// Guest of an extension of the profile, made the first time. One whose folder changed since is made again
 func (h *Extensions) guest(profile string, e *Extension) *Guest {
 	key := guestKey{profile, e.Name}
 	h.mu.Lock()
@@ -263,7 +263,7 @@ func (h *Extensions) Guest(cfg *config.Config, name string) (*Guest, bool) {
 	return guest, guest.ensure(h.ctx, !h.asked(cfg)) == nil
 }
 
-// Guest of an extension of the profile that is on, started when its code does not run, or why it can't be in a sentence a person reads:
+// Guest of an extension of the profile that is on, started when its code does not run, or why it can't be in a sentence a user reads:
 // it is off or gone, safe mode leaves extensions out, or its code did not start
 func (h *Extensions) Up(cfg *config.Config, name string) (*Guest, error) {
 	if guest, ok := h.Guest(cfg, name); ok {
@@ -357,7 +357,7 @@ func (g *Guest) start(ctx context.Context) error {
 	m := g.extension.Manifest
 	runtime, ok := g.host.Runtime(m.Runtime)
 	if !ok {
-		return fmt.Errorf("this build of icebath can't run extensions of the form %s", m.Runtime)
+		return fmt.Errorf("this icebath build can't run %s extensions", m.Runtime)
 	}
 	data := g.extension.DataDir(cfg)
 	if err := os.MkdirAll(data, 0o700); err != nil {
@@ -401,7 +401,7 @@ func (g *Guest) start(ctx context.Context) error {
 		Version: m.Version, Dir: g.extension.Dir, Data: data, Profile: g.profile}}}, &regs)
 	g.loadCalls.Add(-1)
 	if err == nil && regs.GetProtocol() != wire.Version {
-		err = fmt.Errorf("it speaks version %d of the protocol and this icebath speaks %d. Build it again with the extensionsdk of this icebath",
+		err = fmt.Errorf("it speaks protocol version %d and this icebath speaks %d. Rebuild it with this icebath's extensionsdk",
 			regs.GetProtocol(), wire.Version)
 	}
 	if err != nil {
@@ -414,7 +414,7 @@ func (g *Guest) start(ctx context.Context) error {
 		case errors.Is(err, context.DeadlineExceeded):
 			return fmt.Errorf("%s took longer than %s to start", m.Name, limitText(cfg, extensionsconfig.LoadLimit))
 		case coded && answered.Code == protocolv1.Code_CODE_UNKNOWN:
-			return fmt.Errorf("%s does not know how this icebath loads it: %w. Build it again with the extensionsdk of this icebath", m.Name, err)
+			return fmt.Errorf("%s is not compatible with this icebath's loader: %w. Rebuild it with this icebath's extensionsdk", m.Name, err)
 		case coded && answered.Code == protocolv1.Code_CODE_DENIED:
 			return fmt.Errorf("%s refused to load: %w", m.Name, err)
 		}
@@ -481,7 +481,7 @@ func (g *Guest) ended(conn *wire.Conn, process Process) {
 	}
 }
 
-// Ends the extension's code after its unload, never to start it again; a start under way is ended first and waited for, so nothing of it
+// Ends the extension's code after its unload, never to start it again. A start under way is ended first and waited for, so nothing of it
 // runs once this returns
 func (g *Guest) Stop() error {
 	g.mu.Lock()
@@ -514,7 +514,7 @@ func unload(conn *wire.Conn, process Process, logs *logWriter) error {
 	return err
 }
 
-// Asks a registration of the extension, starting it first when it does not run, the answer read into result unless it is nil; the call
+// Asks a registration of the extension, starting it first when it does not run, the answer read into result unless it is nil. The call
 // ends once the limit given runs out, the extension's call limit for none. Asked as part of a load, an extension still starting is answered
 // that it is rather than waited for
 func (g *Guest) Call(ctx context.Context, kind, key string, request, result proto.Message, limit time.Duration) error {
@@ -661,7 +661,7 @@ func (h *Extensions) Restart(cfg *config.Config, name string) error {
 	case e.Problem != "":
 		return errors.New(e.Problem)
 	case !e.Manifest.Code():
-		return fmt.Errorf("%s runs no code of its own.", name)
+		return fmt.Errorf("%s has no code to run.", name)
 	}
 	for _, guest := range h.Known(cfg.Profile()) {
 		if guest.extension.Name == name && guest.Failed() != nil {

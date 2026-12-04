@@ -105,7 +105,7 @@ func TestBlueBubbles(t *testing.T) {
 	if data, _ := io.ReadAll(body); string(data) != "heic bytes" {
 		t.Errorf("the picture's bytes came as %q", data)
 	}
-	// The person's own messages and the tapbacks people set are no messages to answer
+	// The user's own messages and the tapbacks people set are no messages to answer
 	post(api.hooks[0], map[string]any{"type": "new-message", "data": map[string]any{"guid": "m2", "text": "mine", "isFromMe": true,
 		"handle": map[string]any{"address": "+1777"}, "chats": []map[string]any{{"guid": "iMessage;-;+1777"}}}})
 	post(api.hooks[0], map[string]any{"type": "new-message", "data": map[string]any{"guid": "m3", "text": "Loved a message", "associatedMessageGuid": "m1",

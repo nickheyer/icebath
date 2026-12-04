@@ -44,7 +44,7 @@ type Heard struct {
 	Messages chan gateway.Message
 	// Why the adapter said the connection is lost
 	Lost chan error
-	// What the adapter told the person
+	// What the adapter told the user
 	Told chan string
 }
 

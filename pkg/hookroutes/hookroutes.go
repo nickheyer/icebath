@@ -30,13 +30,13 @@ type Route struct {
 	CoalesceWindow, CoalesceMaxWait                                                           float64
 	// The secret came from the shared one, the route setting none of its own
 	Shared bool
-	// What does not read in it, each a sentence naming the key; none for a route that reads
+	// What does not read in it, each a sentence naming the key. None for a route that reads
 	Problems []string
 }
 
 // The routes of the table under the key, in the order of their names: each field read by its kind, a text, a truth, a list of texts or a
-// number, a list also taken as text split by commas as alpha's command line takes it; the secret its own, else the shared one, NoAuth as
-// unsigned; a route of a kind whose events a person's service posts, as posted says, needs a secret unless it takes unsigned events. A
+// number, a list also taken as text split by commas as alpha's command line takes it. The secret its own, otherwise the shared one, NoAuth
+// as unsigned. A route of a kind whose events a user's service posts, as posted says, needs a secret unless it takes unsigned events. A
 // reference to a variable the settings could not read, still written ${NAME}, is no secret. What does not read is said, the route kept
 func Parse(key string, table map[string]any, shared string, posted func(kind string) bool) []Route {
 	names := make([]string, 0, len(table))
@@ -55,12 +55,12 @@ func Parse(key string, table map[string]any, shared string, posted func(kind str
 			r.Problems = append(r.Problems, fmt.Sprintf("%s: %q can't be a webhook's name. Use lower case letters, digits, hyphens and "+
 				"underscores, starting with a letter or a digit.", at, raw))
 		case seen[r.Name] != "":
-			r.Problems = append(r.Problems, fmt.Sprintf("%s: it names the same webhook as %s, %s.", at, seen[r.Name], r.Name))
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: it has the same webhook name as %s, %s.", at, seen[r.Name], r.Name))
 		}
 		seen[r.Name] = cmpOr(seen[r.Name], at)
 		if !ok {
 			if table[raw] != nil {
-				r.Problems = append(r.Problems, fmt.Sprintf("%s: a route is a table of its fields, such as prompt and deliver, not %s.", at,
+				r.Problems = append(r.Problems, fmt.Sprintf("%s: a route must be a table with fields such as prompt and deliver, not %s.", at,
 					kindOf(table[raw])))
 			}
 			fields = map[string]any{}
@@ -112,29 +112,29 @@ func Parse(key string, table map[string]any, shared string, posted func(kind str
 			r.Secret = secret
 		}
 		if posted(r.Kind) && !r.Unsigned && r.Shared && secret == "" {
-			r.Problems = append(r.Problems, fmt.Sprintf("%s: it has no secret. Set %s.secret, best as ${NAME} of a variable, or the shared %s. "+
-				"For a test from this computer alone, set unsigned.", at, at, strings.TrimSuffix(key, ".routes")+".secret"))
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: it has no secret. Set %s.secret, ideally as a ${NAME} variable reference, or the shared %s. "+
+				"For local-only tests, set unsigned.", at, at, strings.TrimSuffix(key, ".routes")+".secret"))
 		}
 		if r.CoalesceKey != "" && (r.DeliverOnly || r.CronJob != "") {
-			r.Problems = append(r.Problems, fmt.Sprintf("%s: it groups events and delivers them as they are or runs a scheduled job; grouping is "+
-				"for routes whose events the agent runs.", at))
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: it groups events but delivers them unchanged or runs a scheduled job. Grouping is only "+
+				"for routes that run the agent.", at))
 		}
 		if _, known := hooksig.Named(r.Scheme); !known {
 			r.Problems = append(r.Problems, fmt.Sprintf("%s.scheme: there is no scheme of signature %s. Pick %s.", at, r.Scheme,
 				strings.Join(hooksig.Names(), ", ")))
 		}
 		if r.DeliverOnly && (r.Deliver == "" || r.Deliver == "local") {
-			r.Problems = append(r.Problems, fmt.Sprintf("%s: it delivers its message as it is, which needs a place to deliver to. Set %s.deliver "+
-				"to a real place, such as telegram or github.", at, at))
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: it delivers its message unchanged, which needs a delivery target. Set %s.deliver "+
+				"to a target such as telegram or github.", at, at))
 		}
 		if r.DeliverOnly && r.CronJob != "" {
 			r.Problems = append(r.Problems, fmt.Sprintf("%s: it either delivers its message as it is or runs a scheduled job, not both.", at))
 		}
 		if r.Filters != "" && !json.Valid([]byte(r.Filters)) {
-			r.Problems = append(r.Problems, fmt.Sprintf("%s.filters: the filters are no JSON.", at))
+			r.Problems = append(r.Problems, fmt.Sprintf("%s.filters: the filters are not valid JSON.", at))
 		}
 		if r.CoalesceKey == "" && (r.CoalesceWindow > 0 || r.CoalesceMaxWait > 0) {
-			r.Problems = append(r.Problems, fmt.Sprintf("%s: waits of a group need the field that names the thing, %s.coalesce_key, such as "+
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: group waits need a grouping field in %s.coalesce_key, such as "+
 				"pull_request.number.", at, at))
 		}
 		out = append(out, r)
@@ -157,7 +157,7 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-// What a value is, as a person reads it
+// What a value is, as a user reads it
 func kindOf(value any) string {
 	switch value.(type) {
 	case string:

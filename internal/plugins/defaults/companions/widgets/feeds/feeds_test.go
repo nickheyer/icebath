@@ -21,7 +21,7 @@ func text(lines []Line) string {
 }
 
 // The answers of the services the widgets ask, each as fetched on 2026-12-01 at the address the widget asks (the log of item 133 quotes
-// them), trimmed in the middle and never written anew: Open-Meteo and ipwho.is for the weather, Yahoo Finance, CNBC and Coinbase for the
+// them), trimmed in the middle and never written again: Open-Meteo and ipwho.is for the weather, Yahoo Finance, CNBC and Coinbase for the
 // ticker. Each is read into what the widget shows, and each refusal into the reason it gives, a symbol nobody knows told from a service
 // that turns icebath away
 func TestEachWidgetReadsItsService(t *testing.T) {
@@ -102,7 +102,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	if strings.Join(names, " ") != "coinbase twelvedata finnhub alphavantage yahoo cnbc" {
 		t.Errorf("the sources are asked in the order %v", names)
 	}
-	// Only the sources whose own terms allow a program are asked unless the person switches one on; those with a key say where it is got
+	// Only the sources whose own terms allow a program are asked unless the user switches one on. Those with a key say where it is got
 	for _, source := range Sources {
 		forbidden := source.Name == SourceYahoo || source.Name == SourceCNBC
 		keyed := source.Name == SourceTwelveData || source.Name == SourceFinnhub || source.Name == SourceAlphaVantage
@@ -250,7 +250,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	if got := text(quote.Lines(30, true)); err != nil || got != "AAPL 350.76 USD ▼3.24 -0.92%\n▁█" {
 		t.Errorf("Twelve Data's AAPL with the day of its series shows %q, %v", got, err)
 	}
-	// Twelve Data answered 401 to a key it does not take and to its demo key outside its symbols; its documentation lists 429 for an
+	// Twelve Data answered 401 to a key it does not take and to its demo key outside its symbols. Its documentation lists 429 for an
 	// allowance spent and 404 for data it can't find
 	if _, err := twelveData.Read("AAPL", Answer{Status: 401}, nil); err == nil {
 		t.Error("a key Twelve Data does not take was read as prices")
@@ -279,7 +279,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	if got := text(quote.Lines(30, true)); err != nil || got != "AAPL 261.74 USD ▲2.29 +0.88%" {
 		t.Errorf("Finnhub's quote shows %q, %v", got, err)
 	}
-	// Finnhub answered 401 to a key it does not take; its documentation says "If your limit is exceeded, you will receive a response with
+	// Finnhub answered 401 to a key it does not take. Its documentation says "If your limit is exceeded, you will receive a response with
 	// status code 429."
 	if _, err := finnhubSource.Read("AAPL", Answer{Status: 401}, nil); err == nil {
 		t.Error("a key Finnhub does not take was read as prices")

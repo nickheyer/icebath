@@ -36,11 +36,11 @@ const chatLength = 3800
 // The answer as a session or a chat app shows it: at most chatLength characters, its start and its end kept and the cut said between them
 func clipped(text string) string {
 	return strs.Middle(text, chatLength*3/4, chatLength/4, func(omitted, _ int) string {
-		return fmt.Sprintf("\n… (%d characters left out here; the Kanban screen of the terminal app shows the whole answer)\n", omitted)
+		return fmt.Sprintf("\n... (%d characters omitted. The Kanban screen in the terminal app shows the full answer)\n", omitted)
 	})
 }
 
-// Time as the lines of /kanban give it, to the minute in the zone of this computer; empty for none
+// Time as the lines of /kanban give it, to the minute in the zone of this computer. Empty for none
 func when(at time.Time) string {
 	if at.IsZero() {
 		return ""
@@ -91,7 +91,8 @@ func total(counts map[string]int) int {
 	return sum
 }
 
-// Size of a file as an export tells it: bytes under a kilobyte, else to one decimal in the largest unit of 1024 that keeps it under 1024
+// Size of a file as an export tells it: bytes under a kilobyte, otherwise to one decimal in the largest unit of 1024 that keeps it under
+// 1024
 func bytesOf(n int64) string {
 	size := float64(n)
 	if size < 1024 {
@@ -106,7 +107,7 @@ func bytesOf(n int64) string {
 	return fmt.Sprintf("%.1f TB", size/1024)
 }
 
-// Value as JSON on one line, its characters kept as they are; empty when it can't be written
+// Value as JSON on one line, its characters kept as they are. Empty when it can't be written
 func jsonOf(value any) string {
 	text, err := plain(value)
 	if err != nil {
@@ -170,7 +171,7 @@ func jsonText(value any) (string, error) {
 	return strings.TrimSuffix(out.String(), "\n"), nil
 }
 
-// The answer of a verb run over one task or several: the object of the one alone, else the list of the objects
+// The answer of a verb run over one task or several: the object of the one alone, otherwise the list of the objects
 func oneOrMany(values []object) any {
 	if len(values) == 1 {
 		return values[0]
@@ -221,9 +222,9 @@ func tables(counts map[string]int) object {
 }
 
 // A task as the answers of --json give it: the fields every task has first, its text, who and when, its workspace and project, its limits
-// and the model it is held to, null for each it leaves unset; then its effort, block kind, failures, wake time and role under the names the rows
-// of the screen use, its goal loop under those of the kanban tools, and whether an attempt of it runs in some icebath at this moment and
-// whether in this one
+// and the model it is held to, null for each it leaves unset. Then its effort, block kind, failures, wake time and role under the names the
+// rows of the screen use, its goal loop under those of the kanban tools, and whether an attempt of it runs in some icebath at this moment
+// and whether in this one
 func (v *Verbs) taskDict(store *board.Store, task board.Task) object {
 	return object{{"id", task.ID}, {"title", task.Title}, {"body", strs.Nullable(task.Body)}, {"assignee", strs.Nullable(task.Assignee)},
 		{"status", task.Status}, {"priority", task.Priority}, {"tenant", strs.Nullable(task.Tenant)},
@@ -241,8 +242,8 @@ func (v *Verbs) taskDict(store *board.Store, task board.Task) object {
 		{"live", task.Status == board.Running && store.Alive(task.ID)}, {"here", v.dispatcher.Running(store.Slug(), task.ID)}}
 }
 
-// A run as the answers of --json give it: its number, profile and outcome; then for show its summary, error and metadata followed by its
-// times, and listed by runs its times followed by its summary, error and metadata; then its session and its lane
+// A run as the answers of --json give it: its number, profile and outcome. Then for show its summary, error and metadata followed by its
+// times, and listed by runs its times followed by its summary, error and metadata. Then its session and its lane
 func runDict(run board.Run, listed bool) object {
 	if listed {
 		return object{{"id", run.ID}, {"profile", strs.Nullable(run.Profile)}, {"outcome", strs.Nullable(run.Outcome)},
@@ -290,7 +291,7 @@ func (v *Verbs) boardDict(ctx context.Context, found board.Board, current string
 		{"total", total(counts)}}
 }
 
-// What an event carries, as JSON after a space; empty when it carries nothing
+// What an event carries, as JSON after a space. Empty when it carries nothing
 func carried(payload map[string]any) string {
 	if len(payload) == 0 {
 		return ""
@@ -353,7 +354,7 @@ func warned(diagnoses []board.Diagnosis, indent string, kinds bool) []string {
 	return lines
 }
 
-// How long a run took as /kanban runs gives it: seconds under a minute, minutes under an hour, else hours to one decimal
+// How long a run took as /kanban runs gives it: seconds under a minute, minutes under an hour, otherwise hours to one decimal
 func took(length time.Duration) string {
 	seconds := int64(max(length, 0) / time.Second)
 	switch {
@@ -378,7 +379,7 @@ func joined(words []string) string {
 	return strings.TrimSpace(strings.Join(words, " "))
 }
 
-// Why a person moved a task, after the colon the lines of a move give it; empty for none
+// Why a user moved a task, after the colon the lines of a move give it. Empty for none
 func suffix(reason string) string {
 	if reason == "" {
 		return ""

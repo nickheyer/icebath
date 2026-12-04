@@ -63,7 +63,8 @@ type Content struct {
 	Thumbprint  string `json:"encryptionCertificateThumbprint,omitempty"`
 }
 
-// Key a notification is known by when it comes again: Graph's id of it, else a digest of the notification as it came, its keys in order
+// Key a notification is known by when it comes again: Graph's id of it, otherwise a digest of the notification as it came, its keys in
+// order
 func ReceiptKey(n Notification) string {
 	if id := strings.TrimSpace(n.ID); id != "" {
 		return "id:" + id
@@ -79,7 +80,7 @@ func ReceiptKey(n Notification) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// Whether the secret the notification carries is the subscription's, compared in constant time; never for an empty one
+// Whether the secret the notification carries is the subscription's, compared in constant time. Never for an empty one
 func StateMatches(n Notification, secret string) bool {
 	given, want := strings.TrimSpace(n.ClientState), strings.TrimSpace(secret)
 	return given != "" && want != "" && subtle.ConstantTimeCompare([]byte(given), []byte(want)) == 1
@@ -124,7 +125,7 @@ func ChangeFor(resource string) string {
 	return Updated
 }
 
-// The kinds of change of a list, each known one once, in Graph's order, Graph's own for the resource when the list names none; and the
+// The kinds of change of a list, each known one once, in Graph's order, Graph's own for the resource when the list names none. And the
 // words that name no kind
 func ChangesOf(resource string, words []string) ([]string, []string) {
 	var out, unknown []string

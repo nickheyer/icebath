@@ -144,7 +144,7 @@ func fileMark(f attached) string {
 var markNameBreaks = regexp.MustCompile(`[^\w+'\-:]+`)
 
 // The marks people set on a message as a line the agent reads after its text, each by its name with how many set it where more did, the
-// first few of them and how many more; empty for none
+// first few of them and how many more. Empty for none
 func marksOf(m posted) string {
 	var marks []string
 	for _, mark := range m.Reactions {
@@ -167,7 +167,7 @@ func marksOf(m posted) string {
 	return "[reactions: " + strings.Join(marks, " ") + "]"
 }
 
-// Whether the blocks of a message call the person outside what they quote
+// Whether the blocks of a message call the user outside what they quote
 func mentions(blocks []any, person string) bool {
 	if person == "" {
 		return false
@@ -465,7 +465,7 @@ func previewed(text string, attachments []any) string {
 
 // The line that says how many characters of a text were left out
 func leftOut(characters int) string {
-	return fmt.Sprintf(" […%d more characters]", characters)
+	return fmt.Sprintf(" [...%d more characters]", characters)
 }
 
 // The text within so many characters, a longer one cut with a line that says how many characters were left out, or that line alone where
@@ -483,7 +483,7 @@ func elided(text string, limit int) string {
 	return head + leftOut(total-utf8.RuneCountInString(head))
 }
 
-// Keys of blocks kept as they are, and keys looked into, in what the agent is shown of blocks that are no text; every other key is left out
+// Keys of blocks kept as they are, and keys looked into, in what the agent is shown of blocks that are no text. Every other key is left out
 var (
 	blockScalars = map[string]bool{"type": true, "block_id": true, "action_id": true, "style": true, "dispatch_action": true, "optional": true,
 		"multiple": true, "emoji": true}
@@ -492,7 +492,7 @@ var (
 )
 
 // What of the blocks of a message is no rich text or table, such as the sections and buttons an app posts, as the JSON Slack sent of it
-// with only what says what they show, within so many characters; empty where every block is text
+// with only what says what they show, within so many characters. Empty where every block is text
 func payloadOf(blocks []any, limit int) string {
 	var shown []any
 	for _, raw := range blocks {

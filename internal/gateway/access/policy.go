@@ -74,7 +74,8 @@ func (p policy) approver(who names) bool {
 }
 
 // Rules the app keeps for the chat itself: each is what the entry of the topic says, one written as the chat and the topic with a colon
-// between or as the topic alone, else what the entry a name of the chat answers to says, else what the entry written as a star says
+// between or as the topic alone, otherwise what the entry a name of the chat answers to says, otherwise what the entry written as a star
+// says
 func (p policy) rule(chat names, thread string) map[string]any {
 	rules, _ := p.view.Get(accessconfig.ChatRules).(map[string]any)
 	return ruleIn(rules, chat, thread)
@@ -114,8 +115,8 @@ func ruleIn(rules map[string]any, chat names, thread string) map[string]any {
 	return out
 }
 
-// Whether a field of a chat's rules says anything: one of its choices for a field with choices, else text that is not blank, a list or a
-// table that holds something, or any other value
+// Whether a field of a chat's rules says anything: one of its choices for a field with choices, otherwise text that is not blank, a list or
+// a table that holds something, or any other value
 func said(field string, value any) bool {
 	choice := strings.ToLower(strings.TrimSpace(cast.ToString(value)))
 	switch field {
@@ -176,8 +177,8 @@ func (a *Access) Rules(cfg *config.Config, platform, chat, thread string, aliase
 	return rules
 }
 
-// Whether a message in the chat must name the bot to be answered: what the chat's own rule says, else never in the chats and topics that
-// are free of it and always in the chats that are listed as needing it, else what the app's setting says
+// Whether a message in the chat must name the bot to be answered: what the chat's own rule says, otherwise never in the chats and topics
+// that are free of it and always in the chats that are listed as needing it, otherwise what the app's setting says
 func (p policy) needsMention(chat names, rule map[string]any, thread string) bool {
 	switch strings.ToLower(strings.TrimSpace(cast.ToString(rule[accessconfig.RuleMention]))) {
 	case accessconfig.Always:
@@ -194,9 +195,9 @@ func (p policy) needsMention(chat names, rule map[string]any, thread string) boo
 	return p.on(accessconfig.RequireMention)
 }
 
-// What a stranger gets for writing to the app directly: what the app's own setting says, else what the setting of every app says when it
-// is not the pairing code, else what the policy of direct chats comes to. Under the automatic policy a stranger is given a code only
-// while no list of the profile names anyone, since a profile that lists its people wants no one else
+// What a stranger gets for writing to the app directly: what the app's own setting says, otherwise what the setting of every app says when
+// it is not the pairing code, otherwise what the policy of direct chats comes to. Under the automatic policy a stranger is given a code
+// only while no list of the profile names anyone, since a profile that lists its people wants no one else
 func (p policy) strangers() string {
 	if own := p.choice(accessconfig.AppStrangers, ""); own == accessconfig.Pair || own == accessconfig.Ignore || own == accessconfig.Decline {
 		return own

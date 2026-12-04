@@ -26,8 +26,8 @@ func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	aliases, err := profile.Aliases()
 	if err != nil {
-		out = append(out, uninstall.Leftover{Title: "Shell commands of the profiles", Where: aliasDir(), Part: uninstall.Program,
-			Kept: "The folder of the shell commands could not be read: " + err.Error() + "."})
+		out = append(out, uninstall.Leftover{Title: "Profile shell commands", Where: aliasDir(), Part: uninstall.Program,
+			Kept: "The shell command folder could not be read: " + err.Error() + "."})
 	}
 	for _, name := range slices.Sorted(maps.Keys(aliases)) {
 		alias := aliases[name]
@@ -45,13 +45,13 @@ func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	for _, dir := range []string{filepath.Join(home, ".icebath-profile-exports"),
 		filepath.Join(os.TempDir(), fmt.Sprintf("icebath-profile-exports-%d", os.Getuid()))} {
 		if fsx.IsDir(dir) {
-			out = append(out, uninstall.Leftover{Title: "Exports of profiles", Where: dir, Part: uninstall.Data, Paths: []string{dir}})
+			out = append(out, uninstall.Leftover{Title: "Profile exports", Where: dir, Part: uninstall.Data, Paths: []string{dir}})
 		}
 	}
 	return out
 }
 
-// Folder of the shell commands, as a person reads it
+// Folder of the shell commands, as a user reads it
 func aliasDir() string {
 	dir, err := profile.AliasDir()
 	if err != nil {

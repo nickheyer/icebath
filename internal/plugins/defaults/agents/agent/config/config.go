@@ -34,7 +34,7 @@ const (
 	Fallbacks = Key + ".fallback_providers"
 	// Seconds within which a rate limited main model's limit must end for the session to stay on it rather than fall back
 	FallbackStayPut = Key + ".fallback_min_switch_reset_seconds"
-	// Waits a request to the model may take once every retry and fallback failed, each before it is tried again; the longest they take in
+	// Waits a request to the model may take once every retry and fallback failed, each before it is tried again. The longest they take in
 	// all, and in all for work nobody watches, such as a scheduled job or a subagent
 	RecoveryTries      = Key + ".auto_recovery_cycles"
 	RecoveryWait       = Key + ".auto_recovery_wait"
@@ -44,9 +44,9 @@ const (
 	BusyInputMode = Key + ".busy_input_mode"
 	BusyChatMode  = Key + ".busy_chat_mode"
 	// Speed tier the model is asked for: normal, fast (priority processing, Anthropic's fast mode), ultrafast, auto (fast for a while after
-	// each message a person sends) or cold (the same on a session's first reply alone)
+	// each message a user sends) or cold (the same on a session's first reply alone)
 	ServiceTier = Key + ".service_tier"
-	// How long auto and cold ask for the fast tier after the message that starts a reply, or after the person's last word during it
+	// How long auto and cold ask for the fast tier after the message that starts a reply, or after the user's last word during it
 	FastWindow = Key + ".fast_auto_seconds"
 	// Longest one run may take before the agent is told to wrap up, in seconds
 	RunBudget = Key + ".run_budget_seconds"
@@ -65,14 +65,14 @@ const (
 	EmptyThreshold = Key + ".empty_response_guard.cost_threshold_usd"
 	// Short names for models, each giving a model and its provider
 	Aliases = Key + ".aliases"
-	// Slash commands of the person's own: a shell command run, or another command under a name of theirs
+	// Slash commands of the user's own: a shell command run, or another command under a name of theirs
 	QuickCommands = Key + ".quick_commands"
 	// Turns a standing goal set with /goal may use before it pauses
 	GoalsMaxTurns = Key + ".goals.max_turns"
 	// The provider and the model the rules of a chat last held the chat's session to, a line each: kept by the session, so a model the
 	// person picks in the chat afterwards holds until the rules name another
 	ChatModel = Key + ".chat_model"
-	// The model the person picked for their next reply alone, and once that reply took it up what the session held before: kept by the
+	// The model the user picked for their next reply alone, and once that reply took it up what the session held before: kept by the
 	// session, so a pick not used yet outlasts a restart
 	ModelOnce = Key + ".model_once"
 	// /model changes the model of the profile, not only of the session, unless told the pick is the session's or the next reply's alone
@@ -157,7 +157,7 @@ const (
 	CadenceEvery   = "every_n"
 	MissingLoud    = "loud"
 	MissingSilent  = "silent"
-	PrivacyOff     = ""
+	PrivacyOff     = "off"
 	PrivacyDisplay = "display"
 	PrivacyFull    = "full"
 )

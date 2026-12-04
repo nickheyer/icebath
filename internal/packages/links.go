@@ -38,7 +38,7 @@ func (l Link) Path() string {
 	return filepath.Join(l.Folder, l.Name)
 }
 
-// What a command file icebath writes on Windows to run a program starts with, which tells it from one a person wrote
+// What a command file icebath writes on Windows to run a program starts with, which tells it from one a user wrote
 const shimMark = "@rem icebath"
 
 // Command file of Windows that runs the program with the arguments it is given
@@ -58,7 +58,7 @@ func (h *Packages) Linking() bool {
 }
 
 // Folder the commands are linked into: the folder of commands every account's PATH holds, in the image when this process may write it, as
-// it starts as root, and for an install for everyone of the computer; else the folder of commands of the user's own, where the icebath
+// it starts as root, and for an install for everyone of the computer. Otherwise the folder of commands of the user's own, where the icebath
 // command is put on PATH
 func LinkFolder() string {
 	if runtime.GOOS != "windows" && (InImage() || installation().System()) {
@@ -107,7 +107,7 @@ func (h *Packages) keepLinks(links []Link) error {
 	return fsx.Write(h.linksPath(), data, 0o600)
 }
 
-// The commands of every installed program that has some to link, each with the program file it runs, in the folder given; and why the
+// The commands of every installed program that has some to link, each with the program file it runs, in the folder given. And why the
 // commands of a program can't be linked, as sentences
 func (h *Packages) linkable(folder string) ([]Link, []string) {
 	target := CurrentTarget()
@@ -209,7 +209,7 @@ func (h *Packages) unlink(l Link, kept []Link) error {
 }
 
 // One look at what the package manager keeps right while icebath runs: in the image, the programs whose archives it carries installed
-// with no network when they are not; the commands of the programs linked onto PATH while they are to be, a link put right whose program
+// with no network when they are not. The commands of the programs linked onto PATH while they are to be, a link put right whose program
 // moved, and those it made removed once their program went, their folder changed or the links are no longer wanted. The problems it found,
 // which are kept for Trouble
 func (h *Packages) Upkeep(ctx context.Context) []string {

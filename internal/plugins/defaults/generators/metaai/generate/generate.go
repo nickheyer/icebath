@@ -67,7 +67,7 @@ func (s services) draw(ctx context.Context, job *generation.Job, request generat
 		return generation.Call{Provider: metaaiconfig.Name, Aspect: aspect}.Fail(metaaiprovider.MetaModelAPIKeyEnv+" not set. The user connects Meta in "+
 			"/providers, or picks another image service with /images.", "auth_required")
 	}
-	// The model image_gen.meta-ai.model names as it is, else the default
+	// The model image_gen.meta-ai.model names as it is, otherwise the default
 	id := strs.Filled(request.Model, metaaiconfig.DefaultModel)
 	size := generation.Size(aspect)
 	call := generation.Call{Provider: metaaiconfig.Name, Model: id, Prompt: prompt, Aspect: aspect}

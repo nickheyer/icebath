@@ -24,7 +24,7 @@ func Halted(err error) error {
 	return halted{err}
 }
 
-// Keeps messages a store refused in set-aside/<id>.jsonl under the folder, one per line, so none is lost; the file written
+// Keeps messages a store refused in set-aside/<id>.jsonl under the folder, one per line, so none is lost. The file written
 func Divert(dir, id string, messages ...*sessionsv1.Message) (string, error) {
 	id = strings.TrimSpace(id)
 	if id == "" || len(messages) == 0 {

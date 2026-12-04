@@ -14,7 +14,7 @@ import (
 // What becomes of the run of a member's reply an icebath left cut off. As icebath stops it ends as stopped now, and the reply waits its
 // turn again as every reply running here does. Found cut off by an icebath that ended, it goes on in its session from where it was, so
 // what the member did is not done twice, while the room still waits for that try of the reply, the run had its session and it was not cut
-// off time after time; the room settles the reply from it as it ends. Any other is told as cut off, and the room puts the reply back in
+// off time after time. The room settles the reply from it as it ends. Any other is told as cut off, and the room puts the reply back in
 // the queue, or off once it was cut off time after time
 func (r *Runtime) TakeUp(ctx context.Context, _ *config.Config, cut runner.Cut) runner.Taking {
 	if cut.Stopping || cut.Record.Session == "" || cut.Record.Attempt >= cutTries || !r.awaited(ctx, cut.Record.Origin) {

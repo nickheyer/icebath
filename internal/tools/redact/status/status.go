@@ -17,7 +17,7 @@ func Register(host *status.Status, r *redact.Redaction) {
 }
 
 // What logs, debug reports and what leaves this computer are masked with, at every depth since what an extension adds changes what a
-// person reads of them; each added pattern with where it comes from in the full report
+// person reads of them. Each added pattern with where it comes from in the full report
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	carried, refused := 0, 0
 	var added []status.Row

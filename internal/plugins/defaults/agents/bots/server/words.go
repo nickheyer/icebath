@@ -24,7 +24,7 @@ const (
 )
 
 // Verbs of /bots as a usage error names them
-const overview = "[list|show|messages|message|send|stop|resend|add|title|remove|chat|fresh|unpause|help] …"
+const overview = "[list|show|messages|message|send|stop|resend|add|title|remove|chat|fresh|unpause|help] ..."
 
 // The commands of /bots, each with what it does, and how to learn what one takes
 const guide = "**/bots** — manage bots and exchange messages with local or remote bots.\n" +
@@ -52,7 +52,7 @@ type verb struct {
 	usage   string
 	// Names of the options that take one value, separated by spaces
 	values string
-	// Words of its own after which the rest of the line is its text as typed; none for zero
+	// Words of its own after which the rest of the line is its text as typed. None for zero
 	raw int
 	// It only reads, so a person a chat app limits to some of its commands runs it too
 	reads bool
@@ -102,7 +102,7 @@ func (v *Verbs) Run(ctx context.Context, from From, words string) (string, bool,
 // The answer as a session or a chat app shows it: at most chatLength characters, its start and its end kept and the cut said between them
 func clipped(text string) string {
 	return strs.Middle(text, chatLength*3/4, chatLength/4, func(omitted, _ int) string {
-		return fmt.Sprintf("\n… (%d characters left out here; the Bots screen of the terminal app shows the whole answer)\n", omitted)
+		return fmt.Sprintf("\n... (%d characters omitted. The Bots screen in the terminal app shows the full answer)\n", omitted)
 	})
 }
 
@@ -186,7 +186,7 @@ func (c *call) bare() error {
 	if len(c.Words) == 0 {
 		return nil
 	}
-	return c.Wrong(fmt.Sprintf("/bots %s takes no words, and %s is none it takes.", c.verb.name, strs.Typed(c.Words[0])))
+	return c.Wrong(fmt.Sprintf("/bots %s has no arguments, so %s is not valid.", c.verb.name, strs.Typed(c.Words[0])))
 }
 
 // Time as the lines of /bots give it, to the minute in the zone of this computer
@@ -274,12 +274,12 @@ func (v *Verbs) listing(c *call) (string, error) {
 		}
 	}
 	if len(here) == 0 {
-		b.WriteString("No profile of this icebath is a bot yet. `/bots add <profile>` makes one.")
+		b.WriteString("No profile on this icebath is a bot yet. `/bots add <profile>` makes one.")
 	} else {
-		b.WriteString("**Bots of this icebath**\n" + strings.Join(here, "\n"))
+		b.WriteString("**Local bots**\n" + strings.Join(here, "\n"))
 	}
 	if len(there) > 0 || len(unreached) > 0 {
-		b.WriteString("\n\n**Bots of your peers**")
+		b.WriteString("\n\n**Peer bots**")
 		for _, item := range there {
 			b.WriteString("\n" + item)
 		}
@@ -288,14 +288,14 @@ func (v *Verbs) listing(c *call) (string, error) {
 		}
 	}
 	if len(others) > 0 {
-		b.WriteString("\n\nProfiles that are no bot: " + strs.And(others) + ". `/bots add <profile>` makes one a bot.")
+		b.WriteString("\n\nProfiles that are not bots: " + strs.And(others) + ". `/bots add <profile>` makes a profile a bot.")
 	}
 	return b.String(), nil
 }
 
 // A bot whole: its role, its Bot Session, how its messages stand and its newest messages
 func (v *Verbs) showing(c *call) (string, error) {
-	word, err := c.One("Name the bot to show.")
+	word, err := c.One("Give the bot to show.")
 	if err != nil {
 		return "", err
 	}
@@ -340,7 +340,7 @@ func (v *Verbs) showing(c *call) (string, error) {
 // The newest messages to and from the bots, or to and from one
 func (v *Verbs) messaging(c *call) (string, error) {
 	if len(c.Words) > 1 {
-		return "", c.Wrong("Name one bot, or none for every bot.")
+		return "", c.Wrong("Give one bot, or omit it for every bot.")
 	}
 	word := ""
 	if len(c.Words) == 1 {
@@ -362,7 +362,7 @@ func (v *Verbs) messaging(c *call) (string, error) {
 
 // The message of the id, or of the one id that starts with the words
 func (v *Verbs) message(c *call) (mail.Delivery, error) {
-	word, err := c.One("Name the message by its id, as /bots messages lists it.")
+	word, err := c.One("Give a message id from /bots messages.")
 	if err != nil {
 		return mail.Delivery{}, err
 	}
@@ -415,7 +415,7 @@ func whole(d mail.Delivery) string {
 // Sends the text to the bot, waiting for the answer as long as asked
 func (v *Verbs) sending(c *call) (string, error) {
 	if len(c.Words) < 2 {
-		return "", c.Wrong("Name the bot, then write the message.")
+		return "", c.Wrong("Give the bot, then the message.")
 	}
 	wait := 0
 	if given := c.Value("wait"); given != "" {
@@ -432,7 +432,7 @@ func (v *Verbs) sending(c *call) (string, error) {
 	if mail.Ended(sent.Status) {
 		return whole(sent), nil
 	}
-	return fmt.Sprintf("Sent to @%s as `%s`; it %s. `/bots message %s` shows its answer once it comes.", sent.To(), sent.ID[:12],
+	return fmt.Sprintf("Sent to @%s as `%s`. It %s. `/bots message %s` shows its answer when it arrives.", sent.To(), sent.ID[:12],
 		standing(sent), sent.ID[:12]), nil
 }
 
@@ -462,13 +462,13 @@ func (v *Verbs) resending(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Sent to @%s again as `%s`; it %s.", sent.To(), sent.ID[:12], standing(sent)), nil
+	return fmt.Sprintf("Sent to @%s again as `%s`. It %s.", sent.To(), sent.ID[:12], standing(sent)), nil
 }
 
 // Makes the profile a bot, with the title given
 func (v *Verbs) adding(c *call) (string, error) {
 	if len(c.Words) == 0 {
-		return "", c.Wrong("Name the profile to make a bot.")
+		return "", c.Wrong("Give the profile to make a bot.")
 	}
 	var title *string
 	if len(c.Words) > 1 {
@@ -482,14 +482,14 @@ func (v *Verbs) adding(c *call) (string, error) {
 	if existed {
 		return fmt.Sprintf("@%s is a bot already, shown as %s.", listed.Bot.Handle, listed.Bot.Name), nil
 	}
-	return fmt.Sprintf("@%s is a bot now, shown as %s. Its teammates know of it from their next message.", listed.Bot.Handle,
+	return fmt.Sprintf("@%s is a bot now, shown as %s. Its teammates see it starting with their next message.", listed.Bot.Handle,
 		listed.Bot.Name), nil
 }
 
 // Gives the bot another title, or none
 func (v *Verbs) titling(c *call) (string, error) {
 	if len(c.Words) == 0 {
-		return "", c.Wrong("Name the bot, then its title, or nothing to take its title away.")
+		return "", c.Wrong("Give the bot, then its title. Omit the title to remove it.")
 	}
 	bot, err := v.local(c.Words[0])
 	if err != nil {
@@ -508,7 +508,7 @@ func (v *Verbs) titling(c *call) (string, error) {
 
 // Takes the bot off the roster
 func (v *Verbs) removing(c *call) (string, error) {
-	word, err := c.One("Name the bot to take off the roster.")
+	word, err := c.One("Give the bot to remove from the roster.")
 	if err != nil {
 		return "", err
 	}
@@ -522,7 +522,7 @@ func (v *Verbs) removing(c *call) (string, error) {
 
 // The Bot Session of the bot, made when it has none
 func (v *Verbs) chatting(c *call) (string, error) {
-	word, err := c.One("Name the bot whose Bot Session to give.")
+	word, err := c.One("Give the bot to show the Bot Session for.")
 	if err != nil {
 		return "", err
 	}
@@ -536,7 +536,7 @@ func (v *Verbs) chatting(c *call) (string, error) {
 
 // Puts the Bot Session of the bot aside
 func (v *Verbs) freshening(c *call) (string, error) {
-	word, err := c.One("Name the bot whose Bot Session to put aside.")
+	word, err := c.One("Give the bot to archive the Bot Session for.")
 	if err != nil {
 		return "", err
 	}
@@ -547,12 +547,12 @@ func (v *Verbs) freshening(c *call) (string, error) {
 	if !had {
 		return "@" + bot.Handle + " has no Bot Session yet: its first message makes one.", nil
 	}
-	return "The Bot Session of @" + bot.Handle + " was put aside, archived. Its next message starts a new one.", nil
+	return "Archived the Bot Session for @" + bot.Handle + ". Its next message starts a new one.", nil
 }
 
 // Lets the messages of bots into the Bot Session of the bot again
 func (v *Verbs) unpausing(c *call) (string, error) {
-	word, err := c.One("Name the bot whose loop guard to lift.")
+	word, err := c.One("Give the bot to lift the loop guard pause for.")
 	if err != nil {
 		return "", err
 	}
@@ -561,7 +561,7 @@ func (v *Verbs) unpausing(c *call) (string, error) {
 		return "", err
 	}
 	if !paused {
-		return "The loop guard of @" + bot.Handle + " holds no pause.", nil
+		return "The loop guard for @" + bot.Handle + " is not paused.", nil
 	}
-	return "@" + bot.Handle + " takes the messages of other bots again.", nil
+	return "@" + bot.Handle + " accepts messages from other bots again.", nil
 }

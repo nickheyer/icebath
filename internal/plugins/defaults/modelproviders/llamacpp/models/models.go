@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// The models of the local models: those of the folder for icebath's own server, those a server a person runs lists for theirs
+// The models of the local models: those of the folder for icebath's own server, those a server a user runs lists for theirs
 type catalog struct {
 	engine *engine.Engine
 }
@@ -24,12 +24,12 @@ func Register(registry *models.Registry, e *engine.Engine) {
 	registry.Register(catalog{engine: e})
 }
 
-// Whether the route goes to icebath's own server rather than one a person runs
+// Whether the route goes to icebath's own server rather than one a user runs
 func (c catalog) own(route provider.Route) bool {
 	return route.BaseURL == "" || c.engine.Managed(route.BaseURL)
 }
 
-// Headers of a request to a server a person runs, with its key where it has one
+// Headers of a request to a server a user runs, with its key where it has one
 func headers(route provider.Route) map[string]string {
 	out := map[string]string{"User-Agent": provider.UserAgent("icebath-cli")}
 	if key := strings.TrimSpace(route.APIKey); key != "" {
@@ -101,7 +101,7 @@ func (c catalog) VisionModel(_ context.Context, env *models.Env) (string, bool) 
 }
 
 // Whether a model thinks before it answers and the efforts it takes, read from its chat template: the file's for icebath's own server,
-// the one a server a person runs reports for theirs
+// the one a server a user runs reports for theirs
 func (c catalog) Thinking(ctx context.Context, env *models.Env) (provider.Thinking, bool) {
 	route := env.Route
 	if route.Spec != llamacppconfig.Name {

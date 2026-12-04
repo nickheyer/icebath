@@ -40,7 +40,7 @@ func titleParts(display, text string) (string, string) {
 }
 
 // Names the session from the message the user sent: an instant title from its first line now, then one the title model writes. The first
-// message always tries; the second and third try again while the title is only the instant one; later ones only while it has none
+// message always tries. The second and third try again while the title is only the instant one. Later ones only while it has none
 func (a *Agent) title(ctx context.Context, r *run, store sessions.Store, aux *auxiliary.Client, route provider.Route, message, preview string) {
 	// A message that loads skills is titled as the user typed it, the slash command and its instruction
 	if described, ok := skills.Describe(message, " "); ok {
@@ -134,7 +134,7 @@ func (a *Agent) upgradeTitle(ctx context.Context, r *run, store sessions.Store, 
 		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Title generation failed")
 		detail := strs.Fit(strs.Line(maskedFailure(err.Error())), failureChars, "...")
 		r.mu.Lock()
-		a.notify(r, "⚠ The helper model could not name this session: "+strings.TrimSuffix(cmp.Or(detail, "no reason given"), ".")+
+		a.notify(r, "⚠ The helper model could not title this session: "+strings.TrimSuffix(cmp.Or(detail, "no reason given"), ".")+
 			". Check its model with /settings session titles.")
 		r.mu.Unlock()
 	}

@@ -8,8 +8,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Opens the person's editor on a markdown file holding what is typed after /prompt, else what the composer holds, which moves there, and
-// sends what the file holds once the editor closes; nothing is sent when it is left empty, and what moved from the composer goes back to it
+// Opens the user's editor on a markdown file holding what is typed after /prompt, otherwise what the composer holds, which moves there, and
+// sends what the file holds once the editor closes. Nothing is sent when it is left empty, and what moved from the composer goes back to it
 // when the editor could not open
 func (c *chat) compose(seed string) (tea.Cmd, bool) {
 	echo := strings.TrimSpace("/prompt " + seed)

@@ -45,7 +45,7 @@ func (h *Packages) choicesPath(profile string) string {
 	return filepath.Join(h.own(profile), "choices.json")
 }
 
-// Choices of the profiles read, kept until a record changes; every caller only reads them, a change made to copies of them
+// Choices of the profiles read, kept until a record changes. Every caller only reads them, a change made to copies of them
 var keptChoices kept[choices]
 
 // Choices of a profile, a damaged record refusing rather than installing again what the profile removed or deleting what it uses
@@ -112,7 +112,7 @@ type use struct {
 	profile, name string
 }
 
-// Records that the profile of the settings uses a program or Python set, so it stays on this computer while it does; once a process for
+// Records that the profile of the settings uses a program or Python set, so it stays on this computer while it does. Once a process for
 // each, a failure to record only logged
 func (h *Packages) uses(cfg *config.Config, name string) {
 	if cfg == nil || cfg.Profile() == "" {

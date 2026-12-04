@@ -79,7 +79,7 @@ func (a *attempt) missed() []string {
 }
 
 // Lines of the log a step makes: what the agent wrote and each tool it called with what the call works on, the first line of what a tool
-// gave back, or a notice; none for a step of another kind
+// gave back, or a notice. None for a step of another kind
 func entries(step runner.Step) []string {
 	if step.Notice != "" {
 		return []string{step.Notice}
@@ -121,7 +121,7 @@ func (a *attempt) beat() {
 		return
 	}
 	if err := a.store.Beat(a.quiet, a.task.ID, a.run.ID, "", false); err != nil {
-		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("A sign of progress of a worker was not noted on its run")
+		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("A worker's progress was not recorded on its run")
 	}
 }
 
@@ -129,7 +129,7 @@ func (a *attempt) beat() {
 func (a *attempt) collect() {
 	comments, err := a.store.Comments(a.quiet, a.task.ID)
 	if err != nil {
-		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("The comments of a task could not be read for its worker")
+		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("A task's comments could not be read for its worker")
 		return
 	}
 	a.mu.Lock()
@@ -145,7 +145,7 @@ func (a *attempt) collect() {
 	}
 }
 
-// Steers the running reply with the comments people wrote on the task since the last look; those it can't take, no reply running in the
+// Steers the running reply with the comments people wrote on the task since the last look. Those it can't take, no reply running in the
 // session, wait for the next turn
 func (a *attempt) steer() {
 	a.collect()

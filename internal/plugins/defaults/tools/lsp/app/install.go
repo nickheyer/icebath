@@ -31,7 +31,7 @@ func (p *page) install(id string) tea.Cmd {
 }
 
 // Asks before each server icebath can install is downloaded, then installs them on a page that follows the output and ends with what was
-// installed and what the others need; with none to download it goes straight to what the others need
+// installed and what the others need. With none to download it goes straight to what the others need
 func (p *page) installAll(l *cards.List) tea.Cmd {
 	n := 0
 	for _, srv := range p.status.GetServers() {
@@ -43,13 +43,13 @@ func (p *page) installAll(l *cards.List) tea.Cmd {
 	if n == 0 {
 		return run()
 	}
-	l.Confirm(cards.Question{Text: "icebath installs " + strs.Count(n, "language server") + " it can install by itself. They download into the " +
+	l.Confirm(cards.Question{Text: "icebath installs " + strs.Count(n, "language server") + " automatically. They download into the " +
 		"profile's folder, which can take a few minutes.", Verb: "Install"}, run)
 	return nil
 }
 
 // Runs an install on a job page pushed on the hub, carried on to its end when the page is closed: the page then gives way to what the
-// install came to, or once it is closed the note says it; the servers are read again either way
+// install came to, or once it is closed the note says it. The servers are read again either way
 func (p *page) run(title string, request *lspv1.InstallRequest) tea.Cmd {
 	request.Profile = p.profile
 	in := &installing{p: p, title: title, request: request}
@@ -103,7 +103,7 @@ func (in *installing) told() tui.Outcome {
 	switch {
 	case held == 0:
 		outcome.Note = told.GetDone()
-	// A server a person installs themselves did not fail: the note says how
+	// A server a user installs themselves did not fail: the note says how
 	case !in.request.GetAll() && needs[0].GetByHand():
 		outcome.Note, outcome.Info = needs[0].GetText(), true
 	case !in.request.GetAll():
@@ -117,7 +117,7 @@ func (in *installing) told() tui.Outcome {
 }
 
 // What the install came to, as the server groups it: the servers installed by name, then each thing the others need, once, with the servers
-// it holds back; under them, as rows, the settings that give one of those things another way
+// it holds back. Under them, as rows, the settings that give one of those things another way
 func (in *installing) result() *cards.List {
 	p, told := in.p, in.outcome
 	t := p.kit.Env.Theme

@@ -331,8 +331,8 @@ func block(c *uv.Cell) bool {
 
 // Which cells of a row belong to a picture drawn in cells, such as a banner or an image laid out in half blocks, nil when none does: from
 // the first to the last block element of a run of block elements in colors of their own and of cells filled with a color, when the run
-// holds pictureLeast block elements or more. Every cell of a picture has colors of its own, so a fade over one writes all of it anew at
-// each of its steps, as many bytes as the picture has cells times the few dozen that set two colors; the fades take a picture a band of
+// holds pictureLeast block elements or more. Every cell of a picture has colors of its own, so a fade over one writes all of it again at
+// each of its steps, as many bytes as the picture has cells times the few dozen that set two colors. The fades take a picture a band of
 // its rows at a time instead, which writes each of its cells once. Filled tells a cell that is empty but for a color behind it, and the
 // answer is kept in marks, good until marks is handed over again
 func pictured(line []uv.Cell, filled func(*uv.Cell) bool, marks *[]bool) []bool {
@@ -369,7 +369,7 @@ func pictured(line []uv.Cell, filled func(*uv.Cell) bool, marks *[]bool) []bool 
 }
 
 // Step of a fade, from 1 to the steps a fade is drawn in, at which the row of that many comes into view, into the light or out from under
-// the veil, the rows coming in bands from the last one up; a fade the other way lets go of the rows from the first one down
+// the veil, the rows coming in bands from the last one up. A fade the other way lets go of the rows from the first one down
 func bandOf(row, rows int) int {
 	if rows < 1 {
 		return 1
@@ -670,7 +670,7 @@ func (m *Model) paintRing(face screen, e *entry, p placed) {
 // Content cells of a card at the given size and dim, rebuilt only when the card, size, or dim changed. A view whose lines changed only in
 // part, such as a transcript growing at its end or a spinner turning, is drawn and tinted again only in the rows whose lines changed
 func (m *Model) content(e *entry, w, h int, dim float64, top int) *uv.Buffer {
-	// A picture takes a dim by the rows of the screen, so content dimmed part of the way that moved to other rows is dimmed anew
+	// A picture takes a dim by the rows of the screen, so content dimmed part of the way that moved to other rows is dimmed again
 	if e.top != top && dim > 0 && dim < contentDim {
 		e.dim = -1
 	}
@@ -734,7 +734,7 @@ const (
 	leaning
 )
 
-// Remembers the lines of a view just drawn whole, so the next view can be drawn again only where its lines differ; whether each draws the
+// Remembers the lines of a view just drawn whole, so the next view can be drawn again only where its lines differ. Whether each draws the
 // same on its own is read only once a later view asks, and kept for a line that stayed the same, since it is the line's own
 func (m *Model) drewLines(e *entry, view string, h int) {
 	if len(e.clean) != len(e.drawn) {
@@ -942,7 +942,7 @@ func (m *Model) holding(e *entry) bool {
 
 // Gives the content rows from one up to another the surface background and fades them toward the surface by dim, keeping links and the
 // cells of pictures intact. A picture drawn in cells takes the dim a band of its rows at a time, each cell of it whole once its band has
-// it and not at all until then, so a card that dims or lights up writes each cell of the picture once; top is the row of the screen the
+// it and not at all until then, so a card that dims or lights up writes each cell of the picture once. Top is the row of the screen the
 // first row of the content is drawn in
 func (m *Model) tint(s screen, dim float64, from, to, top int) {
 	t := m.theme
@@ -1462,7 +1462,7 @@ func (m *Model) urgencyColor(u Urgency) color.Color {
 	return m.theme.Pulse
 }
 
-// Most ring lengths whose gradients are kept at once, those of the cards at rest; a card growing into view passes through lengths that are
+// Most ring lengths whose gradients are kept at once, those of the cards at rest. A card growing into view passes through lengths that are
 // let go of together once there are more
 const maxRings = 16
 
@@ -1486,7 +1486,7 @@ func (m *Model) ring(n int) []color.Color {
 	return r
 }
 
-// Terminal cursor of the palette input, else of the overlay or focused card in screen space, nil when hidden
+// Terminal cursor of the palette input, otherwise of the overlay or focused card in screen space, nil when hidden
 func (m *Model) cursor() *tea.Cursor {
 	if m.docked() != nil {
 		if m.caret < 0 {
@@ -1527,7 +1527,7 @@ func (m *Model) cursor() *tea.Cursor {
 	return &out
 }
 
-// Most graphemes whose measured cells are kept, those of the chrome and of the words on the bar; text that runs through more lets them go
+// Most graphemes whose measured cells are kept, those of the chrome and of the words on the bar. Text that runs through more lets them go
 // together
 const maxGlyphs = 4096
 
@@ -1592,7 +1592,7 @@ func (screen) WidthMethod() uv.WidthMethod { return uv.WidthMethod(ansi.Grapheme
 
 // Paints the buttons of the card into its bottom edge and records the columns each covers. The one enter presses is lit, and each names its
 // key after its label. In an edge too narrow for every button the first, which enter presses, and the last, the way out, stay while the
-// buttons between them go from the right; a button never shows without its key. When even one label is too wide the row slides to keep
+// buttons between them go from the right. A button never shows without its key. When even one label is too wide the row slides to keep
 // the lit one in view, an arrow on each side that has more
 func (m *Model) paintHints(face screen, e *entry, x0, y, sx, w int) {
 	hints := hintsOf(e.card)
@@ -1799,7 +1799,7 @@ func (m *Model) paintFooter(face screen, e *entry, line FooterLine, sx, w, h int
 	}
 }
 
-// Footer of the card, the shown tab's for a tab group; false for a card that paints none
+// Footer of the card, the shown tab's for a tab group. false for a card that paints none
 func footerOf(c Card) (Footer, bool) {
 	if g, grouped := c.(*Tabs); grouped {
 		return footerOf(g.current())
@@ -1819,7 +1819,7 @@ func footerLine(c Card, room int) (FooterLine, bool) {
 	return line, line.Left != "" || line.Right != ""
 }
 
-// Line of the card's top edge, the shown tab's for a tab group; false for a card with none
+// Line of the card's top edge, the shown tab's for a tab group. false for a card with none
 func lineOf(c Card) (Line, bool) {
 	if g, grouped := c.(*Tabs); grouped {
 		return lineOf(g.current())

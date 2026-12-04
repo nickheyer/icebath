@@ -64,7 +64,7 @@ func (s *service) Connect(ctx context.Context, request *browserv1.ConnectRequest
 	if sent != nil {
 		return sent
 	}
-	note := "Connected to your browser at " + shown(endpoint) + ". Every session of the agent browses there."
+	note := "Connected to your browser at " + shown(endpoint) + ". Every agent session browses there."
 	if !connected {
 		note = "Your browser is not connected yet. The steps above say why."
 	}

@@ -32,7 +32,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 }
 
 // Whether the Python set of the runtime is installed whole for a profile with Relay on: missing, built with older pins, broken, or with
-// files that are not what its install recorded; nothing for a profile with Relay off
+// files that are not what its install recorded. Nothing for a profile with Relay off
 func (c checks) runtime(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !runtimes.On(cfg) {
 		return nil, nil

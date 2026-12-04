@@ -35,13 +35,13 @@ func Trusted(cfg *config.Config, root string, working ...string) bool {
 	return false
 }
 
-// Folders of the trusted folders setting; false when it holds anything but a list of text, which then trusts nothing
+// Folders of the trusted folders setting. false when it holds anything but a list of text, which then trusts nothing
 func TrustedFolders(cfg *config.Config) ([]string, bool) {
 	return Folders(cfg, toolsconfig.TrustedWorkspaces)
 }
 
 // Adds folders to the trusted folders setting, the one list of them. A folder the list trusts already, as it reads, is left out, and every
-// item the list holds stays as it is written, a ${NAME} in it kept rather than what its variable holds; a setting that holds no list is
+// item the list holds stays as it is written, a ${NAME} in it kept rather than what its variable holds. A setting that holds no list is
 // replaced by the folders
 func Trust(cfg *config.Config, folders ...string) error {
 	trusted, listed := TrustedFolders(cfg)
@@ -64,7 +64,7 @@ func Trust(cfg *config.Config, folders ...string) error {
 	return cfg.Set(toolsconfig.TrustedWorkspaces, list)
 }
 
-// Entries of a setting that lists folders or patterns of them, empty ones left out; false when it holds anything but a list of text
+// Entries of a setting that lists folders or patterns of them, empty ones left out. false when it holds anything but a list of text
 func Folders(cfg *config.Config, key string) ([]string, bool) {
 	var items []any
 	switch list := cfg.Get(key).(type) {

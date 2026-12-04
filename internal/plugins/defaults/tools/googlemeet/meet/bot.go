@@ -73,11 +73,11 @@ func (b *bot) set(change func(st *Status)) {
 	st := b.st
 	b.mu.Unlock()
 	if err := writeJSON(statusPath(b.cfg, st.ID), st); err != nil {
-		log.Warn().Err(err).Str("call", st.ID).Msg("How a Google Meet call stands could not be written down")
+		log.Warn().Err(err).Str("call", st.ID).Msg("A Google Meet call's status could not be saved")
 	}
 }
 
-// Drives the call until it ends or this icebath stops, and says why it ended; a call another icebath ran before is taken up where it
+// Drives the call until it ends or this icebath stops, and says why it ended. A call another icebath ran before is taken up where it
 // stood, its transcript going on
 func (b *bot) run(ctx context.Context, server bool) string {
 	previous, known := status(b.cfg, b.ask.ID)
@@ -126,7 +126,7 @@ func (b *bot) drive(ctx context.Context) string {
 		bridged, err := setUp(ctx, cfg.Profile())
 		if err != nil {
 			b.set(func(st *Status) {
-				st.Error = "The virtual microphone could not be set up, so the bot speaks through the page of the call: " + strs.Full(err.Error())
+				st.Error = "The virtual microphone could not be set up, so the bot speaks through the call page: " + strs.Full(err.Error())
 			})
 			route = meetconfig.Page
 		} else {
@@ -139,7 +139,7 @@ func (b *bot) drive(ctx context.Context) string {
 	if route != meetconfig.Device {
 		args = append(args, "--use-fake-device-for-media-stream")
 	}
-	// A guest's browser keeps nothing; a signed-in one opens the bot's own profile, which holds its sign-in
+	// A guest's browser keeps nothing. A signed-in one opens the bot's own profile, which holds its sign-in
 	ownProfile := ""
 	if cfg.GetString(meetconfig.Identity) == meetconfig.SignedIn {
 		ownProfile = BrowserFolder(cfg)
@@ -180,7 +180,7 @@ func (b *bot) drive(ctx context.Context) string {
 	return b.watch(ctx)
 }
 
-// Puts the name in and asks to join, as alpha's bot did and the other ways Meet offers: Join now, Ask to join, Switch here; tried until
+// Puts the name in and asks to join, as alpha's bot did and the other ways Meet offers: Join now, Ask to join, Switch here. Tried until
 // one went, the time ran out or this icebath stops
 func (b *bot) join(ctx context.Context) {
 	deadline := time.Now().Add(joinLimit)
@@ -234,7 +234,7 @@ func (b *bot) captionsOn() {
 	}
 	if _, err := b.page.evaluate(captionObserverJS); err != nil {
 		b.set(func(st *Status) {
-			st.Error = "The captions of the call could not be watched: " + strs.Full(err.Error())
+			st.Error = "The call's captions could not be read: " + strs.Full(err.Error())
 		})
 		return
 	}
@@ -330,7 +330,7 @@ func (b *bot) announce() {
 		time.Sleep(time.Second)
 	}
 	b.set(func(st *Status) {
-		st.Error = "The bot could not write in the chat of the call who it is. Tell the people in the call that it takes notes."
+		st.Error = "The bot could not introduce itself in the call's chat. Tell the people in the call that it takes notes."
 	})
 }
 

@@ -176,7 +176,7 @@ func newAdded() *added {
 	return &added{byID: map[int]int{}, byContent: map[string]int{}, raw: newMatcher(), cooked: newMatcher()}
 }
 
-// Adds tokens, one already there keeping its place with the new settings, and builds the matchers anew: the normalized form of a token is
+// Adds tokens, one already there keeping its place with the new settings, and builds the matchers again: the normalized form of a token is
 // what the normalizer makes of it as text past the start of a sequence
 func (a *added) add(tokens []AddedToken, normalize normalizer) error {
 	for _, token := range tokens {

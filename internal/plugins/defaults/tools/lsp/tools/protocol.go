@@ -207,7 +207,7 @@ func headers(r *bufio.Reader) (map[string]string, bool, error) {
 	}
 }
 
-// Next framed message, false on a clean end of the stream between messages; a message that is JSON but no object comes back nil
+// Next framed message, false on a clean end of the stream between messages. A message that is JSON but no object comes back nil
 func readMessage(r *bufio.Reader) (*envelope, bool, error) {
 	fields, ok, err := headers(r)
 	if err != nil || !ok {
@@ -287,7 +287,7 @@ func (t *text) UnmarshalJSON(data []byte) error {
 // One problem a server reports
 type diagnostic struct {
 	Range span `json:"range"`
-	// 1 error, 2 warning, 3 information, 4 hint; none counting as an error
+	// 1 error, 2 warning, 3 information, 4 hint. None counting as an error
 	Severity int  `json:"severity,omitempty"`
 	Code     text `json:"code,omitempty"`
 	Source   text `json:"source,omitempty"`

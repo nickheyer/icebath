@@ -27,7 +27,7 @@ func (a *Agent) clarify(ctx context.Context, r *run, questions []tools.Question)
 
 // Asks the user the questions on the Watch stream, as asked by from when another than the agent asks, and waits until every one is
 // answered, the user dismisses them, the limit runs out when there is one or the context ends, which dismisses them too: a deadline of
-// its own as the time running out, else as the turn stopping. The answers locked by then come back either way
+// its own as the time running out, otherwise as the turn stopping. The answers locked by then come back either way
 func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Question, from string, limit time.Duration) (reply tools.Reply,
 	err error) {
 	set := &agentv1.Questions{Id: rand.Text(), Answers: map[string]*agentv1.Answer{}, From: from}
@@ -74,7 +74,7 @@ func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Questi
 		}
 		r.mu.Lock()
 	}
-	// The questions take the place of one a command asked, which goes unanswered, and of others waiting, which end as dismissed
+	// The questions replace one a command asked, which goes unanswered, and of others waiting, which end as dismissed
 	if r.questions != nil && r.picked == nil && r.settled != nil {
 		select {
 		case r.settled <- tools.Cancelled:
@@ -119,7 +119,7 @@ func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Questi
 // How often questions another than the agent puts look whether those the session waits on are over
 const questionsWait = 250 * time.Millisecond
 
-// How questions ended when the context did: a deadline of its own as the time running out, else as the asker giving up
+// How questions ended when the context did: a deadline of its own as the time running out, otherwise as the asker giving up
 func gaveUp(ctx context.Context) string {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return tools.TimedOut
@@ -179,14 +179,14 @@ func (a *Agent) Answer(id, set, question string, values []string) ([]string, err
 		a.pickedAnswer(r, answer.GetValues())
 		return nil, nil
 	}
-	// The person is at the keyboard, so the window of automatic speed runs its length again
+	// The user is at the keyboard, so the window of automatic speed runs its length again
 	a.heard(r)
 	r.settled <- tools.Submitted
 	r.questions, r.settled = nil, nil
 	return nil, nil
 }
 
-// Dismisses the questions of the set, keeping the answers locked so far; a command that asked one does nothing more
+// Dismisses the questions of the set, keeping the answers locked so far. A command that asked one does nothing more
 func (a *Agent) Dismiss(id, set string) error {
 	r, err := a.run(id)
 	if err != nil {
@@ -206,7 +206,7 @@ func (a *Agent) Dismiss(id, set string) error {
 	return nil
 }
 
-// Event of the questions as they stand, a copy a watcher can send while answers come in; the answer to a secret is never sent, only that
+// Event of the questions as they stand, a copy a watcher can send while answers come in. The answer to a secret is never sent, only that
 // one was given
 func questionsEvent(set *agentv1.Questions) *agentv1.WatchResponse {
 	shown := proto.CloneOf(set)

@@ -69,12 +69,12 @@ type FileSync struct {
 	last       time.Time
 }
 
-// Sync of the files the source lists, through the transport; credential files go up but never come back
+// Sync of the files the source lists, through the transport. Credential files go up but never come back
 func NewFileSync(cfg *config.Config, files func() []SyncFile, transport Transport) *FileSync {
 	return &FileSync{config: cfg, files: files, transport: transport, synced: map[string]string{}, pushed: map[string]string{}, uploadOnly: map[string]bool{}}
 }
 
-// Change key of a file, its version (fsx.Settled), false when it can't be read; racyKey for one changed a moment ago, as a change right
+// Change key of a file, its version (fsx.Settled), false when it can't be read. racyKey for one changed a moment ago, as a change right
 // after it may keep its version, so it is looked at again on the next sync
 func fileKey(path string) (string, bool) {
 	version, settled := fsx.Settled(path)
@@ -279,7 +279,7 @@ func (s *FileSync) syncBackOnce(lock string) error {
 		return err
 	}
 	defer os.RemoveAll(staging)
-	// The tree goes in a folder inside the staging folder, which only this user may enter, as Extract makes its destination anew with the
+	// The tree goes in a folder inside the staging folder, which only this user may enter, as Extract makes its destination again with the
 	// permissions anyone may read
 	tree := filepath.Join(staging, "tree")
 	if err := packages.Extract(archive.Name(), tree); err != nil {

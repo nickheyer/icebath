@@ -1,4 +1,4 @@
-// LM Studio: models a person runs on this computer in LM Studio, which icebath has it load before a session's requests go out
+// LM Studio: models a user runs on this computer in LM Studio, which icebath has it load before a session's requests go out
 package lmstudio
 
 import (

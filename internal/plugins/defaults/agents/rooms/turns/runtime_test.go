@@ -43,7 +43,7 @@ const (
 	glance   = 5 * time.Millisecond
 )
 
-// What a member asks the person about the command it wants approved
+// What a member asks the user about the command it wants approved
 const wipes = "It removes the notes of the room."
 
 // Who sends the messages of the test
@@ -65,7 +65,7 @@ type act struct {
 	text, failure, cause string
 	// Where it waits before it answers, nil for a member that does not wait
 	hold *parked
-	// Command it asks the person to approve before it answers, and what it answers when the person does; its text when not
+	// Command it asks the user to approve before it answers, and what it answers when the user does. Its text when not
 	confirm, approved string
 	// Name of the file it was handed that it ends its answer with what it holds of, empty for a member that reads none
 	reads string
@@ -81,10 +81,10 @@ type scripted struct {
 
 	mu sync.Mutex
 	// What the members do with their next runs, by room and member, the first set first, and what one does whenever nothing else is
-	// set for it; a member nothing is set for passes
+	// set for it. A member nothing is set for passes
 	next   map[string][]act
 	always map[string]act
-	// The runs driven, in the order they began; and by the origin of each try how often it was driven, when it began and the session
+	// The runs driven, in the order they began. And by the origin of each try how often it was driven, when it began and the session
 	// it ran in
 	drove []runner.Request
 	calls map[string]int
@@ -267,7 +267,7 @@ type house struct {
 	outside string
 
 	mu sync.Mutex
-	// Runtimes that look at the rooms now, the first of them the one the person reaches
+	// Runtimes that look at the rooms now, the first of them the one the user reaches
 	runtimes []*Runtime
 }
 
@@ -346,7 +346,7 @@ func (h *house) closes(t *testing.T, r *Runtime) {
 	h.mu.Unlock()
 }
 
-// The runtime the person reaches: the first that still looks at the rooms
+// The runtime the user reaches: the first that still looks at the rooms
 func (h *house) serving() *Runtime {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -448,7 +448,7 @@ func (h *house) found(t *testing.T, id string) room.Room {
 	return found
 }
 
-// What the service does once the person moved a room on: the stall of the room forgotten, the room prepared at once, and the rooms
+// What the service does once the user moved a room on: the stall of the room forgotten, the room prepared at once, and the rooms
 // looked at. A preparation that found the room busy is left to the look, as the service leaves it
 func (h *house) nudge(t *testing.T, binding room.Binding, after string) {
 	t.Helper()
@@ -459,7 +459,7 @@ func (h *house) nudge(t *testing.T, binding room.Binding, after string) {
 	h.wake()
 }
 
-// Sends a message of the person to the room as the service does: its files bound to its event, the event written, and the room moved on
+// Sends a message of the user to the room as the service does: its files bound to its event, the event written, and the room moved on
 func (h *house) say(t *testing.T, id, client, text string, files ...room.File) room.Event {
 	t.Helper()
 	ctx := t.Context()
@@ -502,7 +502,7 @@ func (h *house) carryOn(t *testing.T, id string) (room.Event, error) {
 		if err != nil {
 			return room.Event{}, err
 		}
-		h.nudge(t, found.Binding(), "a discussion was let go on")
+		h.nudge(t, found.Binding(), "a discussion was continued")
 		return written, nil
 	}
 	return room.Event{}, room.ErrChanged
@@ -535,7 +535,7 @@ func listed(files []room.File) string {
 	return " [" + strings.Join(names, ", ") + "]"
 }
 
-// One event of a log as a person reads it: who did what
+// One event of a log as a user reads it: who did what
 func line(event room.Event) string {
 	switch said := event.Payload.(type) {
 	case room.Creation:
@@ -569,7 +569,7 @@ func line(event room.Event) string {
 	return event.Kind()
 }
 
-// The log of the room as a person reads it, a line an event
+// The log of the room as a user reads it, a line an event
 func (h *house) lines(t *testing.T, id string) []string {
 	t.Helper()
 	var out []string
@@ -690,8 +690,8 @@ func (h *house) handed(t *testing.T) []string {
 	return out
 }
 
-// Rooms live from the message of the person to the rest of its discussion through the store, the policy, the files and the runner
-// host, with the agent of the test answering as each member: what a person reads in the log of each room, and how its work stands
+// Rooms live from the message of the user to the rest of its discussion through the store, the policy, the files and the runner
+// host, with the agent of the test answering as each member: what a user reads in the log of each room, and how its work stands
 func TestTheLifeOfTheRooms(t *testing.T) {
 	h := build(t)
 	ctx := t.Context()
@@ -759,10 +759,10 @@ func TestTheLifeOfTheRooms(t *testing.T) {
 		if len(runs) != 2 {
 			t.Fatalf("the runs of a room whose message addressed one member, whose reply addressed another: expected 2, got %d", len(runs))
 		}
-		equal(t, "the profile of the member the person addressed", runs[0].Profile, "work")
+		equal(t, "the profile of the member the user addressed", runs[0].Profile, "work")
 		equal(t, "the profile of the member a reply addressed", runs[1].Profile, "home")
-		if !strings.Contains(runs[0].Text, "The person addressed you directly") {
-			t.Errorf("what a member the person addressed is sent: expected it told to answer, got %q", runs[0].Text)
+		if !strings.Contains(runs[0].Text, "The user addressed you directly") {
+			t.Errorf("what a member the user addressed is sent: expected it told to answer, got %q", runs[0].Text)
 		}
 		if !strings.Contains(runs[1].Text, `reply with exactly "(pass)"`) {
 			t.Errorf("what a member a reply addressed is sent: expected it told it may pass, got %q", runs[1].Text)
@@ -891,10 +891,10 @@ func TestTheLifeOfTheRooms(t *testing.T) {
 			"user: @cy are you there?",
 			"started cy g1", "failed cy: unknown: @cy was addressed directly and passed instead of answering.",
 			"rest: settled silent_round")
-		h.log(t, "fails", "once a member the person addressed passed", want...)
+		h.log(t, "fails", "once a member the user addressed passed", want...)
 		h.quiet(t, "fails")
 	})
-	t.Run("a stop of the room stops the reply that runs with what it waits on, and the next message starts afresh", func(t *testing.T) {
+	t.Run("a stop of the room stops the reply that runs with what it waits on, and the next message starts again", func(t *testing.T) {
 		stops := h.room(t, "stops")
 		h.agent.will("stops", "ann", act{confirm: "wipe", approved: "I wiped the notes.", text: "I left the notes."})
 		h.say(t, "stops", "m1", "@ann clear the notes")
@@ -1032,7 +1032,7 @@ func TestTheLifeOfTheRooms(t *testing.T) {
 			t.Errorf("the files handed to a reply once it ended: expected none left in the folders of the profiles, got %v", left)
 		}
 	})
-	t.Run("a room whose preparation fails three times is left alone until the person has it tried again", func(t *testing.T) {
+	t.Run("a room whose preparation fails three times is left alone until the user has it tried again", func(t *testing.T) {
 		stalls := h.room(t, "stalls")
 		// Another icebath ran the room for a while: it took the message, had ann answer with a file, and went before the reply was
 		// written, the file no longer held for it
@@ -1112,7 +1112,7 @@ func TestTheLifeOfTheRooms(t *testing.T) {
 		declined(t, "having the preparation of a room tried again that is not stalled", err, room.ErrTransition)
 		h.quiet(t, "stalls")
 	})
-	t.Run("a reply that could not be started is put off, tried again when the person says so, or let go", func(t *testing.T) {
+	t.Run("a reply that could not be started is put off, tried again when the user says so, or let go", func(t *testing.T) {
 		defers := h.room(t, "defers", room.Member{ID: "ann", Profile: "default", Handle: "ann", Name: "Ann"},
 			room.Member{ID: "dee", Profile: "late", Handle: "dee"}, room.Member{ID: "gus", Profile: "gone", Handle: "gus"})
 		h.agent.will("defers", "ann", act{text: "Here."})

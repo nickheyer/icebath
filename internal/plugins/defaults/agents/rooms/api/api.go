@@ -91,7 +91,7 @@ func status(err error) (int, bool) {
 	return 0, false
 }
 
-// What the verbs failed for as a program is told it: a refusal of the rooms under the status of its kind, in its own words; anything else
+// What the verbs failed for as a program is told it: a refusal of the rooms under the status of its kind, in its own words. Anything else
 // as every route of the API answers it
 func plain(err error) error {
 	if code, ok := status(err); ok {
@@ -101,7 +101,7 @@ func plain(err error) error {
 }
 
 // Runs a handler of the routes of the rooms as the profile the request names, and answers what it was refused for in plain words, as
-// programs that reach the rooms read them; anything else it failed for is answered as every route of the API answers it
+// programs that reach the rooms read them. Anything else it failed for is answered as every route of the API answers it
 func (s served) answer(handle func(w http.ResponseWriter, r *http.Request, from server.From) error) api.Handler {
 	return func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 		err := handle(w, r, server.From{Profile: cfg.Profile()})
@@ -121,7 +121,7 @@ func number(query url.Values, name string) (int64, error) {
 	}
 	n, err := strconv.ParseInt(text, 10, 64)
 	if err != nil {
-		return 0, refused(http.StatusBadRequest, "The %s of the request is no whole number. Send it as one, such as %s=50.", name, name)
+		return 0, refused(http.StatusBadRequest, "The request's %s is not a whole number. Send a value such as %s=50.", name, name)
 	}
 	return n, nil
 }
@@ -135,7 +135,7 @@ func seconds(at time.Time) any {
 }
 
 // A room as programs are told it: its members, its host and when it was made and changed, and how its work stands, with the replies not
-// over, the approvals they wait on, what waits on the person and the discussion that paused when it is read whole
+// over, the approvals they wait on, what waits on the user and the discussion that paused when it is read whole
 func roomOf(state server.State, whole bool) map[string]any {
 	found := state.Room
 	counts := make(map[string]int, len(state.Standing.Counts))
@@ -230,7 +230,7 @@ func (s served) listing(w http.ResponseWriter, r *http.Request, from server.From
 }
 
 // Makes a room of the name the request gives that seats the members it lists, each a profile by its name or an object with its profile
-// and, where the request chooses them, its id, handle and name; the room that is there already when the request names it by its id
+// and, where the request chooses them, its id, handle and name. The room that is there already when the request names it by its id
 func (s served) making(w http.ResponseWriter, r *http.Request, from server.From) error {
 	var body struct {
 		ID      string            `json:"id"`
@@ -304,7 +304,7 @@ func (s served) logging(w http.ResponseWriter, r *http.Request, from server.From
 	return nil
 }
 
-// Posts a message of the person to the room, which its members answer in turn: under the id the request gives it, so sending it again
+// Posts a message of the user to the room, which its members answer in turn: under the id the request gives it, so sending it again
 // gives the message sent the first time, on the thread it names, called by the name it gives
 func (s served) sending(w http.ResponseWriter, r *http.Request, from server.From) error {
 	var body struct {

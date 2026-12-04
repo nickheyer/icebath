@@ -83,20 +83,20 @@ func (o own) Metrics() []Metric {
 	return append([]Metric{
 		{Name: "icebath.process.uptime", About: "How long this process has run", Unit: "s", Kind: Gauge,
 			Read: func(context.Context) []Point { return []Point{{Value: time.Since(m.started).Seconds()}} }},
-		{Name: "icebath.process.memory", About: "Memory the Go runtime of this process holds from the system", Unit: "By", Kind: Gauge,
+		{Name: "icebath.process.memory", About: "Memory obtained from the system by this process's Go runtime", Unit: "By", Kind: Gauge,
 			Read: runtimeOf(0)},
-		{Name: "icebath.process.memory.heap", About: "Memory the live objects of this process take", Unit: "By", Kind: Gauge,
+		{Name: "icebath.process.memory.heap", About: "Heap memory used by live objects in this process", Unit: "By", Kind: Gauge,
 			Read: runtimeOf(1)},
-		{Name: "icebath.process.memory.resident", About: "Memory of this process resident now, where the system says it", Unit: "By",
+		{Name: "icebath.process.memory.resident", About: "Resident memory for this process, where the system reports it", Unit: "By",
 			Kind: Gauge, Read: osOf(func(u osUsage) float64 { return float64(u.resident) })},
-		{Name: "icebath.process.memory.peak", About: "The most memory of this process was ever resident, where the system says it",
+		{Name: "icebath.process.memory.peak", About: "Peak resident memory for this process, where the system reports it",
 			Unit: "By", Kind: Gauge, Read: osOf(func(u osUsage) float64 { return float64(u.peak) })},
-		{Name: "icebath.process.goroutines", About: "Goroutines of this process", Unit: "{goroutine}", Kind: Gauge, Read: runtimeOf(2)},
+		{Name: "icebath.process.goroutines", About: "Goroutines in this process", Unit: "{goroutine}", Kind: Gauge, Read: runtimeOf(2)},
 		{Name: "icebath.process.open_files", About: "Files, sockets and handles this process has open, where the system says it",
 			Unit: "{file}", Kind: Gauge, Read: osOf(func(u osUsage) float64 { return float64(u.files) })},
 		{Name: "icebath.process.cpu", About: "Processor time this process took", Unit: "s", Kind: Counter,
 			Read: osOf(func(u osUsage) float64 { return u.cpu })},
-		{Name: "icebath.process.gc", About: "Garbage collections of this process", Unit: "{cycle}", Kind: Counter, Read: runtimeOf(3)},
+		{Name: "icebath.process.gc", About: "Garbage collections in this process", Unit: "{cycle}", Kind: Counter, Read: runtimeOf(3)},
 		{Name: "icebath.process.kind", About: "What this process is, the server or a window", Unit: "1", Kind: Gauge,
 			Labels: []Label{{Name: "kind", Values: []string{string(install.Server), string(install.Window)}}},
 			Read: func(context.Context) []Point {
@@ -139,15 +139,15 @@ const (
 	Started = "icebath.process.started"
 	// This process is stopping
 	Stopping = "icebath.process.stopping"
-	// A person sent a test to the collector
+	// A user sent a test to the collector
 	Tested = "icebath.monitoring.test"
 )
 
 func ownHappenings() []Happening {
 	kind := []Label{{Name: "kind", Values: []string{string(install.Server), string(install.Window)}}}
 	return append([]Happening{
-		{Name: Started, About: "This process of icebath started", Severity: Info, Labels: kind},
-		{Name: Stopping, About: "This process of icebath is stopping", Severity: Info, Labels: kind},
-		{Name: Tested, About: "A person sent a test to the collector", Severity: Info},
+		{Name: Started, About: "This icebath process started", Severity: Info, Labels: kind},
+		{Name: Stopping, About: "This icebath process is stopping", Severity: Info, Labels: kind},
+		{Name: Tested, About: "A user sent a test to the collector", Severity: Info},
 	}, logHappenings()...)
 }

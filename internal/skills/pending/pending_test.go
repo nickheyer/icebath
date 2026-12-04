@@ -180,7 +180,7 @@ func TestAWriteChangedBeforeItIsApproved(t *testing.T) {
 		t.Fatalf("read back %+v\nwant      %+v", got, want)
 	}
 	if err := q.Take(context.Background(), held.ID, skills.apply); err != nil || skills.read(t, "alpha") != "as you changed it" {
-		t.Fatalf("approving applied %q, %v: not what the person changed it to", skills.read(t, "alpha"), err)
+		t.Fatalf("approving applied %q, %v: not what the user changed it to", skills.read(t, "alpha"), err)
 	}
 	if _, err := q.Revise(context.Background(), "abcdef12", change); !errors.Is(err, ErrGone) {
 		t.Fatalf("changed one never held: %v", err)

@@ -40,7 +40,7 @@ const (
 	sandboxWait = 20 * time.Second
 )
 
-// A person's hold on an idle screen counts as abandoned after this many idle windows, ten minutes at the least
+// A user's hold on an idle screen counts as abandoned after this many idle windows, ten minutes at the least
 const (
 	abandonedWindows = 4
 	abandonedMin     = 10 * time.Minute
@@ -99,7 +99,7 @@ func Manager() string {
 	return ""
 }
 
-// Install command as a person types it here, sudo first unless root; empty without a package manager
+// Install command as a user types it here, sudo first unless root. Empty without a package manager
 func InstallCommand() string {
 	m := Manager()
 	if m == "" {
@@ -308,7 +308,7 @@ func Shared() []string {
 	return []string{allocLock()}
 }
 
-// Display the profile had when no other server holds it, else the first free one in the band
+// Display the profile had when no other server holds it, otherwise the first free one in the band
 func pickDisplay(cfg *config.Config) (int, error) {
 	raw, _ := trimmed(filepath.Join(StateDir(cfg), "display"))
 	if num, err := strconv.Atoi(raw); err == nil && !displayTaken(num) {
@@ -323,7 +323,7 @@ func pickDisplay(cfg *config.Config) (int, error) {
 }
 
 // Variables of base with the running screen's DISPLAY, XAUTHORITY and bus merged in and WAYLAND_DISPLAY dropped, so a program started
-// with them opens on the screen; base unchanged while it is down. Base is the environment of the program for the profile, such as its
+// with them opens on the screen. Base unchanged while it is down. Base is the environment of the program for the profile, such as its
 // ChildEnv
 func (d *Desktop) Env(ctx context.Context, cfg *config.Config, base map[string]string) map[string]string {
 	out := maps.Clone(base)
@@ -342,8 +342,8 @@ func (d *Desktop) Env(ctx context.Context, cfg *config.Config, base map[string]s
 	return out
 }
 
-// Brings the screen up ahead of a tool that drives it: one in the sandbox always, one on this machine when auto_start allows; a failure only
-// logged, for the tool to report
+// Brings the screen up ahead of a tool that drives it: one in the sandbox always, one on this machine when auto_start allows. A failure
+// only logged, for the tool to report
 func (d *Desktop) Ready(ctx context.Context, cfg *config.Config) {
 	if published, _ := d.Published(ctx, cfg); published["DISPLAY"] != "" {
 		d.Touch(cfg)
@@ -366,7 +366,7 @@ func (d *Desktop) Ready(ctx context.Context, cfg *config.Config) {
 	}
 }
 
-// Where the browser or driver about to start runs, gateway or terminal, a sandbox screen that is down started first; an error saying why
+// Where the browser or driver about to start runs, gateway or terminal, a sandbox screen that is down started first. An error saying why
 // for a refused placement
 func (d *Desktop) Place(ctx context.Context, cfg *config.Config) (string, error) {
 	where := d.Resolve(cfg)
@@ -432,7 +432,7 @@ func idle(cfg *config.Config) (time.Duration, bool) {
 	return max(0, time.Since(used)), true
 }
 
-// How long the screen has been idle when it is due for the idle stop now; false when it is not
+// How long the screen has been idle when it is due for the idle stop now. false when it is not
 func (d *Desktop) idleDue(ctx context.Context, cfg *config.Config) (time.Duration, bool) {
 	limit := cfg.GetDuration(bdconfig.IdleStop)
 	running, err := d.Running(ctx, cfg)
@@ -449,7 +449,7 @@ func (d *Desktop) idleDue(ctx context.Context, cfg *config.Config) (time.Duratio
 	return unused, true
 }
 
-// Stops the screen idle past its limit that no live hold of a person keeps, handing an abandoned hold back; whether it stopped
+// Stops the screen idle past its limit that no live hold of a user keeps, handing an abandoned hold back. Whether it stopped
 func (d *Desktop) StopIfIdle(ctx context.Context, cfg *config.Config) (bool, error) {
 	unused, due := d.idleDue(ctx, cfg)
 	if !due {
@@ -542,7 +542,7 @@ func (d *Desktop) sandboxRunning(ctx context.Context, cfg *config.Config) (bool,
 	return false, dropMarker(cfg)
 }
 
-// Runs work on the environment the marked screen lives in, attached again when its sandbox is alive; nil environment when there is none
+// Runs work on the environment the marked screen lives in, attached again when its sandbox is alive. nil environment when there is none
 func (d *Desktop) owned(ctx context.Context, cfg *config.Config, work func(env terminal.Environment) error) error {
 	m := readMarker(cfg)
 	if m == nil {
@@ -649,8 +649,8 @@ func (d *Desktop) Start(ctx context.Context, cfg *config.Config, wait time.Durat
 		need := "The agent desktop needs " + strings.Join(missing, ", ") + " on this computer"
 		switch {
 		case Manager() == "":
-			return Status{}, errors.New(need + ", and none of the package managers icebath knows, apt, dnf or pacman, is here to install them. " +
-				"Install TigerVNC, whose server is Xvnc, and the core of Xfce with the tools of your Linux distribution.")
+			return Status{}, errors.New(need + ", and apt, dnf and pacman are all missing, so icebath can't install them. " +
+				"Install TigerVNC (Xvnc) and the Xfce core with your Linux distribution's tools.")
 		case !Installable():
 			return Status{}, errors.New(need + ", and icebath cannot install them, because it runs without root and there is no sudo. In the " +
 				"published Docker image the packages must be built in, so this needs a newer image rather than an install.")
@@ -682,7 +682,7 @@ func (d *Desktop) Start(ctx context.Context, cfg *config.Config, wait time.Durat
 		return Status{}, errors.New(reason)
 	}
 	if mem.Available >= 0 && mem.Available < tight(floor) {
-		log.Warn().Msgf("Agent desktop starting with %d MB available; a browser with a few pages open can use most of that.", mem.Available)
+		log.Warn().Msgf("Agent desktop starting with %d MB available. A browser with a few pages open can use most of that.", mem.Available)
 	}
 	if _, ok := live(cfg); !ok {
 		reapOrphan(cfg, dir)
@@ -858,7 +858,7 @@ func (d *Desktop) startInSandbox(ctx context.Context, cfg *config.Config, wait t
 	return d.Status(ctx, cfg)
 }
 
-// Stops the profile's screen, still saying first whether a stop waited on is still due; whether a launcher or a server left behind was
+// Stops the profile's screen, still saying first whether a stop waited on is still due. Whether a launcher or a server left behind was
 // signalled
 func (d *Desktop) Stop(ctx context.Context, cfg *config.Config, still func() bool) (bool, error) {
 	if readMarker(cfg) != nil || d.Resolve(cfg).Where == Terminal {

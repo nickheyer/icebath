@@ -54,7 +54,7 @@ func (b board) answer(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	return nil
 }
 
-// Answers with the JSON the words of /kanban gave, as they ask for it with --json, as the body itself; or with what they were refused for
+// Answers with the JSON the words of /kanban gave, as they ask for it with --json, as the body itself. Or with what they were refused for
 // as error with 400
 func (b board) structured(w http.ResponseWriter, r *http.Request, cfg *config.Config, slug, line string) error {
 	output, err := b.run(r, cfg, slug, line)
@@ -77,7 +77,7 @@ func (b board) boards(w http.ResponseWriter, r *http.Request, cfg *config.Config
 }
 
 // Lists the tasks of the board, of the status, the profile, the tenant, the project and the session the request names, in the order it
-// names, the request's own profile's for mine, and the archived ones too when it asks; each value given whole to its option, so none reads
+// names, the request's own profile's for mine, and the archived ones too when it asks. Each value given whole to its option, so none reads
 // as another option
 func (b board) tasks(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	query := r.URL.Query()
@@ -99,7 +99,7 @@ func (b board) tasks(w http.ResponseWriter, r *http.Request, cfg *config.Config)
 func (b board) task(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	id := r.PathValue("task_id")
 	if !taskID.MatchString(id) {
-		refused(w, id+" is no id of a task. The id of each task is in the list of the tasks.")
+		refused(w, id+" is not a task id. The task list has each task's id.")
 		return nil
 	}
 	words := []string{"show", "--json"}

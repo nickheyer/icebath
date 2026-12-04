@@ -76,7 +76,7 @@ func (m FolderRead) Addressee() wm.Card { return m.Card }
 // Completions of the path a word starts, as tab offers them, from the folders as they were read: the entries of its folder whose names
 // start with what follows its last slash, hidden ones only once a dot is typed, folders ending in a slash, at most limit of them. A word
 // starting ~/ is in the home folder, ~ alone is that folder, and any other that is not absolute is in base. A bare word for a program is
-// offered the programs on PATH it starts. Ready is false while a folder the word needs was never read; the command reads what is not read
+// offered the programs on PATH it starts. Ready is false while a folder the word needs was never read. The command reads what is not read
 // yet or was read too long ago off the UI loop, then tells the card
 func (f *Folders) Offers(card wm.Card, word, base string, kind PathKind, limit int) (offers []Offer, ready bool, read tea.Cmd) {
 	if kind == PathProgram && word != "" && !strings.ContainsAny(word, `/\~`) {

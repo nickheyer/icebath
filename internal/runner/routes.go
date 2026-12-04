@@ -9,7 +9,7 @@ import (
 )
 
 // Nothing keeps routes services post events to, so a feature that has a service send it events can't subscribe
-var ErrNoRoutes = errors.New("Nothing here takes events services post, so nothing can subscribe to them. Turn on the webhooks plugin.")
+var ErrNoRoutes = errors.New("Service events can't be received here, so subscriptions are unavailable. Turn on the webhooks plugin.")
 
 // A route services post events to that a feature keeps, such as the subscription of an event of an MCP server: the feature that keeps it
 // takes what comes to it
@@ -33,9 +33,9 @@ type Router interface {
 	// Address services post to the route of the name of the profile at, and why a service outside this computer can't reach it, a sentence,
 	// empty when it can
 	Address(cfg *config.Config, name string) (address, unreachable string)
-	// Makes the route or changes it; a route given no secret keeps the one it has
+	// Makes the route or changes it. A route given no secret keeps the one it has
 	Keep(ctx context.Context, cfg *config.Config, route Route) error
-	// Takes the route of the name out, with what it kept of the posts it took; false when there was none
+	// Takes the route of the name out, with what it kept of the posts it took. false when there was none
 	Drop(ctx context.Context, cfg *config.Config, name string) (bool, error)
 	// Routes of the profile the owner keeps, by name
 	Kept(cfg *config.Config, owner string) ([]Route, error)
@@ -46,7 +46,7 @@ type Taken struct {
 	// Answer to the service and its status, for a post that is answered and runs nothing, such as a check that the route answers
 	Code   int
 	Answer map[string]any
-	// Id that makes a post sent again the same, so it runs once; the service's own when empty
+	// Id that makes a post sent again the same, so it runs once. The service's own when empty
 	ID string
 	// What the run is sent, and what its transcript shows in its place
 	Text, Display string

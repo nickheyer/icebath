@@ -35,7 +35,7 @@ func (c *clock) now() time.Time { return c.at }
 func (c *clock) pass(length time.Duration) { c.at = c.at.Add(length) }
 
 // Settings with the chat apps' area, the shared access section and two apps registered, the profile default in use, and an engine on a
-// clock of the test's own that records what the person was told
+// clock of the test's own that records what the user was told
 func setup(t *testing.T) (*Access, *config.Config, *clock, *[]string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -342,10 +342,10 @@ func TestListsLetPeopleIn(t *testing.T) {
 	known := direct("222")
 	known.Aliases = []string{"handle"}
 	verdict(t, a, cfg, known, Allow)
-	// Once people are listed a stranger gets nothing, and the person is told of them once
+	// Once people are listed a stranger gets nothing, and the user is told of them once
 	verdict(t, a, cfg, direct("333"), Ignore)
 	verdict(t, a, cfg, direct("333"), Ignore)
-	if len(*told) != 1 || !strings.Contains((*told)[0], "got no answer") {
+	if len(*told) != 1 || !strings.Contains((*told)[0], "was not answered") {
 		t.Fatalf("told %q", *told)
 	}
 	// Unless the app is set to pairing
@@ -706,10 +706,10 @@ func TestPeopleAreManaged(t *testing.T) {
 	a, cfg, _, _ := setup(t)
 	ctx := context.Background()
 	if _, err := a.Add(ctx, cfg, "nowhere", "1", ""); err == nil {
-		t.Fatal("a person was added on an app there is none of")
+		t.Fatal("a user was added on an app there is none of")
 	}
 	if _, err := a.Add(ctx, cfg, "telegram", " ", ""); err == nil {
-		t.Fatal("a person was added without an id")
+		t.Fatal("a user was added without an id")
 	}
 	// Adding someone who waits on a code takes the code away and keeps what was known of them
 	waits := direct("1")
@@ -813,7 +813,7 @@ func TestTwoIcebathsShareTheFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	verdict(t, b, cfg, direct("1"), Ignore)
-	// The files are the person's alone, and one that does not read lets nobody in and is left as it is
+	// The files are the user's alone, and one that does not read lets nobody in and is left as it is
 	path := filepath.Join(Folder(cfg), peopleFile)
 	if _, err := a.Add(ctx, cfg, "telegram", "2", ""); err != nil {
 		t.Fatal(err)
@@ -844,7 +844,7 @@ func TestSummary(t *testing.T) {
 		want  string
 	}{
 		{"", nil, "Strangers get a pairing code."},
-		{key(accessconfig.AllowFrom), []string{"1"}, "Only the people let in are answered."},
+		{key(accessconfig.AllowFrom), []string{"1"}, "Only approved users are answered."},
 		{accessconfig.Strangers, accessconfig.Decline, "Strangers are declined."},
 		{key(accessconfig.DirectPolicy), accessconfig.Open, "Anyone may write."},
 		{key(accessconfig.DirectPolicy), accessconfig.Disabled, "Direct chats are off."},
@@ -910,7 +910,7 @@ func TestProfilesMadeFromAnother(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := a.Add(ctx, cfg.In("with"), "telegram", "9", ""); err == nil {
-		t.Fatal("a person was added to a profile that is gone")
+		t.Fatal("a user was added to a profile that is gone")
 	}
 	verdict(t, a, cfg.In("with"), direct("9"), Ignore)
 	if _, err := os.Stat(cfg.ProfileDir("with")); !os.IsNotExist(err) {
@@ -919,8 +919,8 @@ func TestProfilesMadeFromAnother(t *testing.T) {
 }
 
 func TestHelpFitsWhateverAnIDLooksLike(t *testing.T) {
-	long := Shape{ID: "the address of a person as the app writes it, with the name of the server after a colon, as in @ann:example.org, " +
-		"which the page of the person in the app shows under the name"}
+	long := Shape{ID: "the address of a user as the app writes it, with the name of the server after a colon, as in @ann:example.org, " +
+		"which the page of the user in the app shows under the name"}
 	for _, setting := range Settings(telegram, long) {
 		if len(setting.Help) > helpLimit {
 			t.Errorf("%s: help of %d characters: %q", setting.Key, len(setting.Help), setting.Help)

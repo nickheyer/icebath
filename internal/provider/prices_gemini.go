@@ -18,7 +18,7 @@ func geminiRising(input, output, cacheRead, inputThen, outputThen, cacheReadThen
 		Then: &Price{Input: inputThen, Output: outputThen, CacheRead: cacheReadThen, URL: geminiPriced, Version: version}}
 }
 
-// Prices Google publishes for its Gemini models, on AI Studio and Vertex alike. Standard tier, text, image and video input; the rows of
+// Prices Google publishes for its Gemini models, on AI Studio and Vertex alike. Standard tier, text, image and video input. The rows of
 // geminiPriced fetched Dec 1, 2026
 var GeminiPrices = map[string]Price{
 	"gemini-4-carbon":               {Input: "4.00", Output: "20.00", CacheRead: "0.20", URL: geminiPriced, Version: "google-pricing-2026-12-01"},
@@ -43,7 +43,7 @@ var GeminiPrices = map[string]Price{
 }
 
 // Prices of the Gemini API's flex and priority tiers, by the tier as the answer names it and then by model id: the Flex and Priority tabs
-// of geminiPriced, fetched Dec 1, 2026, text, image and video input; where the page gives a Flex model's context caching as "Same as
+// of geminiPriced, fetched Dec 1, 2026, text, image and video input. Where the page gives a Flex model's context caching as "Same as
 // Standard", the standard price. Gemini 3 Pro Image and Gemini 2.5 Flash Image take the tiers but bill by image, so a request of theirs
 // at a tier costs what the page does not give per token, not known here
 var GeminiTierPrices = map[string]map[string]Price{

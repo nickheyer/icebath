@@ -91,7 +91,7 @@ type apptainer struct {
 	env map[string]string
 }
 
-// The apptainer or singularity program on the PATH of the profile's environment, apptainer first; exe empty when neither is installed
+// The apptainer or singularity program on the PATH of the profile's environment, apptainer first. Exe empty when neither is installed
 func (r *registrant) program(cfg *config.Config) apptainer {
 	env := r.host.ChildEnv(cfg, nil)
 	for _, candidate := range []string{"apptainer", "singularity"} {
@@ -107,7 +107,7 @@ func (a apptainer) capture(ctx context.Context, timeout time.Duration, args ...s
 	return terminal.Capture(ctx, append([]string{a.exe}, args...), timeout, proc.Environ(a.env))
 }
 
-// Whether the profile's commands run in Singularity, which its checks are logged for; listing the backends checks the others too
+// Whether the profile's commands run in Singularity, which its checks are logged for. Listing the backends checks the others too
 func selected(cfg *config.Config) bool {
 	return cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.GetString(terminalconfig.Backend)), name)
 }
@@ -144,7 +144,7 @@ func (r *registrant) version(found apptainer, recent bool) told {
 	})
 }
 
-// Why the program at exe looks broken from what its `--version` came to, logged when it is the backend in use; nil when it answered
+// Why the program at exe looks broken from what its `--version` came to, logged when it is the backend in use. nil when it answered
 func broken(cfg *config.Config, exe string, run told) error {
 	why := ""
 	switch {
@@ -166,7 +166,7 @@ func broken(cfg *config.Config, exe string, run told) error {
 	return errors.New(text)
 }
 
-// The program of the profile when it answers, else why it can't be used
+// The program of the profile when it answers, otherwise why it can't be used
 func (r *registrant) available(ctx context.Context, cfg *config.Config) (apptainer, error) {
 	found := r.program(cfg)
 	exe := found.exe
@@ -189,7 +189,7 @@ func (r *registrant) available(ctx context.Context, cfg *config.Config) (apptain
 	return found, nil
 }
 
-// The program found, or where to install it; and why the backend can't run as check says it, from the same look for the program
+// The program found, or where to install it. And why the backend can't run as check says it, from the same look for the program
 func (r *registrant) doctor(cfg *config.Config, _ string, recent bool) ([]terminal.Check, error) {
 	found := r.program(cfg)
 	if found.exe == "" {
@@ -212,7 +212,7 @@ func (r *registrant) prepare(ctx context.Context, cfg *config.Config, _ string, 
 	if err != nil {
 		return err
 	}
-	// The image as the settings write it while it is the one they give, else the .sif made of it
+	// The image as the settings write it while it is the one they give, otherwise the .sif made of it
 	if image == used {
 		image = shown
 	}

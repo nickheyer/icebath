@@ -64,7 +64,7 @@ func Register(registry *tools.Registry, stores *sessionstore.Registry, profiles 
 	return b
 }
 
-// Owner of the address of your own browser: every write of it a person asks for attaches to it, or with none disconnects, as the page of
+// Owner of the address of your own browser: every write of it a user asks for attaches to it, or with none disconnects, as the page of
 // Browser does. The address written is kept and shown as it is, ${NAME} and all, and the browser tools drive the address it comes to
 func (b *Browser) guard() config.Guard {
 	return config.Guard{Write: func(cfg *config.Config, _ string, value any) (bool, error) {
@@ -194,12 +194,12 @@ func (r *registrant) Close() error {
 // Endpoint the profile drives over DevTools, empty when none is attached
 func (b *Browser) Endpoint(cfg *config.Config) string { return b.r.overrideRaw(cfg) }
 
-// Endpoint the profile drives over DevTools as a person is shown it, empty when none is attached: the one attached as it was given, else
+// Endpoint the profile drives over DevTools as a user is shown it, empty when none is attached: the one attached as it was given, otherwise
 // browser.cdp_url as the settings write it, every ${NAME} kept rather than the value of the variable it names
 func (b *Browser) Shown(cfg *config.Config) string { return b.r.shownRaw(cfg) }
 
-// Attaches the profile's browser tools to the endpoint, an empty one detaching them; the profile's browsers closed on each side of the
-// change. Shown is the endpoint as a person is shown it, the endpoint itself for none
+// Attaches the profile's browser tools to the endpoint, an empty one detaching them. The profile's browsers closed on each side of the
+// change. Shown is the endpoint as a user is shown it, the endpoint itself for none
 func (b *Browser) Attach(ctx context.Context, cfg *config.Config, endpoint, shown string) {
 	b.r.cleanupProfile(ctx, cfg)
 	b.r.live.set(cfg.Profile(), strings.TrimSpace(endpoint), strings.TrimSpace(shown))

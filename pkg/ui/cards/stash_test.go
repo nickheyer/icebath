@@ -193,7 +193,7 @@ func stashComposer() *Composer {
 	return NewComposer(look, keys.Default(), "", nil)
 }
 
-// Puts the text aside through the key, as a person does
+// Puts the text aside through the key, as a user does
 func stashText(c *Composer, text string) {
 	settle(c, c.SetValue(text))
 	settle(c, c.Action("composer.stash"))

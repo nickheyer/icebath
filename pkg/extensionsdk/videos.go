@@ -46,7 +46,7 @@ import (
 //
 //	func main() { extensionsdk.Main() }
 //
-// The manifest names the hosts it reaches (grants.net) and the variables it needs; a video made is answered as an address icebath fetches
+// The manifest names the hosts it reaches (grants.net) and the variables it needs. A video made is answered as an address icebath fetches
 // it from, a file the extension wrote in its data folder, or its bytes
 type VideoService struct {
 	Name  string
@@ -56,7 +56,7 @@ type VideoService struct {
 	Needs []string
 	// What its models take when a model says nothing of its own
 	Takes VideoTakes
-	// Models a person can pick, and the one it makes videos with when none is picked
+	// Models a user can pick, and the one it makes videos with when none is picked
 	Models  []VideoModel
 	Default string
 	// Makes one video, telling how far it got through progress, a percent from 0 to 100 or below 0 when not known, and what it does now
@@ -65,7 +65,7 @@ type VideoService struct {
 
 // What a video model takes, which shapes the arguments icebath's video tool offers the model
 type VideoTakes struct {
-	// What it makes videos from: text, image, reference; text alone when none
+	// What it makes videos from: text, image, reference. Text alone when none
 	Modalities []string
 	// Aspect ratios such as 16:9 and resolutions such as 720p it makes, icebath's own when none
 	Aspects, Resolutions []string
@@ -79,7 +79,7 @@ type VideoTakes struct {
 	Notes []string
 }
 
-// Model of a video service: its id, the name a person knows it by, what it is good at, how fast it is, what it costs, and what it takes
+// Model of a video service: its id, the name a user knows it by, what it is good at, how fast it is, what it costs, and what it takes
 // when that differs from the service's own
 type VideoModel struct {
 	ID, Title, About, Speed, Price string
@@ -224,7 +224,7 @@ func (v *videoJob) touch() {
 	}
 }
 
-// How the video of the handle stands, once it ended or said how far it got or the hold ran out; an ended video is let go of once told
+// How the video of the handle stands, once it ended or said how far it got or the hold ran out. An ended video is let go of once told
 func (j *videoJobs) poll(ctx context.Context, handle string) (*protocolv1.VideoProgress, error) {
 	j.mu.Lock()
 	job := j.running[handle]
@@ -257,7 +257,7 @@ func (j *videoJobs) poll(ctx context.Context, handle string) (*protocolv1.VideoP
 		Aspect: job.video.Aspect, Duration: count(job.video.Duration), Cost: job.video.Cost}
 	extra, err := structOf(job.video.Extra)
 	if err != nil {
-		out.Failure, out.Kind = "the fields of the video are no JSON object: "+err.Error(), "provider_error"
+		out.Failure, out.Kind = "the video fields are not a JSON object: "+err.Error(), "provider_error"
 		return out, nil
 	}
 	made.Extra = extra

@@ -40,18 +40,18 @@ func scanSubscription(row scanner) (Subscription, error) {
 	return sub, nil
 }
 
-// Adds the subscription or changes the one of the same place, chat and thread; whether it is new
+// Adds the subscription or changes the one of the same place, chat and thread. Whether it is new
 func (s *Store) Subscribe(ctx context.Context, sub Subscription) (bool, error) {
 	sub.Place, sub.Chat, sub.Thread = strings.TrimSpace(sub.Place), strings.TrimSpace(sub.Chat), strings.TrimSpace(sub.Thread)
 	sub.Profile, sub.Person, sub.Scope = strings.TrimSpace(sub.Profile), strings.TrimSpace(sub.Person), strings.TrimSpace(sub.Scope)
 	kind, mode := strings.TrimSpace(sub.Kind), strings.TrimSpace(sub.Mode)
 	switch {
 	case sub.Place == "" || sub.Chat == "":
-		return false, errors.New("A follow needs the chat or the session that hears of the task.")
+		return false, errors.New("A follow needs a chat or session to notify.")
 	case sub.Profile == "":
-		return false, errors.New("A follow needs the profile whose chat or session hears of the task.")
+		return false, errors.New("A follow needs the profile for its chat or session.")
 	case mode != "" && !slices.Contains(modes, mode):
-		return false, fmt.Errorf("A follow hears of a task by one of %s, and %s is none of them.", strs.Or(modes), mode)
+		return false, fmt.Errorf("A follow mode must be one of %s, not %s.", strs.Or(modes), mode)
 	}
 	added := false
 	err := s.write(ctx, func(t *tx) error {
@@ -72,7 +72,7 @@ func (s *Store) Subscribe(ctx context.Context, sub Subscription) (bool, error) {
 		if added = n > 0; added {
 			return nil
 		}
-		// The one there takes the kind, mode and server given, keeps the person and profile it names, and its deliveries go again
+		// The one there takes the kind, mode and server given, keeps the user and profile it names, and its deliveries go again
 		_, err = t.Exec(`UPDATE subscriptions SET kind = CASE WHEN ? = '' THEN kind ELSE ? END, `+
 			`mode = CASE WHEN ? = '' THEN mode ELSE ? END, scope = CASE WHEN ? = '' THEN scope ELSE ? END, `+
 			`person = CASE WHEN person = '' THEN ? ELSE person END, `+
@@ -83,7 +83,7 @@ func (s *Store) Subscribe(ctx context.Context, sub Subscription) (bool, error) {
 	return added, err
 }
 
-// Removes the subscription of the place, chat and thread; whether there was one
+// Removes the subscription of the place, chat and thread. Whether there was one
 func (s *Store) Unsubscribe(ctx context.Context, task, place, chat, thread string) (bool, error) {
 	removed := false
 	sub := Subscription{Task: task, Place: strings.TrimSpace(place), Chat: strings.TrimSpace(chat), Thread: strings.TrimSpace(thread)}
@@ -116,7 +116,7 @@ func (s *Store) Subscriptions(ctx context.Context, task string, profiles []strin
 	return listed(ctx, s, scanSubscription, query+" ORDER BY task_id, created_at, place, chat, thread", args...)
 }
 
-// Events of the kinds the subscription has not heard of, taken for it at once so no other icebath takes them too; nil when another
+// Events of the kinds the subscription has not heard of, taken for it at once so no other icebath takes them too. nil when another
 // took them first
 func (s *Store) Take(ctx context.Context, sub Subscription, kinds []string) ([]Event, error) {
 	var out []Event
@@ -155,7 +155,7 @@ func (s *Store) Take(ctx context.Context, sub Subscription, kinds []string) ([]E
 	return out, nil
 }
 
-// Hands the events taken back after a delivery failed, counting the failure; whether the subscription was dropped at the limit
+// Hands the events taken back after a delivery failed, counting the failure. Whether the subscription was dropped at the limit
 func (s *Store) Rewind(ctx context.Context, sub Subscription, to int64, limit int) (bool, error) {
 	dropped := false
 	err := s.write(ctx, func(t *tx) error {
@@ -198,7 +198,7 @@ func (s *Store) Pinged(ctx context.Context, sub Subscription, event int64) error
 	})
 }
 
-// Drops the subscriptions of tasks done or blocked with nothing new for the age; how many
+// Drops the subscriptions of tasks done or blocked with nothing new for the age. How many
 func (s *Store) Purge(ctx context.Context, age time.Duration) (int, error) {
 	if age <= 0 {
 		return 0, nil

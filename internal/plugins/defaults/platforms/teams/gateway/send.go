@@ -33,7 +33,7 @@ const (
 	pieceSize  = 16 * 320 << 10
 )
 
-// How long a file offered to a person waits for their yes
+// How long a file offered to a user waits for their yes
 const offerFor = 24 * time.Hour
 
 // A file offered to a person in a chat with them alone, which Teams asks them to allow before the bot may put it into their files
@@ -193,7 +193,7 @@ func (b *bot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing)
 }
 
 // Sends one file: a picture inside the message itself, a file with an address of its own as that address, and any other file offered
-// to the person in a chat with them alone or put into the files of a channel. Teams gives a bot no place for a file in a group chat
+// to the user in a chat with them alone or put into the files of a channel. Teams gives a bot no place for a file in a group chat
 func (b *bot) file(ctx context.Context, chat gateway.Chat, file gateway.File) (string, error) {
 	name := strs.Filled(file.Name, filepath.Base(file.Path), "file")
 	kind := strs.Filled(file.MIME, mime.TypeByExtension(strings.ToLower(filepath.Ext(name))), "application/octet-stream")
@@ -245,7 +245,7 @@ func (b *bot) sweep() {
 	}
 }
 
-// Offers a file to the person: Teams asks them whether the bot may put it into their files, and the file is sent once they say yes. A
+// Offers a file to the user: Teams asks them whether the bot may put it into their files, and the file is sent once they say yes. A
 // copy waits for that, as the file itself may be gone by then
 func (b *bot) offer(ctx context.Context, chat gateway.Chat, path, name string, size int64) (string, error) {
 	if err := os.MkdirAll(b.outbox(), 0o700); err != nil {
@@ -296,7 +296,7 @@ func (b *bot) withdraw(word string) (offer, bool) {
 	return offered, ok
 }
 
-// What a person answered an offered file with, and where Teams takes the file when they said yes
+// What a user answered an offered file with, and where Teams takes the file when they said yes
 type consent struct {
 	Action  string `json:"action"`
 	Context struct {
@@ -311,7 +311,7 @@ type consent struct {
 	} `json:"uploadInfo"`
 }
 
-// Takes a person's yes or no to an offered file: on a yes the file is put where Teams says and shown in the chat, and either way the
+// Takes a user's yes or no to an offered file: on a yes the file is put where Teams says and shown in the chat, and either way the
 // question is taken out of the chat
 func (b *bot) consented(a activity) {
 	var answer consent
@@ -334,7 +334,7 @@ func (b *bot) consented(a activity) {
 		return
 	}
 	if _, err := b.put(ctx, answer.Upload.UploadURL, offered.path); err != nil {
-		b.link.Log().Warn().Str("file", offered.name).Err(err).Msg("A file a person allowed could not be put into their files")
+		b.link.Log().Warn().Str("file", offered.name).Err(err).Msg("A file a user allowed could not be put into their files")
 		b.post(ctx, chat, map[string]any{"type": "message", "text": offered.name + " could not be sent here: " + strs.Full(err.Error())})
 		return
 	}

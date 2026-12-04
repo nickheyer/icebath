@@ -102,7 +102,7 @@ func (s store) Spec() secrets.Spec {
 		secrets.NotConfigured: "Turn on the extension " + s.guest.Extension().Title() + " in /extensions, or start it again there."}}
 }
 
-// Asks the extension while it runs for the profile of the fetch, never starting it; the extension reads the profile's settings and
+// Asks the extension while it runs for the profile of the fetch, never starting it. The extension reads the profile's settings and
 // variables without the stores meanwhile
 func (s store) Fetch(ctx context.Context, fetch secrets.Fetch) secrets.Result {
 	if fetch.Config == nil || fetch.Config.Profile() != s.guest.Profile() || !s.guest.Running() {
@@ -125,7 +125,7 @@ func (s store) Fetch(ctx context.Context, fetch secrets.Fetch) secrets.Result {
 	return secrets.Result{Secrets: values}
 }
 
-// Sections of the stores the running extensions of a profile offer, each with the settings every store has; a store the host leaves out of
+// Sections of the stores the running extensions of a profile offer, each with the settings every store has. A store the host leaves out of
 // the profile's stores has none
 type sections struct {
 	stores stores

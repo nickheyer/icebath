@@ -6,7 +6,7 @@ const (
 	Enabled = Key + ".enabled"
 	// References one message attaches at most
 	Max = Key + ".max_per_message"
-	// Shares of the model's window what a message attaches may take before the model and the person are warned, and before the message is
+	// Shares of the model's window what a message attaches may take before the model and the user are warned, and before the message is
 	// not sent
 	WarnShare   = Key + ".warn_share"
 	RefuseShare = Key + ".refuse_share"

@@ -17,7 +17,7 @@ message Scope {
   // program: icebath and what installing it left, the data staying; everything: icebath and the data of the profiles chosen; data: the data
   // of the profiles chosen, icebath staying
   string mode = 1;
-  // Profiles whose data goes, by name; none with every_profile
+  // Profiles whose data goes, by name. None with every_profile
   repeated string profiles = 2;
   // The data of every profile and what they share
   bool every_profile = 3;
@@ -25,7 +25,7 @@ message Scope {
 
 // One thing of icebath an uninstall finds on the computer
 message Item {
-  // What it is and where, as a person reads them
+  // What it is and where, as a user reads them
   string title = 1;
   string where = 2;
   // Profile it is of, empty for one of the whole installation
@@ -52,7 +52,7 @@ message PlanRequest {
 message PlanResponse {
   // The scope as checked, every profile when each was named
   Scope scope = 1;
-  // Name of the computer the uninstall is of, empty for one that has none, and the word a person types to confirm the uninstall
+  // Name of the computer the uninstall is of, empty for one that has none, and the word a user types to confirm the uninstall
   string computer = 2;
   string confirm = 3;
   // The terminal that asked runs in the server's own process
@@ -93,7 +93,7 @@ message Account {
   bool ends = 4;
   // The terminal that asked runs in the server's own process, which ends as the terminal closes
   bool here = 5;
-  // Words for the person once it ended, such as how to install icebath again
+  // Words for the user once it ended, such as how to install icebath again
   repeated string notes = 6;
 }
 

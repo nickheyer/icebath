@@ -26,7 +26,7 @@ const (
 	Imperial = "imperial"
 )
 
-// Switch of a source of the ticker whose terms forbid programs, off until the person turns it on: widgets.ticker.yahoo
+// Switch of a source of the ticker whose terms forbid programs, off until the user turns it on: widgets.ticker.yahoo
 func SourceOn(name string) string { return Ticker + "." + name }
 
 // Key of a source of the ticker that needs one: widgets.ticker.finnhub_key

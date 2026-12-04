@@ -35,11 +35,11 @@ func identity(call *provider.Call) map[string]string {
 // Cyber access program the research access setting asks for
 const daybreakProgram = "daybreak_blue"
 
-// The person's own surfaces, the only sessions research access is asked in
+// The user's own surfaces, the only sessions research access is asked in
 var ownSurfaces = []string{"cli", "tui", "gui", "desktop", "oneshot"}
 
 // The request as the account's catalog takes it on OpenAI's own backend: a faster tier asked for clamped to one the catalog lists for the
-// model, the default when it lists neither; and research access asked for in the person's own sessions when it is on and listed
+// model, the default when it lists neither. And research access asked for in the user's own sessions when it is on and listed
 func finish(call *provider.Call, body map[string]any) {
 	token := strings.TrimSpace(call.Route.APIKey)
 	if !provider.OfficialCodex(call.Route.BaseURL) || token == "" || len(credentials.Claims(token)) == 0 {

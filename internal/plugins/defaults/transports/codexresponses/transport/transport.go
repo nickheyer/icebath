@@ -399,7 +399,7 @@ func (c *client) watchdogs(ctx context.Context, p *prepared) watchdogs {
 		w.firstEvent = max(w.firstEvent, effortFloor)
 	}
 	// The flex tier answers later than the usual one, and OpenAI's flex guide gives its client a timeout of 15 minutes: a request of it is
-	// waited on that long, unless the person's own settings bound it closer
+	// waited on that long, unless the user's own settings bound it closer
 	if p.flex && !w.local {
 		if hard := cfg.GetDuration(codexconfig.HardTimeout); w.stale > 0 && (hard <= 0 || hard >= flexBound) {
 			w.stale = max(w.stale, flexBound)
@@ -736,7 +736,7 @@ func drain(frames <-chan frame, p *prepared, fallback *config.Config) {
 	}
 }
 
-// What the person was last shown of a silent call
+// What the user was last shown of a silent call
 type waiting struct {
 	beat         time.Time
 	phase, label string

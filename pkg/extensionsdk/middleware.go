@@ -13,13 +13,13 @@ import (
 
 // Middleware that stands in the path of every request the sessions of the profile send the model and of every tool call they run: it reads
 // each and may change it, refuse it or answer it in its place, and reads and may change what comes back. Each function left nil is a phase
-// it does not take. Standing in that path is a matter of trust, so the manifest grants the kind middleware, which the person agrees to as
+// it does not take. Standing in that path is a matter of trust, so the manifest grants the kind middleware, which the user agrees to as
 // the extension installs and sees on its page, in Status and in the security audit:
 //
 //	grants:
 //	  kinds: [middleware]
 //
-// Several middlewares run in the order of their Order, each on what the one before left; one that fails or runs out of its time is passed
+// Several middlewares run in the order of their Order, each on what the one before left. One that fails or runs out of its time is passed
 // over unless it is Closed, when the request fails in words. A middleware never sees a credential header, never sets one and never changes
 // where a request goes. A whole extension that keeps a header on every request and masks a word in every result of a tool:
 //
@@ -40,10 +40,10 @@ import (
 //	func main() { extensionsdk.Main() }
 type Middleware struct {
 	Name, Title, About string
-	// Place in the chain, lower first; middlewares of one place go in the order of their extensions' names
+	// Place in the chain, lower first. Middlewares of one place go in the order of their extensions' names
 	Order int
 	// Wires of the requests it takes, such as chat_completions, anthropic_messages, codex_responses, gemini_native or bedrock_converse,
-	// every one when none; and the requests of helper models besides those of the agent's turns
+	// every one when none. And the requests of helper models besides those of the agent's turns
 	Wires   []string
 	Helpers bool
 	// Longest one ask may take, 5 seconds when zero and 30 at most
@@ -91,7 +91,7 @@ type RequestChange struct {
 	Reason  string
 }
 
-// Pieces of a streamed answer as they came, of the wire, session and turn of the request; Done once the stream ended
+// Pieces of a streamed answer as they came, of the wire, session and turn of the request. Done once the stream ended
 type ModelPieces struct {
 	Wire, SessionID, Turn string
 	Pieces                [][]byte
@@ -117,7 +117,7 @@ func (m Middleware) bind() (*binding, error) {
 		return nil, err
 	}
 	if m.Request == nil && m.Answer == nil && m.Stream == nil && m.Tool == nil && m.Result == nil {
-		return nil, fmt.Errorf("request middleware %s takes no phase: give it a request, answer, stream, tool or result function", name)
+		return nil, fmt.Errorf("request middleware %s has no phase function: give it a request, answer, stream, tool or result function", name)
 	}
 	spec := &protocolv1.Middleware{Name: name, Title: m.Title, About: m.About, Order: int32(m.Order), Requests: m.Request != nil,
 		Answers: m.Answer != nil, Streams: m.Stream != nil, Tools: m.Tool != nil, Results: m.Result != nil, Wires: m.Wires, Helpers: m.Helpers,
@@ -164,7 +164,7 @@ func (m Middleware) bind() (*binding, error) {
 				}
 				args, err := structOf(made.Args)
 				if err != nil {
-					return nil, fmt.Errorf("the arguments request middleware %s gave are no JSON object: %w", name, err)
+					return nil, fmt.Errorf("the arguments returned by request middleware %s are not a JSON object: %w", name, err)
 				}
 				return &protocolv1.MiddlewareToolChange{Args: args, Refuse: made.Refuse, Reason: made.Reason}, nil
 			}

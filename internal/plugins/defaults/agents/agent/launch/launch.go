@@ -23,7 +23,7 @@ const (
 	Failed  = "✗ "
 )
 
-// What the launch of the app asked of the sessions its windows start or resume: the flags given, by their first spelling; and the sessions
+// What the launch of the app asked of the sessions its windows start or resume: the flags given, by their first spelling. And the sessions
 // the launch sent messages to, which end as their hooks know it once the launch does
 type Asked struct {
 	mu    sync.Mutex
@@ -46,7 +46,7 @@ func (a *Asked) Hold(id, profile string) {
 }
 
 // Ends the sessions the launch held as their hooks know it, those of each profile together on that profile, printing what the hooks have to
-// tell the person
+// tell the user
 func (a *Asked) finalize(ctx context.Context, conn *connect.Client) {
 	a.mu.Lock()
 	held := a.held
@@ -66,7 +66,7 @@ func (a *Asked) finalize(ctx context.Context, conn *connect.Client) {
 		response, err := agents.Finalize(context.WithoutCancel(ctx), &agentv1.FinalizeRequest{SessionIds: ids[profile], Reason: "shutdown",
 			Profile: profile})
 		if err != nil {
-			log.Debug().Str("profile", profile).Err(err).Msg("Could not end the sessions of the launch as their hooks know it")
+			log.Debug().Str("profile", profile).Err(err).Msg("Could not run the session end hooks for the launch's sessions")
 			continue
 		}
 		for _, message := range response.GetMessages() {
@@ -79,7 +79,7 @@ type flags struct {
 	asked *Asked
 }
 
-// Registers the flags; what they asked, which the app sends with the first message of each session
+// Registers the flags. What they asked, which the app sends with the first message of each session
 func Register(registry *launch.Registry) *Asked {
 	asked := &Asked{}
 	registry.Register(flags{asked: asked})
@@ -110,7 +110,7 @@ func (f flags) Around(ctx context.Context, conn *connect.Client, given launch.Gi
 	return err
 }
 
-// What a session is asked from the launch, its flags or their variables in the environment; nil when nothing was asked
+// What a session is asked from the launch, its flags or their variables in the environment. nil when nothing was asked
 func (a *Asked) Launch() *agentv1.Launch {
 	a.mu.Lock()
 	given := a.given

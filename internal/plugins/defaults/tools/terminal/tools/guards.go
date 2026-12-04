@@ -31,7 +31,7 @@ func (r *registrant) guard(ctx context.Context, call *tools.Call, lease *termina
 	case refusal := <-done:
 		return refusal
 	case <-time.After(limit):
-		log.Warn().Msgf("[deadline] %q timed out after %.1fs; worker abandoned", "terminal.pre-exec-guard", limit.Seconds())
+		log.Warn().Msgf("[deadline] %q timed out after %.1fs, worker abandoned", "terminal.pre-exec-guard", limit.Seconds())
 		return failure(fmt.Sprintf("Terminal pre-execution guard did not finish within %ds (process-identity probe wedged), so the command was "+
 			"not run. Retry the call.", int(limit.Seconds())), -1, "error")
 	}

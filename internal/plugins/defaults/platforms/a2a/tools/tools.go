@@ -74,7 +74,7 @@ func shown(of map[string]any, key, missing string) string {
 	return missing
 }
 
-// Has the person allow reaching an agent their settings do not name, as what the agent sends there leaves this computer; nil for an
+// Has the user allow reaching an agent their settings do not name, as what the agent sends there leaves this computer. nil for an
 // agent they name
 func allowed(ctx context.Context, call *tools.Call, peer a2a.Peer, doing string) error {
 	if peer.Name != peer.URL {
@@ -104,13 +104,13 @@ func discover(ctx context.Context, call *tools.Call) string {
 	if !known {
 		return fmt.Sprintf("Error: %q is neither an http(s):// URL nor one of the %s.", address, whereNamed)
 	}
-	if err := allowed(ctx, call, peer, "read the agent card of"); err != nil {
+	if err := allowed(ctx, call, peer, "read the agent card for"); err != nil {
 		return err.Error()
 	}
 	card, err := peer.Card(ctx, cfg, peer.Timeout)
 	if err != nil {
 		if status, answered := errors.AsType[*a2a.Status](err); answered {
-			return fmt.Sprintf("Error: discovery failed — HTTP %d from %s.", status.Code, peer.Shown())
+			return fmt.Sprintf("Error: discovery failed: HTTP %d from %s.", status.Code, peer.Shown())
 		}
 		return fmt.Sprintf("Error: could not reach %s — %s.", peer.Shown(), err)
 	}
@@ -159,7 +159,7 @@ func failure(agent string, err error) string {
 		case 429:
 			return fmt.Sprintf("Error: peer %q rate limited us (HTTP 429). Retry later.", agent)
 		}
-		return fmt.Sprintf("Error: call to %q failed — HTTP %d.", agent, status.Code)
+		return fmt.Sprintf("Error: call to %q failed: HTTP %d.", agent, status.Code)
 	}
 	if refused, answered := errors.AsType[*a2a.Refused](err); answered {
 		return refused.Said
@@ -176,7 +176,7 @@ func (r registrant) ask(ctx context.Context, call *tools.Call) string {
 	cfg := call.Env.Config
 	peer, known := a2a.PeerOf(cfg, agent)
 	if !known {
-		return fmt.Sprintf("Error: unknown agent %q. It is none of the %s; pass one of their names (see a2a_list) or a full http(s):// URL.", agent,
+		return fmt.Sprintf("Error: unknown agent %q. It is not one of the %s. Pass one of their names (see a2a_list) or a full http(s):// URL.", agent,
 			whereNamed)
 	}
 	if err := allowed(ctx, call, peer, "send a task to"); err != nil {
@@ -192,7 +192,7 @@ func (r registrant) ask(ctx context.Context, call *tools.Call) string {
 	}
 	body := strs.Filled(reply.Text, "(no text reply)")
 	if reply.State == a2a.InputRequired {
-		body += fmt.Sprintf("\n\n(The peer needs more input — answer by calling a2a_call again with context_id %q.)", reply.Context)
+		body += fmt.Sprintf("\n\n(The peer needs more input. Answer by calling a2a_call again with context_id %q.)", reply.Context)
 	}
 	return header + "]\n" + body
 }
@@ -218,7 +218,7 @@ func (r registrant) list(_ context.Context, call *tools.Call) string {
 		lines = append(lines, "No peers configured. The user adds them under "+whereNamed+".")
 	}
 	if kept := a2a.Conversations(cfg); len(kept) > 0 {
-		lines = append(lines, "", fmt.Sprintf("Persisted conversations (%d) — recall with a2a_history:", len(kept)))
+		lines = append(lines, "", fmt.Sprintf("Persisted conversations (%d), recall with a2a_history:", len(kept)))
 		for _, each := range kept[:min(len(kept), 25)] {
 			lines = append(lines, "  - "+each)
 		}
@@ -248,7 +248,7 @@ func history(_ context.Context, call *tools.Call) string {
 	for _, each := range said {
 		words := strings.TrimSpace(each.Text)
 		if utf8.RuneCountInString(words) > shownOf {
-			words = string([]rune(words)[:shownOf]) + " …[truncated]"
+			words = string([]rune(words)[:shownOf]) + " ...[truncated]"
 		}
 		lines = append(lines, fmt.Sprintf("[%s] %s", each.Role, words))
 	}
@@ -385,7 +385,7 @@ func (r registrant) Tools() []tools.Def {
 		def("a2a_discover", "Agent card", "Find out what another agent can do", tools.IconFetch, "url", tools.ReadOnly,
 			"Fetch a remote agent's A2A Agent Card (name, capabilities, skills) from a URL. Use this to find out what a remote agent can do "+
 				"before calling it.", []string{"url"},
-			map[string]any{"url": text("Base URL of the remote A2A agent, e.g. http://localhost:9999, or the name of a configured peer.")}, discover),
+			map[string]any{"url": text("The remote A2A agent's base URL, e.g. http://localhost:9999, or a configured peer's name.")}, discover),
 		def("a2a_call", "Ask an agent", "Send another agent a task and read its answer", tools.IconAgent, "agent", tools.Mutates,
 			"Send a natural-language task to a remote A2A agent and return its reply. The agent is a peer (any A2A-compliant framework), "+
 				`not a sub-agent you control. Pass "context_id" from a previous reply to continue a multi-turn exchange.`,
@@ -397,9 +397,9 @@ func (r registrant) Tools() []tools.Def {
 		def("a2a_list", "Other agents", "List the other agents and what was said with them", tools.IconFind, "", tools.ReadOnly,
 			"List configured A2A peer agents, persisted A2A conversations, and metrics.", []string{}, map[string]any{}, r.list),
 		def("a2a_history", "Agent talk", "Read back what was said with another agent", tools.IconRead, "context_id", tools.ReadOnly,
-			"Recall a persisted A2A conversation transcript by context_id. It survives restarts and context compaction; use a2a_list to see "+
+			"Recall a persisted A2A conversation transcript by context_id. It survives restarts and context compaction. Use a2a_list to see "+
 				"known context ids.", []string{"context_id"}, map[string]any{
-				"context_id": text("Context id of the conversation to recall."),
+				"context_id": text("The context id for the conversation to recall."),
 				"limit":      tools.Property("integer", "Max messages to return (default 50, max 200)."),
 			}, history),
 		def("a2a_orchestrate", "Ask several agents", "Send several agents the same task", tools.IconAgent, "capability", tools.Mutates,

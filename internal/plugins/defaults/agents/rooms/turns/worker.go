@@ -59,7 +59,7 @@ func (r *Runtime) work(binding room.Binding) {
 	case errors.Is(err, room.ErrLeaseHeld) || gone(err):
 		return
 	case err != nil:
-		r.troubled(ctx, err, "The lease of a room could not be taken")
+		r.troubled(ctx, err, "A room's lease could not be acquired")
 		return
 	}
 	w.lease = lease
@@ -81,7 +81,7 @@ func (r *Runtime) work(binding room.Binding) {
 		return
 	}
 	if err := r.store.Release(ctx, w.lease); err != nil && !moved(err) {
-		r.troubled(ctx, err, "The lease of a room could not be let go, so it runs out by itself")
+		r.troubled(ctx, err, "A room's lease could not be released, so it expires on its own")
 	}
 }
 
@@ -103,7 +103,7 @@ func (w *worker) recover(ctx context.Context) bool {
 	case err != nil:
 		r.troubled(ctx, err, "The replies an earlier holder of a room left running could not be looked over")
 		if err := r.store.Release(ctx, w.lease); err != nil && !moved(err) {
-			r.troubled(ctx, err, "The lease of a room could not be let go, so it runs out by itself")
+			r.troubled(ctx, err, "A room's lease could not be released, so it expires on its own")
 		}
 		return false
 	}
@@ -112,12 +112,12 @@ func (w *worker) recover(ctx context.Context) bool {
 	r.mu.Unlock()
 	if len(lost) > 0 {
 		log.Info().Str("room", w.lease.Room).Int("replies", len(lost)).
-			Msg("Replies of a room were left running by the icebath that ran them, so they are looked for where they ran")
+			Msg("A room's replies were left running by their previous runner, so their runs are looked up")
 	}
 	return true
 }
 
-// Renews the lease once half its time is over; false once it is lost, which a lease that could not be renewed before it ran out is too
+// Renews the lease once half its time is over. false once it is lost, which a lease that could not be renewed before it ran out is too
 func (w *worker) renew(ctx context.Context) bool {
 	if w.lost {
 		return false
@@ -131,10 +131,10 @@ func (w *worker) renew(ctx context.Context) bool {
 		w.lease = renewed
 	case gone(err) || errors.Is(err, room.ErrClosed) || !time.Now().Before(w.lease.Expires):
 		w.lost = true
-		log.Info().Str("room", w.lease.Room).Err(err).Msg("The lease of a room was lost, so its replies are left to the icebath that holds it")
+		log.Info().Str("room", w.lease.Room).Err(err).Msg("A room's lease was lost, so its replies are left to the new lease owner")
 		return false
 	default:
-		w.runtime.troubled(ctx, err, "The lease of a room could not be renewed, which is tried again")
+		w.runtime.troubled(ctx, err, "A room's lease could not be renewed and will be retried")
 	}
 	return true
 }

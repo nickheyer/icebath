@@ -16,7 +16,7 @@ import (
 )
 
 // Whether each person who writes in the chat talks to a session of their own there, as the profile's settings say: never in a direct
-// chat, which is one person's anyway, and in a thread or a topic only when the profile keeps threads apart by person too
+// chat, which is one user's anyway, and in a thread or a topic only when the profile keeps threads apart by person too
 func personal(cfg *config.Config, chat Chat) bool {
 	if cmp.Or(chat.Kind, Direct) == Direct || !cfg.GetBool(gatewayconfig.GroupPerUser) {
 		return false
@@ -233,7 +233,7 @@ func (g *Gateway) settle(ctx context.Context, link *Link, r *route, now time.Tim
 	if session.GetMessages() == 0 || session.GetUpdated() == nil {
 		return "", nil
 	}
-	// A chat a person opened since its session last changed was in use then
+	// A chat a user opened since its session last changed was in use then
 	last := session.GetUpdated().AsTime()
 	r.mu.Lock()
 	if r.Opened.After(last) {

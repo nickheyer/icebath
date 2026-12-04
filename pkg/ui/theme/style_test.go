@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// A style file sets marks by their names over those of its base, says its words and carries its banner art; a mark of no style, or of the
+// A style file sets marks by their names over those of its base, says its words and carries its banner art. A mark of no style, or of the
 // wrong kind, refuses the file
 func TestAStyleFileBringsItsMarksWordsAndArt(t *testing.T) {
 	file := `

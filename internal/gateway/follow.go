@@ -48,7 +48,7 @@ type follow struct {
 }
 
 // Follows the session of the chat when nothing follows it yet. Asked to hold, the agent takes the session up for it, which a message about
-// to be sent wants; otherwise only a session the agent holds already is followed
+// to be sent wants. Otherwise only a session the agent holds already is followed
 func (g *Gateway) followed(link *Link, r *route, hold bool) {
 	agent, ok := g.agent()
 	if !ok {
@@ -112,7 +112,7 @@ func (g *Gateway) followed(link *Link, r *route, hold bool) {
 }
 
 // Follows the session of a chat of the profile in this icebath when nothing follows it yet, so what the agent asks there outside a reply,
-// such as the questions an extension puts to the person, reaches the chat; false for a session no chat talks to here
+// such as the questions an extension puts to the user, reaches the chat. false for a session no chat talks to here
 func (g *Gateway) Attend(profile, session string) bool {
 	link, r, ok := g.chatting(profile, session)
 	if !ok {
@@ -168,7 +168,7 @@ func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
 		g.parted(ctx, f)
 		// Where the chat is spoken to aloud, what is left of the message is read out
 		g.readOut(ctx, f, event.Text, event.Interim)
-		// A message the chat watched grow takes its last form in place, any other is posted; an answer with the model's thinking above it
+		// A message the chat watched grow takes its last form in place, any other is posted. An answer with the model's thinking above it
 		// and the line that says what answered below it, as the app's settings say
 		above, below := g.dressed(ctx, f, event)
 		if !g.finish(ctx, f, event.Message, event.Text, event.Interim) {
@@ -261,7 +261,7 @@ func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
 	}
 }
 
-// Tells the chat something its session's transcript does not hold, such as what a command did, as notice does for the person who last
+// Tells the chat something its session's transcript does not hold, such as what a command did, as notice does for the user who last
 // wrote there
 func (g *Gateway) tell(ctx context.Context, link *Link, r *route, text string) {
 	r.mu.Lock()
@@ -279,7 +279,7 @@ func (g *Gateway) brief(ctx context.Context, link *Link, r *route, text string) 
 	g.notice(ctx, link, r, text, user, true)
 }
 
-// Tells the chat something its session's transcript does not hold, after whatever is being posted there: to the person it concerns alone
+// Tells the chat something its session's transcript does not hold, after whatever is being posted there: to the user it concerns alone
 // where the profile has notices go so. The answer to a command that came the way of the app that answers the one who wrote alone goes
 // back that way. A short notice, as fades says, is taken back once Notice lifetime passed
 func (g *Gateway) notice(ctx context.Context, link *Link, r *route, text string, about Person, fades bool) {
@@ -296,7 +296,7 @@ func (g *Gateway) notice(ctx context.Context, link *Link, r *route, text string,
 	}
 	sent, _, err := g.posts(ctx, link, chat, text, how)
 	if err != nil {
-		link.Log().Warn().Err(err).Msg("A chat was not told what its session said")
+		link.Log().Warn().Err(err).Msg("A session's reply was not sent to its chat")
 		return
 	}
 	if fades {
@@ -304,7 +304,7 @@ func (g *Gateway) notice(ctx context.Context, link *Link, r *route, text string,
 	}
 }
 
-// Takes a short notice back from the chat once Notice lifetime passed, on an app that takes messages back; one kept for good while the
+// Takes a short notice back from the chat once Notice lifetime passed, on an app that takes messages back. One kept for good while the
 // lifetime is zero
 func (g *Gateway) fade(link *Link, chat Chat, sent Sent) {
 	life := link.Config.GetDuration(gatewayconfig.NoticeLife)
@@ -338,8 +338,8 @@ func (g *Gateway) fade(link *Link, chat Chat, sent Sent) {
 	})
 }
 
-// Posts a notice that answers the person's message, such as why it was not let in or not handled: to them alone where it came the way of
-// the app that answers the one who wrote alone, or where the profile has notices go to the person they concern. A short one, as fades
+// Posts a notice that answers the user's message, such as why it was not let in or not handled: to them alone where it came the way of
+// the app that answers the one who wrote alone, or where the profile has notices go to the user they concern. A short one, as fades
 // says, such as the answer to a command, is taken back once Notice lifetime passed
 func (g *Gateway) reply(ctx context.Context, link *Link, message Message, text string, fades bool) error {
 	how := sending{reply: message.ID, private: message.Private}
@@ -354,8 +354,8 @@ func (g *Gateway) reply(ctx context.Context, link *Link, message Message, text s
 	return err
 }
 
-// Who a notice in the chat is shown to alone: the person it concerns, in a chat of several people where the profile has notices go to the
-// one they concern; nobody where it is posted for everyone there
+// Who a notice in the chat is shown to alone: the user it concerns, in a chat of several people where the profile has notices go to the
+// one they concern. Nobody where it is posted for everyone there
 func privy(link *Link, chat Chat, person Person) Person {
 	if person.ID == "" || cmp.Or(chat.Kind, Direct) == Direct ||
 		link.Config.GetString(gatewayconfig.NoticeDelivery(link.Platform.Name)) != gatewayconfig.NoticePrivate {
@@ -428,7 +428,7 @@ func (g *Gateway) moved(ctx context.Context, f *follow, session string) {
 // Sends the chat a message its session wrote, once: one the chat was sent already is left out, and one the app could not take now is
 // sent when the chat is next brought up to its session. What the agent wrote on the way to its answer makes no sound where the profile
 // keeps the sounds for what matters, and a message that is the word for staying silent posts nothing where the chat may be left so. Above
-// and below are what an answer is posted with beside its text, such as the model's thinking, which is never read aloud; a post that goes
+// and below are what an answer is posted with beside its text, such as the model's thinking, which is never read aloud. A post that goes
 // on where it stopped keeps those it began with
 func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, text string, interim bool, above, below string) {
 	r.posting.Lock()
@@ -482,7 +482,7 @@ func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, t
 			// The other sessions of a chat of several people are shown what the bot said there
 			shown, _ := g.media(link.Config, text)
 			g.posted(ctx, link, r, chat, sent.IDs, shown)
-			// A reaction a person puts on the reply later is known as one on a reply
+			// A reaction a user puts on the reply later is known as one on a reply
 			r.mu.Lock()
 			for _, id := range sent.IDs {
 				if id != "" {
@@ -503,7 +503,7 @@ func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, t
 	if id > r.Sent {
 		r.Sent = id
 	}
-	// Only the first message of a reply answers the person's
+	// Only the first message of a reply answers the user's
 	r.Asked, r.behind, r.waited, r.Partly = "", time.Time{}, 0, nil
 	r.mu.Unlock()
 	if err := g.save(ctx, link.Config, r); err != nil {
@@ -559,12 +559,12 @@ func (g *Gateway) catchUp(ctx context.Context, link *Link, r *route) {
 }
 
 // Once the connection is made, reads the chats the profile has on the app, brings each up to its session and follows those the agent
-// works in; then does so again whenever the profile's sessions change, so what was written with no connection, or by another icebath,
+// works in. Then does so again whenever the profile's sessions change, so what was written with no connection, or by another icebath,
 // still reaches its chat
 func (g *Gateway) resume(link *Link) {
 	routes, err := g.load(link.ctx, link)
 	if err != nil {
-		link.Log().Warn().Err(err).Msg("The chats of a chat app could not be read")
+		link.Log().Warn().Err(err).Msg("A chat app's chats could not be read")
 	}
 	for _, r := range routes {
 		g.interrupted(link.ctx, link, r)

@@ -41,7 +41,8 @@ type Folder struct {
 	From string
 	// Turned off by the profile's settings, so it does not run
 	Off bool
-	// Allowed for what HOOK.yaml and the files its command names hold now, so it runs; and allowed for what they held before, so it asks again
+	// Allowed for what HOOK.yaml and the files its command names hold now, so it runs. And allowed for what they held before, so it asks
+	// again
 	Allowed, Changed bool
 	// When it was allowed, empty when the allowlist does not say or it runs with no approval of its own
 	ApprovedAt string
@@ -69,7 +70,7 @@ func (f Folder) Runs() bool {
 	return f.Err == nil && !f.Off && (f.Allowed || f.Unasked)
 }
 
-// Whether the program the folder's command runs is there and may run: a file named by a path that may be run, else a name found on the
+// Whether the program the folder's command runs is there and may run: a file named by a path that may be run, otherwise a name found on the
 // PATH of this process
 func (f Folder) Present() bool {
 	if len(f.Folder.Argv) == 0 {
@@ -192,7 +193,7 @@ func (r *Registrant) scan(cfg *config.Config) []Folder {
 }
 
 // Every hook folder of the profile with how it stands: off, allowed for what it holds now, changed since it was allowed, or running
-// unasked while Run without asking is on; none while the profile's settings leave hook folders out
+// unasked while Run without asking is on. None while the profile's settings leave hook folders out
 func (r *Registrant) Folders(cfg *config.Config) []Folder {
 	if !cfg.GetBool(shellconfig.Folders) {
 		return nil
@@ -274,7 +275,7 @@ func (r *Registrant) AllowFolder(cfg *config.Config, name string) error {
 	return r.recordFolder(cfg, f)
 }
 
-// Takes every approval of the hook folder of the name off the allowlist, the folder staying where it is; whether there was one
+// Takes every approval of the hook folder of the name off the allowlist, the folder staying where it is. Whether there was one
 func (r *Registrant) RevokeFolder(cfg *config.Config, name string) (bool, error) {
 	f, ok := r.Folder(cfg, name)
 	if !ok {
@@ -302,7 +303,7 @@ func (r *Registrant) RevokeFolder(cfg *config.Config, name string) (bool, error)
 	return removed || held, err
 }
 
-// Turns the hook folder of the name on or off for the profile, the folder and its approval kept either way; what was done, in a sentence
+// Turns the hook folder of the name on or off for the profile, the folder and its approval kept either way. What was done, in a sentence
 func (r *Registrant) SwitchFolder(cfg *config.Config, name string, on bool) (string, error) {
 	if _, ok := r.Folder(cfg, name); !ok {
 		return "", &Refusal{Message: "There is no hook folder " + name + "."}
@@ -488,7 +489,7 @@ func (r *Registrant) runAsShell(ctx context.Context, cfg *config.Config, f Folde
 	return run, nil
 }
 
-// First word of a command as a person is shown it, the word as it runs when the command does not read as words
+// First word of a command as a user is shown it, the word as it runs when the command does not read as words
 func shownFirst(command, runs string) string {
 	words, err := strs.Shell(command)
 	if err != nil || len(words) == 0 {
@@ -531,7 +532,7 @@ func (r *Registrant) where(cfg *config.Config, fields map[string]any) folders.Ch
 }
 
 // Runs the hook folder of the name once on a sample of one of its events, the first when none is named, as the hooks screen and the
-// doctor test it: how it ran, its answer as the directive; the run is not counted among its runs
+// doctor test it: how it ran, its answer as the directive. The run is not counted among its runs
 func (r *Registrant) TestFolder(ctx context.Context, cfg *config.Config, name, event string) (*Run, error) {
 	f, ok := r.Folder(cfg, name)
 	switch {

@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-// Whether the desktop asks programs for light colors, as Windows says it in AppsUseLightTheme of the person's settings; false where it
+// Whether the desktop asks programs for light colors, as Windows says it in AppsUseLightTheme of the user's settings. false where it
 // says nothing
 func SystemLight(context.Context) (light, ok bool) {
 	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE)

@@ -86,7 +86,7 @@ func checkURL(url string) error {
 	}
 	if i := strings.LastIndexByte(host, ':'); i >= 0 {
 		if port := host[i+1:]; port != "" && strings.Trim(port, "0123456789") != "" {
-			return fmt.Errorf("The port %s of the address to check is not a number.", port)
+			return fmt.Errorf("The port %s in the address to check is not a number.", port)
 		}
 	}
 	if i := strings.IndexByte(path, '#'); i >= 0 {
@@ -95,9 +95,9 @@ func checkURL(url string) error {
 	for i, c := range []rune(path) {
 		switch {
 		case c <= 0x20 || c == 0x7f:
-			return fmt.Errorf("The path %s of the address to check holds a space or a control character.", path)
+			return fmt.Errorf("The path %s in the address to check has a space or a control character.", path)
 		case c > 0x7f:
-			return fmt.Errorf("The path of the address to check holds the character %c at position %d, which a request cannot carry.", c, i)
+			return fmt.Errorf("The path in the address to check has the character %c at position %d, which is not allowed in a request.", c, i)
 		}
 	}
 	return nil

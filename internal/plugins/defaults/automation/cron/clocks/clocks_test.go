@@ -66,8 +66,8 @@ func (s scheduler) change(change func(st *slot) error) error {
 	return s.write(st)
 }
 
-// Claims the next fire of the job as the scheduler's store does: refused while a live claim holds it, else as Fire says, an occurrence
-// fired already moving the next run past it; the occurrence it fires and whether it won
+// Claims the next fire of the job as the scheduler's store does: refused while a live claim holds it, otherwise as Fire says, an occurrence
+// fired already moving the next run past it. The occurrence it fires and whether it won
 func (s scheduler) claim(period time.Duration) (time.Time, bool, error) {
 	var at time.Time
 	won := false
@@ -145,15 +145,15 @@ func TestTheClockTheSettingPicks(t *testing.T) {
 		found *Clock
 		want  string
 	}{
-		"missing": {nil, "No scheduler called triggers is here"},
-		"no run":  {&Clock{Name: "triggers", Title: "Trigger service"}, "The scheduler Trigger service decides nothing by itself"},
+		"missing": {nil, "The scheduler triggers is not available"},
+		"no run":  {&Clock{Name: "triggers", Title: "Trigger service"}, "The scheduler Trigger service does not schedule jobs itself"},
 		"unavailable": {&Clock{Name: "triggers", Runs: true, Lacks: "the trigger service can't be reached"},
-			"The trigger service can't be reached. This icebath's own clock"},
+			"The trigger service can't be reached. icebath's built-in clock"},
 		"stopped": {&Clock{Name: "triggers", Runs: true, Failing: "Its connection closed"}, "stopped: its connection closed."},
 	}
 	for name, c := range cases {
 		chosen, why := Choose("triggers", builtin, c.found)
-		if !chosen.Inside || !strings.Contains(why, c.want) || !strings.Contains(why, "own clock runs the jobs") {
+		if !chosen.Inside || !strings.Contains(why, c.want) || !strings.Contains(why, "built-in clock runs the jobs") {
 			t.Fatalf("%s: %q, %q", name, chosen.Name, why)
 		}
 	}
@@ -223,7 +223,7 @@ func TestOneFireOfTwoSchedulersOnOneFolder(t *testing.T) {
 		if at, ok := a.must(t, period); !ok || !at.IsZero() {
 			t.Fatalf("an early fire: %v, %v; want one off its time", at, ok)
 		}
-		// By hand and forced, no occurrence; a job with no next run only by hand
+		// By hand and forced, no occurrence. A job with no next run only by hand
 		if at, ok := Fire(time.Now(), time.Time{}, time.Now(), false, true); !ok || !at.IsZero() {
 			t.Fatal("a fire by hand stamped an occurrence")
 		}
@@ -351,7 +351,7 @@ func TestTheTickerKeepsItsRate(t *testing.T) {
 				t.Fatalf("%d failures: wait %v, want %v", failures, got, want)
 			}
 		}
-		// A tick that takes 20 s does not push the next one later; one that runs past it starts the rate again from now
+		// A tick that takes 20 s does not push the next one later. One that runs past it starts the rate again from now
 		last := time.Now()
 		time.Sleep(20 * time.Second)
 		if next := Next(last, time.Now(), period); !next.Equal(last.Add(period)) {

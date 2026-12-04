@@ -52,7 +52,7 @@ func (r *reading) servers() {
 	}
 }
 
-// Keeps its plugins and the extensions it installed for the person; the keys of plugins have no place here
+// Keeps its plugins and the extensions it installed for the user. The keys of plugins have no place here
 func (r *reading) plugins() {
 	r.keep("plugins-config", "plugins", "plugins-config.json", "Plugins configuration, kept for you", r.settings["plugins"])
 	if dir := filepath.Join(r.root, "extensions"); fsx.IsDir(dir) {
@@ -90,7 +90,7 @@ func schedule(value map[string]any) (string, string) {
 	return "", ""
 }
 
-// The jobs of its cron store as scheduled jobs, paused so they do not run twice, with its cron settings and store kept for the person
+// The jobs of its cron store as scheduled jobs, paused so they do not run twice, with its cron settings and store kept for the user
 func (r *reading) cron() {
 	r.keep("cron-jobs", "cron", "cron-config.json", "Cron configuration, kept for you", r.settings["cron"])
 	store := filepath.Join(r.root, "cron")
@@ -132,7 +132,7 @@ func (r *reading) cron() {
 	}
 }
 
-// Keeps its hooks and the hooks of its workspace for the person
+// Keeps its hooks and the hooks of its workspace for the user
 func (r *reading) hooks() {
 	r.keep("hooks-config", "hooks", "hooks-config.json", "Hooks configuration, kept for you", r.settings["hooks"])
 	for _, ws := range []string{"workspace", "workspace.default"} {
@@ -154,7 +154,7 @@ var (
 )
 
 // The model it summarized long sessions with as the helper model of compression: on the main provider when it is the provider of the
-// agent's model, else on the provider it names
+// agent's model, otherwise on the provider it names
 func (r *reading) compactor(model string) {
 	if model == "" {
 		return
@@ -192,8 +192,8 @@ func effort(thinking string) string {
 	return ""
 }
 
-// The defaults of its agents: how hard they thought, how long a reply could take, compaction, the person's time zone, the time limit of
-// commands and the Docker sandbox; its list of agents and their routing kept for the person
+// The defaults of its agents: how hard they thought, how long a reply could take, compaction, the user's time zone, the time limit of
+// commands and the Docker sandbox. Its list of agents and their routing kept for the user
 func (r *reading) agent() {
 	defaults := table(r.settings, "agents", "defaults")
 	model := migrate.Model{Effort: effort(migrate.Text(defaults["thinkingDefault"]))}
@@ -241,7 +241,7 @@ func (r *reading) agent() {
 	r.keep("agent-config", "bindings", "bindings.json", "How it routed chats to its agents, kept for you", r.settings["bindings"])
 }
 
-// Keeps the settings of its gateway for the person; its token stays with it
+// Keeps the settings of its gateway for the user. Its token stays with it
 func (r *reading) gateway() {
 	r.kept("gateway-config", "gateway", "gateway-config.json", "Gateway configuration")
 	if migrate.Text(dig(r.settings, "gateway", "auth", "token")) != "" {
@@ -250,7 +250,7 @@ func (r *reading) gateway() {
 	}
 }
 
-// What of its sessions has no place here: timers that reset them, and its advanced settings, kept for the person
+// What of its sessions has no place here: timers that reset them, and its advanced settings, kept for the user
 func (r *reading) session() {
 	session := table(r.settings, "session")
 	if session == nil {
@@ -271,7 +271,7 @@ func (r *reading) session() {
 	r.keep("session-config", "session", "session-config.json", "Advanced session settings, kept for you", advanced)
 }
 
-// Takes its providers of its own, at the addresses it gave, as providers here; their keys come with provider keys; its catalog of models
+// Takes its providers of its own, at the addresses it gave, as providers here. Their keys come with provider keys. Its catalog of models
 // kept
 func (r *reading) providers() {
 	known := []string{"openrouter", "openai", "anthropic", "deepseek", "google", "groq"}
@@ -315,7 +315,7 @@ func objects(value any) []map[string]any {
 }
 
 // Chat apps beyond the four of messaging: Matrix, Mattermost, IRC, Google Chat and BlueBubbles, their variables and the people let in;
-// whether Discord waits to be named; what has no place here kept for the person
+// whether Discord waits to be named. What has no place here kept for the user
 func (r *reading) deep() {
 	channels := table(r.settings, "channels")
 	if channels == nil {
@@ -354,7 +354,7 @@ func (r *reading) deep() {
 	}
 	for _, app := range []string{"msteams", "nostr", "twitch", "imessage"} {
 		if len(table(channels, app)) > 0 {
-			r.setup.Left = append(r.setup.Left, "Its "+app+" channel, set up anew on the Chat apps page where icebath has the app.")
+			r.setup.Left = append(r.setup.Left, "Its "+app+" channel, set up again on the Chat apps page where icebath has the app.")
 		}
 	}
 	if discord := table(channels, "discord"); discord != nil {
@@ -381,7 +381,7 @@ func (r *reading) deep() {
 	r.keep("deep-channels", "channels", "channels-deep-config.json", "Advanced settings of its chat apps, kept for you", advanced)
 }
 
-// Takes the browser it attached to; its other settings of the browser kept for the person
+// Takes the browser it attached to. Its other settings of the browser kept for the user
 func (r *reading) browser() {
 	browser := table(r.settings, "browser")
 	if address := migrate.Text(browser["cdpUrl"]); address != "" {
@@ -397,7 +397,7 @@ func (r *reading) browser() {
 	r.keep("browser-config", "browser", "browser-config.json", "Browser settings, kept for you", advanced)
 }
 
-// The time limit of its commands and the key of its web search; its tools settings kept for the person
+// The time limit of its commands and the key of its web search. Its tools settings kept for the user
 func (r *reading) tools() {
 	tools := table(r.settings, "tools")
 	if tools == nil {
@@ -434,7 +434,7 @@ func (r *reading) tools() {
 	r.keep("tools-config", "tools", "tools-config.json", "Tools settings, kept for you", tools)
 }
 
-// How it asked before risky commands, as the approval mode here; its rules kept for the person
+// How it asked before risky commands, as the approval mode here. Its rules kept for the user
 func (r *reading) approvals() {
 	approvals := table(r.settings, "approvals")
 	if approvals == nil {
@@ -461,7 +461,7 @@ func (r *reading) approvals() {
 	}
 }
 
-// Keeps its logging and diagnostics together for the person
+// Keeps its logging and diagnostics together for the user
 func (r *reading) logging() {
 	combined := map[string]any{}
 	for _, key := range []string{"logging", "diagnostics"} {

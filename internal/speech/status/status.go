@@ -18,7 +18,7 @@ func Register(host *status.Status, sp *speech.Speech) {
 	host.Register(report{speech: sp})
 }
 
-// The voice the agent reads with, the recognizer that hears the person and the wake word, in the full report: each with whether it can
+// The voice the agent reads with, the recognizer that hears the user and the wake word, in the full report: each with whether it can
 // work as the profile has it set up
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
@@ -27,7 +27,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	job := r.speech.Job(cfg)
 	name := cfg.GetString(speechconfig.TTSProvider)
-	voice := status.Row{Label: "Voice", Value: name, Mark: status.Bad, Notes: []string{"This icebath has no voice of that name."}}
+	voice := status.Row{Label: "Voice", Value: name, Mark: status.Bad, Notes: []string{"This icebath has no voice with that name."}}
 	if found, ok := r.speech.Voice(cfg, name); ok {
 		voice = status.Row{Label: "Voice", Value: found.Title, Mark: status.Good}
 		if found.Ready != nil && !found.Ready(job) {
@@ -46,7 +46,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		case h == nil:
 			hearing = status.Row{Label: "Recognizer", Value: heard.Recognizer.Title, Mark: status.Good}
 		case heard.Recognizer.Name == "" && heard.Chosen != "":
-			hearing = status.Row{Label: "Recognizer", Value: heard.Chosen, Mark: status.Bad, Notes: []string{"This icebath has no recognizer of that name."}}
+			hearing = status.Row{Label: "Recognizer", Value: heard.Chosen, Mark: status.Bad, Notes: []string{"This icebath has no recognizer with that name."}}
 		case heard.Recognizer.Name == "":
 			hearing = status.Row{Label: "Recognizer", Value: "None ready", Mark: status.Bad, Notes: []string{"Set one up in /voice."}}
 		default:

@@ -33,7 +33,7 @@ const (
 // Registers the keys of job pages with the keymap of the app
 func registerJobKeys(km *keys.Map) error {
 	if keys.ContextDocs[JobContext] == "" {
-		if err := keys.AddContext(JobContext, "the page of a job"); err != nil {
+		if err := keys.AddContext(JobContext, "job page"); err != nil {
 			return err
 		}
 	}
@@ -55,11 +55,11 @@ const (
 	ToneBad
 	// Said by the way, such as where a file is
 	ToneDim
-	// Set apart for the person to read, such as what the job leads with
+	// Set apart for the user to read, such as what the job leads with
 	ToneNote
 )
 
-// Where a job tells the person what it does
+// Where a job tells the user what it does
 type Output interface {
 	// A line of what happened, in its tone
 	Line(text string, tone Tone)
@@ -80,14 +80,14 @@ type Outcome struct {
 	Err error
 	// Ended with problems it said as lines
 	Problems bool
-	// Something the job made that the person may copy, such as a path, said on the last line
+	// Something the job made that the user may copy, such as a path, said on the last line
 	Made, MadeWhat string
 	// What the job says of how it ended, in place of the usual words: the last line, and the note of the hub once the page closed
 	Note string
 	// The note tells how to go on rather than that the job went well, such as what to do by hand that the job could not
 	Info bool
-	// Builds, on the UI loop, what takes the place of the page once the job ended while the page shows, such as a list of what the job
-	// came to; nil keeps the page
+	// Builds, on the UI loop, what replaces the page once the job ended while the page shows, such as a list of what the job
+	// came to. nil keeps the page
 	Result func() wm.Card
 	// What the page offers once the job ended, nil for nothing
 	Next *Next

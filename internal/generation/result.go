@@ -24,7 +24,7 @@ const (
 	DefaultVideoResolution = "720p"
 )
 
-// Whole number of an argument: a number cut to its whole part, or a text of digits; nil for anything else, a true or false included
+// Whole number of an argument: a number cut to its whole part, or a text of digits. nil for anything else, a true or false included
 func Whole(value any) *int {
 	var n int
 	switch v := value.(type) {
@@ -71,7 +71,7 @@ func Size(aspect string) string {
 // What a call made, or why it failed, as the model reads it
 type Result struct {
 	OK bool
-	// File the picture or video was saved to, else the address it is fetched from
+	// File the picture or video was saved to, otherwise the address it is fetched from
 	Media string
 	// Copy kept in the cache of what Media is the address of, such as a picture stored at the service for a link to chain into its tools
 	Copy     string
@@ -145,7 +145,7 @@ var (
 	reasoningCounts  = [][]string{{"completion_tokens_details", "reasoning_tokens"}, {"output_tokens_details", "reasoning_tokens"}}
 )
 
-// Tokens a usage report of an images or chat API gives, the input counted without its cached part; false without any
+// Tokens a usage report of an images or chat API gives, the input counted without its cached part. false without any
 func Usage(report any) (provider.Usage, bool) {
 	fields, _ := report.(map[string]any)
 	if len(fields) == 0 {

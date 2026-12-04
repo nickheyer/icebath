@@ -303,7 +303,7 @@ func (r reading) said() string {
 		parts = append(parts, strs.Count(n, "style"))
 	}
 	if len(parts) == 0 {
-		return "Your extensions add no widgets or styles."
+		return "Your extensions have no widgets or styles."
 	}
 	return "Read " + strs.And(parts) + "."
 }
@@ -336,7 +336,7 @@ func (w *widgets) reload(report func(reading) tea.Cmd) tea.Cmd {
 			w.reports = nil
 			if len(reports) == 0 {
 				for _, problem := range found.problems {
-					log.Warn().Str("problem", problem).Msg("The widgets and styles of the extensions were read with a problem")
+					log.Warn().Str("problem", problem).Msg("Extension widgets and styles loaded with a problem")
 				}
 			}
 			cmds := []tea.Cmd{took}
@@ -352,13 +352,13 @@ func (w *widgets) reload(report func(reading) tea.Cmd) tea.Cmd {
 func (w *widgets) read(ctx context.Context) reading {
 	var found reading
 	if response, err := w.service.Widgets(ctx, &extensionsv1.WidgetsRequest{}); err != nil {
-		found.problems = append(found.problems, "Couldn't read the widgets of your extensions. "+strs.Full(tui.Reason(err)))
+		found.problems = append(found.problems, "Couldn't read your extensions' widgets. "+strs.Full(tui.Reason(err)))
 	} else {
 		found.widgets, found.listed = response.GetWidgets(), true
 	}
 	response, err := w.service.Skins(ctx, &extensionsv1.SkinsRequest{})
 	if err != nil {
-		found.problems = append(found.problems, "Couldn't read the styles of your extensions. "+strs.Full(tui.Reason(err)))
+		found.problems = append(found.problems, "Couldn't read your extensions' styles. "+strs.Full(tui.Reason(err)))
 		return found
 	}
 	found.styled = true
@@ -413,7 +413,7 @@ func (w *widgets) place(registered []*extensionsv1.Widget) tea.Cmd {
 	}
 	added, err := w.kit.Add(commands...)
 	if err != nil {
-		log.Warn().Err(err).Msg("A widget of an extension was left out")
+		log.Warn().Err(err).Msg("An extension widget was skipped")
 	}
 	return tea.Batch(added, w.keep(registered))
 }
@@ -425,7 +425,7 @@ func (w *widgets) command(widget *extensionsv1.Widget) tui.Screen {
 	return tui.Screen{
 		ID:    widgetScreen + cardKey(widget.GetExtension(), widget.GetKey()),
 		Title: id,
-		Short: cmp.Or(printable(spec.GetHelp()), "Widget of "+widget.GetExtension()),
+		Short: cmp.Or(printable(spec.GetHelp()), widget.GetExtension()+" widget"),
 		Slash: []string{id},
 		Usage: usageOf(spec),
 		Open:  func(_ *tui.Kit, argument string) tea.Cmd { return w.toggle(widget, argument) },
@@ -507,7 +507,7 @@ func (w *widgets) toggle(widget *extensionsv1.Widget, argument string) tea.Cmd {
 		return closing
 	}
 	w.opening[key] = true
-	// Shown at once with a spinner in its place, as its open call may start its extension first; the spinner of an ambient one turns with
+	// Shown at once with a spinner in its place, as its open call may start its extension first. The spinner of an ambient one turns with
 	// the frames of the window it is drawn around, which keep coming while it loads
 	card := &widgetCard{shelf: w, extension: widget.GetExtension(), spec: spec, key: key, registered: widget.GetKey(), overlay: modal(spec),
 		opened: time.Now()}

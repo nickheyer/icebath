@@ -67,7 +67,7 @@ func (r tier1Report) ordered() []tier1Finding {
 }
 
 // Runs SkillEvaluator's quick checks over a skill folder in the environment given, its report written in a folder of its own under
-// scratch; false with why when it is not installed or gives no report, an error only for a report that is not UTF-8
+// scratch. false with why when it is not installed or gives no report, an error only for a report that is not UTF-8
 func tier1(ctx context.Context, dir, scratch string, env map[string]string) (tier1Report, bool, string, error) {
 	path, _ := terminal.PathKey(env)
 	program := packages.Which(evaluator, env[path])
@@ -172,7 +172,7 @@ func (r tier1Report) text(limit int) string {
 	return strings.Join(lines, "\n")
 }
 
-// Says the advisory SkillEvaluator report of a quarantined skill when skills.tier1_advisory is on; it never blocks the install
+// Says the advisory SkillEvaluator report of a quarantined skill when skills.tier1_advisory is on. It never blocks the install
 func (r *run) advise(ctx context.Context, dir string) {
 	if !r.cfg.GetBool(skillsconfig.Tier1Advisory) {
 		return

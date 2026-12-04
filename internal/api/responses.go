@@ -47,7 +47,7 @@ func withHistory(raw json.RawMessage, messages []chatMessage) ([]chatMessage, bo
 	}
 	var entries []map[string]json.RawMessage
 	if json.Unmarshal(raw, &entries) != nil {
-		return nil, false, invalid("The conversation_history of the request is no list of messages. Send each message as an object.")
+		return nil, false, invalid("conversation_history must be a list of message objects.")
 	}
 	var out, input []chatMessage
 	for _, message := range messages {
@@ -70,7 +70,7 @@ func withHistory(raw json.RawMessage, messages []chatMessage) ([]chatMessage, bo
 	return out, true, nil
 }
 
-// The messages the input of a request tells: text is one message of the person, and of a list each item that is a message counts, what
+// The messages the input of a request tells: text is one message of the user, and of a list each item that is a message counts, what
 // it tells of tools and reasoning being the agent's own to keep
 func inputMessages(raw json.RawMessage, instructions string) ([]chatMessage, error) {
 	var out []chatMessage
@@ -88,7 +88,7 @@ func inputMessages(raw json.RawMessage, instructions string) ([]chatMessage, err
 		Content json.RawMessage `json:"content"`
 	}
 	if err := json.Unmarshal(raw, &items); err != nil {
-		return nil, invalid("The input of the request is neither text nor a list of items. Send one of them.")
+		return nil, invalid("input must be text or a list of items.")
 	}
 	for _, item := range items {
 		if kind := strings.ToLower(strings.TrimSpace(item.Type)); (kind == "" || kind == "message") && item.Role != "" {
@@ -315,7 +315,7 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	name := conversationName(body.Conversation)
 	previous := strings.TrimSpace(body.Previous)
 	if name != "" && previous != "" {
-		return invalid("The request names both a conversation and a previous_response_id. Name one of them.")
+		return invalid("The request has both a conversation and a previous_response_id. Send only one.")
 	}
 	ctx := r.Context()
 	messages, err := inputMessages(body.Input, body.Instructions)
@@ -352,7 +352,7 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	case previous != "":
 		before, ok := a.kept(cfg).Responses[previous]
 		if !ok || before.Session == "" {
-			return missing("response_not_found", "There is no response %s to go on from.", previous)
+			return missing("response_not_found", "The previous response %s was not found.", previous)
 		}
 		store, err := a.runner.Store(cfg)
 		if err != nil {

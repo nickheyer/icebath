@@ -10,7 +10,7 @@ import (
 	system "golang.org/x/sys/windows"
 )
 
-// Hands the kernel an inheritable SYNCHRONIZE handle to icebath, which its watchdog waits on to exit with it; the release closes icebath's
+// Hands the kernel an inheritable SYNCHRONIZE handle to icebath, which its watchdog waits on to exit with it. The release closes icebath's
 // copy once the kernel started
 func parentHandle(env map[string]string, cmd *exec.Cmd) func() {
 	h, err := system.OpenProcess(system.SYNCHRONIZE, true, system.GetCurrentProcessId())

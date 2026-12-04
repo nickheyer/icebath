@@ -36,7 +36,7 @@ func placement(cfg *config.Config) string {
 }
 
 // Where the profile's screen runs, from its settings and the kind of its terminal backend alone, never starting a sandbox: on this
-// machine for a local backend or when the settings say so, in the sandbox of a backend that can host it, else refused
+// machine for a local backend or when the settings say so, in the sandbox of a backend that can host it, otherwise refused
 func (d *Desktop) Resolve(cfg *config.Config) Placement {
 	name := strings.ToLower(strings.TrimSpace(cfg.GetString(terminalconfig.Backend)))
 	if name == "" || name == "local" {
@@ -62,7 +62,7 @@ func (d *Desktop) InSandbox(cfg *config.Config) bool {
 	return d.Resolve(cfg).Where == Terminal
 }
 
-// Runs work on the environment of the profile's terminal backend the screen lives in, made first when create says so; nil environment
+// Runs work on the environment of the profile's terminal backend the screen lives in, made first when create says so. nil environment
 // when there is none and none was made
 func (d *Desktop) sandbox(ctx context.Context, cfg *config.Config, create bool, work func(env terminal.Environment) error) error {
 	lease := d.terminal.Held(cfg, "", "")

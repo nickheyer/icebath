@@ -94,7 +94,7 @@ func TestTalksGetThreadsNamedAfterTheirSessions(t *testing.T) {
 	if talk(t, g, link, inside) != moved || len(conn.started) != 1 {
 		t.Fatalf("started %q", conn.started)
 	}
-	// The thread takes the title a model or a person gives its session, once for each title, and none the session only derived
+	// The thread takes the title a model or a user gives its session, once for each title, and none the session only derived
 	g.changed(link, store, []string{moved})
 	if len(conn.renamed) != 0 {
 		t.Fatalf("renamed %q after a derived title", conn.renamed)

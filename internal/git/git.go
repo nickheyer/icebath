@@ -1,5 +1,5 @@
 // Package git is icebath's own runs of git: environments that never prompt, page, open an editor, run hooks or filter drivers, or read
-// the user's config beyond the directories it says are safe; the checkout a folder lies in; and the upkeep of a clone many processes
+// the user's config beyond the directories it says are safe. The checkout a folder lies in. And the upkeep of a clone many processes
 // share: what a killed git leaves behind, and maintenance one process at a time claims
 package git
 
@@ -43,8 +43,8 @@ func (e *TimeoutError) Error() string {
 	return fmt.Sprintf("`git %s` did not finish within %s.", strings.Join(e.Args, " "), strs.Span(e.Timeout))
 }
 
-// Environment of a git run: the one given, such as the profile's or a session's, else this machine's variables alone with the folder the
-// user's own git config is in
+// Environment of a git run: the one given, such as the profile's or a session's, otherwise this machine's variables alone with the folder
+// the user's own git config is in
 func environ(env map[string]string) map[string]string {
 	if env == nil {
 		return proc.Machine("XDG_CONFIG_HOME")
@@ -52,7 +52,7 @@ func environ(env map[string]string) map[string]string {
 	return env
 }
 
-// Whether git is on the search path of the environment, this machine's when nil, else on this process's, which a run then finds it on
+// Whether git is on the search path of the environment, this machine's when nil, otherwise on this process's, which a run then finds it on
 func Installed(env map[string]string) bool {
 	if packages.Lookup("git", environ(env)) != "git" {
 		return true
@@ -62,7 +62,7 @@ func Installed(env map[string]string) bool {
 }
 
 // Runs git in the folder with the environment, such as the profile's or a session's, this machine's variables alone when nil, input on
-// its stdin, stopped with every process it started once the timeout passes; an error when it could not start or timed out, a non zero
+// its stdin, stopped with every process it started once the timeout passes. An error when it could not start or timed out, a non zero
 // exit being a Result
 func Run(ctx context.Context, dir string, env map[string]string, timeout time.Duration, input []byte, args ...string) (*Result, error) {
 	if timeout > 0 {
@@ -195,7 +195,7 @@ func Remembering(ctx context.Context) context.Context {
 	return context.WithValue(ctx, rememberedKey{}, &remembered{found: map[string]*finding{}})
 }
 
-// Answer of the key as the context keeps it, asked of find the first time and kept for every later ask; asked of find every time under a
+// Answer of the key as the context keeps it, asked of find the first time and kept for every later ask. Asked of find every time under a
 // context that remembers nothing. The answer is shared, so no caller changes it
 func recall[T any](ctx context.Context, key string, find func() T) T {
 	memo, ok := ctx.Value(rememberedKey{}).(*remembered)
@@ -226,8 +226,8 @@ func keyOf(env map[string]string) string {
 	return key.String()
 }
 
-// Environment of a git run that never prompts or runs the user's hooks, pager or editor: base, such as the profile's or a session's, else
-// this machine's variables alone, with git's config replaced by the overrides and the user's safe directories
+// Environment of a git run that never prompts or runs the user's hooks, pager or editor: base, such as the profile's or a session's,
+// otherwise this machine's variables alone, with git's config replaced by the overrides and the user's safe directories
 func Env(ctx context.Context, base map[string]string) map[string]string {
 	base = environ(base)
 	env := maps.Clone(base)
@@ -266,7 +266,7 @@ func Configure(env map[string]string, settings ...[2]string) {
 }
 
 // Environment of a git run in one repository from base, as Env makes it, that also turns off every filter driver its config names,
-// following its included files; nil when what it includes cannot be followed with certainty. Each call is given a map of its own
+// following its included files. nil when what it includes cannot be followed with certainty. Each call is given a map of its own
 func RepoEnv(ctx context.Context, base map[string]string, dir string) map[string]string {
 	env := recall(ctx, "repo\x00"+dir+"\x00"+keyOf(environ(base)), func() map[string]string { return repoEnv(ctx, base, dir) })
 	return maps.Clone(env)
@@ -354,7 +354,7 @@ func repoEnv(ctx context.Context, base map[string]string, dir string) map[string
 // A drive path as Git Bash writes it on Windows: /c/x, /mnt/c/x or /cygdrive/c/x
 var bashDrive = regexp.MustCompile(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])/(.*)$`)
 
-// Top of the checkout the folder lies in, as git in the environment finds it, in the form of this system; empty outside one
+// Top of the checkout the folder lies in, as git in the environment finds it, in the form of this system. Empty outside one
 func Root(ctx context.Context, dir string, env map[string]string) string {
 	root, ok := Output(ctx, dir, env, 5*time.Second, "rev-parse", "--show-toplevel")
 	if !ok {
@@ -369,7 +369,7 @@ func Root(ctx context.Context, dir string, env map[string]string) string {
 }
 
 // Folder holding the objects of the checkout the folder lies in, as git in the environment finds it, the one a worktree or submodule .git
-// file leads to; empty outside one
+// file leads to. Empty outside one
 func CommonDir(ctx context.Context, dir string, env map[string]string) string {
 	common, ok := Output(ctx, dir, env, 10*time.Second, "rev-parse", "--git-common-dir")
 	if !ok || common == "" {

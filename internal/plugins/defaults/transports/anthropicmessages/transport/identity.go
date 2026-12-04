@@ -47,7 +47,7 @@ func (c *claudeCode) userAgent() string {
 	return "claude-code/" + c.version + " (external, cli)"
 }
 
-// Version the first Claude Code found answers --version with, PATH first then the install prefixes; the fallback when none answers
+// Version the first Claude Code found answers --version with, PATH first then the install prefixes. The fallback when none answers
 func detectClaudeCode() string {
 	seen := map[string]bool{}
 	var candidates []string
@@ -190,7 +190,7 @@ func claudeCodeIdentity(system any, tools []map[string]any, messages []map[strin
 	return out
 }
 
-// Name of a tool a subscription reply calls, as the agent knows it: the name sent, a known tool the wire name stands for, else the
+// Name of a tool a subscription reply calls, as the agent knows it: the name sent, a known tool the wire name stands for, otherwise the
 // aliased one
 func fromWire(name string, known map[string]bool) string {
 	bare, ok := strings.CutPrefix(name, mcpPrefix)

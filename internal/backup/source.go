@@ -29,7 +29,7 @@ type zipped struct {
 func (z *zipped) open(name string) (io.ReadCloser, error) {
 	f, ok := z.files[name]
 	if !ok {
-		return nil, fmt.Errorf("The archive holds no %s.", name)
+		return nil, fmt.Errorf("The archive has no %s.", name)
 	}
 	return f.Open()
 }
@@ -94,7 +94,7 @@ func openSource(path string) (source, error) {
 	}
 	file, err := zip.OpenReader(path)
 	if err != nil {
-		return nil, fmt.Errorf("%s is no archive icebath reads: %s.", path, strings.TrimSuffix(err.Error(), "."))
+		return nil, fmt.Errorf("%s is not a readable archive: %s.", path, strings.TrimSuffix(err.Error(), "."))
 	}
 	z := &zipped{file: file, files: map[string]*zip.File{}}
 	for _, f := range file.File {
@@ -125,11 +125,11 @@ func readAll(src source, name string, limit int64) ([]byte, error) {
 // Largest manifest read, past any a backup of many files holds
 const manifestLimit = 256 << 20
 
-// The manifest of the backup and who signed it; an archive without one is none icebath made
+// The manifest of the backup and who signed it. An archive without one is none icebath made
 func (b *Backup) read(src source) (*Manifest, Signer, error) {
 	data, err := readAll(src, manifestName, manifestLimit)
 	if err != nil {
-		return nil, Unsigned, errors.New("This is no backup icebath made: it holds no manifest.")
+		return nil, Unsigned, errors.New("This is not an icebath backup. It has no manifest.")
 	}
 	signature, err := readAll(src, signatureName, 4096)
 	if err != nil {

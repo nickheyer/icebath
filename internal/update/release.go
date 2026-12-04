@@ -30,7 +30,7 @@ func (r *run) fetchRelease(ctx context.Context) (string, error) {
 	}
 	sums, ok := rel.asset(install.Checksums)
 	if !ok {
-		return "", fmt.Errorf("The release %s lists no %s, so its files can't be checked and it was not taken.", rel.Tag, install.Checksums)
+		return "", fmt.Errorf("The release %s has no %s, so its files can't be verified and it was not installed.", rel.Tag, install.Checksums)
 	}
 	repo, err := parseRepo(p.Repository)
 	if err != nil {
@@ -59,10 +59,10 @@ func (r *run) fetchRelease(ctx context.Context) (string, error) {
 	}
 	sum := install.ChecksumOf(body, name)
 	if sum == "" {
-		return "", fmt.Errorf("The checksums of %s list no %s, so it was not taken.", rel.Tag, name)
+		return "", fmt.Errorf("The checksums for %s do not include %s, so it was not installed.", rel.Tag, name)
 	}
 	if published := archive.sha256(); published != "" && published != sum {
-		return "", fmt.Errorf("The checksum of %s in %s and the digest GitHub publishes of it disagree, so it was not taken.", name, rel.Tag)
+		return "", fmt.Errorf("The checksum for %s in %s does not match GitHub's published digest, so it was not installed.", name, rel.Tag)
 	}
 	work, err := os.MkdirTemp("", "icebath-update-")
 	if err != nil {
@@ -70,7 +70,7 @@ func (r *run) fetchRelease(ctx context.Context) (string, error) {
 	}
 	defer os.RemoveAll(work)
 	dest := filepath.Join(work, name)
-	r.say(fmt.Sprintf("Downloading %s (%s)…", name, strs.Size(float64(archive.Size))))
+	r.say(fmt.Sprintf("Downloading %s (%s)...", name, strs.Size(float64(archive.Size))))
 	last := time.Time{}
 	progress := func(done, total int64, _ []packages.Coverage) error {
 		if time.Since(last) >= time.Second && total > 0 {
@@ -85,7 +85,7 @@ func (r *run) fetchRelease(ctx context.Context) (string, error) {
 			return "", ctx.Err()
 		}
 		if packages.IsDownload(err, packages.HashMismatch) {
-			return "", fmt.Errorf("%s did not download as its checksum says, so it was not taken. Nothing changed.", name)
+			return "", fmt.Errorf("The downloaded %s does not match its checksum, so it was not installed. Nothing changed.", name)
 		}
 		return "", fmt.Errorf("%s could not be downloaded: %w", name, err)
 	}
@@ -112,7 +112,7 @@ func (r *run) fetchRelease(ctx context.Context) (string, error) {
 func matches(built, running install.Build, rel *release) error {
 	switch {
 	case built.Version != rel.Tag:
-		return fmt.Errorf("The program of %s names the version %s, so it was not taken.", rel.Tag, built.Version)
+		return fmt.Errorf("The program from %s reports the version %s, so it was not installed.", rel.Tag, built.Version)
 	case built.Commit != "" && rel.Commit != "" && built.Commit != rel.Commit:
 		return fmt.Errorf("The program of %s was built from %s, not the commit its tag names, so it was not taken.", rel.Tag, built.Commit)
 	case built.OS != running.OS || built.Arch != running.Arch:
@@ -122,7 +122,7 @@ func matches(built, running install.Build, rel *release) error {
 	return nil
 }
 
-// Moves a file into place by a rename, else by a copy where the two folders are on different disks
+// Moves a file into place by a rename, otherwise by a copy where the two folders are on different disks
 func moveFile(from, to string) error {
 	if err := os.Rename(from, to); err == nil {
 		return nil

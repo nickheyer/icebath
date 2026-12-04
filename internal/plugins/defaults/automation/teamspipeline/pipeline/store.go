@@ -130,7 +130,7 @@ type Sink struct {
 	At     time.Time      `json:"at"`
 }
 
-// Everything the pipeline keeps of a profile across restarts; its subscriptions are the keeper's of Microsoft Graph
+// Everything the pipeline keeps of a profile across restarts. Its subscriptions are the keeper's of Microsoft Graph
 type State struct {
 	Jobs  map[string]*Job `json:"jobs"`
 	Sinks map[string]Sink `json:"sinks"`

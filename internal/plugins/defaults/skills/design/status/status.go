@@ -17,7 +17,7 @@ func Register(registry *status.Registry, p *packs.Packs) {
 	registry.Register(report{packs: p})
 }
 
-// The design packs among the extensions: which are on; Impeccable's engine and checks, Hallmark's lint and the runs of the checks since
+// The design packs among the extensions: which are on. Impeccable's engine and checks, Hallmark's lint and the runs of the checks since
 // icebath started in the full report
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config

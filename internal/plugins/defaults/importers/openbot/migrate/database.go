@@ -43,7 +43,7 @@ type held struct {
 // What a query gives of one row, by column
 type row map[string]any
 
-// Runs a query for its rows; none for a table or a column this OpenBot does not have
+// Runs a query for its rows. None for a table or a column this OpenBot does not have
 func rows(ctx context.Context, db *sql.DB, query string, args ...any) ([]row, error) {
 	found, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -120,7 +120,7 @@ func pairs(value any) map[string]string {
 }
 
 // Reads OpenBot's database from a private copy of it, so OpenBot writing it goes on and nothing of it changes: every agent with its
-// routines, memories and the skills of its workspace, and the MCP servers it turned on; refused for a database of no OpenBot this knows
+// routines, memories and the skills of its workspace, and the MCP servers it turned on. Refused for a database of no OpenBot this knows
 func readDatabase(ctx context.Context, folder, home string) (held, error) {
 	scratch, err := os.MkdirTemp("", "icebath-openbot-")
 	if err != nil {

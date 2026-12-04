@@ -37,7 +37,7 @@ func (s *service) EventAction(ctx context.Context, request *mcpv1.EventActionReq
 		// An approval for good no subscription shows, such as one whose subscription was removed since, is named by its server and event
 		said, err = s.manager.Revoke(ctx, cfg, request.GetServer(), request.GetEvent())
 	default:
-		err = errors.New("Name the event subscription to change.")
+		err = errors.New("Give the event subscription to change.")
 	}
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())

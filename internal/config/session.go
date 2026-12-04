@@ -7,7 +7,7 @@ type Layer struct {
 	Bare   bool
 }
 
-// Settings of the same profile with the layer over them; a nil layer gives them as they are
+// Settings of the same profile with the layer over them. A nil layer gives them as they are
 func (c *Config) With(layer *Layer) *Config {
 	return &Config{core: c.core, profile: c.profile, plain: c.plain, session: layer, making: c.making, batch: c.batch}
 }

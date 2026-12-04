@@ -42,7 +42,7 @@ func settled(t *testing.T) *config.Config {
 	return cfg
 }
 
-// A container is made with what the variables the settings name hold, and every log, message and command a person reads of it says the
+// A container is made with what the variables the settings name hold, and every log, message and command a user reads of it says the
 // settings as they write them, ${NAME} and all
 func TestWhatTheSettingsGaveIsToldAsWritten(t *testing.T) {
 	cfg := settled(t)
@@ -72,7 +72,7 @@ func TestWhatTheSettingsGaveIsToldAsWritten(t *testing.T) {
 		o.memory != 4096 || o.shm != "2g" || !slices.Equal(o.extra, []string{"--network=never-shown-net"}) {
 		t.Fatalf("the container is made with %+v", o)
 	}
-	// What a person reads of its command keeps every reference
+	// What a user reads of its command keeps every reference
 	c := &container{docker: engine{program: "/usr/bin/docker", shown: "/usr/bin/docker"}, o: o, image: o.image, shown: o.said.Say(o.image)}
 	argv := []string{"/usr/bin/docker", "run", "-v", o.volumes[0], "-v", o.volumes[1], "--memory", "4096m", "--shm-size", o.shm, o.extra[0],
 		o.image}

@@ -48,7 +48,7 @@ func (m measures) each(read func(cfg *config.Config) (float64, bool)) func(conte
 func (m measures) Metrics() []monitoring.Metric {
 	labels := []monitoring.Label{{Name: "profile", Opaque: true}}
 	return []monitoring.Metric{
-		{Name: "icebath.webhooks", About: "Webhooks each profile keeps turned on", Unit: "{webhook}", Kind: monitoring.Gauge, Labels: labels,
+		{Name: "icebath.webhooks", About: "Enabled webhooks per profile", Unit: "{webhook}", Kind: monitoring.Gauge, Labels: labels,
 			Read: m.each(func(cfg *config.Config) (float64, bool) {
 				hooks, _, err := m.hooks.Hooks(cfg)
 				if err != nil {
@@ -62,11 +62,11 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return float64(on), true
 			})},
-		{Name: "icebath.webhooks.listening", About: "Whether something listens for the events of the webhooks", Unit: "1",
+		{Name: "icebath.webhooks.listening", About: "Whether a webhook listener is running", Unit: "1",
 			Kind: monitoring.Gauge, Read: func(context.Context) []monitoring.Point {
 				return []monitoring.Point{{Value: flag(m.hooks.Listener(m.config).GetListening())}}
 			}},
-		{Name: "icebath.webhooks.served", About: "Whether an icebath takes the events of the webhooks of each profile", Unit: "1",
+		{Name: "icebath.webhooks.served", About: "Whether an icebath accepts webhook events for each profile", Unit: "1",
 			Kind: monitoring.Gauge, Labels: labels, Read: m.each(func(cfg *config.Config) (float64, bool) {
 				return flag(m.hooks.Listener(cfg).GetServed()), true
 			})},

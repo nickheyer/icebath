@@ -16,7 +16,7 @@ func Register(host *status.Status, ga *access.Access) {
 	host.Register(report{access: ga})
 }
 
-// Who may write to the chat apps of the profile: the strangers waiting on a pairing code in the brief report; for each app that is on, who
+// Who may write to the chat apps of the profile: the strangers waiting on a pairing code in the brief report. For each app that is on, who
 // may write directly, the people let in and blocked, and every place that lets in whoever writes in the full one
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config

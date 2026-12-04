@@ -106,7 +106,7 @@ type page struct {
 	opened bool
 	// Reads of the services asked for so far and the newest of them taken, so a read that answers after a later one is dropped
 	reads, heard int
-	// The read the person asked for, its spinner shown until it is in; zero for none
+	// The read the user asked for, its spinner shown until it is in. Zero for none
 	asked int
 }
 
@@ -159,8 +159,8 @@ func (p *page) open(target string) tea.Cmd {
 			return tui.Waiting(p.loaded, p.err, "No services that make "+p.kind.noun+" are installed.")
 		},
 		Free: map[string]bool{"hub.refresh": true},
-		// Read again as a view over it closes, which may have changed how the services stand, such as a key kept; the options changed there are
-		// kept as they were changed, so they are not read again
+		// Read again as a view over it closes, which may have changed how the services stand, such as a key kept. The options changed there
+		// are kept as they were changed, so they are not read again
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !p.opened || p.hub.Depth() > 0 {
 				return nil
@@ -260,7 +260,7 @@ func (p *page) rows() ([]row, []string) {
 	return rows, advanced
 }
 
-// Options of the area, and the cells of the row of the advanced ones with what it opens; the advanced ones in place, no row, while they are
+// Options of the area, and the cells of the row of the advanced ones with what it opens. The advanced ones in place, no row, while they are
 // few
 func (p *page) kindOptions() (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	everyday, rare := p.options.Section(p.kind.area)
@@ -330,7 +330,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.setting != nil:
 		return p.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings of " + p.kind.title + " that few people change."}
+	return []string{"Advanced " + p.kind.title + " settings."}
 }
 
 func (p *page) hints(r row) []wm.Hint {
@@ -351,7 +351,7 @@ func (p *page) hints(r row) []wm.Hint {
 	return p.options.Hints(r.setting)
 }
 
-// Goes where the page was opened at: the page of a service named by its name or title, else the services searched for the words
+// Goes where the page was opened at: the page of a service named by its name or title, otherwise the services searched for the words
 func (p *page) reach(target string) tea.Cmd {
 	if target = strings.TrimSpace(target); target == "" {
 		return nil

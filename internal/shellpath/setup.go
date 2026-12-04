@@ -22,10 +22,10 @@ type Line struct {
 }
 
 // Puts right what the report finds wrong: the command icebath of the folder of commands leading to this program (on Windows the program's
-// folder first on the user PATH), the marked line in the startup files of every family of shells the person uses that do not put that
+// folder first on the user PATH), the marked line in the startup files of every family of shells the user uses that do not put that
 // folder on PATH, the folder of the profiles' commands on PATH when there are some, the lines icebath added for a folder that is gone and
 // the commands of profiles that are gone taken out, the completions written, and what it added recorded in the stamp of the install so an
-// uninstall removes it. What it did, line by line, and the words for the shell the person is in; an error when there is no program to set up.
+// uninstall removes it. What it did, line by line, and the words for the shell the user is in. An error when there is no program to set up.
 // It writes only the given files, which the report's rows named (Report.Files).
 func (s *ShellPath) SetUp(ctx context.Context, files []string) ([]Line, string, error) {
 	s.changing.Lock()
@@ -33,7 +33,7 @@ func (s *ShellPath) SetUp(ctx context.Context, files []string) ([]Line, string, 
 	l := s.look()
 	in := l.in
 	if in.Program == "" {
-		return nil, "", errors.New("This computer does not say where the program of icebath is, so nothing can put it on PATH.")
+		return nil, "", errors.New("The icebath program's location can't be determined, so it can't be put on PATH.")
 	}
 	may := func(file string) bool {
 		return slices.ContainsFunc(files, func(given string) bool { return sameFolder(given, file) })
@@ -53,7 +53,7 @@ func (s *ShellPath) SetUp(ctx context.Context, files []string) ([]Line, string, 
 			case err != nil:
 				say(Bad, "The user PATH could not be given "+dir+": "+said(err))
 			case added:
-				say(Good, "The user PATH holds "+dir+" now, first, and Windows was told.")
+				say(Good, "Added "+dir+" to the front of the user PATH and notified Windows.")
 			}
 			if err == nil {
 				userPath = append(userPath, dir)
@@ -106,7 +106,7 @@ func (s *ShellPath) SetUp(ctx context.Context, files []string) ([]Line, string, 
 		say(Bad, err.Error())
 	}
 	if len(shells) > 0 {
-		say(Good, "Wrote the completions of icebath for "+strs.And(shells)+".")
+		say(Good, "Wrote icebath completions for "+strs.And(shells)+".")
 	}
 	record(in, func(stamp *install.Stamp) {
 		stamp.Launchers = joined(stamp.Launchers, launchers)
@@ -137,7 +137,7 @@ func windowsFolders(l look, aliasDir string, aliases bool) []string {
 	return out
 }
 
-// Puts the folder on the PATH of every family of shells the person uses, through the marked line in each file of the family that does not
+// Puts the folder on the PATH of every family of shells the user uses, through the marked line in each file of the family that does not
 // put it there, or, for root and the folder of commands of everyone, through the startup script of /etc/profile.d when no sign-in has it on
 // PATH: the files it changed. It writes only the files may allows
 func (s *ShellPath) putOnPath(l look, dir string, say func(State, string), may func(string) bool) []string {

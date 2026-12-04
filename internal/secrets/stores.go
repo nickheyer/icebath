@@ -30,8 +30,8 @@ type State struct {
 
 // Store that says what it lacks to fill anything besides what the settings it fetches with hold, such as its program or a sign-in
 type Needer interface {
-	// What keeps it from working for the profile, in a few words and as a sentence; empty when nothing does. A slow question it asks, such as
-	// whether its program is signed in, may be answered as it was a moment ago, and is asked again when the fetch is fresh
+	// What keeps it from working for the profile, in a few words and as a sentence. Empty when nothing does. A slow question it asks, such
+	// as whether its program is signed in, may be answered as it was a moment ago, and is asked again when the fetch is fresh
 	Needs(ctx context.Context, fetch Fetch) (short, sentence string)
 }
 
@@ -47,7 +47,7 @@ func (h *Secrets) State(ctx context.Context, cfg *config.Config, source Source) 
 
 // Every store of the profile in the order they are asked with how each stands, and the report of the pass over them that pass makes, such
 // as Report or Reset. The pass and what each store lacks are asked side by side, the variables the profile has without its stores read once
-// for all of them; fresh has every store ask again what it would otherwise keep of how it stands
+// for all of them. Fresh has every store ask again what it would otherwise keep of how it stands
 func (h *Secrets) States(ctx context.Context, cfg *config.Config, fresh bool, pass func() Report) ([]Source, []State, Report) {
 	asked := h.Asked(cfg)
 	plain := cfg.Plain()
@@ -112,7 +112,7 @@ func (h *Secrets) Bindings(cfg *config.Config, name string) map[string]string {
 	return out
 }
 
-// Variables a store that fills named ones binds to its references, each reference exactly as a person wrote it, every ${NAME} kept: what a
+// Variables a store that fills named ones binds to its references, each reference exactly as a user wrote it, every ${NAME} kept: what a
 // person is shown of them and what a change of one starts from, so one sent back as it is shown is the one the settings file holds
 func (h *Secrets) WrittenBindings(cfg *config.Config, name string) map[string]string {
 	return boundTo(cfg.Written(secretsconfig.Of(name, secretsconfig.Env)))
@@ -164,7 +164,7 @@ func checkVariable(name string) error {
 	return nil
 }
 
-// Store of the profile with the name that fills named variables, a refusal in a person's words for any other
+// Store of the profile with the name that fills named variables, a refusal in a user's words for any other
 func (h *Secrets) mapped(cfg *config.Config, name string) (Spec, error) {
 	source, ok := h.Source(cfg, name)
 	if !ok {
@@ -173,11 +173,11 @@ func (h *Secrets) mapped(cfg *config.Config, name string) (Spec, error) {
 	if spec := source.Spec(); spec.Shape == Mapped {
 		return spec, nil
 	}
-	return Spec{}, fmt.Errorf("%s fills every variable it holds, so none is set from it one by one.", source.Spec().Label)
+	return Spec{}, fmt.Errorf("%s sets all its variables at once, so single variables can't be mapped to it.", source.Spec().Label)
 }
 
 // Fills the variable from the reference in the store, the reference checked as it reads before it is kept as it is written, then fetches
-// the stores again; a reference the variable is filled from already, as it is written, leaves the settings as they are
+// the stores again. A reference the variable is filled from already, as it is written, leaves the settings as they are
 func (h *Secrets) Bind(cfg *config.Config, name, variable, reference string) error {
 	spec, err := h.mapped(cfg, name)
 	if err != nil {
@@ -197,7 +197,7 @@ func (h *Secrets) Bind(cfg *config.Config, name, variable, reference string) err
 	return nil
 }
 
-// Stops filling the variable from the store, then fetches the stores again; false when the store did not fill it
+// Stops filling the variable from the store, then fetches the stores again. false when the store did not fill it
 func (h *Secrets) Unbind(cfg *config.Config, name, variable string) (bool, error) {
 	if _, err := h.mapped(cfg, name); err != nil {
 		return false, err
@@ -240,7 +240,7 @@ func (h *Secrets) Switch(cfg *config.Config, name string, on bool) error {
 	return nil
 }
 
-// Removes the token the store signs in with from the profile's keys file, then fetches the stores again; false when the keys file held none
+// Removes the token the store signs in with from the profile's keys file, then fetches the stores again. false when the keys file held none
 func (h *Secrets) Forget(cfg *config.Config, name string) (bool, error) {
 	source, ok := h.Source(cfg, name)
 	if !ok {
@@ -284,7 +284,7 @@ func (h *Secrets) checkOrder(cfg *config.Config, names []string) error {
 	return nil
 }
 
-// Asks the stores in the order named, those not named after them in the order they are registered, then fetches them again; the order as it
+// Asks the stores in the order named, those not named after them in the order they are registered, then fetches them again. The order as it
 // is written already leaves the settings as they are
 func (h *Secrets) Reorder(cfg *config.Config, names []string) error {
 	if err := h.checkOrder(cfg, names); err != nil {
@@ -300,7 +300,7 @@ func (h *Secrets) Reorder(cfg *config.Config, names []string) error {
 	return nil
 }
 
-// What a fetch of a store does with one variable: export, override, skip_set, skip_token or unresolved; exported or overrode once set
+// What a fetch of a store does with one variable: export, override, skip_set, skip_token or unresolved. Exported or overrode once set
 type Outcome struct{ Name, Action string }
 
 // Fetches the store now, neither reading nor writing its cache, and says what the next start does with each variable it holds and why a
@@ -348,9 +348,9 @@ type Saved struct {
 	Value any
 }
 
-// Keeps the settings a store's own steps give, such as those its setup chose: each checked as a person's write of it is checked and found
+// Keeps the settings a store's own steps give, such as those its setup chose: each checked as a user's write of it is checked and found
 // unlocked before any is written, so a refusal leaves the settings as they were, then each written in order. A setting given as the profile
-// has it already, as a person wrote it, is not written at all, so the settings file keeps it as it holds it, references, comments and all;
+// has it already, as a user wrote it, is not written at all, so the settings file keeps it as it holds it, references, comments and all;
 // nor is a nil one the file holds nothing of. The caller fetches the stores again
 func Save(cfg *config.Config, settings ...Saved) error {
 	var changed []Saved
@@ -374,7 +374,7 @@ func Save(cfg *config.Config, settings ...Saved) error {
 	return nil
 }
 
-// Takes every write a person asks for of the settings of the stores: the order they are asked in and whether one is on, each checked and
+// Takes every write a user asks for of the settings of the stores: the order they are asked in and whether one is on, each checked and
 // made through the functions the page uses, the variables of a store that fills named ones checked against its references, and every other
 // setting of theirs, after which the stores are fetched again so the change holds at once. A variable renamed keeps its place and its
 // reference as written, checked under its new name, and nothing else of the stores takes a new name
@@ -400,7 +400,7 @@ func checkTokenEnv(cfg *config.Config, value any) error {
 }
 
 // Why the value can't be kept under the key, nil when it can. A table of the settings of every store or of one store is checked part by
-// part, as each part would be written on its own; a new reference and a variable named for a credential are judged as they read, each
+// part, as each part would be written on its own. A new reference and a variable named for a credential are judged as they read, each
 // ${NAME} standing for the variable it names, and said as they are written
 func (h *Secrets) check(cfg *config.Config, key string, value any) error {
 	if strings.EqualFold(key, secretsconfig.Sources) {
@@ -466,17 +466,17 @@ func (h *Secrets) check(cfg *config.Config, key string, value any) error {
 	return nil
 }
 
-// Gives a variable a store fills from its references the name to, in place, as a person asks for it, then fetches the stores again, so the
+// Gives a variable a store fills from its references the name to, in place, as a user asks for it, then fetches the stores again, so the
 // store fills the variable under its new name alone from now on. The new name is checked as Bind checks the name of a variable; the
 // reference moves as it is written, its place and its comments with it, and is judged by the write that changes it, so a variable whose
 // reference reads as nothing now, such as one naming a variable this environment does not set, can be renamed and fixed in one save.
-// Nothing else the stores keep takes a name of a person's: a store, a setting of one and a section of one are refused, as icebath names
+// Nothing else the stores keep takes a name of a user's: a store, a setting of one and a section of one are refused, as icebath names
 // each, as is a variable of a store that fills none by name
 func (h *Secrets) rename(cfg *config.Config, key, to string) (bool, error) {
 	store, setting, rest := parts(key)
 	if !strings.HasPrefix(key, secretsconfig.Key+".") || setting != secretsconfig.Env || rest == "" || strings.Contains(rest, ".") {
-		return true, fmt.Errorf("%s can't be renamed. Of the settings of the secret stores, only the variables a store fills take a name "+
-			"of yours.", key)
+		return true, fmt.Errorf("%s can't be renamed. In the secret store settings, only a store's variables can be "+
+			"renamed.", key)
 	}
 	if _, err := h.mapped(cfg, store); err != nil {
 		return true, err

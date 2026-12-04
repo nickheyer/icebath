@@ -57,7 +57,7 @@ func fromWords(f *hooksv1.Folder) string {
 	return "From the hooks folder of this profile"
 }
 
-// The last run of a hook and its last failure, in lines; none while it never ran
+// The last run of a hook and its last failure, in lines. None while it never ran
 func (p *page) lastLines(last *hooksv1.LastRun) []string {
 	t := p.kit.Env.Theme
 	if last == nil {
@@ -147,7 +147,7 @@ func (p *page) switchFolder(f *hooksv1.Folder) tea.Cmd {
 	}, nil)
 }
 
-// Runs a hook folder once on a sample of one of its events and shows what it printed on a page; a folder of several events asks first which
+// Runs a hook folder once on a sample of one of its events and shows what it printed on a page. A folder of several events asks first which
 func (p *page) testFolder(f *hooksv1.Folder) tea.Cmd {
 	if f == nil || f.GetProblem() != "" {
 		return nil

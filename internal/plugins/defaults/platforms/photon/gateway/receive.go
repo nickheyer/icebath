@@ -146,7 +146,7 @@ func (c content) onlyLink() string {
 	return ""
 }
 
-// Keeps a file that came with its bytes in the profile's folder, and gives it as the host takes it; a file that came without them
+// Keeps a file that came with its bytes in the profile's folder, and gives it as the host takes it. A file that came without them
 // leaves a line saying what was sent
 func (b *bridge) file(c content) (gateway.File, string) {
 	voice := c.Type == "voice" || strings.HasSuffix(strings.ToLower(c.Name), ".caf") || c.MIME == "audio/x-caf"
@@ -244,7 +244,7 @@ func (b *bridge) arrived(e event) {
 	out.Time, _ = time.Parse(time.RFC3339Nano, e.Timestamp)
 	c := e.Content
 	if c.Type == "reply" && c.Inner != nil && c.Inner.Type != "" && c.Inner.Type != "unknown" {
-		// What the answered message said comes from Photon, else from what icebath sent
+		// What the answered message said comes from Photon, otherwise from what icebath sent
 		said, sent := b.own(c.Target)
 		mine := c.Direction == "outbound" || sent
 		out.Reply = &gateway.Quote{ID: c.Target, Text: strs.Filled(c.TargetSay, said), Own: mine}

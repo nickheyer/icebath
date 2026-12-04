@@ -15,7 +15,7 @@ import (
 // Turns the use of a credential the provider finds outside its accounts off or on: a variable holding a key, or the sign-in another
 // program keeps on this computer, by its name, which an item of the list answers to as it is written or as it reads. The one control of
 // that choice, kept in the provider's list of what it leaves out, which nothing else writes, changed from the list as written so that
-// every other item stays as the person wrote it; whether it changed
+// every other item stays as the user wrote it. Whether it changed
 func (r *Registry) SetOutside(cfg *config.Config, id, source string, on bool) (bool, error) {
 	instance, ok := r.Instance(cfg, id)
 	source = strings.TrimSpace(source)
@@ -23,7 +23,7 @@ func (r *Registry) SetOutside(cfg *config.Config, id, source string, on bool) (b
 	case !ok:
 		return false, noProvider(id)
 	case source == "":
-		return false, fmt.Errorf("Name the variable or program whose key or sign-in %s should take or leave out.", instance.Label())
+		return false, fmt.Errorf("Give the variable or program with the key or sign-in that %s should use or ignore.", instance.Label())
 	}
 	settings := instance.Settings
 	ignored, named := listed(settings.Written(providerconfig.Ignored), settings.GetStringSlice(providerconfig.Ignored), func(have string) bool {
@@ -42,7 +42,7 @@ func (r *Registry) SetOutside(cfg *config.Config, id, source string, on bool) (b
 }
 
 // Items of a list of names as written, every ${NAME} kept, less those that answer to the test as written or as read for use, item by item
-// with the list as read; and whether any did
+// with the list as read. And whether any did
 func listed(written any, read []string, named func(item string) bool) ([]string, bool) {
 	var left []string
 	found := false
@@ -56,7 +56,7 @@ func listed(written any, read []string, named func(item string) bool) ([]string,
 	return left, found
 }
 
-// Keeps the key an account read from a variable in the account itself, which stops reading the variable, in one write; the limits it ran
+// Keeps the key an account read from a variable in the account itself, which stops reading the variable, in one write. The limits it ran
 // into stay, as the key is the same
 func (r *Registry) KeepKey(cfg *config.Config, id, name, key string) error {
 	instance, ok := r.Instance(cfg, id)
@@ -118,7 +118,7 @@ func (r *Registry) SetAddress(cfg *config.Config, id, address string) error {
 	address = strings.TrimRight(strings.TrimSpace(address), "/")
 	if address == "" {
 		if kind, known := r.named(instance.Spec.Name); !known || kind.BaseURL == "" {
-			return fmt.Errorf("%s needs the address of its server to send requests to.", instance.Label())
+			return fmt.Errorf("%s needs its server address.", instance.Label())
 		}
 		return instance.Settings.Set(providerconfig.BaseURL, nil)
 	}
@@ -133,8 +133,8 @@ func Address(address string) error {
 	return addressOf(address, address)
 }
 
-// Why an address as a person wrote it can't be the address of a server, judged by what it reads as, each ${NAME} read as the variable it
-// names in the profile's environment, and named as it is written; a variable it names that is not set is said to be, never the value of
+// Why an address as a user wrote it can't be the address of a server, judged by what it reads as, each ${NAME} read as the variable it
+// names in the profile's environment, and named as it is written. A variable it names that is not set is said to be, never the value of
 // one that is
 func WrittenAddress(cfg *config.Config, address string) error {
 	read, _ := cfg.Expanded(address).(string)
@@ -154,7 +154,7 @@ func addressOf(read, written string) error {
 		return fmt.Errorf("%q can't be an address. Start it with http:// or https://.", written)
 	}
 	if BaseHost(read) == "" {
-		return fmt.Errorf("%q names no server. Write it as http://host:port/path.", written)
+		return fmt.Errorf("%q is not a server address. Write it as http://host:port/path.", written)
 	}
 	return nil
 }

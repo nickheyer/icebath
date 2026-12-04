@@ -17,7 +17,7 @@ import (
 // Rows of one kind /agents lists before it says how many more there are
 const agentRows = 20
 
-// What /agents says: the agents running, the background processes and delegations; or the spawn pause set, or how delegation stands
+// What /agents says: the agents running, the background processes and delegations. Or the spawn pause set, or how delegation stands
 func (a *Agent) Agents(ctx context.Context, id, argument string) (string, error) {
 	self, err := a.run(id)
 	if err != nil {
@@ -26,9 +26,9 @@ func (a *Agent) Agents(ctx context.Context, id, argument string) (string, error)
 	switch word := strings.ToLower(strings.TrimSpace(argument)); word {
 	case "pause", "resume":
 		if a.tree.setPaused(self, word == "pause") {
-			return "New subagents of this session are paused. Type /agents resume to let them start again.", nil
+			return "New subagents are paused for this session. Type /agents resume to allow them again.", nil
 		}
-		return "New subagents of this session may start again.", nil
+		return "New subagents are allowed again for this session.", nil
 	case "status":
 		return a.delegationStatus(ctx, id)
 	case "":
@@ -36,7 +36,7 @@ func (a *Agent) Agents(ctx context.Context, id, argument string) (string, error)
 		return "", errors.New("Usage: /agents [pause|resume|status]")
 	}
 	now := time.Now()
-	lines := []string{"**Agents and tasks at work**", ""}
+	lines := []string{"**Running agents and tasks**", ""}
 	var busy []string
 	for _, live := range a.Live(self.profileName()) {
 		if !live.GetBusy() {
@@ -209,7 +209,7 @@ func (a *Agent) Delegation(id, argument string) (string, error) {
 	return "Method is now " + cmp.Or(backend.Title, name) + ". Takes effect from your next message.", nil
 }
 
-// Ends the subagents the session's spawn tree runs and its background delegations, as /stop asks; how many it ended
+// Ends the subagents the session's spawn tree runs and its background delegations, as /stop asks. How many it ended
 func (d delegates) Stop(session string) int {
 	stopped := d.async.stop(session)
 	for _, c := range d.owned(d.ctx, session) {
@@ -221,7 +221,7 @@ func (d delegates) Stop(session string) int {
 }
 
 // What /steer says: the text sent to the reply running, read at the next step of the agent and of every subagent running under it, or
-// sent as the next message when no reply runs; the queue shows where it is until it is read
+// sent as the next message when no reply runs. The queue shows where it is until it is read
 func (a *Agent) SteerMessage(ctx context.Context, id, text string) (string, error) {
 	if text = strings.TrimSpace(text); text == "" {
 		return "", errors.New("Usage: /steer <message>")

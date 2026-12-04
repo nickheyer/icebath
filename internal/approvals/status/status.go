@@ -46,13 +46,13 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if name := strings.ToLower(strings.TrimSpace(cfg.GetString(approvalsconfig.Transport))); name != "" && name != approvalsconfig.Builtin {
 		place := "Channel only"
 		if cfg.GetBool(approvalsconfig.TransportBeside) {
-			place = "Channel and session; first response wins"
+			place = "Channel and session, first response wins"
 		}
 		lasts := "Allow once or deny"
 		if cfg.GetBool(approvalsconfig.TransportLasting) {
 			lasts = "Session and permanent approvals allowed"
 		}
-		takes := "None; all requests stay in the session"
+		takes := "None, all requests stay in the session"
 		if kinds := cfg.GetStringSlice(approvalsconfig.TransportKinds); len(kinds) > 0 {
 			takes = strs.Capital(strs.And(kinds))
 		}

@@ -65,7 +65,7 @@ type voice struct {
 	guest *extensions.Guest
 	key   string
 	spec  *protocolv1.Voice
-	// As tts.provider names it, and as a person knows it
+	// As tts.provider names it, and as a user knows it
 	name, title string
 }
 
@@ -120,7 +120,7 @@ func (v voice) setting(name string) string {
 	return voicesSection(v.guest.Extension().Name) + "." + v.name + "." + name
 }
 
-// Voice a request speaks with: the one the call picked, else the one the person picked on the voice's page, empty for the voice's own
+// Voice a request speaks with: the one the call picked, otherwise the one the user picked on the voice's page, empty for the voice's own
 func (v voice) picked(job *speech.Job, asked string) string {
 	if asked = strings.TrimSpace(asked); asked != "" || !v.spec.GetLists() || !config.Named(v.name) || job.Config == nil {
 		return asked
@@ -128,7 +128,7 @@ func (v voice) picked(job *speech.Job, asked string) string {
 	return strings.TrimSpace(job.Config.GetString(v.setting(pickedVoice)))
 }
 
-// Model a request speaks with: the one the person picked, else the voice's own default
+// Model a request speaks with: the one the user picked, otherwise the voice's own default
 func (v voice) model(job *speech.Job) string {
 	if len(v.spec.GetModels()) > 0 && config.Named(v.name) && job.Config != nil {
 		if model := strings.TrimSpace(job.Config.GetString(v.setting(pickedModel))); model != "" {
@@ -138,7 +138,7 @@ func (v voice) model(job *speech.Job) string {
 	return v.spec.GetDefaultModel()
 }
 
-// Models of the voice a person picks from on its page
+// Models of the voice a user picks from on its page
 func (v voice) models(context.Context, *speech.Job) ([]speech.Pick, error) {
 	return modelPicks(v.spec.GetModels()), nil
 }
@@ -155,8 +155,8 @@ func modelPicks(models []*protocolv1.SpeechModel) []speech.Pick {
 }
 
 // How the voice gives the Ogg Opus of a voice bubble, and the one format it writes whatever it is asked, from the formats it says it
-// writes: Ogg Opus itself when it writes ogg or opus or any format asked, else made from its files; an opus file is Ogg Opus, so a voice
-// that writes opus alone writes ogg
+// writes: Ogg Opus itself when it writes ogg or opus or any format asked, otherwise made from its files. An opus file is Ogg Opus, so a
+// voice that writes opus alone writes ogg
 func writes(formats []string) (speech.Opus, string) {
 	var known []string
 	for _, format := range formats {
@@ -313,7 +313,7 @@ func (v voice) pump(ctx context.Context, handle string, pieces *speech.Pieces, b
 	v.s.told.spoke(outcome, time.Since(began), first)
 }
 
-// Why a stream of the voice ended before its last piece, in words a person reads
+// Why a stream of the voice ended before its last piece, in words a user reads
 func (v voice) lost(err error) error {
 	title := v.guest.Extension().Title()
 	switch answered, coded := errors.AsType[*wire.Error](err); {

@@ -44,7 +44,7 @@ type Member struct {
 	Profile string `json:"profile"`
 	// Name it is addressed by with an @ before it
 	Handle string `json:"handle"`
-	// What a person reads for it, its handle when empty
+	// What a user reads for it, its handle when empty
 	Name string `json:"name,omitempty"`
 	// Where a member of another icebath answers from, nil for a profile of this computer
 	Peer *Peer `json:"peer,omitempty"`
@@ -55,7 +55,7 @@ type Peer struct {
 	// Id of that icebath as a host of rooms, and the profile there that answers
 	Installation string `json:"installation"`
 	Profile      string `json:"profile"`
-	// Address the profile there takes the replies of the room at, as its catalog gave it; empty while it is not known, as for a member of
+	// Address the profile there takes the replies of the room at, as its catalog gave it. Empty while it is not known, as for a member of
 	// the icebath a room was taken over from, which is then seated again where that icebath is a peer
 	URL string `json:"url"`
 	// Profile of this computer whose peer seated it, and the name that profile gives the peer, empty for a member seated otherwise, such
@@ -69,7 +69,7 @@ func (m Member) Remote() bool {
 	return m.Peer != nil
 }
 
-// What answers from the seat as a person reads it: the profile of this computer, or the profile there and the peer it is of
+// What answers from the seat as a user reads it: the profile of this computer, or the profile there and the peer it is of
 func (m Member) Answers() string {
 	if m.Peer == nil {
 		return m.Profile
@@ -152,7 +152,7 @@ func scanRoom(row scanner) (Room, error) {
 	return found, nil
 }
 
-// Room of the id as the querier reads it, disbanded or not; false when there is no row of it
+// Room of the id as the querier reads it, disbanded or not. false when there is no row of it
 func roomOf(ctx context.Context, q sqlitex.Querier, id string) (Room, bool, error) {
 	found, err := scanRoom(q.QueryRowContext(ctx, `SELECT `+roomColumns+` FROM rooms WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -205,7 +205,7 @@ func hosted(ctx context.Context, q sqlitex.Querier, binding Binding) (Room, erro
 	return found, nil
 }
 
-// The name of a room as typed, trimmed; a refusal for one that is empty or too long
+// The name of a room as typed, trimmed. A refusal for one that is empty or too long
 func named(text string) (string, error) {
 	name := strings.TrimSpace(text)
 	if name == "" || utf8.RuneCountInString(name) > MaxName {
@@ -224,28 +224,28 @@ func seated(members []Member) ([]Member, string, error) {
 	seen := map[string]bool{}
 	for _, member := range members {
 		var err error
-		if member.ID, err = ident(member.ID, "id of a member"); err != nil {
+		if member.ID, err = ident(member.ID, "member id"); err != nil {
 			return nil, "", err
 		}
 		if member.Peer != nil {
 			if member.Profile != "" {
-				return nil, "", refuse(causeInvalid, "The member %s answers from another icebath, so it is no profile of this computer.",
+				return nil, "", refuse(causeInvalid, "The member %s answers from another icebath, so it is not a local profile.",
 					member.ID)
 			}
 			if err := member.Peer.check(); err != nil {
 				return nil, "", err
 			}
-		} else if member.Profile, err = ident(member.Profile, "profile of a member"); err != nil {
+		} else if member.Profile, err = ident(member.Profile, "member profile"); err != nil {
 			return nil, "", err
 		}
-		if member.Handle, err = ident(member.Handle, "handle of a member"); err != nil {
+		if member.Handle, err = ident(member.Handle, "member handle"); err != nil {
 			return nil, "", err
 		}
 		if member.Name = strings.TrimSpace(member.Name); utf8.RuneCountInString(member.Name) > MaxName {
 			return nil, "", refuse(causeInvalid, "The name of a member has %d characters at most.", MaxName)
 		}
 		if seen[member.ID] {
-			return nil, "", refuse(causeInvalid, "The member %s is seated twice. Each member of a room has an id of its own.", member.ID)
+			return nil, "", refuse(causeInvalid, "The member %s is seated twice. Member ids must be unique in a room.", member.ID)
 		}
 		seen[member.ID] = true
 		out = append(out, member)
@@ -260,7 +260,7 @@ func seated(members []Member) ([]Member, string, error) {
 	return out, string(encoded), nil
 }
 
-// Makes the room, hosted by this installation, its log starting with the event that says so; the room that is there already when it is
+// Makes the room, hosted by this installation, its log starting with the event that says so. The room that is there already when it is
 // the same one, and false. ErrRoomTaken for an id that holds another room or was a disbanded one's, ErrFull for more rooms than live at
 // once
 func (s *Store) Create(ctx context.Context, spec Spec) (Room, bool, error) {
@@ -268,7 +268,7 @@ func (s *Store) Create(ctx context.Context, spec Spec) (Room, bool, error) {
 	if id == "" {
 		id = NewID()
 	}
-	id, err := ident(id, "id of a room")
+	id, err := ident(id, "room id")
 	if err != nil {
 		return Room{}, false, err
 	}
@@ -290,7 +290,7 @@ func (s *Store) Create(ctx context.Context, spec Spec) (Room, bool, error) {
 			return err
 		}
 		if gone {
-			return refuse(causeRoomTaken, "The id %s was a disbanded room's, and is never used again. Give the new room another id.", id)
+			return refuse(causeRoomTaken, "The id %s belonged to a disbanded room and can't be reused. Give the new room another id.", id)
 		}
 		existing, ok, err := roomOf(ctx, t, id)
 		if err != nil {
@@ -302,12 +302,12 @@ func (s *Store) Create(ctx context.Context, spec Spec) (Room, bool, error) {
 			case err != nil:
 				return err
 			case !existing.Live():
-				return refuse(causeRoomTaken, "The id %s was a disbanded room's, and is never used again. Give the new room another id.", id)
+				return refuse(causeRoomTaken, "The id %s belonged to a disbanded room and can't be reused. Give the new room another id.", id)
 			case existing.Name != name || string(kept) != encoded:
-				return refuse(causeRoomTaken, "A room of the id %s is there already with another name or other members. Give the new room "+
+				return refuse(causeRoomTaken, "A room with the id %s already exists with another name or other members. Give the new room "+
 					"another id.", id)
 			case existing.Authority != authority:
-				return refuse(causeRoomTaken, "A room of the id %s is there already, hosted by another icebath. Give the new room another id.", id)
+				return refuse(causeRoomTaken, "A room with the id %s already exists, hosted by another icebath. Give the new room another id.", id)
 			}
 			made = existing
 			return nil
@@ -375,7 +375,7 @@ func (s *Store) List(ctx context.Context, disbanded bool, limit, offset int) ([]
 
 // The room of the id that lives, or a disbanded one whose log is kept too when asked
 func (s *Store) Room(ctx context.Context, id string, disbanded bool) (Room, error) {
-	id, err := ident(id, "id of a room")
+	id, err := ident(id, "room id")
 	if err != nil {
 		return Room{}, err
 	}
@@ -427,15 +427,15 @@ func (s *Store) bindings(ctx context.Context, query string) ([]Binding, error) {
 	return out, err
 }
 
-// Renames a room that lives and writes the event that says so, under the id given, in one write; the room and the event as they are
+// Renames a room that lives and writes the event that says so, under the id given, in one write. The room and the event as they are
 // when an event of the id renamed it so before, and true. ErrEventTaken for an id that holds another event, ErrAuthority when another
 // icebath hosts the room
 func (s *Store) Rename(ctx context.Context, binding Binding, event, name string) (Room, Event, bool, error) {
-	id, err := ident(binding.Room, "id of a room")
+	id, err := ident(binding.Room, "room id")
 	if err != nil {
 		return Room{}, Event{}, false, err
 	}
-	if event, err = ident(event, "id of an event"); err != nil {
+	if event, err = ident(event, "event id"); err != nil {
 		return Room{}, Event{}, false, err
 	}
 	if name, err = named(name); err != nil {
@@ -483,7 +483,7 @@ func (s *Store) Rename(ctx context.Context, binding Binding, event, name string)
 // retention unless the store needs the space sooner. A room disbanded before gives what is left of it, as replayed. ErrAuthority when
 // another icebath hosts it
 func (s *Store) Disband(ctx context.Context, binding Binding) (Tombstone, error) {
-	id, err := ident(binding.Room, "id of a room")
+	id, err := ident(binding.Room, "room id")
 	if err != nil {
 		return Tombstone{}, err
 	}
@@ -549,7 +549,7 @@ func (s *Store) Disband(ctx context.Context, binding Binding) (Tombstone, error)
 	return left, nil
 }
 
-// Removes the logs of the disbanded rooms kept past the retention or past the most kept, their ids staying retired; how many went
+// Removes the logs of the disbanded rooms kept past the retention or past the most kept, their ids staying retired. How many went
 func (s *Store) Prune(ctx context.Context) (int, error) {
 	var gone int
 	err := s.write(ctx, func(t *tx) error {
@@ -568,7 +568,7 @@ var dependents = [][2]string{{"transcript", "room_id"}, {"publications", "room_i
 
 // Removes disbanded rooms with everything kept of them but their retired ids: those disbanded longer ago than the retention when aged,
 // those past the most kept, the newest staying, and the oldest until the events of every room take no more than the budget when it is
-// not negative; how many went
+// not negative. How many went
 func (t *tx) prune(ctx context.Context, aged bool, budget int64) (int, error) {
 	picked := map[string]bool{}
 	pick := func(query string, args ...any) error {
@@ -662,12 +662,12 @@ func (t *tx) oldest(ctx context.Context, excess int64) ([]string, error) {
 }
 
 // Gives the new name to a renamed profile in every room that seats it, so its members go on answering as the profile under its new
-// name; how many rooms seat it
+// name. How many rooms seat it
 func (s *Store) Reseat(ctx context.Context, old, renamed string) (int, error) {
-	if err := exact(old, "profile of a member"); err != nil {
+	if err := exact(old, "member profile"); err != nil {
 		return 0, err
 	}
-	if err := exact(renamed, "profile of a member"); err != nil {
+	if err := exact(renamed, "member profile"); err != nil {
 		return 0, err
 	}
 	var moved int

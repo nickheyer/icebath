@@ -13,7 +13,7 @@ func Register(host *backup.Backup) {
 }
 
 // The settings of the profile and those every profile shares, each holding the keys a setting keeps among the rest, the variables of
-// the profile, and the record of the defaults of the container image that went in, so a restore never brings back one a person removed
+// the profile, and the record of the defaults of the container image that went in, so a restore never brings back one a user removed
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "config.yaml", Kind: backup.State, Title: "Settings", Mixed: true},

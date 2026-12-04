@@ -87,7 +87,7 @@ var heard = map[string]string{
 	AccountExhausted: onAccountExhausted,
 }
 
-// Every event of a folder, in the order a person is shown them, the command of a slash command written with an example name
+// Every event of a folder, in the order a user is shown them, the command of a slash command written with an example name
 func Events() []string {
 	return []string{GatewayStartup, SessionStart, SessionEnd, SessionReset, AgentStart, AgentStep, AgentEnd, CommandOf + "<name>", ReactionAdded,
 		ReactionRemoved, SessionCompress, AccountExhausted}
@@ -100,14 +100,14 @@ type Event struct {
 	Name string
 	// Hook points it is heard on
 	Points []string
-	// An event of hook folders, whose command reads the event as hook folders write it and answers as they do; false for a hook point named
+	// An event of hook folders, whose command reads the event as hook folders write it and answers as they do. false for a hook point named
 	// by its own name, whose command reads and answers as a shell hook of the settings does
 	Folder bool
 }
 
 // A hook folder as its HOOK.yaml declares it: what runs, on which events, for how long
 type Folder struct {
-	// The folder, and the name it goes by: HOOK.yaml's name, else the folder's
+	// The folder, and the name it goes by: HOOK.yaml's name, otherwise the folder's
 	Dir, Name   string
 	Description string
 	Events      []Event
@@ -116,7 +116,7 @@ type Folder struct {
 	Argv    []string
 	// Seconds the command may take
 	Timeout int
-	// Files whose change asks for consent again: HOOK.yaml, then each file the command names; and the digest of them all, which consent is
+	// Files whose change asks for consent again: HOOK.yaml, then each file the command names. And the digest of them all, which consent is
 	// given to
 	Files  []string
 	Digest string
@@ -129,7 +129,7 @@ var ErrNone = errors.New("The folder holds no " + Manifest + ".")
 
 // Reads a hook folder: its HOOK.yaml, the events it names, each heard on the hook points it stands for, and the command that runs, a file of
 // the folder named by its own name taken from the folder. Known says whether a name is a hook point a shell hook may run on. ErrNone for a
-// folder with no HOOK.yaml; any other error says in a sentence why HOOK.yaml declares no hook a person can use
+// folder with no HOOK.yaml. Any other error says in a sentence why HOOK.yaml declares no hook a user can use
 func Read(dir string, known func(point string) bool) (Folder, error) {
 	base := filepath.Base(dir)
 	manifest := filepath.Join(dir, Manifest)
@@ -229,7 +229,7 @@ func Read(dir string, known func(point string) bool) (Folder, error) {
 	return f, nil
 }
 
-// Text of a value YAML read as a word, a number or a yes or no; false for a list, a mapping or nothing
+// Text of a value YAML read as a word, a number or a yes or no. false for a list, a mapping or nothing
 func scalar(value any) (string, bool) {
 	switch v := value.(type) {
 	case string:
@@ -248,7 +248,7 @@ func scalar(value any) (string, bool) {
 	return "", false
 }
 
-// Events HOOK.yaml names: a list of them, or one; an error for a value of any other kind
+// Events HOOK.yaml names: a list of them, or one. An error for a value of any other kind
 func eventNames(value any, base string) ([]string, error) {
 	switch v := value.(type) {
 	case nil:
@@ -274,7 +274,7 @@ func eventNames(value any, base string) ([]string, error) {
 	return nil, fmt.Errorf("The events in %s of %s are %s, where a list was expected.", Manifest, base, kindOf(value))
 }
 
-// The event of the name, and the points it is heard on; false for a name that is no event a hook runs on
+// The event of the name, and the points it is heard on. false for a name that is no event a hook runs on
 func eventOf(name string, known func(point string) bool) (Event, bool) {
 	if point, ok := heard[name]; ok {
 		return Event{Name: name, Points: []string{point}, Folder: true}, true
@@ -295,7 +295,7 @@ func eventOf(name string, known func(point string) bool) (Event, bool) {
 	return Event{}, false
 }
 
-// Points the events of a part are heard on, such as those of agent, in the order of the events; none for a part no event has
+// Points the events of a part are heard on, such as those of agent, in the order of the events. None for a part no event has
 func partPoints(part string) []string {
 	var out []string
 	if part == strings.TrimSuffix(CommandOf, ":") {
@@ -352,7 +352,7 @@ func seconds(value any, base string) (int, string) {
 }
 
 // Files whose change asks for consent again, HOOK.yaml first, then each word of the command that names a file, as the command finds it: in
-// the folder for a name that is no path of its own; and the digest of what they all hold
+// the folder for a name that is no path of its own. And the digest of what they all hold
 func sealed(manifest string, data []byte, dir string, argv []string) ([]string, string) {
 	sum := sha256.New()
 	sum.Write([]byte(Manifest + "\x00"))
@@ -410,11 +410,11 @@ type Found struct {
 	// The folder, and the name it is found under
 	Dir, Base string
 	Folder    Folder
-	// Why its HOOK.yaml declares no hook a person can use, nil when it does
+	// Why its HOOK.yaml declares no hook a user can use, nil when it does
 	Err error
 }
 
-// Reads every folder of the folder of hook folders that holds a HOOK.yaml, by the name of the folder; none when the folder is not there
+// Reads every folder of the folder of hook folders that holds a HOOK.yaml, by the name of the folder. None when the folder is not there
 func Scan(root string, known func(point string) bool) []Found {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -480,7 +480,7 @@ func (e Event) Runs(fired string) bool {
 }
 
 // Where the session a firing names talks, as the events of hook folders tell it: the app, who last wrote there, the chat and its thread and
-// kind; empty for a session no chat talks to
+// kind. Empty for a session no chat talks to
 type Chat struct {
 	Platform, User, ID, Thread string
 	// Direct, Group or Channel, as icebath names the kinds of chats
@@ -622,9 +622,9 @@ func round(value any) ([]any, []any) {
 
 // What the hook of a slash command answered, as hook folders answer it
 type Decision struct {
-	// Deny, Handled or Rewrite; empty for an answer that decides nothing
+	// Deny, Handled or Rewrite. Empty for an answer that decides nothing
 	Verb string
-	// What the person is told, empty when the hook said nothing
+	// What the user is told, empty when the hook said nothing
 	Message string
 	// Command and the words after it a rewrite turns the command into, the command without its slash
 	Command, Args string

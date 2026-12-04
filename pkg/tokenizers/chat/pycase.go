@@ -10,8 +10,8 @@ import (
 
 // Python's case operations on strings, as CPython's Objects/unicodeobject.c does them (do_upper, do_lower, do_title, do_capitalize,
 // do_swapcase, do_casefold and the is* methods) with the mappings Tools/unicode/makeunicodedata.py builds: a character's mapping is its
-// unconditional entry of SpecialCasing.txt where it has one, else its simple mapping of UnicodeData.txt, the titlecase falling back to
-// the uppercase as Go's tables do; the conditional entries are left out but for the final sigma, which handle_capital_sigma decides; and
+// unconditional entry of SpecialCasing.txt where it has one, otherwise its simple mapping of UnicodeData.txt, the titlecase falling back to
+// the uppercase as Go's tables do. The conditional entries are left out but for the final sigma, which handle_capital_sigma decides; and
 // case folding is CaseFolding.txt's C and F entries, a character it names none for folding to itself
 
 // Lowercase, titlecase and uppercase of every character SpecialCasing.txt of Unicode 17.0.0 maps unconditionally, read from that file

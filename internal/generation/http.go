@@ -35,7 +35,7 @@ type Failure struct {
 }
 
 // The failure with the start of an address a setting writes with a reference, as shown, said as written in the place of the start it
-// comes to, used, so no failure shows the value of a variable a setting names; the failure itself when the two are the same
+// comes to, used, so no failure shows the value of a variable a setting names. The failure itself when the two are the same
 func (f *Failure) Said(used, shown string) *Failure {
 	if f == nil || used == "" || shown == "" || used == shown {
 		return f
@@ -45,7 +45,7 @@ func (f *Failure) Said(used, shown string) *Failure {
 	return &said
 }
 
-// Message of a failed JSON reply: its error's message, else the first 300 characters of the body
+// Message of a failed JSON reply: its error's message, otherwise the first 300 characters of the body
 func Message(_ int, body []byte) string {
 	var reply struct {
 		Error any `json:"error"`
@@ -61,7 +61,7 @@ func Message(_ int, body []byte) string {
 }
 
 // Posts JSON through the proxy and authorities of the environment, the profile's, and reads the JSON reply, or why it failed: a connect
-// limit and a limit on each wait for the service; message words what a failed reply says, Message when nil
+// limit and a limit on each wait for the service. Message words what a failed reply says, Message when nil
 func Post(ctx context.Context, env httpx.Env, address string, headers map[string]string, payload any, connect, read time.Duration, label string,
 	message func(status int, body []byte) string) (any, *Failure) {
 	body, err := json.Marshal(payload)
@@ -181,7 +181,7 @@ const Retry = 30 * time.Second
 
 // Catalogs a service reads over the network, each kept by its key: a read that worked for Fresh, one that failed for Retry, so a service
 // that is down is not asked again on every call. One read of a key runs at a time, and every caller asking for it meanwhile takes its
-// answer; a read that failed as its caller's context ended is kept by nobody. Catalogs whose time is up are dropped as each read ends
+// answer. A read that failed as its caller's context ended is kept by nobody. Catalogs whose time is up are dropped as each read ends
 type Catalogs[T any] struct {
 	Retry time.Duration
 	mu    sync.Mutex

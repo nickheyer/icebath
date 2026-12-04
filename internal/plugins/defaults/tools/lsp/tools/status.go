@@ -38,14 +38,14 @@ type ServerState struct {
 	Install string
 	// Enter installs it: it is not there, and icebath has a way to install it
 	Installable bool
-	// A server a person added, and the command it runs as a shell line
+	// A server a user added, and the command it runs as a shell line
 	Added   bool
 	Command string
-	// Starts in a folder the person has not trusted
+	// Starts in a folder the user has not trusted
 	UntrustedSafe bool
 	// Folders it runs in, failed in, and was kept out of for not being trusted
 	Running, Failed, Skipped []string
-	// When a failed server is tried again, in words; empty for not until icebath restarts
+	// When a failed server is tried again, in words. Empty for not until icebath restarts
 	Retry string
 }
 
@@ -65,7 +65,7 @@ type Report struct {
 	ExcludesInvalid bool
 	Trusted         []string
 	Clients         []ClientStatus
-	// Server and root pairs that failed and are not tried again yet, and those kept out of a folder the person has not trusted
+	// Server and root pairs that failed and are not tried again yet, and those kept out of a folder the user has not trusted
 	Broken, Untrusted [][2]string
 	Disabled          []string
 	Warnings          []string
@@ -118,7 +118,7 @@ func (s *service) known() []*server {
 	return append(slices.Clone(s.customs), builtins...)
 }
 
-// Program a server runs: for a declared one its command; else the command the settings give when it is there, the binary of its recipe
+// Program a server runs: for a declared one its command. Otherwise the command the settings give when it is there, the binary of its recipe
 // staged, in a Python environment or on PATH, then the names it goes by on PATH
 func (l *look) locate(s *service, srv *server) (string, error) {
 	if srv.custom {
@@ -141,7 +141,7 @@ func automatic(srv *server) bool {
 }
 
 // How the server gets installed, for one that is not there: icebath does it the first time a file needs it, or does it when asked, or the
-// person does it as the server's own entry says, which names the program to install. A server a person added is told of by its command as
+// person does it as the server's own entry says, which names the program to install. A server a user added is told of by its command as
 // they wrote it, and one whose command names a variable that is not set is told so, rather than to install what the reference stands for
 func (s *service) advice(srv *server) string {
 	switch {
@@ -173,7 +173,7 @@ func (m *Manager) stand(l *look, s *service, srv *server, clients []ClientStatus
 	}
 	st := ServerState{ID: srv.id, Description: srv.about, Extensions: slices.Clone(srv.extensions), Path: path, Added: srv.custom,
 		UntrustedSafe: untrustedSafe[srv.id]}
-	// A server a person added shows its command and file types as they wrote them
+	// A server a user added shows its command and file types as they wrote them
 	if srv.custom {
 		st.Command, st.Extensions = srv.shown.command, slices.Clone(srv.shown.types)
 	}
@@ -227,7 +227,7 @@ func (m *Manager) stand(l *look, s *service, srv *server, clients []ClientStatus
 
 // The one answer to how the language servers of a profile stand, whether code is checked or not: every server it knows, the folders they
 // were kept out of, and the companion tools missing. Where their programs are comes from a look the readings of a short while share. The
-// folders skipped and trusted, and what a person wrote of a server they added, are told as they are written, every ${NAME} kept
+// folders skipped and trusted, and what a user wrote of a server they added, are told as they are written, every ${NAME} kept
 func (m *Manager) Report(cfg *config.Config) (Report, error) {
 	s := m.service(cfg)
 	l := m.recent(s.cfg)
@@ -267,7 +267,7 @@ func (s *service) byID(id string) *server {
 	return nil
 }
 
-// Program a server runs from, empty when it is not there; an error for an id no server or recipe has
+// Program a server runs from, empty when it is not there. An error for an id no server or recipe has
 func (m *Manager) Which(cfg *config.Config, id string) (string, error) {
 	s := m.service(cfg)
 	if srv := s.byID(id); srv != nil {
@@ -279,7 +279,7 @@ func (m *Manager) Which(cfg *config.Config, id string) (string, error) {
 	return "", fmt.Errorf("No language server is called “%s”. The servers are in /lsp.", id)
 }
 
-// Installs a server a person asked for, the lines of the install handed to out as they come; what it came to, or why no server of the id
+// Installs a server a user asked for, the lines of the install handed to out as they come. What it came to, or why no server of the id
 // can be installed
 func (m *Manager) Install(ctx context.Context, cfg *config.Config, id string, out func(text string)) (Outcome, error) {
 	s := m.service(cfg)
@@ -304,7 +304,7 @@ func (m *Manager) InstallAll(ctx context.Context, cfg *config.Config, out func(t
 			continue
 		}
 		results = append(results, m.installOne(ctx, l, s, srv, out))
-		// What an install put in place is looked for anew by the servers after it
+		// What an install put in place is looked for again by the servers after it
 		if automatic(srv) {
 			l = m.fresh(s.cfg)
 		}
@@ -316,7 +316,7 @@ func (m *Manager) InstallAll(ctx context.Context, cfg *config.Config, out func(t
 // the servers it holds back
 type Outcome struct {
 	Installed []Installed
-	// The servers installed by name, those that were there already, or that every server is; empty when none was
+	// The servers installed by name, those that were there already, or that every server is. Empty when none was
 	Done  string
 	Needs []Need
 }
@@ -390,7 +390,7 @@ func gather(results []attempt) Outcome {
 	return outcome
 }
 
-// Installs one server when icebath can, the lines of the install handed to out as they come, saying what it came to; the look says
+// Installs one server when icebath can, the lines of the install handed to out as they come, saying what it came to. The look says
 // whether its program is there already
 func (m *Manager) installOne(ctx context.Context, l *look, s *service, srv *server, out func(text string)) attempt {
 	done := attempt{server: srv.id}
@@ -406,7 +406,7 @@ func (m *Manager) installOne(ctx context.Context, l *look, s *service, srv *serv
 		done.lack = &lack{say: s.advice(srv), named: true}
 		return done
 	}
-	out("Installing " + srv.id + "…\n")
+	out("Installing " + srv.id + "...\n")
 	// What stopped the install, told once the result says it, while the steps it took scroll as they come
 	var stopped *lack
 	ctx = withSay(withLack(ctx, func(l lack) { stopped = &l }), func(text string) { out(text + "\n") })

@@ -28,7 +28,7 @@ type scan struct {
 	started          bool
 }
 
-// Puts streamed tool call deltas together by slot; a new id at an index a finished call holds opens a new slot
+// Puts streamed tool call deltas together by slot. A new id at an index a finished call holds opens a new slot
 type accumulator struct {
 	calls    map[int]*entry
 	notified map[int]bool

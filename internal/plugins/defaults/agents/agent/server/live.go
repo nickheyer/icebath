@@ -49,7 +49,7 @@ func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) []
 		for _, n := range r.life.clients {
 			watchers += n
 		}
-		// A session waits on the person for an approval, its questions, or an account that ran out, whose question a window asks
+		// A session waits on the user for an approval, its questions, or an account that ran out, whose question a window asks
 		waiting := len(a.approvals.Pending(id)) > 0 || r.questions != nil || r.heldOn != ""
 		live := &agentv1.LiveSession{SessionId: id, Busy: r.busy, Waiting: waiting,
 			Watchers: int32(watchers), Holder: r.holder, Mine: a.mayWrite(r, window, own), Profile: r.profile, Surface: r.surface, Failed: r.failed,
@@ -94,7 +94,7 @@ func (a *Agent) conversationStartOf(records map[string]*sessionsv1.Session, sess
 	return a.conversationStart(store, session)
 }
 
-// Lets go of a session this process runs, stopping its turn; it stays stored and goes on wherever it is written next. One this process
+// Lets go of a session this process runs, stopping its turn. It stays stored and goes on wherever it is written next. One this process
 // does not run is refused, and one a window watches too
 func (a *Agent) Shut(id string) error {
 	r := a.here(id)
@@ -143,8 +143,8 @@ func (a *Agent) ShutIdle(id string) error {
 	return nil
 }
 
-// Takes back a message the user sent and everything after it, then sends the text in its place, the model told when the person cut a
-// spoken reply off first; how many messages were taken back
+// Takes back a message the user sent and everything after it, then sends the text in its place, the model told when the user cut a
+// spoken reply off first. How many messages were taken back
 func (a *Agent) Edit(ctx context.Context, id string, message int64, text string, interrupted bool) (int, error) {
 	r, err := a.run(id)
 	if err != nil {

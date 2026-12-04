@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Fields of a Responses request the input_tokens endpoint reads; the others shape a reply or how it is kept, which a count makes none of
+// Fields of a Responses request the input_tokens endpoint reads. The others shape a reply or how it is kept, which a count makes none of
 var countFields = []string{"model", "input", "instructions", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "text", "truncation",
 	"conversation", "previous_response_id"}
 

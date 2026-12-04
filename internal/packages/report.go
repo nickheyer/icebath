@@ -31,11 +31,11 @@ const (
 	ToneDim
 )
 
-// Where an operation tells the person what it does
+// Where an operation tells the user what it does
 type Reporter interface {
 	// A line of what happened, in its tone
 	Line(text string, tone Tone)
-	// What goes on now, shown in place of the last status until the next line; nobody sees it off a terminal
+	// What goes on now, shown in place of the last status until the next line. Nobody sees it off a terminal
 	Status(text string)
 	// Whether a terminal shows the statuses, and how wide it is
 	Terminal() (bool, int)
@@ -66,7 +66,7 @@ func failed(ctx context.Context, r Reporter, name string, err error) {
 	receiptOf(ctx).failed(name, err)
 }
 
-// Download, unpack and check of one package as the person watches: redrawn in place on a terminal, a line every 4 MB off one
+// Download, unpack and check of one package as the user watches: redrawn in place on a terminal, a line every 4 MB off one
 type progress struct {
 	r        Reporter
 	name     string
@@ -98,10 +98,10 @@ func (p *progress) report(stage string, done, total int64, label string) {
 		if label != "" {
 			suffix = " " + label
 		}
-		p.show(fmt.Sprintf("Unpacking %s%s…", p.name, suffix))
+		p.show(fmt.Sprintf("Unpacking %s%s...", p.name, suffix))
 		return
 	case "verify":
-		p.show(fmt.Sprintf("Checking %s…", p.name))
+		p.show(fmt.Sprintf("Checking %s...", p.name))
 		return
 	}
 	if total <= 0 {
@@ -130,7 +130,7 @@ func (p *progress) finish() {
 	}
 }
 
-// A step a person watches behind one status line that names it, said as done once it succeeds; its failure is said by what it returns
+// A step a user watches behind one status line that names it, said as done once it succeeds. Its failure is said by what it returns
 type liveStep struct {
 	r     Reporter
 	label string
@@ -139,7 +139,7 @@ type liveStep struct {
 	live bool
 }
 
-// Opens the status of a labelled step; an empty label runs silently
+// Opens the status of a labelled step. An empty label runs silently
 func newLiveStep(r Reporter, label, done string) *liveStep {
 	r = reporter(r)
 	s := &liveStep{r: r, label: label, done: done}
@@ -147,9 +147,9 @@ func newLiveStep(r Reporter, label, done string) *liveStep {
 	s.live = s.live && label != ""
 	switch {
 	case s.live:
-		r.Status(label + "…")
+		r.Status(label + "...")
 	case label != "":
-		r.Line(label+"…", ToneDim)
+		r.Line(label+"...", ToneDim)
 	}
 	return s
 }
@@ -172,7 +172,7 @@ func (s *liveStep) close(ok bool) {
 // Logs of failed steps kept in the logs folder
 const logsKept = 20
 
-// Folder the whole output of the failed steps of a profile's runs is kept in, among the logs of the profile; the shared logs folder while
+// Folder the whole output of the failed steps of a profile's runs is kept in, among the logs of the profile. The shared logs folder while
 // no profile is in use
 func logsDir(cfg *config.Config) string {
 	if cfg.Profile() != "" {
@@ -187,14 +187,14 @@ func (h *Packages) logsDir(cfg *config.Config) string {
 }
 
 // Keeps the whole output of a failed step a feature of the profile ran, such as the npm install of a language server or the system
-// packages of the agent desktop, in the profile's logs folder where Log reads it; the file, empty when there is no output or it could not
+// packages of the agent desktop, in the profile's logs folder where Log reads it. The file, empty when there is no output or it could not
 // be written
 func Keep(cfg *config.Config, step, output string) string {
 	return keepLog(logsDir(cfg), step, output)
 }
 
 // Keeps the whole output of a failed step in a file of its own in the folder, masked and made as every log of icebath is, the oldest past
-// the limit removed; the file, empty when there is no output or it could not be written
+// the limit removed. The file, empty when there is no output or it could not be written
 func keepLog(dir, step, output string) string {
 	if strings.TrimSpace(output) == "" {
 		return ""

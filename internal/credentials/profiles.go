@@ -103,7 +103,7 @@ func (p Profiles) Made(making profile.Making) ([]string, error) {
 		if err := target.Set(providerconfig.Key, maps.Clone(held)); err != nil {
 			return nil, err
 		}
-		lines = append(lines, fmt.Sprintf("Copied the accounts of the profile %s.", making.Launch))
+		lines = append(lines, fmt.Sprintf("Copied accounts from the profile %s.", making.Launch))
 	}
 	dropped, err := p.dropRotating(target)
 	if len(dropped) > 0 {

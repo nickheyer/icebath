@@ -17,7 +17,7 @@ func (d *desk) followResume(_ *tui.Kit, value string) tea.Cmd {
 	return nil
 }
 
-// Opens the newest session of the terminal's profile in a window as the app starts, read off the UI loop; a new session where the profile
+// Opens the newest session of the terminal's profile in a window as the app starts, read off the UI loop. A new session where the profile
 // has none
 func (d *desk) openNewest() tea.Cmd {
 	ctx := d.kit.Env.Ctx

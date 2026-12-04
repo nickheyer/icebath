@@ -123,8 +123,8 @@ func readLine(call toolsapp.Call) string {
 	return args.Name
 }
 
-// A skill read as what it is for, what it still needs and the files it has over its instructions, folded; one of its files as its lines,
-// folded; one read already as unchanged; one that could not be read as why
+// A skill read as what it is for, what it still needs and the files it has over its instructions, folded. One of its files as its lines,
+// folded. One read already as unchanged. One that could not be read as why
 func skillRead(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	if call.Failed {
 		return refused(call, look)

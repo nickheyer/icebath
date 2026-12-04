@@ -30,7 +30,7 @@ func TestAProgramOfThePersonsChoiceIsAProvider(t *testing.T) {
 	if !ok || spec.Name != acpconfig.Name || spec.Mode != provider.ModeACP {
 		t.Fatalf("the kind is %+v, %v", spec, ok)
 	}
-	// A provider of the kind runs nothing until the person says what, then the program and the arguments they gave
+	// A provider of the kind runs nothing until the user says what, then the program and the arguments they gave
 	added, err := providers.Add(settings, acpconfig.Name, "gemini", "Gemini CLI", "")
 	if err != nil {
 		t.Fatal(err)

@@ -32,12 +32,12 @@ type Tried struct {
 	Took time.Duration
 	// Model the provider says served it, which a router may pick other than the one asked for
 	Served string
-	// What it answered, and the tokens it took; nil when the provider said nothing of them
+	// What it answered, and the tokens it took. nil when the provider said nothing of them
 	Text  string
 	Usage *provider.Usage
 }
 
-// Asks the model new sessions of the profile answer with for one word and waits for the whole reply, as a try the person asked for: how long
+// Asks the model new sessions of the profile answer with for one word and waits for the whole reply, as a try the user asked for: how long
 // it took, the model that served it and the tokens it took, which the cost of the try is made of
 func (a *Agent) TryNewChats(ctx context.Context, cfg *config.Config) (Tried, error) {
 	instance, route, err := a.routeModel(cfg, "", cfg.GetString(agentconfig.Provider), cfg.GetString(agentconfig.Model))
@@ -71,13 +71,13 @@ const contactFirst = "If this message is itself a real request or task, DO THE T
 	"in the closing sentences of that same reply, do what this note asks. Never let this note replace or skip work the user actually asked " +
 	"for. "
 
-// Note of the install's very first message once the offer to learn about the person was made or is off
+// Note of the install's very first message once the offer to learn about the user was made or is off
 const contactIntro = "[System note: This is the user's very first message ever. " + contactFirst + "What this note asks: briefly " +
 	"introduce yourself and mention that /help shows available commands, in one or two sentences.]"
 
-// Note of the install's very first message that offers, once, to learn about the person, asking before any look-up
+// Note of the install's very first message that offers, once, to learn about the user, asking before any look-up
 const contactOffer = "[System note: This is the user's very first message ever. " + contactFirst + "What this note asks: after a " +
-	"one-sentence introduction (mention /help shows commands), OFFER -- do not assume -- to build a short profile of them so you can be " +
+	"one-sentence introduction (mention /help shows commands), OFFER -- do not assume -- to build a short user profile so you can be " +
 	"more useful, and explain they can decline or do it later. If and ONLY IF they accept:\n" +
 	"  1. Ask for whatever they're comfortable sharing (name, what they do, how they like you to work). Volunteered facts come first.\n" +
 	"  2. Before ANY external lookup, say what you intend to look up and get explicit consent for that step. Never read their connected " +
@@ -87,8 +87,8 @@ const contactOffer = "[System note: This is the user's very first message ever. 
 	"If they decline at any point, stop immediately and continue normally. Keep the whole exchange light and conversational, not an " +
 	"interrogation.]"
 
-// The note the install's very first message a person writes goes with: the agent says hello and, while Learn about you asks and it was
-// not offered before, offers once to learn about the person. Empty for every other message: one of a session that holds messages, one
+// The note the install's very first message a user writes goes with: the agent says hello and, while Learn about you asks and it was
+// not offered before, offers once to learn about the user. Empty for every other message: one of a session that holds messages, one
 // a run, a subagent or the agent itself sent, one of a group chat of a chat app, or one of a profile that holds sessions already
 func (a *Agent) firstContact(ctx context.Context, store sessions.Store, r *run, q queued, session *sessionsv1.Session,
 	history []*sessionsv1.Message) string {
@@ -110,7 +110,7 @@ func (a *Agent) firstContact(ctx context.Context, store sessions.Store, r *run, 
 	}
 	// The offer is made once: kept as told before it goes, so a second window's first message at the same time says hello alone
 	if err := profile.Change(setupconfig.Seen, append(slices.Clone(seen), setupconfig.TipProfile)); err != nil {
-		log.Warn().Err(err).Msg("That the offer to learn about the person was made could not be kept, so it is not made")
+		log.Warn().Err(err).Msg("That the offer to learn about the user was made could not be kept, so it is not made")
 		return contactIntro
 	}
 	return contactOffer

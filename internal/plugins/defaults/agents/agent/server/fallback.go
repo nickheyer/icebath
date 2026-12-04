@@ -60,8 +60,8 @@ func (a *Agent) routeIn(r *run, settings *config.Config) (provider.Instance, pro
 }
 
 // Route of the session on the settings given, its account read as the routing reads it: a run a backend of subagents runs its own way,
-// else the provider and model the settings name, through the one resolver. A session whose settings name no provider yet takes the
-// one its client's ICEBATH_INFERENCE_PROVIDER names, else the provider new sessions of the profile take
+// otherwise the provider and model the settings name, through the one resolver. A session whose settings name no provider yet takes the
+// one its client's ICEBATH_INFERENCE_PROVIDER names, otherwise the provider new sessions of the profile take
 func (a *Agent) routeBy(r *run, settings *config.Config, read routing) (provider.Instance, provider.Route, error) {
 	r.mu.Lock()
 	name, model, c := r.provider, r.model, r.child
@@ -115,9 +115,9 @@ func (a *Agent) provider(settings *config.Config, name string) (provider.Instanc
 }
 
 // The provider and model a new session of the profile of the settings uses, resolved once, when the session is made, and kept by the
-// session from then on: the provider its settings name, else the one the profile's ICEBATH_INFERENCE_PROVIDER names, else "First
-// connected" found from what the profile keeps alone; the model its settings name, else the provider's default. When "First connected"
-// added a provider found on this computer to the profile, the sentence that says so
+// session from then on: the provider its settings name, otherwise the one the profile's ICEBATH_INFERENCE_PROVIDER names, otherwise the
+// first provider with credentials, found from what the profile keeps alone. The model its settings name, otherwise the provider's default.
+// When that search added a provider found on this computer to the profile, the sentence that says so
 func (a *Agent) firstProvider(settings *config.Config) (string, string, string, error) {
 	model := strings.TrimSpace(settings.GetString(agentconfig.Model))
 	choose := func(instance provider.Instance, said string) (string, string, string, error) {
@@ -190,10 +190,10 @@ func routeKey(route provider.Route) string {
 	return strings.ToLower(route.Provider) + "\x00" + route.Model + "\x00" + strings.TrimRight(route.BaseURL, "/")
 }
 
-// Route the session's next model call takes, for a request about to go out: the active fallback, else the acting model of the mixture the
-// reply goes through, else the voice mode model of a turn the person spoke, else the main model. A fallback comes first, so a reply whose
-// acting model failed is asked again of the fallback and never of the model that failed. A turn the voice mode model runs sets the
-// session's fallback state aside, so a fallback active here then is one the voice mode model fell to
+// Route the session's next model call takes, for a request about to go out: the active fallback, otherwise the acting model of the mixture
+// the reply goes through, otherwise the voice mode model of a turn the user spoke, otherwise the main model. A fallback comes first, so a
+// reply whose acting model failed is asked again of the fallback and never of the model that failed. A turn the voice mode model runs sets
+// the session's fallback state aside, so a fallback active here then is one the voice mode model fell to
 func (a *Agent) current(r *run) (provider.Instance, provider.Route, error) {
 	return a.currentBy(r, a.requesting(a.ctx, r))
 }
@@ -227,14 +227,14 @@ func (a *Agent) currentBy(r *run, read routing) (provider.Instance, provider.Rou
 }
 
 // Why the session's next model call runs where it does, as the session's record keeps it for viewers: a model of its fallback chain, the
-// acting model of a mixture or the voice mode model; empty while it runs on the route its own settings give
+// acting model of a mixture or the voice mode model. Empty while it runs on the route its own settings give
 const (
 	StandsFallback = "fallback"
 	StandsMixture  = "mixture"
 	StandsVoice    = "voice"
 )
 
-// Why the session's next model call runs on another route than its own settings give, one of the Stands words; empty for its own
+// Why the session's next model call runs on another route than its own settings give, one of the Stands words. Empty for its own
 func (r *run) stands() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -250,7 +250,7 @@ func (r *run) stands() string {
 }
 
 // Route the session runs on now in place of the one its settings give: a model of its fallback chain, the acting model of a mixture, the
-// voice mode model; false while it runs on the one its settings give
+// voice mode model. false while it runs on the one its settings give
 func (r *run) standing() (provider.Instance, provider.Route, bool) {
 	r.mu.Lock()
 	f, v, mix := r.failover, r.voice, r.mix
@@ -294,7 +294,7 @@ func fallbackReason(err error, exhausted bool) string {
 	case failure.Kind == provider.ErrRateLimit:
 		return limitedReason
 	case failure.Kind == provider.ErrServer:
-		return "the provider had a failure of its own"
+		return "the provider had an internal error"
 	case failure.Kind == provider.ErrNetwork:
 		return "the provider did not answer in time"
 	case failure.Kind == provider.ErrEmptyResponse, failure.Kind == provider.ErrUnknown:
@@ -378,7 +378,8 @@ func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, f
 	return false
 }
 
-// When the provider says the rate limit that refused the request ends: the wait it gave with the failure, else the one its message names
+// When the provider says the rate limit that refused the request ends: the wait it gave with the failure, otherwise the one its message
+// names
 func resetDelay(err error) (time.Duration, bool) {
 	if failure, ok := errors.AsType[*provider.APIError](err); ok && failure.RetryAfter > 0 {
 		return failure.RetryAfter, true

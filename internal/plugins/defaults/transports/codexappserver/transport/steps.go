@@ -75,7 +75,7 @@ func called(item appserver.Item) (*sessionsv1.ToolCall, bool) {
 	return &sessionsv1.ToolCall{Id: "codex_" + item.Type + "_" + item.ID, Name: name, Arguments: string(encoded)}, true
 }
 
-// The arguments of a call as JSON gives them, an object; other JSON wrapped as one
+// The arguments of a call as JSON gives them, an object. Other JSON wrapped as one
 func object(raw json.RawMessage) any {
 	var value map[string]any
 	if json.Unmarshal(raw, &value) == nil && value != nil {
@@ -95,7 +95,7 @@ func snake(name string) string {
 	return upper.ReplaceAllStringFunc(name, func(letter string) string { return "_" + strings.ToLower(letter) })
 }
 
-// What a tool item of the thread gave back, as the session keeps a tool's result: what the model reads, what the person is shown in its
+// What a tool item of the thread gave back, as the session keeps a tool's result: what the model reads, what the user is shown in its
 // place where that differs, whether it failed, and the pictures it carries
 func answered(item appserver.Item, call *sessionsv1.ToolCall) *sessionsv1.Message {
 	message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: call.GetId(), ToolName: call.GetName()}
@@ -105,7 +105,7 @@ func answered(item appserver.Item, call *sessionsv1.ToolCall) *sessionsv1.Messag
 		message.Text = strs.Head(item.AggregatedOutput, resultChars)
 		switch {
 		case item.Status == "declined":
-			message.Text = "The command did not run: the person or a rule of icebath refused it."
+			message.Text = "The command did not run: the user or a rule of icebath refused it."
 		case item.ExitCode != nil && *item.ExitCode != 0:
 			failed = true
 			message.Text = strings.TrimRight(message.Text, "\n") + fmt.Sprintf("\n[exit code %d]", *item.ExitCode)
@@ -120,7 +120,7 @@ func answered(item appserver.Item, call *sessionsv1.ToolCall) *sessionsv1.Messag
 		}
 		switch item.Status {
 		case "declined":
-			message.Text = "The files were not changed: the person or a rule of icebath refused it."
+			message.Text = "The files were not changed: the user or a rule of icebath refused it."
 		case "failed":
 			message.Text = "The change of " + strs.And(paths) + " failed."
 		default:
@@ -181,7 +181,7 @@ func answered(item appserver.Item, call *sessionsv1.ToolCall) *sessionsv1.Messag
 	return message
 }
 
-// What an MCP tool gave back: the text of its parts, else its structured content, and the pictures among them
+// What an MCP tool gave back: the text of its parts, otherwise its structured content, and the pictures among them
 func mcpResult(item appserver.Item) (string, []*sessionsv1.Media) {
 	var result struct {
 		Content []struct {
@@ -214,7 +214,7 @@ func mcpResult(item appserver.Item) (string, []*sessionsv1.Media) {
 	return strs.Head(text, resultChars), media
 }
 
-// A change of a file as a diff a person reads: the whole file as added or taken out, else the diff Codex made, with the file it moved to
+// A change of a file as a diff a user reads: the whole file as added or taken out, otherwise the diff Codex made, with the file it moved to
 func changeDiff(change appserver.Change) string {
 	switch change.Kind.Type {
 	case appserver.ChangeAdd:
@@ -267,7 +267,7 @@ func encodedPicture(raw json.RawMessage) *sessionsv1.Media {
 	return &sessionsv1.Media{MimeType: "image/png", Data: data}
 }
 
-// The plan Codex set, as a call of its plan tool and what the person reads of it
+// The plan Codex set, as a call of its plan tool and what the user reads of it
 func planned(turn string, n int, plan appserver.Plan) (*sessionsv1.ToolCall, *sessionsv1.Message) {
 	encoded, err := json.Marshal(plan)
 	if err != nil {

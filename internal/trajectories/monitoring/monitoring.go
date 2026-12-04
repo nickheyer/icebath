@@ -29,7 +29,7 @@ type measures struct {
 }
 
 // What the trajectories measure of themselves: the sessions saved by how their reply ended, the bytes they and every file of trajectories
-// take, the compressions going on and those that ended with the tokens they saved; each session saved and each compression that ended told
+// take, the compressions going on and those that ended with the tokens they saved. Each session saved and each compression that ended told
 // as an event
 func Register(host *monitoring.Monitoring, tj *trajectories.Trajectories) {
 	m := &measures{trajectories: tj, written: map[string]float64{}, spared: map[string]float64{}}
@@ -72,7 +72,7 @@ func (m *measures) Metrics() []monitoring.Metric {
 			Kind: monitoring.Counter, Labels: []monitoring.Label{profileLabel, {Name: "outcome", Values: outcomes}}, From: saved},
 		{Name: "icebath.trajectories.written", About: "Bytes of the sessions saved as trajectories", Unit: "By", Kind: monitoring.Counter,
 			Labels: []monitoring.Label{profileLabel}, Read: func(context.Context) []monitoring.Point { return m.points(m.written) }},
-		{Name: "icebath.trajectories.size", About: "Bytes the files of trajectories of each profile take", Unit: "By", Kind: monitoring.Gauge,
+		{Name: "icebath.trajectories.size", About: "Trajectory file size per profile", Unit: "By", Kind: monitoring.Gauge,
 			Labels: []monitoring.Label{profileLabel}, Read: func(context.Context) []monitoring.Point {
 				cfg := m.trajectories.Settings()
 				names, err := profile.Names(cfg)
@@ -85,16 +85,16 @@ func (m *measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.trajectories.compressions", About: "Compressions of trajectories going on here", Unit: "{compression}",
+		{Name: "icebath.trajectories.compressions", About: "Trajectory compressions running here", Unit: "{compression}",
 			Kind: monitoring.Gauge, Read: func(context.Context) []monitoring.Point {
 				return []monitoring.Point{{Value: float64(m.trajectories.Going())}}
 			}},
-		{Name: "icebath.trajectories.compressions.ended", About: "Compressions of trajectories that ended, by how", Unit: "{compression}",
+		{Name: "icebath.trajectories.compressions.ended", About: "Finished trajectory compressions, by outcome", Unit: "{compression}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{profileLabel, {Name: "state", Values: states}}, From: compressed},
-		{Name: "icebath.trajectories.compressions.duration", About: "How long each compression of trajectories ran", Unit: "s",
+		{Name: "icebath.trajectories.compressions.duration", About: "Trajectory compression duration", Unit: "s",
 			Kind: monitoring.Histogram, Labels: []monitoring.Label{{Name: "state", Values: states}}, From: compressed, Value: "seconds",
 			Bounds: []float64{1, 10, 60, 300, 900, 1800, 3600, 7200, 14400, 43200}},
-		{Name: "icebath.trajectories.tokens.saved", About: "Tokens the compressions of trajectories saved", Unit: "{token}",
+		{Name: "icebath.trajectories.tokens.saved", About: "Tokens saved by trajectory compressions", Unit: "{token}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{profileLabel}, Read: func(context.Context) []monitoring.Point {
 				return m.points(m.spared)
 			}},
@@ -106,7 +106,7 @@ func (*measures) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
 		{Name: saved, About: "A session was saved as a trajectory", Severity: monitoring.Info,
 			Labels: []monitoring.Label{profileLabel, {Name: "outcome", Values: outcomes}}, Values: []string{"bytes"}},
-		{Name: compressed, About: "A compression of trajectories ended", Severity: monitoring.Info,
+		{Name: compressed, About: "A trajectory compression finished", Severity: monitoring.Info,
 			Labels: []monitoring.Label{profileLabel, {Name: "state", Values: states}},
 			Values: []string{"trajectories", "compressed", "tokens_saved", "seconds"}},
 	}

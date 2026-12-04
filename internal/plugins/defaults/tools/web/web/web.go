@@ -5,7 +5,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// What reads pages for every feature the way the page reading tool does, such as an @url of a message; it brings no backends of its own
+// What reads pages for every feature the way the page reading tool does, such as an @url of a message. It brings no backends of its own
 type reading struct {
 	web.Reader
 }

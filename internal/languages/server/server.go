@@ -59,7 +59,7 @@ func (s *service) Catalog(ctx context.Context, request *languagesv1.CatalogReque
 	}
 	id, ok := s.languages.Resolve(cfg, request.GetLanguage())
 	if !ok {
-		return nil, server.Refuse(connect.CodeNotFound, lang.Errorf("%s is no language this profile has.", request.GetLanguage()))
+		return nil, server.Refuse(connect.CodeNotFound, lang.Errorf("%s is not a language in this profile.", request.GetLanguage()))
 	}
 	response := &languagesv1.CatalogResponse{Language: s.described(ctx, cfg, id, s.languages.Reference(cfg))}
 	for key, entry := range s.languages.Entries(cfg, id) {
@@ -93,10 +93,10 @@ func (s *service) Export(ctx context.Context, request *languagesv1.ExportRequest
 	}
 	id, ok := s.languages.Resolve(cfg, request.GetLanguage())
 	if !ok {
-		return nil, server.Refuse(connect.CodeNotFound, lang.Errorf("%s is no language this profile has.", request.GetLanguage()))
+		return nil, server.Refuse(connect.CodeNotFound, lang.Errorf("%s is not a language in this profile.", request.GetLanguage()))
 	}
 	if id == "en" {
-		return nil, server.Refuse(connect.CodeInvalidArgument, lang.Errorf("English is what icebath is written in, so it lacks nothing."))
+		return nil, server.Refuse(connect.CodeInvalidArgument, lang.Errorf("English is icebath's source language, so nothing is missing."))
 	}
 	path, texts, err := s.languages.Export(cfg, id)
 	if err != nil {

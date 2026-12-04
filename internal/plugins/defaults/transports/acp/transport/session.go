@@ -41,10 +41,10 @@ type process struct {
 	out io.Reader
 	// Closed once it ended
 	done chan struct{}
-	// Ends it without waiting for it: nothing more is written to it, which a program that speaks the protocol ends on; one that
+	// Ends it without waiting for it: nothing more is written to it, which a program that speaks the protocol ends on. One that
 	// goes on is asked to end, and killed when it still has not
 	stop func()
-	// Kills it at once, as icebath does on its way out with a program that has not ended; nil for one that needs no killing
+	// Kills it at once, as icebath does on its way out with a program that has not ended. nil for one that needs no killing
 	kill func()
 	mu   sync.Mutex
 	// The last lines it wrote to its standard error, and how it ended
@@ -52,7 +52,7 @@ type process struct {
 	code int
 }
 
-// Why the program ended, as far as it said: the end of what it wrote to its standard error, else the code it ended with
+// Why the program ended, as far as it said: the end of what it wrote to its standard error, otherwise the code it ended with
 func (p *process) said() string {
 	select {
 	case <-p.done:
@@ -459,7 +459,7 @@ func (s *session) models() []string {
 }
 
 // Has the session answer with the model, where the program offers it. A model the program does not offer, and a choice it refuses,
-// leave the program at the model it picks itself, which the person is told
+// leave the program at the model it picks itself, which the user is told
 func (s *session) pick(ctx context.Context, model string) {
 	offered := s.models()
 	var err error

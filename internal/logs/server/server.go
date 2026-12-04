@@ -77,7 +77,7 @@ func (s *service) Follow(ctx context.Context, request *logsv1.FollowRequest, str
 	name := cmp.Or(request.GetFile(), mainLog)
 	file, found := s.logs.Find(cfg, name)
 	if !found {
-		return connect.NewError(connect.CodeNotFound, "There is no log named "+name+". /logs list names the logs of the profile "+
+		return connect.NewError(connect.CodeNotFound, "There is no log named "+name+". /logs list shows the logs for the profile "+
 			cfg.Profile()+".")
 	}
 	asked := Asked{Level: request.GetFilter().GetLevel(), Component: request.GetFilter().GetComponent(), Session: request.GetFilter().GetSession(),

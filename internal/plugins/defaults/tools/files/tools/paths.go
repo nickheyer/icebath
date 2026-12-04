@@ -183,7 +183,7 @@ func bashPath(p string) string {
 	return strings.ReplaceAll(p, `\`, "/")
 }
 
-// Expands a leading ~ with the home commands of the profile get, else the user's, and ~name with that user's
+// Expands a leading ~ with the home commands of the profile get, otherwise the user's, and ~name with that user's
 func (o *ops) hostTilde(p string) string {
 	if !strings.HasPrefix(p, "~") {
 		return p
@@ -209,7 +209,7 @@ func (o *ops) hostTilde(p string) string {
 }
 
 // Path as the session's commands see it: on this machine with ~ expanded and links resolved, in a sandbox with a mounted host path moved
-// to where the sandbox sees it and ~ the sandbox user's home; a relative path joined onto the folder the commands run in
+// to where the sandbox sees it and ~ the sandbox user's home. A relative path joined onto the folder the commands run in
 func (o *ops) resolve(p string) string {
 	if o.host {
 		text := o.hostTilde(msysToWindows(p))
@@ -290,7 +290,7 @@ func (o *ops) sandboxPath(p string) string {
 
 var userName = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
-// Home of the sandbox user: what its backend declared, else what $HOME says inside it, asked once
+// Home of the sandbox user: what its backend declared, otherwise what $HOME says inside it, asked once
 func (o *ops) sandboxHome() string {
 	if home := o.env.SandboxHome(); home != "" {
 		return home

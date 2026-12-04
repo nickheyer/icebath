@@ -22,11 +22,11 @@ const Target = "bot-chat"
 func (r *Relay) Targets(*config.Config) []runner.Target {
 	// The message of a result has an id made of the result, which the Bot Session takes once, so a result sent again is one message
 	return []runner.Target{{Kind: Target, Title: "Bot Session",
-		About: "A message the bot of this profile, or the bot named, answers, costing it a reply", Deliver: r.deliver, Check: r.check, Keyed: true}}
+		About: "A message for this profile's bot, or for a named bot, to answer", Deliver: r.deliver, Check: r.check, Keyed: true}}
 }
 
-// Profile whose Bot Session the rest of an address names: the profile of the settings for none, else the bot of this icebath of the handle or
-// the title, else the profile of the name
+// Profile whose Bot Session the rest of an address names: the profile of the settings for none, otherwise the bot of this icebath of the
+// handle or the title, otherwise the profile of the name
 func (r *Relay) addressed(cfg *config.Config, rest string) (string, error) {
 	rest = strings.TrimSpace(rest)
 	if rest == "" {
@@ -43,7 +43,7 @@ func (r *Relay) addressed(cfg *config.Config, rest string) (string, error) {
 	if name := mail.ProfileOf(strings.ToLower(strings.TrimPrefix(rest, "@"))); name == profile.Default || r.config.Exists(name) {
 		return name, nil
 	}
-	return "", fmt.Errorf("%s Deliver to bot-chat for the Bot Session of this profile, or to bot-chat:<bot> for that of a bot of this icebath.",
+	return "", fmt.Errorf("%s Deliver to bot-chat for this profile's Bot Session, or to bot-chat:<bot> for another local bot's Bot Session.",
 		strs.Full(err.Error()))
 }
 
@@ -65,7 +65,7 @@ func (r *Relay) deliver(ctx context.Context, cfg *config.Config, rest string, de
 	if delivery.Failure {
 		category = mail.Failure
 	}
-	text := fmt.Sprintf("[%s — from %s, not the person. Review it, act on anything that needs action, and sum it up for the person.]\n\n%s",
+	text := fmt.Sprintf("[%s, from %s, not the user. Review it, act on anything that needs action, and sum it up for the user.]\n\n%s",
 		heading, r.source(delivery.Source), strings.TrimSpace(delivery.Text))
 	m := mail.Mail{ID: mail.Derived("result", cfg.Profile(), name, delivery.Source, delivery.Origin, delivery.Session, delivery.Title,
 		delivery.Text, strconv.FormatBool(delivery.Failure)), Target: name, Category: category, Message: delivery.Text, Text: text,
@@ -82,7 +82,7 @@ func (r *Relay) deliver(ctx context.Context, cfg *config.Config, rest string, de
 	return nil
 }
 
-// What a person calls the source of a run, its name when no registrant names it
+// What a user calls the source of a run, its name when no registrant names it
 func (r *Relay) source(name string) string {
 	for _, source := range r.host.Sources() {
 		if source.Name == name {

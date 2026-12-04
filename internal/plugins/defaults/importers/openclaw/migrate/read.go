@@ -23,7 +23,7 @@ type reading struct {
 	root string
 	// Where its settings put its workspace when that is outside its folder, empty for none
 	workspace string
-	// What its settings file and its .env hold, and the person's home folder as the profile's environment names it
+	// What its settings file and its .env hold, and the user's home folder as the profile's environment names it
 	settings map[string]any
 	env      map[string]string
 	home     string
@@ -130,7 +130,7 @@ func (r *reading) add(thing migrate.Thing) {
 }
 
 // The first of the files of a workspace there: in its workspace folder, the folders it named its main and its assistant workspaces, its
-// default one, then the workspace its settings name outside its folder; empty for none
+// default one, then the workspace its settings name outside its folder. Empty for none
 func (r *reading) candidate(rels ...string) string {
 	for _, rel := range rels {
 		if path := filepath.Join(r.root, filepath.FromSlash(rel)); fsx.Exists(path) {
@@ -167,12 +167,12 @@ func (r *reading) file(name string) string {
 	return r.candidate("workspace/"+name, "workspace.default/"+name)
 }
 
-// Where a value of its settings comes from, as a person reads it
+// Where a value of its settings comes from, as a user reads it
 func (r *reading) from(names ...string) string {
 	return fsx.Tilde(r.source) + ", " + strings.Join(names, ".")
 }
 
-// Takes its persona as who the agent is, and the instructions of its workspace into the folder the person gives
+// Takes its persona as who the agent is, and the instructions of its workspace into the folder the user gives
 func (r *reading) persona() {
 	if path := r.file("SOUL.md"); path != "" {
 		if text, err := migrate.ReadText(path); err == nil && strings.TrimSpace(text) != "" {
@@ -206,7 +206,7 @@ func entries(path string) []string {
 	return out
 }
 
-// Its long-term memory, what it knew of the person, and each of its daily notes
+// Its long-term memory, what it knew of the user, and each of its daily notes
 func (r *reading) memory() {
 	if path := r.file("MEMORY.md"); path != "" {
 		if found := entries(path); len(found) > 0 {
@@ -238,7 +238,7 @@ func (r *reading) memory() {
 func (r *reading) people(app, option string, list any, from string) {
 	for _, id := range migrate.Texts(list) {
 		if id == "*" {
-			r.setup.Left = append(r.setup.Left, "OpenClaw let everyone write on "+app+"; here a person is let in one by one, or the app is "+
+			r.setup.Left = append(r.setup.Left, "OpenClaw let everyone write on "+app+"; here a user is let in one by one, or the app is "+
 				"opened to everyone in /settings "+app+".")
 			continue
 		}
@@ -295,7 +295,7 @@ func (r *reading) skillsOf(root, option, label string) {
 	}
 }
 
-// Takes the skills of its workspace, and those its agents share: its own folder's, the person's of every agent, and those of its
+// Takes the skills of its workspace, and those its agents share: its own folder's, the user's of every agent, and those of its
 // workspaces
 func (r *reading) skills() {
 	if dir := r.candidate("workspace/skills"); dir != "" {
@@ -308,7 +308,7 @@ func (r *reading) skills() {
 	}
 }
 
-// Files of the voices of its workspace, kept for the person; what it installed for them left
+// Files of the voices of its workspace, kept for the user. What it installed for them left
 func (r *reading) assets() {
 	dir := r.candidate("workspace/tts")
 	if dir == "" {
@@ -376,7 +376,7 @@ func (r *reading) channels() {
 	r.people("signal", "signal-settings", field(table(r.settings, "channels", "signal"), "allowFrom"), r.from("channels", "signal", "allowFrom"))
 }
 
-// A key its settings give, written outright, as a ${NAME} its .env holds, or as a reference to a variable; empty for one kept elsewhere
+// A key its settings give, written outright, as a ${NAME} its .env holds, or as a reference to a variable. Empty for one kept elsewhere
 func (r *reading) secret(value any) (string, string) {
 	switch v := value.(type) {
 	case string:
@@ -404,7 +404,7 @@ var providerVariables = []string{"OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHRO
 	"MINIMAX_API_KEY"}
 
 // Takes the keys of its model providers, from their settings, its .env, the variables its settings set, and the sign-ins of its main
-// agent; and the keys of its voices
+// agent. And the keys of its voices
 func (r *reading) keys() {
 	seen := map[string]bool{}
 	add := func(name, address, variable, key, from string) {
@@ -543,7 +543,7 @@ func (r *reading) voices() {
 	}
 }
 
-// A section of its settings kept for the person as JSON, with what holds a secret masked, under the option; nothing for an empty one
+// A section of its settings kept for the user as JSON, with what holds a secret masked, under the option. Nothing for an empty one
 func (r *reading) keep(option, name, file, title string, value any) {
 	if value == nil {
 		return
@@ -561,12 +561,12 @@ func (r *reading) keep(option, name, file, title string, value any) {
 	r.add(migrate.Thing{Key: "file/" + file, Title: title, From: r.from(name), Option: option, Value: migrate.File{Name: file, Data: data}})
 }
 
-// A section of its settings with no place here, kept for the person
+// A section of its settings with no place here, kept for the user
 func (r *reading) kept(option, name, file, title string) {
 	r.keep(option, name, file, title+", kept for you", r.settings[name])
 }
 
-// A file or folder of its workspace kept for the person, its files each a kept file
+// A file or folder of its workspace kept for the user, its files each a kept file
 func (r *reading) keepPath(option, path, under, title string) {
 	if fsx.IsFile(path) {
 		if data, err := os.ReadFile(path); err == nil {
@@ -600,7 +600,7 @@ func (r *reading) keepPath(option, path, under, title string) {
 	})
 }
 
-// Files of its workspace with no place here, kept for the person; what was read in part or holds secrets left where it is
+// Files of its workspace with no place here, kept for the user. What was read in part or holds secrets left where it is
 func (r *reading) archive() {
 	for _, name := range []string{"IDENTITY.md", "TOOLS.md", "HEARTBEAT.md", "BOOTSTRAP.md"} {
 		if path := r.file(name); path != "" {

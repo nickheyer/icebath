@@ -43,7 +43,7 @@ type Queued struct {
 	Next  time.Time
 	// Why the last try failed, or why it was given up
 	Err string
-	// Why it waits without being tried now, such as icebath being paused; empty when it does not
+	// Why it waits without being tried now, such as icebath being paused. Empty when it does not
 	Held             string
 	Created, Updated time.Time
 }
@@ -90,7 +90,7 @@ func (r *Runner) trying(tx *sql.Tx, p *parcel, now time.Time) (string, error) {
 }
 
 // Writes how the results of the run came out into its newest attempt: delivered, waiting, given up, partly delivered or of unknown
-// arrival; nothing for a delivery of no run
+// arrival. Nothing for a delivery of no run
 func summarize(tx *sql.Tx, run string) error {
 	if run == "" {
 		return nil
@@ -306,7 +306,7 @@ func (r *Runner) stranded(cfg *config.Config) {
 }
 
 // How many results of the profile wait to be delivered or are being sent, and when the first that may go now is due: zero while a stop
-// holds the profile or none waits but those whose service a person took down
+// holds the profile or none waits but those whose service a user took down
 func (r *Runner) queued(cfg *config.Config) (int, time.Time) {
 	db, err := r.ledger(cfg.Profile())
 	if err != nil {
@@ -386,8 +386,8 @@ func (r *Runner) Deliveries(cfg *config.Config, run string, limit int, states ..
 	return out, rows.Err()
 }
 
-// Sends again, as a person asks, a result given up or one whose arrival is not known, its tries and its time counted anew: a place that does
-// not refuse a result it took may get it twice, which the person takes on by asking
+// Sends again, as a user asks, a result given up or one whose arrival is not known, its tries and its time counted again: a place that does
+// not refuse a result it took may get it twice, which the user takes on by asking
 func (r *Runner) Resend(cfg *config.Config, id string) (string, error) {
 	now := time.Now()
 	changed := false
@@ -405,7 +405,7 @@ func (r *Runner) Resend(cfg *config.Config, id string) (string, error) {
 	case err != nil:
 		return "", err
 	case !changed:
-		return "", fmt.Errorf("There is no result %s given up or of unknown arrival. Open the list of deliveries again to see how they stand.", id)
+		return "", fmt.Errorf("There is no abandoned or unconfirmed result %s. Reopen the delivery list to refresh it.", id)
 	}
 	r.nudge()
 	if r.Held(cfg.Profile()) != "" {
@@ -414,13 +414,13 @@ func (r *Runner) Resend(cfg *config.Config, id string) (string, error) {
 	return "It is sent again within a few seconds.", nil
 }
 
-// Lets go, as a person asks, of a result waiting to be delivered: given up, and never sent
+// Lets go, as a user asks, of a result waiting to be delivered: given up, and never sent
 func (r *Runner) Drop(cfg *config.Config, id string) (string, error) {
 	now := time.Now()
 	changed := false
 	err := r.write(cfg.Profile(), func(tx *sql.Tx) error {
 		result, err := tx.Exec(`UPDATE deliveries SET state = ?, next_at = NULL, error = ?, updated_at = ? WHERE id = ? AND state = ?`,
-			DeliveryFailed, "A person dropped it, so it was not delivered.", stamp(now), id, DeliveryWaiting)
+			DeliveryFailed, "A user dropped it, so it was not delivered.", stamp(now), id, DeliveryWaiting)
 		if err != nil {
 			return err
 		}
@@ -439,7 +439,7 @@ func (r *Runner) Drop(cfg *config.Config, id string) (string, error) {
 	case err != nil:
 		return "", err
 	case !changed:
-		return "", fmt.Errorf("There is no result %s waiting to be delivered. Open the list of deliveries again to see how they stand.", id)
+		return "", fmt.Errorf("There is no result %s waiting for delivery. Reopen the delivery list to refresh it.", id)
 	}
 	return "It was dropped and is not delivered.", nil
 }

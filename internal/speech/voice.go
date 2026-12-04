@@ -16,7 +16,7 @@ type Voice struct {
 	Name  string
 	Title string
 	About string
-	// Name the log says it speaks with, such as OpenAI TTS; the title when empty
+	// Name the log says it speaks with, such as OpenAI TTS. The title when empty
 	Label string
 	// Runs on this machine
 	Local bool
@@ -33,31 +33,32 @@ type Voice struct {
 	Stream *Stream
 	// How it gives the Ogg Opus a chat app shows as a voice bubble
 	Opus Opus
-	// Extension of the files it writes whatever it is asked, such as a program of yours that writes wav; empty for one that follows the path
+	// Extension of the files it writes whatever it is asked, such as a program of yours that writes wav. Empty for one that follows the
+	// path
 	Format string
 	// Readies and frees what it keeps loaded, nil for a voice that keeps nothing
 	Warm, Release func(ctx context.Context, job *Job) error
 	// Keeps a model loaded between requests, unloaded once no lease holds speech warm
 	Resident bool
-	// Lets the model pick a voice per call and search for one, nil for a voice whose voice the person sets
+	// Lets the model pick a voice per call and search for one, nil for a voice whose voice the user sets
 	Picker *Picker
 	// Voices it speaks with as one catalog, which the host offers as the list of the catalog's setting and, where the model may pick, as
-	// its Picker; nil for a voice that lists none or gives both itself
+	// its Picker. nil for a voice that lists none or gives both itself
 	Catalog *Catalog
-	// What a person sets up to use it
+	// What a user sets up to use it
 	Setup Setup
-	// Settings of it a person picks from a list on its page in Voice, such as its voice or model
+	// Settings of it a user picks from a list on its page in Voice, such as its voice or model
 	Choices []Choices
 }
 
-// Values a person may pick for one setting of a service on its page in Voice, listed when the list is opened
+// Values a user may pick for one setting of a service on its page in Voice, listed when the list is opened
 type Choices struct {
 	Setting string
 	// Values in the order offered, the setting's own value among them or not; none, with why, when they can't be listed now
 	List func(ctx context.Context, job *Job) ([]Pick, error)
 }
 
-// One value a setting of a service may be picked as, with the name a person knows it by and what it is, both empty for a value that says
+// One value a setting of a service may be picked as, with the name a user knows it by and what it is, both empty for a value that says
 // it all
 type Pick struct {
 	Value, Title, About string
@@ -85,7 +86,7 @@ func Listed(setting string, list func(ctx context.Context, job *Job) []string) C
 
 // Voices the model may pick from, per call
 type Picker struct {
-	// What the tool's description says of picking, in place of the line saying the person picks
+	// What the tool's description says of picking, in place of the line saying the user picks
 	Sentence string
 	// Description of the voice_id argument
 	About string
@@ -93,7 +94,7 @@ type Picker struct {
 	Search map[string]any
 	// Refusal of a voice id the service would not take
 	Valid func(id string) error
-	// One page of voices for a find_voices argument, as the model reads it; an error the model is told
+	// One page of voices for a find_voices argument, as the model reads it. An error the model is told
 	Find func(ctx context.Context, job *Job, query map[string]any) (map[string]any, error)
 }
 
@@ -111,7 +112,7 @@ const (
 	OptedOpus
 )
 
-// What a person sets up to use a service
+// What a user sets up to use a service
 type Setup struct {
 	// Variables of the profile's environment that hold its key, the first taking a key pasted in setup
 	Keys []string
@@ -125,8 +126,8 @@ type Setup struct {
 	Link string
 	// What it costs and whether it is the one to start with, as the setup lists it: recommended · free, paid, free tier, free
 	Badge string
-	// What it needs to run when none of the rest says, after Needs, such as a whisper program; empty for a service that runs once the rest is
-	// there
+	// What it needs to run when none of the rest says, after Needs, such as a whisper program. Empty for a service that runs once the rest
+	// is there
 	Needs string
 }
 
@@ -147,7 +148,7 @@ type Request struct {
 type Stream struct {
 	// Place among the voices tried when tts.streaming.provider is auto, lower first
 	Rank int
-	// Name the log gives the stream, such as OpenAI streaming TTS; the title's when empty
+	// Name the log gives the stream, such as OpenAI streaming TTS. The title's when empty
 	Label string
 	// Whether it can stream with the profile's settings now
 	Ready func(job *Job) bool
@@ -158,11 +159,11 @@ type Stream struct {
 type PCM struct {
 	Rate   int
 	Chunks iter.Seq2[[]byte, error]
-	// Lets go of the speech once it is not read to its end, such as when the app could not take it; nil for speech that holds nothing
+	// Lets go of the speech once it is not read to its end, such as when the app could not take it. nil for speech that holds nothing
 	Stop func()
 }
 
-// Settings or credentials keep a service from running: its text tells the person what to set
+// Settings or credentials keep a service from running: its text tells the user what to set
 type ConfigError struct{ Message string }
 
 func (e *ConfigError) Error() string { return e.Message }
@@ -205,7 +206,7 @@ func Number(value any) float64 {
 	return cast.ToFloat64(value)
 }
 
-// Speed returns the call's speed, else the service's speed setting, else tts.speed.
+// Speed returns the call's speed, otherwise the service's speed setting, otherwise tts.speed.
 func (j *Job) Speed(request Request, own string) (float64, bool) {
 	if request.Speed > 0 {
 		return request.Speed, true

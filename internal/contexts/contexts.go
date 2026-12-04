@@ -25,7 +25,7 @@ type Kind struct {
 	About string
 	// Engine of one session
 	New func() Engine
-	// Tools the engine gives the model, offered while the profile's engine is of this kind; a call is handled by the engine of the
+	// Tools the engine gives the model, offered while the profile's engine is of this kind. A call is handled by the engine of the
 	// session that makes it, which then implements Handler
 	Tools []tools.Def
 }
@@ -36,15 +36,15 @@ type Env struct {
 	Config  *config.Config
 	Session string
 	Store   sessions.Store
-	// Helper models of the session, routed from its main model; nil outside a turn
+	// Helper models of the session, routed from its main model. nil outside a turn
 	Aux   *auxiliary.Client
 	Route provider.Route
 	// Tokens the main model takes in at once, and those kept for its reply
 	Window  int
 	Reserve int
-	// Tokens a model takes in at once as icebath knows them, such as the summarising model's; nil where nothing is known of models
+	// Tokens a model takes in at once as icebath knows them, such as the summarising model's. nil where nothing is known of models
 	Measure func(ctx context.Context, route provider.Route) int
-	// Counts tokens for the main model with its own tokenizer where one is at hand; nil where nothing counts them
+	// Counts tokens for the main model with its own tokenizer where one is at hand. nil where nothing counts them
 	Tokens Counter
 	// Time zone the dates a summary is anchored on are told in
 	Location *time.Location
@@ -52,7 +52,7 @@ type Env struct {
 	Native bool
 	// The session ends with its turn, such as a one-shot run or a scheduled job
 	Ending bool
-	// Tells the user how the work goes, such as a summary that failed and fell back; nil where nobody watches
+	// Tells the user how the work goes, such as a summary that failed and fell back. nil where nobody watches
 	Notify func(text string)
 	// Called as the work makes headway, such as each piece of a summary streamed, for the deadline that gives up a stalled compression
 	Progress func()
@@ -88,7 +88,7 @@ type Outcome struct {
 	Refused bool
 	// It came back the same as the messages it was given, so nothing was stored
 	Unchanged bool
-	// Storing it failed this way; empty when it did not
+	// Storing it failed this way. Empty when it did not
 	Failure string
 	// Rough size of the request right after it was stored
 	Tokens int
@@ -96,7 +96,7 @@ type Outcome struct {
 
 // What a compression came to
 type Result struct {
-	// Messages in place of the request's; its own when nothing changed
+	// Messages in place of the request's. Its own when nothing changed
 	Messages []*sessionsv1.Message
 	// The engine kept every message as it was, the summary having failed in a way that must not lose context
 	Aborted bool
@@ -107,7 +107,7 @@ type Result struct {
 	Skipped bool
 	// Why the summary failed, empty when it did not
 	Failure string
-	// Summarising model that failed before the main model stood in, and how; empty when none did
+	// Summarising model that failed before the main model stood in, and how. Empty when none did
 	AuxModel   string
 	AuxFailure string
 	// Tool results the pass pruned before summarising
@@ -171,7 +171,7 @@ type Engine interface {
 	Bind(env *Env)
 	// Told a turn starts with the messages the model is sent
 	Turn(messages []*sessionsv1.Message)
-	// Takes what the newest call of the main model took, nil when the provider said nothing of it; whether it confirms a compression of
+	// Takes what the newest call of the main model took, nil when the provider said nothing of it. Whether it confirms a compression of
 	// the turn cleared the trigger, so the turn may compress again
 	Observe(usage *provider.Usage) bool
 	// Whether a request of that many tokens is to be compressed now, and when it should be but is held off, why
@@ -184,16 +184,16 @@ type Engine interface {
 	Compressible(messages []*sessionsv1.Message) bool
 	// The messages compressed
 	Compress(ctx context.Context, env *Env, request *Request) (*Result, error)
-	// The messages with old tool results cut down without summarising, and how many were; the same messages and 0 when none was
+	// The messages with old tool results cut down without summarising, and how many were. The same messages and 0 when none was
 	Prune(ctx context.Context, env *Env, messages []*sessionsv1.Message, tokens int) ([]*sessionsv1.Message, int)
-	// Messages the request is to carry in place of those given, picked from the session's messages; nil keeps them
+	// Messages the request is to carry in place of those given, picked from the session's messages. nil keeps them
 	Select(request, conversation []*sessionsv1.Message, incoming *sessionsv1.Message, budget int) []*sessionsv1.Message
 	// Starts work ahead of the next compression, such as a summary prepared in the background, once the session nears the trigger
 	Prepare(ctx context.Context, env *Env, messages []*sessionsv1.Message, origin string)
-	// Told a turn ended with the messages it left; a result to store in their place, such as one more exchange folded into a running
+	// Told a turn ended with the messages it left. A result to store in their place, such as one more exchange folded into a running
 	// summary, nil for none
 	Finished(ctx context.Context, env *Env, messages []*sessionsv1.Message) (*Result, error)
-	// Status line shown while the engine compresses in the phase, from the default given; empty shows none
+	// Status line shown while the engine compresses in the phase, from the default given. Empty shows none
 	Announce(phase, text string) string
 	// Told how the result of the last Compress came to an end
 	Settled(outcome Outcome)
@@ -212,7 +212,7 @@ type Handler interface {
 	Handle(ctx context.Context, call *tools.Call) string
 }
 
-// Engine that can shrink a compression that came out larger than what it replaces, toward the size given; nil when it can't
+// Engine that can shrink a compression that came out larger than what it replaces, toward the size given. nil when it can't
 type Salvager interface {
 	Salvage(original, candidate []*sessionsv1.Message, budget int) []*sessionsv1.Message
 }
@@ -314,7 +314,7 @@ type Contexts struct {
 	// Engines of the sessions running here, by session
 	live map[string]live
 	// What the memory service of a profile keeps of what a compaction of a session is about to fold away, and whether it keeps a durable
-	// checkpoint; nil before memory hands them over
+	// checkpoint. nil before memory hands them over
 	checkpoint  func(ctx context.Context, cfg *config.Config, session string, folded []*sessionsv1.Message, required bool) (string, error)
 	checkpoints func(cfg *config.Config) bool
 }
@@ -357,7 +357,7 @@ func (c *Contexts) Remembered(ctx context.Context, cfg *config.Config, session s
 	c.mu.Unlock()
 	if checkpoint == nil {
 		if required {
-			return "", errors.New("Nothing here saves a checkpoint of the session, so it is not summarized while Require a checkpoint is on. " +
+			return "", errors.New("No memory service can save a session checkpoint, so the session is not summarized while Require a checkpoint is on. " +
 				"Turn Require a checkpoint off in /settings.")
 		}
 		return "", nil
@@ -373,7 +373,7 @@ func (c *Contexts) Checkpointed(cfg *config.Config) bool {
 	return checkpoints != nil && checkpoints(cfg)
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (c *Contexts) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = c
@@ -382,7 +382,7 @@ func (c *Contexts) Register(registrant Registrant) {
 }
 
 // Kind the settings name for new sessions, the built-in one when they name none registered or the session runs in safe mode, which leaves
-// the engines of plugins out; whether it was the one named
+// the engines of plugins out. Whether it was the one named
 func (c *Contexts) Selected(cfg *config.Config) (Kind, bool) {
 	name := cfg.GetString(contextsconfig.Engine)
 	if cfg.GetBool(launchconfig.SafeMode) {
@@ -398,7 +398,7 @@ func (c *Contexts) Selected(cfg *config.Config) (Kind, bool) {
 	return kind, false
 }
 
-// Engine of the session, made of the kind its settings name the first time it is asked for; nil when no kind is registered
+// Engine of the session, made of the kind its settings name the first time it is asked for. nil when no kind is registered
 func (c *Contexts) Open(env *Env) Engine {
 	c.mu.Lock()
 	defer c.mu.Unlock()

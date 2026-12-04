@@ -31,7 +31,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 }
 
 // /autoprune in a chat app: on and off are the shortcut to Delete old sessions, with the note its row gives, and later puts the question about
-// a low disk off for a week; alone it says in one line how things stand
+// a low disk off for a week. Alone it says in one line how things stand
 func (c commands) autoprune(ctx context.Context, call *slash.Call) (string, error) {
 	switch word := strings.ToLower(strings.TrimSpace(call.Argument)); word {
 	case "on", "off":

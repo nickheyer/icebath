@@ -22,13 +22,13 @@ var (
 		"d": 24 * time.Hour, "day": 24 * time.Hour, "days": 24 * time.Hour,
 		"w": 7 * 24 * time.Hour, "wk": 7 * 24 * time.Hour, "wks": 7 * 24 * time.Hour, "week": 7 * 24 * time.Hour, "weeks": 7 * 24 * time.Hour,
 	}
-	// Forms of a date, with or without its time, seconds, fraction of a second and zone; a fraction is read after seconds of any of them
+	// Forms of a date, with or without its time, seconds, fraction of a second and zone. A fraction is read after seconds of any of them
 	dates = []string{time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02T15:04Z07:00", "2006-01-02T15:04", "2006-01-02T15",
 		"2006-01-02 15:04:05Z07:00", "2006-01-02 15:04:05", "2006-01-02 15:04Z07:00", "2006-01-02 15:04", "2006-01-02"}
 )
 
 // The moment a filter of sessions names: a number of days or a length back from now, or a date, read in the zone given when it names none
-// of its own, such as the person's own zone or UTC; false when the text names none. A length reaching back past the earliest time a session
+// of its own, such as the user's own zone or UTC. false when the text names none. A length reaching back past the earliest time a session
 // can hold comes to that time
 func Moment(raw string, now time.Time, zone *time.Location) (time.Time, bool) {
 	text := strings.ToLower(strings.TrimSpace(raw))

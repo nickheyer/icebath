@@ -164,7 +164,7 @@ func (r report) intent(cfg *config.Config) status.Row {
 	if cfg.GetBool(agentconfig.StallGuards) {
 		row.Notes = []string{"A reply that ends on a step it announced, or on a stray fragment, is sent back to work too."}
 	} else {
-		row.Notes = []string{"A reply that ends on a step it announced stands as it is, as Stop when stuck is off."}
+		row.Notes = []string{"A reply that ends on an announced step is left unfinished because Stop when stuck is off."}
 	}
 	return row
 }
@@ -192,7 +192,7 @@ func recovery(cfg *config.Config) status.Row {
 // none
 func (r report) model(cfg *config.Config) status.Row {
 	name, model := r.agent.Answers().Main(cfg)
-	row := status.Row{Label: "Model", Value: strs.Filled(model, "The default of the provider"), Mark: status.Good}
+	row := status.Row{Label: "Model", Mark: status.Good}
 	if name == "" {
 		row.Value, row.Mark = "None: no provider is ready", status.Bad
 		row.Notes = []string{"Connect a provider in /providers, then pick a model with /model."}
@@ -202,7 +202,11 @@ func (r report) model(cfg *config.Config) status.Row {
 	if instance, ok := r.providers.Instance(cfg, name); ok {
 		title = instance.Label()
 	}
-	row.Value += " on " + title
+	// A provider whose model can't be told is named alone
+	row.Value = title
+	if model != "" {
+		row.Value = model + " on " + title
+	}
 	if strings.TrimSpace(cfg.GetString(agentconfig.Provider)) == "" {
 		row.Value += ", the first provider ready"
 	}

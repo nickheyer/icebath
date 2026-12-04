@@ -35,7 +35,7 @@ type queued struct {
 	stop  bool
 }
 
-// Queues the event for every callback of its point, each run on a worker of its own in the order the events came; whether one took it
+// Queues the event for every callback of its point, each run on a worker of its own in the order the events came. Whether one took it
 func (h *Hooks) Stream(ctx context.Context, cfg *config.Config, event Event) bool {
 	if h == nil {
 		return false

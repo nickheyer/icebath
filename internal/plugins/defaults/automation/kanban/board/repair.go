@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// How a repair went: ok, repaired, corrupt or missing; for a check, mendable in place of repaired, for damage a repair mends
+// How a repair went: ok, repaired, corrupt or missing. For a check, mendable in place of repaired, for damage a repair mends
 type Repair struct {
 	Status, File, Backup string
 	Messages, After      []string
@@ -208,7 +208,7 @@ func integrity(ctx context.Context, q sqlitex.Querier) ([]string, bool, error) {
 	return messages, len(messages) == 1 && strings.EqualFold(strings.TrimSpace(messages[0]), "ok"), nil
 }
 
-// Indexes the messages name, each once in the order they come, when every message is damage REINDEX mends; nil when one is not
+// Indexes the messages name, each once in the order they come, when every message is damage REINDEX mends. nil when one is not
 func indexOnly(messages []string) []string {
 	var names []string
 	for _, message := range messages {
@@ -233,7 +233,7 @@ func indexOnly(messages []string) []string {
 	return names
 }
 
-// Rebuilds the indexes named, then every index when one of them can't be or the file is still not clean; what the check says after,
+// Rebuilds the indexes named, then every index when one of them can't be or the file is still not clean. What the check says after,
 // and whether it is clean
 func reindex(ctx context.Context, q sqlitex.Querier, names []string) ([]string, bool, error) {
 	whole := false
@@ -268,7 +268,7 @@ func broken(err error) bool {
 	return code == 11 || code == 26
 }
 
-// Keeps a copy of the file and its journals beside it, named by the digest of its bytes so the same damage is kept once; the copy, empty
+// Keeps a copy of the file and its journals beside it, named by the digest of its bytes so the same damage is kept once. The copy, empty
 // when it could not be made. Called only while no connection of this process has the file open
 func keepAside(path string) string {
 	digest, err := fsx.Digest(path)
@@ -286,7 +286,7 @@ func keepAside(path string) string {
 	for _, journal := range []string{"-wal", "-shm"} {
 		if fsx.IsFile(path+journal) && !fsx.Lexists(backup+journal) {
 			if err := copyAside(path+journal, backup+journal); err != nil {
-				log.Warn().Str("path", path+journal).Err(err).Msg("A journal of a damaged board's file could not be copied aside")
+				log.Warn().Str("path", path+journal).Err(err).Msg("A damaged board file's journal could not be backed up")
 			}
 		}
 	}

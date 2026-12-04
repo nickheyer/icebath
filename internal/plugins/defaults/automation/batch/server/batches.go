@@ -93,8 +93,8 @@ func origin(name string, number, index int) string {
 // goes on, and the row is kept among the rows of its batch as stopped in the session it was cut off in, which its page opens and a removal
 // of the batch deletes. The row run again once the batch goes on started after it, so that run is the one its rows show
 func (b *Batches) TakeUp(_ context.Context, cfg *config.Config, cut runner.Cut) runner.Taking {
-	taking := runner.Taking{Way: runner.TakeFail, Why: "The icebath that ran the batch ended before the row did. The row runs again from " +
-		"its start once the batch goes on."}
+	taking := runner.Taking{Way: runner.TakeFail, Why: "The icebath that ran the batch exited before the row finished. The row restarts " +
+		"when the batch resumes."}
 	parts := strings.Split(cut.Record.Origin, "/")
 	if cut.Stopping || len(parts) != 3 || !namePattern.MatchString(parts[0]) {
 		return taking
@@ -108,7 +108,7 @@ func (b *Batches) TakeUp(_ context.Context, cfg *config.Config, cut runner.Cut) 
 	row := Row{Index: index, Batch: number, State: rowStopped, Session: cut.Record.Session, Run: cut.Record.ID, Attempts: 1,
 		Error: taking.Why, Started: cut.Record.Started, Ended: time.Now(), Prompt: strs.Clip(strs.Line(cut.Request.Text), 200)}
 	if err := appendRow(dir, row); err != nil {
-		log.Warn().Str("batch", parts[0]).Int("row", index).Err(err).Msg("A row an icebath cut off could not be kept among the rows of its batch")
+		log.Warn().Str("batch", parts[0]).Int("row", index).Err(err).Msg("A batch row cut off by an icebath exit could not be saved")
 	}
 	return taking
 }
@@ -154,7 +154,7 @@ func (b *Batches) Start(ctx context.Context, _ *runner.Runner) error {
 	}
 	b.mu.Unlock()
 	for _, r := range live {
-		r.halt("icebath stopped, so the batch stopped. It goes on once icebath runs again.")
+		r.halt("icebath stopped, so the batch stopped. It resumes when icebath runs again.")
 	}
 	b.group.Wait()
 	return nil
@@ -162,7 +162,7 @@ func (b *Batches) Start(ctx context.Context, _ *runner.Runner) error {
 
 // Goes on with the batches of the profiles whose work this icebath starts on its own, so no stop holds them: each that stopped because
 // icebath stopped, and each that was going on when the icebath that ran it ended, as the settings of the runner take up the runs such an
-// icebath left. One that can no longer go on as it was asked is failed with why, so a person puts it right and continues it
+// icebath left. One that can no longer go on as it was asked is failed with why, so a user puts it right and continues it
 func (b *Batches) takeUp(ctx context.Context) {
 	for _, name := range b.host.Starting() {
 		cfg := b.host.Settings(name)
@@ -173,18 +173,18 @@ func (b *Batches) takeUp(ctx context.Context) {
 			why := ""
 			switch {
 			case record.State == Stopped && record.Resume:
-				why = "icebath runs again, so the batch goes on."
+				why = "icebath is running again, so the batch resumes."
 			case record.State == Cut && b.takenUp(cfg, record):
-				why = "The icebath that ran the batch ended before it did, so it goes on by itself."
+				why = "The icebath that ran the batch exited before the batch finished, so it resumes automatically."
 			default:
 				continue
 			}
 			if _, err := b.checked(cfg, record.Options); err != nil {
-				b.unresumed(record, "It could not go on by itself: "+strs.Full(err.Error()))
+				b.unresumed(record, "It could not resume automatically: "+strs.Full(err.Error()))
 				continue
 			}
 			if _, err := b.resume(cfg, record.Name, why); err != nil {
-				log.Warn().Str("profile", name).Str("batch", record.Name).Err(err).Msg("A batch icebath stopped or cut short could not go on")
+				log.Warn().Str("profile", name).Str("batch", record.Name).Err(err).Msg("A batch interrupted by an icebath stop could not resume")
 			}
 		}
 	}
@@ -235,7 +235,7 @@ func (b *Batches) unresumed(record *Record, why string) {
 		kept.Ended = moved(record.Folder)
 	}
 	if err := writeRecord(&kept); err != nil {
-		log.Warn().Str("batch", record.Name).Err(err).Msg("Why a batch could not go on by itself could not be kept")
+		log.Warn().Str("batch", record.Name).Err(err).Msg("The reason a batch could not resume automatically could not be saved")
 	}
 }
 
@@ -308,7 +308,7 @@ func (r *running) stop(why string) {
 	r.cancel()
 }
 
-// Stops the batch as icebath stops, to go on once icebath runs again, unless a person stopped it first
+// Stops the batch as icebath stops, to go on once icebath runs again, unless a user stopped it first
 func (r *running) halt(why string) {
 	r.mu.Lock()
 	if r.why == "" {
@@ -344,7 +344,7 @@ func (r *running) save() {
 	record := *r.record
 	r.mu.Unlock()
 	if err := writeRecord(&record); err != nil {
-		r.say("The record of the batch could not be kept: " + err.Error())
+		r.say("The batch record could not be saved: " + err.Error())
 	}
 }
 
@@ -369,7 +369,7 @@ func Defaults(cfg *config.Config) Options {
 		Speed: strings.TrimSpace(cfg.GetString(batchconfig.Speed))}
 }
 
-// The speed a batch asks of the provider by its word, normal, slow, fast or ultrafast, normal for none; false for any other word
+// The speed a batch asks of the provider by its word, normal, slow, fast or ultrafast, normal for none. false for any other word
 func speedWord(word string) (string, bool) {
 	tier, err := provider.Tier(word)
 	if err != nil || tier != "" && !provider.StaticTier(tier) {
@@ -379,7 +379,7 @@ func speedWord(word string) (string, bool) {
 }
 
 // The options checked and filled in: what they leave at zero as the settings say, the dataset and the prefill as whole paths the tools may
-// read; an error a person reads for what can't be
+// read. An error a user reads for what can't be
 func (b *Batches) checked(cfg *config.Config, given Options) (Options, error) {
 	o := given
 	defaults := Defaults(cfg)
@@ -412,7 +412,7 @@ func (b *Batches) checked(cfg *config.Config, given Options) (Options, error) {
 	o.Speed = speed
 	switch {
 	case !namePattern.MatchString(o.Name):
-		return o, fmt.Errorf("“%s” can't name a batch. Use up to 64 letters, digits, dots, dashes and underscores, starting with a letter "+
+		return o, fmt.Errorf("“%s” is not a valid batch name. Use up to 64 letters, digits, dots, dashes and underscores, starting with a letter "+
 			"or a digit.", o.Name)
 	case strings.TrimSpace(o.Dataset) == "":
 		return o, errors.New("A batch needs a dataset: a JSONL file whose every line is an object with a prompt.")
@@ -427,7 +427,7 @@ func (b *Batches) checked(cfg *config.Config, given Options) (Options, error) {
 	case o.Effort != "" && !slices.Contains(provider.Ladder, o.Effort):
 		return o, fmt.Errorf("The reasoning effort must be one of %s.", strs.Or(provider.Ladder))
 	case !known:
-		return o, fmt.Errorf("“%s” is no speed. The speed must be normal, slow, fast or ultrafast.", o.Speed)
+		return o, fmt.Errorf("“%s” is not a speed. The speed must be normal, slow, fast or ultrafast.", o.Speed)
 	}
 	if !o.Restricted {
 		if _, ok := lookup(cfg, o.Distribution); !ok {
@@ -450,7 +450,7 @@ func (b *Batches) checked(cfg *config.Config, given Options) (Options, error) {
 	return o, nil
 }
 
-// The path as a whole path of a file the tools may read, a relative one below the profile's folder; an error a person reads when it is not
+// The path as a whole path of a file the tools may read, a relative one below the profile's folder. An error a user reads when it is not
 func (b *Batches) readable(cfg *config.Config, path, what string) (string, error) {
 	path = fsx.ExpandHome(strings.TrimSpace(path))
 	if !filepath.IsAbs(path) {
@@ -466,7 +466,8 @@ func (b *Batches) readable(cfg *config.Config, path, what string) (string, error
 	return path, nil
 }
 
-// Name of a batch made of the stem, such as a dataset's name, that no batch of the profile has: the stem, else the stem with -2, -3 and on
+// Name of a batch made of the stem, such as a dataset's name, that no batch of the profile has: the stem, otherwise the stem with -2, -3
+// and on
 func (b *Batches) Unused(cfg *config.Config, stem string) string {
 	stem = strings.Trim(strings.Map(func(r rune) rune {
 		if r < 128 && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_') {
@@ -482,7 +483,7 @@ func (b *Batches) Unused(cfg *config.Config, stem string) string {
 	return name
 }
 
-// Starts a batch over its dataset, each row a run of the agent; what it was kept as
+// Starts a batch over its dataset, each row a run of the agent. What it was kept as
 func (b *Batches) Begin(cfg *config.Config, given Options) (*Record, error) {
 	o, err := b.checked(cfg, given)
 	if err != nil {
@@ -493,7 +494,7 @@ func (b *Batches) Begin(cfg *config.Config, given Options) (*Record, error) {
 		return nil, fmt.Errorf("There is a batch named %s already. Continue it, or remove it and start it again.", o.Name)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("The folder of the batch could not be made: %v.", err)
+		return nil, fmt.Errorf("The batch folder could not be created: %v.", err)
 	}
 	record := &Record{Options: o, State: Running, Started: time.Now(), PID: os.Getpid(), Folder: dir}
 	if err := b.spawn(cfg, record, false, ""); err != nil {
@@ -516,7 +517,7 @@ func (b *Batches) resume(cfg *config.Config, name, why string) (*Record, error) 
 		return nil, ErrNoBatch
 	}
 	if record.State == Running {
-		return nil, fmt.Errorf("The batch %s is going on already.", record.Name)
+		return nil, fmt.Errorf("The batch %s is already running.", record.Name)
 	}
 	if record.Options, err = b.checked(cfg, record.Options); err != nil {
 		return nil, err
@@ -540,18 +541,18 @@ func (b *Batches) spawn(cfg *config.Config, record *Record, resume bool, why str
 	}
 	k := key(cfg.Profile(), record.Name)
 	if b.live[k] != nil {
-		return fmt.Errorf("The batch %s is going on already.", record.Name)
+		return fmt.Errorf("The batch %s is already running.", record.Name)
 	}
 	release, ok, err := fsx.TryLock(filepath.Join(record.Folder, lockFile))
 	if err != nil {
-		return fmt.Errorf("The batch could not take the lock of its folder: %v.", err)
+		return fmt.Errorf("The batch could not lock its folder: %v.", err)
 	}
 	if !ok {
-		return fmt.Errorf("Another icebath of this computer runs the batch %s.", record.Name)
+		return fmt.Errorf("Another icebath on this computer is running the batch %s.", record.Name)
 	}
 	if err := writeRecord(record); err != nil {
 		release()
-		return fmt.Errorf("The record of the batch could not be kept: %v.", err)
+		return fmt.Errorf("The batch record could not be saved: %v.", err)
 	}
 	ctx, cancel := context.WithCancel(b.ctx)
 	r := &running{cfg: cfg, record: record, cancel: cancel, over: make(chan struct{}), rows: map[int]*Row{}, tools: newToolStats(),
@@ -583,7 +584,7 @@ func (b *Batches) spawn(cfg *config.Config, record *Record, resume bool, why str
 	return nil
 }
 
-// Stops the batch going on here, the rows it finished kept; what a person is told of it
+// Stops the batch going on here, the rows it finished kept. What a user is told of it
 func (b *Batches) Stop(cfg *config.Config, name string) (string, error) {
 	r := b.going(cfg.Profile(), strings.TrimSpace(name))
 	if r == nil {
@@ -592,15 +593,15 @@ func (b *Batches) Stop(cfg *config.Config, name string) (string, error) {
 			return "", ErrNoBatch
 		}
 		if record.State == Running {
-			return "", fmt.Errorf("The batch %s runs in another icebath of this computer, which stops it.", record.Name)
+			return "", fmt.Errorf("The batch %s runs in another icebath on this computer. Stop it there.", record.Name)
 		}
-		return "The batch " + record.Name + " is not going on.", nil
+		return "The batch " + record.Name + " is not running.", nil
 	}
 	r.stop("You stopped the batch.")
 	select {
 	case <-r.over:
 	case <-time.After(stopLimit):
-		return "The batch " + r.record.Name + " is stopping. Its rows going on end first.", nil
+		return "The batch " + r.record.Name + " is stopping after its running rows finish.", nil
 	}
 	return "Stopped the batch " + r.record.Name + ". Continue it to run the rows left.", nil
 }
@@ -618,7 +619,7 @@ func (b *Batches) Remove(ctx context.Context, cfg *config.Config, name string) (
 		return "", ErrNoBatch
 	}
 	if record.State == Running {
-		return "", fmt.Errorf("The batch %s runs in another icebath of this computer. Stop it there first.", record.Name)
+		return "", fmt.Errorf("The batch %s runs in another icebath on this computer. Stop it there first.", record.Name)
 	}
 	deleted := 0
 	if store, err := b.host.Store(cfg); err == nil {
@@ -629,12 +630,12 @@ func (b *Batches) Remove(ctx context.Context, cfg *config.Config, name string) (
 		}
 	}
 	if err := os.RemoveAll(dir); err != nil {
-		return "", fmt.Errorf("The folder of the batch could not be removed: %v.", err)
+		return "", fmt.Errorf("The batch folder could not be removed: %v.", err)
 	}
-	return fmt.Sprintf("Removed the batch %s and %s of its rows.", record.Name, strs.Count(deleted, "session")), nil
+	return fmt.Sprintf("Removed the batch %s and %s from its rows.", record.Name, strs.Count(deleted, "session")), nil
 }
 
-// The batch of the profile of the name as it stands, with the rows going on here; ErrNoBatch for none
+// The batch of the profile of the name as it stands, with the rows going on here. ErrNoBatch for none
 func (b *Batches) Record(cfg *config.Config, name string) (*Record, error) {
 	name = strings.TrimSpace(name)
 	if r := b.going(cfg.Profile(), name); r != nil {
@@ -708,8 +709,8 @@ func (b *Batches) Rows(cfg *config.Config, name, state string, offset, limit int
 	return out, total, nil
 }
 
-// Statistics of the latest run of the batch: as they stand for one going on here, else as its statistics file keeps them; false when it
-// has none yet
+// Statistics of the latest run of the batch: as they stand for one going on here, otherwise as its statistics file keeps them. false when
+// it has none yet
 func (b *Batches) Statistics(cfg *config.Config, record *Record) (Stats, bool) {
 	if r := b.going(cfg.Profile(), record.Name); r != nil {
 		r.mu.Lock()
@@ -758,7 +759,7 @@ func (b *Batches) run(ctx context.Context, r *running, resume bool) {
 		return
 	}
 	if o.Samples > 0 && o.Samples < len(entries) {
-		r.say(fmt.Sprintf("Kept the first %d of the %d rows of the dataset, as Samples asks.", o.Samples, len(entries)))
+		r.say(fmt.Sprintf("Using the first %d out of %d dataset rows (Samples).", o.Samples, len(entries)))
 		entries = entries[:o.Samples]
 	}
 	remaining := entries
@@ -792,12 +793,12 @@ func (b *Batches) run(ctx context.Context, r *running, resume bool) {
 	}
 	switch {
 	case len(remaining) == 0:
-		r.say("Every row of the dataset is done already.")
+		r.say("Every dataset row is already done.")
 	case resume:
 		r.say(fmt.Sprintf("Going on with %s of %d: %s of up to %d rows, %d at a time, with %s.", strs.Count(len(remaining), "row"),
 			len(entries), strs.Count(len(batches), "batch"), o.Size, o.Workers, how))
 	default:
-		r.say(fmt.Sprintf("The dataset holds %s: %s of up to %d rows, %d at a time, with %s.", strs.Count(len(entries), "row"),
+		r.say(fmt.Sprintf("The dataset has %s: %s with up to %d rows, %d at a time, with %s.", strs.Count(len(entries), "row"),
 			strs.Count(len(batches), "batch"), o.Size, o.Workers, how))
 	}
 	all, known := b.names()
@@ -872,7 +873,7 @@ func (b *Batches) run(ctx context.Context, r *running, resume bool) {
 // what came of it said in the batch's log, the batch done whatever it came to
 func (b *Batches) compress(ctx context.Context, r *running) {
 	if b.trajectories == nil {
-		r.say("Nothing compresses trajectories here, so those of the batch stay as they are.")
+		r.say("Trajectory compression is unavailable here, so the batch's trajectories were not compressed.")
 		return
 	}
 	r.mu.Lock()
@@ -883,11 +884,11 @@ func (b *Batches) compress(ctx context.Context, r *running) {
 	var job *trajectories.Job
 	var err error
 	if id != "" && digest != "" && digest == was && b.trajectories.Exists(r.cfg, id) {
-		r.say("Going on with the compression " + id + " of the trajectories of the batch.")
+		r.say("Resuming the compression " + id + " for the batch's trajectories.")
 		job, err = b.trajectories.Follow(ctx, r.cfg, id)
 	} else {
 		var started *trajectories.Job
-		r.say("Compressing the trajectories of the batch to the token budget of Trajectories.")
+		r.say("Compressing the batch's trajectories to the Trajectories token budget.")
 		if started, err = b.trajectories.Begin(ctx, r.cfg, trajectories.Options{Input: path}); err == nil {
 			r.mu.Lock()
 			r.record.Compression, r.record.Digest, r.record.Compressed = started.ID, digest, ""
@@ -898,9 +899,9 @@ func (b *Batches) compress(ctx context.Context, r *running) {
 	}
 	switch {
 	case err != nil && ctx.Err() != nil:
-		r.say("The batch stopped before its trajectories were compressed. They are compressed when it goes on.")
+		r.say("The batch stopped before its trajectories were compressed. They are compressed when it resumes.")
 	case err != nil:
-		r.say("The trajectories of the batch were not compressed: " + strs.Full(err.Error()))
+		r.say("The batch's trajectories were not compressed: " + strs.Full(err.Error()))
 	case job.State != trajectories.Done:
 		r.say("The compression " + job.ID + " of the trajectories ended " + job.State + ": " + strs.Full(job.Reason))
 	default:
@@ -1040,7 +1041,7 @@ func (b *Batches) row(ctx context.Context, r *running, number int, e entry, rng 
 	ended, told := *row, r.told
 	r.mu.Unlock()
 	if err := appendRow(r.record.Folder, ended); err != nil {
-		r.say("The row " + fmt.Sprint(e.index) + " could not be kept in the rows of the batch: " + err.Error())
+		r.say("The row " + fmt.Sprint(e.index) + " could not be saved to the batch's rows: " + err.Error())
 	}
 	switch ended.State {
 	case rowDone:
@@ -1069,7 +1070,7 @@ func failRow(r *running, row *Row, reason string) {
 }
 
 // Runs one attempt of the row as a run of the agent nobody types into, in a hidden session of its own, held to the toolsets, composites
-// and tools it was given, which the tools host resolves, on the image and in the folder it names; then keeps its trajectory, or discards
+// and tools it was given, which the tools host resolves, on the image and in the folder it names. Then keeps its trajectory, or discards
 // it, or fails it. True when a stop of icebath cut the attempt off, which the row takes as no attempt at all
 func (b *Batches) attempt(ctx context.Context, r *running, number int, e entry, rng *rand.Rand, sets *tools.Sets, all []string,
 	row *Row) bool {
@@ -1080,7 +1081,7 @@ func (b *Batches) attempt(ctx context.Context, r *running, number int, e entry, 
 		return false
 	}
 	if strings.TrimSpace(text) == "" {
-		failRow(r, row, "The prompt of the row holds no text.")
+		failRow(r, row, "The row's prompt has no text.")
 		return false
 	}
 	given := e.toolsets()
@@ -1161,7 +1162,7 @@ func (b *Batches) attempt(ctx context.Context, r *running, number int, e entry, 
 		row.Usage.add(usage)
 		r.mu.Unlock()
 		if err != nil {
-			failRow(r, row, "The session of the row could not be read: "+err.Error())
+			failRow(r, row, "The row's session could not be read: "+err.Error())
 			return false
 		}
 	}
@@ -1183,7 +1184,7 @@ func (b *Batches) attempt(ctx context.Context, r *running, number int, e entry, 
 		failRow(r, row, "The row stopped to ask a question nobody answers.")
 		return false
 	case t == nil:
-		failRow(r, row, "The run of the row kept no session.")
+		failRow(r, row, "The row's run did not save a session.")
 		return false
 	}
 	b.keep(r, number, e, given, all, t, reply, usage.Calls, row)
@@ -1242,7 +1243,7 @@ func (b *Batches) transcript(ctx context.Context, cfg *config.Config, session st
 	return export.Merge(segments), usage, nil
 }
 
-// Usage of a session as a batch counts it, the money it took as charged when that is known, else as estimated
+// Usage of a session as a batch counts it, the money it took as charged when that is known, otherwise as estimated
 func usageOf(u *sessionsv1.Usage) Usage {
 	return Usage{Input: u.GetInput(), Output: u.GetOutput(), CacheRead: u.GetCacheRead(), CacheWrite: u.GetCacheWrite(),
 		Reasoning: u.GetReasoning(), Calls: u.GetApiCalls(), Cost: cmp.Or(u.GetActualCost(), u.GetEstimatedCost())}
@@ -1257,14 +1258,14 @@ func (b *Batches) keep(r *running, number int, e entry, given, all []string, t *
 	reasoning, reasoned := reasoningOf(messages)
 	turns, err := export.Trajectory(t, export.Tools(b.tools, r.cfg, t))
 	if err != nil {
-		failRow(r, row, "The trajectory of the row could not be made: "+err.Error())
+		failRow(r, row, "The row's trajectory could not be built: "+err.Error())
 		return
 	}
 	if len(turns) < 2 {
-		failRow(r, row, "The session of the row holds no message.")
+		failRow(r, row, "The row's session has no messages.")
 		return
 	}
-	// The person's turn holds the prompt as the dataset gave it, parts and all
+	// The user's turn holds the prompt as the dataset gave it, parts and all
 	if first, ok := turns[1].(*jsonx.Object); ok && first.Value("from") == export.TurnHuman {
 		first.Set("value", e.row.Value("prompt"))
 	}
@@ -1297,7 +1298,7 @@ func (b *Batches) keep(r *running, number int, e entry, given, all []string, t *
 		err = appendLine(path, line)
 	}
 	if err != nil {
-		failRow(r, row, "The trajectory of the row could not be written: "+err.Error())
+		failRow(r, row, "The row's trajectory could not be written: "+err.Error())
 		return
 	}
 	r.mu.Lock()
@@ -1352,10 +1353,10 @@ func (b *Batches) summary(r *running, kept, files int, started time.Time) {
 		}
 	}
 	if reasoning.total > 0 {
-		lines = append(lines, fmt.Sprintf("Replies of the agent: %s, %s with reasoning, %s without.", strs.Thousands(reasoning.total),
+		lines = append(lines, fmt.Sprintf("Agent replies: %s, %s with reasoning, %s without.", strs.Thousands(reasoning.total),
 			percentOf(reasoning.with, reasoning.total), percentOf(reasoning.without, reasoning.total)))
 	} else {
-		lines = append(lines, "No reply of the agent was kept.")
+		lines = append(lines, "No agent replies were saved.")
 	}
 	if discarded > 0 {
 		lines = append(lines, fmt.Sprintf("Rows discarded for holding no reasoning: %s.", strs.Thousands(discarded)))
@@ -1375,7 +1376,7 @@ func percentOf(part, total int) string {
 	return strs.Thousands(part) + " (" + strs.Number(roundTo(float64(part)/float64(total)*100, 1)) + "%)"
 }
 
-// Money in dollars as a person reads it
+// Money in dollars as a user reads it
 func cost(dollars float64) string {
 	if dollars == 0 {
 		return "no cost known"

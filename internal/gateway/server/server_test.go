@@ -105,7 +105,7 @@ func TestTheChatAppsAreServed(t *testing.T) {
 		t.Errorf("the connected app is listed as %v", pigeon)
 	}
 	if lantern := apps[1]; lantern.GetNote() != "Enter the code 1234 on your phone." || lantern.GetSince() != nil {
-		t.Errorf("the app that waits on the person is listed as %v", lantern)
+		t.Errorf("the app that waits on the user is listed as %v", lantern)
 	}
 	if drum := apps[2]; drum.GetProblem() != "The token was refused." || !drum.GetNext().AsTime().Equal(next) {
 		t.Errorf("the app that failed is listed as %v", drum)
@@ -121,7 +121,7 @@ func TestTheChatAppsAreServed(t *testing.T) {
 	if _, err := s.Reconnect(ctx, &gatewayv1.ReconnectRequest{App: "drum"}); err != nil || len(host.connected) != 1 || host.connected[0] != "default/drum" {
 		t.Fatalf("connecting again gave %v and asked for %v", err, host.connected)
 	}
-	host.refuse = errors.New("Another icebath of this computer runs the chat apps of default now.")
+	host.refuse = errors.New("Another icebath on this computer is running the chat apps for default.")
 	if _, err := s.Reconnect(ctx, &gatewayv1.ReconnectRequest{App: "drum"}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Errorf("a refused connection gave %v", err)
 	}

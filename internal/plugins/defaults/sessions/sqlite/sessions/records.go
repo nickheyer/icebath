@@ -193,7 +193,7 @@ func get(ctx context.Context, q querier, id string) (*sessionsv1.Session, error)
 	return session, err
 }
 
-// What the calls of each helper task of the session took, the main loop's own rows left out; nil when no helper ran
+// What the calls of each helper task of the session took, the main loop's own rows left out. nil when no helper ran
 func helpers(ctx context.Context, q querier, id string) (map[string]*sessionsv1.Usage, error) {
 	rows, err := q.QueryContext(ctx, `SELECT task, SUM(api_call_count), SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens),
 		SUM(cache_write_tokens), SUM(reasoning_tokens), SUM(estimated_cost_usd), SUM(actual_cost_usd) FROM session_model_usage
@@ -235,7 +235,7 @@ func (s *store) Resolve(ctx context.Context, profile, ref string) (*sessionsv1.S
 	return session, nil
 }
 
-// Session of the profile the ref names: its id, the unique start of one, else its title
+// Session of the profile the ref names: its id, the unique start of one, otherwise its title
 func resolve(ctx context.Context, db querier, profile, ref string) (*sessionsv1.Session, error) {
 	// Ids name only the profile's sessions when a profile is given, so the start of one is unique among them alone
 	scope, args := "", []any{ref, escapeLike(ref) + "%"}
@@ -306,7 +306,7 @@ func titled(ctx context.Context, db querier, profile, title string) (*sessionsv1
 	return get(ctx, db, id)
 }
 
-// Condition that a session's owner is a live process, with its arguments; one no session meets when none lives
+// Condition that a session's owner is a live process, with its arguments. One no session meets when none lives
 func ownedSQL(alias string, keys []string) (string, []any) {
 	if len(keys) == 0 {
 		return "0", nil
@@ -369,7 +369,7 @@ func (s *store) where(f *sessionsv1.Filter, upkeep bool) ([]string, []any) {
 	if dir := strings.TrimRight(f.GetDirectory(), `/\`); dir != "" {
 		add(`(s.cwd = ? OR s.cwd LIKE ? ESCAPE '\')`, dir, escapeLike(dir)+"/%")
 	}
-	// The repository root, else the folder, holding the words, which a last part that is them does too
+	// The repository root, otherwise the folder, holding the words, which a last part that is them does too
 	if workspace := strings.ToLower(strings.TrimSpace(f.GetWorkspace())); workspace != "" {
 		add(`LOWER(COALESCE(NULLIF(s.git_repo_root, ''), s.cwd, '')) LIKE ? ESCAPE '\'`, "%"+escapeLike(workspace)+"%")
 	}
@@ -445,7 +445,7 @@ func (s *store) Bare(ctx context.Context, f *sessionsv1.Filter) ([]*sessionsv1.S
 	return s.list(ctx, f, false, narrowing{})
 }
 
-// Lists the sessions holding the key as Bare does with the condition that they hold it, every one the filter matches; those holding a goal
+// Lists the sessions holding the key as Bare does with the condition that they hold it, every one the filter matches. Those holding a goal
 // read along the index of the goals, which the condition is written to match, so the other sessions of the profile are never read
 func (s *store) Holding(ctx context.Context, f *sessionsv1.Filter, key string) ([]*sessionsv1.Session, error) {
 	if !plainKey(key) {
@@ -493,7 +493,7 @@ func unlimited(f *sessionsv1.Filter) *sessionsv1.Filter {
 }
 
 // What a listing reads besides what its filter matches: the conditions it adds, with their arguments, and the index it reads the sessions
-// along, which a condition of the listing matches; empty for the one the query planner picks
+// along, which a condition of the listing matches. Empty for the one the query planner picks
 type narrowing struct {
 	where []string
 	args  []any
@@ -604,7 +604,7 @@ func (s *store) SetTitle(ctx context.Context, id, title, source string) (string,
 }
 
 // Sets the title in the transaction at the authority of its source. A title held by another session is taken from it when that one is an
-// earlier session of the same conversation, or an ended session that never held a message; otherwise it is refused
+// earlier session of the same conversation, or an ended session that never held a message. Otherwise it is refused
 func (s *store) setTitle(ctx context.Context, tx *sql.Tx, id, title, source string) (string, error) {
 	title, err := sessions.SanitizeTitle(title)
 	if err != nil {
@@ -820,7 +820,7 @@ func (s *store) Mark(ctx context.Context, mark *sessionsv1.MarkRequest) (*sessio
 		if err := s.check(ctx, tx, id, false); err != nil {
 			return err
 		}
-		// Marks hold for the whole conversation, so a session reads the same whichever of its parts is listed; each part is checked, as the
+		// Marks hold for the whole conversation, so a session reads the same whichever of its parts is listed. Each part is checked, as the
 		// newest one may run in another live process while an older one is listed
 		scope, err := lineage(ctx, tx, id)
 		if err != nil {
@@ -1181,9 +1181,9 @@ func (s *store) Branch(ctx context.Context, branch *sessionsv1.BranchRequest) (*
 			return err
 		}
 		// The clone is a new session of whoever makes it, made and had where they ask from, with the source's messages, own settings and
-		// prompt. It keeps none of what says who has the source: not its chat, its hand-over, its client's shell, its owner or its marks; not
-		// its goal, which stays with the session that set it; nor the accounts the source is on, so it is on none and counts on none until it
-		// runs and its own choice gives it one
+		// prompt. It keeps none of what says who has the source: not its chat, its hand-over, its client's shell, its owner or its marks;
+		// not its goal, which stays with the session that set it. Nor the accounts the source is on, so it is on none and counts on none
+		// until it runs and its own choice gives it one
 		made := surfaceName(branch.GetSource())
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, relation, conversation_id, model, model_config,
 			system_prompt_hash, tool_names, parent_session_id, started_at, cwd, git_branch, git_repo_root, billing_provider, billing_base_url, effort,

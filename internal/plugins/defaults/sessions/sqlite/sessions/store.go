@@ -63,7 +63,7 @@ const corruptText = "The session database is damaged beyond its search index, so
 const lockedText = "The session database is busy, because another icebath has held it for more than %s, such as for a long cleanup. The " +
 	"database itself is fine, so try again once the other is done."
 
-// Told the person once when the file at the path of the database was set aside and a new database started there
+// Told the user once when the file at the path of the database was set aside and a new database started there
 const (
 	otherVersionText = "Your session database was made by another version of icebath, so icebath started a new one. The old database is kept " +
 		"at %s."
@@ -71,7 +71,7 @@ const (
 		"use Rescue in /storage."
 )
 
-// Told the person once when the journal mode of the file asks something of them
+// Told the user once when the journal mode of the file asks something of them
 const (
 	deleteKeptText = "Journal mode in /settings under Session storage › SQLite is Delete, but the session database already uses a write-ahead log, so " +
 		"icebath keeps the write-ahead log. To switch, quit every other icebath, then pick Delete in Journal mode in /storage."
@@ -83,7 +83,7 @@ const (
 const settingUpText = "The session database at %s was made by another version of icebath, and another icebath is setting it up right now. " +
 	"Try again in a moment."
 
-// What SQLite reports of the file, said so the person can act on it
+// What SQLite reports of the file, said so the user can act on it
 const (
 	readOnlyText = "icebath can't write to the session database at %s, because the file or its folder is read-only for your user. Make " +
 		"them writable with chmod u+rw, then try again."
@@ -109,7 +109,7 @@ type store struct {
 	opened uint64
 	// Journal mode the file runs in once opened
 	mode string
-	// Set once the file is found replaced or structurally corrupt; every write is refused from then on
+	// Set once the file is found replaced or structurally corrupt. Every write is refused from then on
 	halted error
 	// Set while the search indexes are left out of step after damage, so searches scan instead
 	stale   atomic.Bool
@@ -117,10 +117,10 @@ type store struct {
 	bigram  atomic.Bool
 	// Set while this process rebuilds the search indexes in the background
 	mending atomic.Bool
-	// Set when a write this process made as a session's owner was refused, as another process took the session over; the registry is told
+	// Set when a write this process made as a session's owner was refused, as another process took the session over. The registry is told
 	// once the transaction is over
 	lost atomic.Bool
-	// Life of the running server, which background work of the store ends with; nil until it starts
+	// Life of the running server, which background work of the store ends with. nil until it starts
 	background context.Context
 	writes     atomic.Int64
 	feedMu     sync.Mutex
@@ -153,10 +153,10 @@ func (s *store) Stores() map[string]sessions.Store {
 	return map[string]sessions.Store{name: s}
 }
 
-// Name of the store where a person picks one
+// Name of the store where a user picks one
 func (s *store) Title() string { return "SQLite" }
 
-// What the store keeps sessions in, where a person picks one
+// What the store keeps sessions in, where a user picks one
 func (s *store) About() string { return "A database file on this computer" }
 
 func (s *store) Close() error {
@@ -193,7 +193,7 @@ func (s *store) shut() error {
 }
 
 // Name of the database open now: its file, the device and inode the file had as it was opened or rewritten, and how many times the store
-// opened a file and let go of one before, so the same file closed and opened again, or another put in its place, is named anew
+// opened a file and let go of one before, so the same file closed and opened again, or another put in its place, is named again
 func (s *store) Database() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -257,7 +257,7 @@ func (s *store) writtenText(key string) string {
 	return strings.TrimSpace(cast.ToString(s.config.Written(key)))
 }
 
-// File of the database the settings name, a leading ~ written out; refused when it is no whole path, which the store never resolves against
+// File of the database the settings name, a leading ~ written out. Refused when it is no whole path, which the store never resolves against
 // the folder this process happens to run in
 func (s *store) file() (string, error) {
 	path := fsx.ExpandHome(strings.TrimSpace(s.config.GetString(sqliteconfig.Path)))
@@ -297,7 +297,7 @@ func (s *store) connect(ctx context.Context, path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// Moves a file of another layout aside, tells the person where it went, and starts a new database in its place
+// Moves a file of another layout aside, tells the user where it went, and starts a new database in its place
 func (s *store) replace(ctx context.Context, path string, cause error) (*sql.DB, error) {
 	backup, err := sqlitex.Aside(path, sqlitex.OtherVersion)
 	if err != nil {
@@ -310,7 +310,7 @@ func (s *store) replace(ctx context.Context, path string, cause error) (*sql.DB,
 	return s.connect(ctx, path)
 }
 
-// Failure of the session database said so the person can act on it, by what SQLite reported; any other failure as it is
+// Failure of the session database said so the user can act on it, by what SQLite reported. Any other failure as it is
 func plain(path string, err error) error {
 	var problem *sqlite.Error
 	if !errors.As(err, &problem) {
@@ -704,7 +704,7 @@ func unescapeMount(field string) string {
 
 var logged sync.Map
 
-// Logs a warning about the database once per process; whether it did so now
+// Logs a warning about the database once per process. Whether it did so now
 func once(key, text string) bool {
 	if _, seen := logged.LoadOrStore(key, true); seen {
 		return false
@@ -742,7 +742,7 @@ func preflight(path string) error {
 	return check(path+"-shm", "file", "")
 }
 
-// Moves an empty or damaged file aside, so icebath starts on a fresh database rather than failing every open, and tells the person
+// Moves an empty or damaged file aside, so icebath starts on a fresh database rather than failing every open, and tells the user
 func (s *store) quarantine(path string) error {
 	kind, size, err := sqlitex.Damaged(path)
 	if err != nil || kind == "" {
@@ -1145,7 +1145,7 @@ func (s *store) poll() {
 }
 
 // Sessions other processes changed since the change of the sequence number given, each once, with the newest sequence number read and
-// whether changes after the one given were dropped before they were read; a start of -1 reads none and only finds where the changes stand
+// whether changes after the one given were dropped before they were read. A start of -1 reads none and only finds where the changes stand
 func (s *store) foreign(ctx context.Context, after int64) ([]string, int64, bool, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {

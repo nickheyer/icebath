@@ -25,7 +25,7 @@ func Register(cfg *config.Config) {
 			{Key: Terminal, Title: "Terminal output", About: "Minimum log severity to show in the terminal when the app is closed.",
 				Help: "Automatic shows terminal logs at Debug or Trace, and server warnings and errors at other levels. While the app is open, logs go only to files.", Default: Auto, Advanced: true,
 				Options: config.Options(
-					config.Option{Value: Auto, Title: "Automatic", About: "Full output at Debug or Trace; otherwise server warnings and errors"},
+					config.Option{Value: Auto, Title: "Automatic", About: "Full output at Debug or Trace, server warnings and errors otherwise"},
 					config.Option{Value: Trace, Title: "Trace", About: "All messages, including detailed library traces"},
 					config.Option{Value: Debug, Title: "Debug", About: "Detailed messages for troubleshooting"},
 					config.Option{Value: Info, Title: "Info", About: "Lifecycle events, warnings, and errors"},

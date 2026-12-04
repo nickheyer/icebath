@@ -19,7 +19,7 @@ func env(vars ...string) func(string) string {
 }
 
 // alpha's notifications: OSC 9 with control characters stripped to every terminal it does not know, Warp's OSC 777 agent payload beside it
-// where Warp renders it; here also OSC 777 notify and kitty's OSC 99 where the terminal takes them, none where it shows none, every
+// where Warp renders it. Here also OSC 777 notify and kitty's OSC 99 where the terminal takes them, none where it shows none, every
 // sequence wrapped for tmux, and a hostile title made harmless in each form
 func TestTheSequencesOfANotification(t *testing.T) {
 	hostile := Note{Title: "done\x1b]0;owned\x07; rm -rf ~\x9b31m", Body: "The reply is ready.\nok\x00", Event: "stop", Session: "s1",

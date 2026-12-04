@@ -14,7 +14,7 @@ type Told struct {
 	Status Status
 	// A call was found
 	Found bool
-	// Words for the person, such as that nothing runs the bot now
+	// Words for the user, such as that nothing runs the bot now
 	Said string
 	// Peer the bot sits in the call on, empty for this computer
 	Node string
@@ -35,7 +35,7 @@ func (m *Meet) JoinAt(ctx context.Context, cfg *config.Config, node string, join
 	}
 	if !m.browser.Launches() {
 		return Told{}, errors.New("No browser can be started by this icebath, so the bot can't join here. Turn the browser tools on, or " +
-			"name a peer that sits in calls.")
+			"give a peer that can join calls.")
 	}
 	st, said, err := m.Join(cfg, joining)
 	if err != nil {
@@ -43,7 +43,7 @@ func (m *Meet) JoinAt(ctx context.Context, cfg *config.Config, node string, join
 	}
 	if st.Mode == meetconfig.Speak && cfg.GetString(meetconfig.VoiceRoute) == meetconfig.Device {
 		if missing := DeviceMissing(ctx); missing != "" {
-			said = strings.TrimSpace(said + " " + missing + " The bot speaks through the page of the call meanwhile.")
+			said = strings.TrimSpace(said + " " + missing + " The bot speaks through the call page in the meantime.")
 		}
 	}
 	return Told{Status: st, Found: true, Said: said}, nil

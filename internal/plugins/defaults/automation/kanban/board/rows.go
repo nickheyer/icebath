@@ -32,7 +32,7 @@ const (
 	Worktree = "worktree"
 )
 
-// Why a task is blocked: it waits on another task, on a person's answer, on something no agent can do, or on a failure that may pass
+// Why a task is blocked: it waits on another task, on a user's answer, on something no agent can do, or on a failure that may pass
 const (
 	Dependency = "dependency"
 	NeedsInput = "needs_input"

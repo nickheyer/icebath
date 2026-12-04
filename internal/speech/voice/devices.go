@@ -71,9 +71,9 @@ func found(name string) (string, bool) {
 
 // What keeps this computer from recording, and what to do about it
 type Problem struct {
-	// A clause in a person's words, such as icebath runs over SSH and reaches no sound server
+	// A clause in a user's words, such as icebath runs over SSH and reaches no sound server
 	Cause string
-	// What to do, a sentence; empty when nothing a person does is known
+	// What to do, a sentence. Empty when nothing a user does is known
 	Fix string
 	// The longer how-to, lines of commands to run, empty for none
 	Detail string
@@ -118,7 +118,7 @@ func termuxMic() string {
 }
 
 // Variables of this machine its audio and its desktop are reached through, which a program of this machine that probes or plays sound
-// needs beside those of Machine; none of them is a profile's
+// needs beside those of Machine. None of them is a profile's
 func audible() []string {
 	names := []string{"XDG_RUNTIME_DIR", "PULSE_SERVER", "PULSE_RUNTIME_PATH", "PULSE_COOKIE", "PIPEWIRE_REMOTE", "PIPEWIRE_RUNTIME_DIR",
 		"DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "WSL_DISTRO_NAME", "WSL_INTEROP", "WSLENV", "TERMUX_VERSION",
@@ -156,7 +156,7 @@ func termuxApp() bool {
 		}
 	}
 	if _, ok := found("termux-microphone-record"); inconclusive && ok {
-		log.Debug().Msg("Termux package-manager probes inconclusive; trusting termux-microphone-record binary on PATH.")
+		log.Debug().Msg("Termux package-manager probes inconclusive, trusting termux-microphone-record binary on PATH.")
 		return true
 	}
 	return false
@@ -244,9 +244,9 @@ func probeLibraries(env *Environment, forwarded bool, recorder string, app bool)
 		return
 	}
 	if len(devices) == 0 {
-		outcome("PortAudio found no sound devices, but recording works through Termux:API.",
+		outcome("PortAudio did not find any sound devices, but recording works through Termux:API.",
 			Problem{Cause: "no microphone or speaker was found", Fix: "Connect a microphone."},
-			"PortAudio found no sound devices, but sound comes from the host, so voice input works.", false)
+			"PortAudio did not find any sound devices, but sound comes from the host, so voice input works.", false)
 	}
 }
 
@@ -264,12 +264,12 @@ func Detect() Environment {
 	}
 	if os.Getenv("SSH_CLIENT") != "" || os.Getenv("SSH_TTY") != "" || os.Getenv("SSH_CONNECTION") != "" {
 		report("icebath runs over SSH, and it can reach a PulseAudio or PipeWire sound server.",
-			Problem{Cause: "icebath runs over SSH and reaches no sound server", Fix: "Point PULSE_SERVER at the sound server of this computer.",
+			Problem{Cause: "icebath runs over SSH and can't reach a sound server", Fix: "Point PULSE_SERVER at this computer's sound server.",
 				Detail: "export XDG_RUNTIME_DIR=/run/user/$(id -u)\nexport PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native"})
 	}
 	if terminal.InContainer() {
 		report("icebath runs in a container, such as Docker, Podman or LXC, and sound comes from the host.",
-			Problem{Cause: "icebath runs in a container with no sound devices", Fix: "Pass the sound server of the host into the container.",
+			Problem{Cause: "icebath runs in a container with no sound devices", Fix: "Pass the host's sound server into the container.",
 				Detail: "PulseAudio: -v $XDG_RUNTIME_DIR/pulse/native:$XDG_RUNTIME_DIR/pulse/native -e PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native\n" +
 					"PipeWire: -e PIPEWIRE_REMOTE=$XDG_RUNTIME_DIR/pipewire-0"})
 	}
@@ -283,7 +283,7 @@ func Detect() Environment {
 				Fix: "Set PULSE_SERVER=unix:/mnt/wslg/PulseServer.", Detail: "Make ~/.asoundrc point ALSA at PulseAudio\n" +
 					"Check it with arecord -d 3 test.wav && aplay test.wav"})
 		default:
-			env.Problems = append(env.Problems, Problem{Cause: "icebath runs in WSL and reaches no sound server of Windows",
+			env.Problems = append(env.Problems, Problem{Cause: "icebath runs in WSL and can't reach the Windows sound server",
 				Fix: "Set PULSE_SERVER=unix:/mnt/wslg/PulseServer.", Detail: "PipeWire: export PIPEWIRE_REMOTE=$XDG_RUNTIME_DIR/pipewire-0\n" +
 					"Check it with arecord -d 3 test.wav && aplay test.wav"})
 		}
@@ -326,7 +326,7 @@ func wslPowershell() bool {
 	return ps && ff
 }
 
-// Rate of the default microphone, half to even, else 16 kHz
+// Rate of the default microphone, half to even, otherwise 16 kHz
 func inputRate(pa portaudio.Audio) int {
 	if info, err := pa.Device(nil, portaudio.Input); err == nil && info.DefaultSampleRate > 0 && !math.IsInf(info.DefaultSampleRate, 1) {
 		return int(math.RoundToEven(info.DefaultSampleRate))
@@ -350,7 +350,7 @@ func (h Hearing) Ready() bool {
 	return h.Recording == nil && h.Recognition == nil
 }
 
-// The one thing to do as the second line of the page of Voice says it, naming the row of that page that does it; empty while voice can hear
+// The one thing to do as the second line of the page of Voice says it, naming the row of that page that does it. Empty while voice can hear
 // you
 func (h Hearing) Line() string {
 	switch {

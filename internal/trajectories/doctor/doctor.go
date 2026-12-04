@@ -21,7 +21,7 @@ func Register(host *doctor.Doctor, tj *trajectories.Trajectories) {
 func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
 		{Name: "trajectories.folder", Title: "Trajectories", Area: doctor.AreaStorage, Order: 70, Run: folder},
-		{Name: "trajectories.jobs", Title: "Compressions of trajectories", Area: doctor.AreaStorage, Order: 71, Run: c.jobs},
+		{Name: "trajectories.jobs", Title: "Trajectory compressions", Area: doctor.AreaStorage, Order: 71, Run: c.jobs},
 	}
 }
 
@@ -40,13 +40,13 @@ func folder(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	}
 	probe, err := os.CreateTemp(at, ".probe-*")
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The folder of the trajectories takes no writes", Detail: doctor.Said(err),
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The trajectories folder is not writable", Detail: doctor.Said(err),
 			Fix: "Make " + dir + " writable by the user icebath runs as, free some disk space, or choose another Folder under " +
 				"Trajectories in /settings.", Key: "unwritable"}}, nil
 	}
 	probe.Close()
 	os.Remove(probe.Name())
-	return []doctor.Finding{{Status: doctor.Good, Text: "The folder of the trajectories takes writes", Detail: dir}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "The trajectories folder is writable", Detail: dir}}, nil
 }
 
 // Compressions that were going on when the icebath that ran them ended, which go on where they were, and those that failed

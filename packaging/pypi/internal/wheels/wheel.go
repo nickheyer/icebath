@@ -28,7 +28,7 @@ const description = "# icebath\n\n" +
 	"their sessions, schedules and memory on this computer.\n\n" +
 	"```sh\npipx install icebath-cli\nicebath\n```\n\n" +
 	"`uv tool install icebath-cli` and `pip install icebath-cli` install it too. The package holds the program itself, built for this " +
-	"computer: nothing of Python runs when icebath starts. Where no build fits, pip builds it from the source with Go.\n\n" +
+	"computer: no Python code runs when icebath starts. Where no build fits, pip builds it from source with Go.\n\n" +
 	"Every other way to install icebath is at https://icebath.app.\n"
 
 // Classifiers of the distribution, each one of PyPI's trove classifiers

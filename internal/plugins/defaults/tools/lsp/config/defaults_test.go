@@ -15,9 +15,9 @@ func TestServersDeclareTheFieldsOfEachServer(t *testing.T) {
 		keys[i] = field.Key
 	}
 	if !slices.Equal(keys, Keys(true)) {
-		t.Fatalf("the servers table declares %v, a server a person added holds %v", keys, Keys(true))
+		t.Fatalf("the servers table declares %v, a server a user added holds %v", keys, Keys(true))
 	}
-	// The section of every server, one icebath knows or one a person added, holds fields the table declares just so
+	// The section of every server, one icebath knows or one a user added, holds fields the table declares just so
 	const prefix = Servers + ".mine"
 	for _, added := range []bool{false, true} {
 		for _, field := range Fields(prefix, added) {
@@ -40,7 +40,7 @@ func TestServersDeclareTheFieldsOfEachServer(t *testing.T) {
 			t.Fatalf("%s is declared secret: %v", field.Key, config.Secretive(field))
 		}
 	}
-	// A server a person added has a whole command line, which names no program to look for
+	// A server a user added has a whole command line, which names no program to look for
 	if at := slices.IndexFunc(entry, func(field config.Setting) bool { return field.Key == Command }); entry[at].Path != nil {
 		t.Fatalf("the command of an entry is declared a path: %+v", entry[at].Path)
 	}

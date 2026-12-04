@@ -22,7 +22,7 @@ var printer = message.NewPrinter(language.English)
 // Name of a property a path says after a dot, any other in brackets
 var bare = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// Why a value does not fit a schema, in words a person reads, such as "steps is 80, more than the most, 50"; empty when it fits. A schema
+// Why a value does not fit a schema, in words a user reads, such as "steps is 80, more than the most, 50". Empty when it fits. A schema
 // that does not compile fits nothing, which Check says on its own
 func Misfit(schema map[string]any, value any) string {
 	compiledSchema, err := compile(schema)
@@ -31,11 +31,11 @@ func Misfit(schema map[string]any, value any) string {
 	}
 	data, err := json.Marshal(value)
 	if err != nil {
-		return "it is no JSON value: " + err.Error()
+		return "it is not valid JSON: " + err.Error()
 	}
 	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
 	if err != nil {
-		return "it is no JSON value: " + err.Error()
+		return "it is not valid JSON: " + err.Error()
 	}
 	var failed *jsonschema.ValidationError
 	if !errors.As(compiledSchema.Validate(instance), &failed) {
@@ -81,7 +81,7 @@ func first(e *jsonschema.ValidationError) *jsonschema.ValidationError {
 	return best
 }
 
-// Where in the value a violation is: it for the whole, else the names and places that lead there, such as items[2].name
+// Where in the value a violation is: it for the whole, otherwise the names and places that lead there, such as items[2].name
 func where(location []string) string {
 	if len(location) == 0 {
 		return "it"
@@ -108,7 +108,7 @@ func isIndex(token string) bool {
 	return err == nil && !strings.HasPrefix(token, "+") && !strings.HasPrefix(token, "-")
 }
 
-// A value as a person reads it in a sentence
+// A value as a user reads it in a sentence
 func shown(value any) string {
 	data, err := json.Marshal(value)
 	if err != nil {
@@ -117,7 +117,7 @@ func shown(value any) string {
 	return string(data)
 }
 
-// A number of a bound as a person reads it
+// A number of a bound as a user reads it
 func number(r *big.Rat) string {
 	if r == nil {
 		return "nothing"
@@ -129,7 +129,7 @@ func number(r *big.Rat) string {
 	return strconv.FormatFloat(f, 'g', -1, 64)
 }
 
-// Values joined as a person lists them, quoted
+// Values joined as a user lists them, quoted
 func quotedList(values []string) string {
 	quoted := make([]string, len(values))
 	for i, value := range values {
@@ -146,23 +146,23 @@ func said(e *jsonschema.ValidationError) string {
 	at := where(e.InstanceLocation)
 	switch k := e.ErrorKind.(type) {
 	case *kind.Type:
-		return fmt.Sprintf("%s is %s where %s is wanted", at, k.Got, strings.Join(k.Want, " or "))
+		return fmt.Sprintf("%s is %s, expected %s", at, k.Got, strings.Join(k.Want, " or "))
 	case *kind.Required:
-		return fmt.Sprintf("%s lacks %s", at, quotedList(k.Missing))
+		return fmt.Sprintf("%s is missing %s", at, quotedList(k.Missing))
 	case *kind.AdditionalProperties:
-		return fmt.Sprintf("%s has %s, which it may not have", at, quotedList(k.Properties))
+		return fmt.Sprintf("%s has %s, which is not allowed", at, quotedList(k.Properties))
 	case *kind.Enum:
 		wanted := make([]string, len(k.Want))
 		for i, want := range k.Want {
 			wanted[i] = shown(want)
 		}
-		return fmt.Sprintf("%s is %s, none of %s", at, shown(k.Got), strings.Join(wanted, ", "))
+		return fmt.Sprintf("%s is %s, expected one of %s", at, shown(k.Got), strings.Join(wanted, ", "))
 	case *kind.Const:
-		return fmt.Sprintf("%s is %s where %s is wanted", at, shown(k.Got), shown(k.Want))
+		return fmt.Sprintf("%s is %s, expected %s", at, shown(k.Got), shown(k.Want))
 	case *kind.Minimum:
-		return fmt.Sprintf("%s is %s, less than the least, %s", at, number(k.Got), number(k.Want))
+		return fmt.Sprintf("%s is %s, below the minimum of %s", at, number(k.Got), number(k.Want))
 	case *kind.Maximum:
-		return fmt.Sprintf("%s is %s, more than the most, %s", at, number(k.Got), number(k.Want))
+		return fmt.Sprintf("%s is %s, above the maximum of %s", at, number(k.Got), number(k.Want))
 	case *kind.ExclusiveMinimum:
 		return fmt.Sprintf("%s is %s, which must be more than %s", at, number(k.Got), number(k.Want))
 	case *kind.ExclusiveMaximum:
@@ -170,27 +170,27 @@ func said(e *jsonschema.ValidationError) string {
 	case *kind.MultipleOf:
 		return fmt.Sprintf("%s is %s, which must be a multiple of %s", at, number(k.Got), number(k.Want))
 	case *kind.MinLength:
-		return fmt.Sprintf("%s is %d characters long, fewer than the least, %d", at, k.Got, k.Want)
+		return fmt.Sprintf("%s is %d characters long, below the minimum of %d", at, k.Got, k.Want)
 	case *kind.MaxLength:
-		return fmt.Sprintf("%s is %d characters long, more than the most, %d", at, k.Got, k.Want)
+		return fmt.Sprintf("%s is %d characters long, above the maximum of %d", at, k.Got, k.Want)
 	case *kind.MinItems:
-		return fmt.Sprintf("%s holds %d items, fewer than the least, %d", at, k.Got, k.Want)
+		return fmt.Sprintf("%s has %d items, below the minimum of %d", at, k.Got, k.Want)
 	case *kind.MaxItems:
-		return fmt.Sprintf("%s holds %d items, more than the most, %d", at, k.Got, k.Want)
+		return fmt.Sprintf("%s has %d items, above the maximum of %d", at, k.Got, k.Want)
 	case *kind.MinProperties:
-		return fmt.Sprintf("%s has %d properties, fewer than the least, %d", at, k.Got, k.Want)
+		return fmt.Sprintf("%s has %d properties, below the minimum of %d", at, k.Got, k.Want)
 	case *kind.MaxProperties:
-		return fmt.Sprintf("%s has %d properties, more than the most, %d", at, k.Got, k.Want)
+		return fmt.Sprintf("%s has %d properties, above the maximum of %d", at, k.Got, k.Want)
 	case *kind.Pattern:
 		return fmt.Sprintf("%s is %s, which does not match the pattern %s", at, strconv.Quote(k.Got), k.Want)
 	case *kind.Format:
-		return fmt.Sprintf("%s is %s, which is no %s", at, shown(k.Got), k.Want)
+		return fmt.Sprintf("%s is %s, which is not a valid %s", at, shown(k.Got), k.Want)
 	case *kind.UniqueItems:
-		return fmt.Sprintf("%s holds the same item at %d and at %d", at, k.Duplicates[0], k.Duplicates[1])
+		return fmt.Sprintf("%s has the same item at %d and at %d", at, k.Duplicates[0], k.Duplicates[1])
 	case *kind.AnyOf, *kind.OneOf:
-		return fmt.Sprintf("%s fits none of the shapes it may take", at)
+		return fmt.Sprintf("%s matches none of the allowed shapes", at)
 	case *kind.FalseSchema:
-		return fmt.Sprintf("%s may not be there at all", at)
+		return fmt.Sprintf("%s is not allowed", at)
 	}
 	return at + ": " + e.ErrorKind.LocalizedString(printer)
 }

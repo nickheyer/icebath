@@ -17,20 +17,20 @@ import (
 
 // What happened last in the session a window shows, which what reacts to the window reads
 type doings struct {
-	// When the reply under way began, whether it was stopped, and when a reply last ended well, when one failed, when the person last sent
+	// When the reply under way began, whether it was stopped, and when a reply last ended well, when one failed, when the user last sent
 	// the session a message and when anything last happened in it
 	began, ended, failed, said, last time.Time
 	stopped                          bool
 	// The reply that ended last left every task of its list done
 	finished bool
-	// What the person's last message said
+	// What the user's last message said
 	message string
-	// Text of the composer as last seen and when it last changed, the person typing for a while after
+	// Text of the composer as last seen and when it last changed, the user typing for a while after
 	draft string
 	typed time.Time
 }
 
-// How long after the composer last changed the person counts as typing
+// How long after the composer last changed the user counts as typing
 const typingFor = 2500 * time.Millisecond
 
 // What the session the window shows does now and what last happened in it, as its transcript has it, and where on the screen it shows
@@ -44,8 +44,8 @@ func (c *chat) Doing() tui.Activity {
 }
 
 // Cell of the screen where what the session does shows, as the window was last drawn: the middle of the approval or the question that
-// waits, else the cursor of the composer while the person types, else the end of the newest line in view while a reply is under way;
-// false for none, or for a window not drawn yet. Notes the composer's text as it reads it, so typing is known by its changes
+// waits, otherwise the cursor of the composer while the user types, otherwise the end of the newest line in view while a reply is under
+// way; false for none, or for a window not drawn yet. Notes the composer's text as it reads it, so typing is known by its changes
 func (c *chat) spot(waiting bool) (image.Point, bool) {
 	now := time.Now()
 	if draft := c.composer.Value(); draft != c.did.draft {
@@ -70,7 +70,7 @@ func (c *chat) spot(waiting bool) (image.Point, bool) {
 }
 
 // Notes what an event of the session's stream says happened: a reply beginning, failing, being stopped or ending well, and the moment
-// anything happened; what a stream replays as it opens happened before and notes nothing
+// anything happened. What a stream replays as it opens happened before and notes nothing
 func (c *chat) noted(response *agentv1.WatchResponse, replay, busy bool) {
 	if replay {
 		return
@@ -90,7 +90,7 @@ func (c *chat) noted(response *agentv1.WatchResponse, replay, busy bool) {
 	}
 }
 
-// Notes a message the person sent the session from this window; a slash word is no message
+// Notes a message the user sent the session from this window. A slash word is no message
 func (c *chat) wrote(text string) {
 	if text = strings.TrimSpace(text); text == "" || strings.HasPrefix(text, "/") {
 		return
@@ -99,7 +99,7 @@ func (c *chat) wrote(text string) {
 	c.did.said, c.did.message, c.did.last = now, text, now
 }
 
-// Whether the newest call in the last reply of a tool that keeps a list of tasks left every task of it done; false when no call of such
+// Whether the newest call in the last reply of a tool that keeps a list of tasks left every task of it done. false when no call of such
 // a tool in the reply tells
 func (c *chat) tasksDone() bool {
 	t := &c.log

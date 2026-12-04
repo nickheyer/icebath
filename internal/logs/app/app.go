@@ -26,15 +26,15 @@ const Screen = "logs"
 const recordsContext = "logs.records"
 
 var logsKeys = []keys.Action{
-	{ID: "logs.level", Context: recordsContext, Label: "level", Doc: "Show the records from the next level up: every one, info, warnings, errors",
+	{ID: "logs.level", Context: recordsContext, Label: "level", Doc: "Cycle the minimum level: all, info, warnings, errors",
 		Default: []string{"l"}},
-	{ID: "logs.part", Context: recordsContext, Label: "part", Doc: "Show the records of one part of icebath, or of every part",
+	{ID: "logs.part", Context: recordsContext, Label: "part", Doc: "Filter records by component",
 		Default: []string{"o"}},
-	{ID: "logs.session", Context: recordsContext, Label: "session", Doc: "Show the records of one session, or of every session",
+	{ID: "logs.session", Context: recordsContext, Label: "session", Doc: "Filter records by session",
 		Default: []string{"s"}},
 	{ID: "logs.since", Context: recordsContext, Label: "since", Doc: "Show the records from a time on",
 		Default: []string{"t"}},
-	{ID: "logs.search", Context: recordsContext, Label: "search", Doc: "Show the records of the whole log that hold every word you type",
+	{ID: "logs.search", Context: recordsContext, Label: "search", Doc: "Search the whole log for records with all the typed words",
 		Default: []string{"f"}},
 	{ID: "logs.older", Context: recordsContext, Label: "older", Doc: "Read the files the log turned over to as well, or the log alone",
 		Default: []string{"h"}},
@@ -62,7 +62,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Usage: "[list | <log>] [<lines>] [--level <level>] [--component <part>] [--session <id>] [--since <time>] [--search <words>] " +
 			"[--older] [@profile]",
 		Actions: logsKeys,
-		Where:   map[string]string{recordsContext: "the records of a log"},
+		Where:   map[string]string{recordsContext: "log records"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, words := profile.Split(argument)
 			c := &catalog{kit: kit, service: service, profile: name}
@@ -99,7 +99,7 @@ func (c *catalog) open(words string) tea.Cmd {
 		Columns: []render.Column{{Max: 32}, {Flex: 1}, {Right: true}, {Right: true}},
 		Yield:   []int{1},
 		Intro: func() []string {
-			return []string{"The logs of icebath and of what it runs on this computer. Open one to read it as it grows."}
+			return []string{"Logs from icebath and the programs it runs on this computer."}
 		},
 		Rows: func() [][]string {
 			out := make([][]string, len(c.listed))

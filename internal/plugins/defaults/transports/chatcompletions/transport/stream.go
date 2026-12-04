@@ -44,7 +44,7 @@ type stream struct {
 	scrub *transport.Scrubber
 	// Reasoning streamed in its own fields, which the text's reasoning blocks then don't repeat
 	native bool
-	// Something of the reply reached the person, and visible text did
+	// Something of the reply reached the user, and visible text did
 	delivered bool
 	visible   bool
 

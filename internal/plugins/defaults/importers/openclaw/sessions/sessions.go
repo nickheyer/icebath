@@ -35,8 +35,8 @@ func (registrant) Importers() []sessions.Importer {
 	return []sessions.Importer{{Name: Name, Title: "OpenClaw", Root: root, Files: files, Owns: owns, Parse: parse}}
 }
 
-// Folder of the agents of OpenClaw: in the folder OPENCLAW_STATE_DIR names, else the first of its folders there in the home folder of the
-// profile, else the current one's
+// Folder of the agents of OpenClaw: in the folder OPENCLAW_STATE_DIR names, otherwise the first of its folders there in the home folder of
+// the profile, otherwise the current one's
 func root(getenv func(string) string) string {
 	if named := strings.TrimSpace(getenv("OPENCLAW_STATE_DIR")); named != "" {
 		if path := fsx.ExpandFrom(named, getenv); fsx.IsDir(path) {
@@ -78,7 +78,7 @@ func stamp(value any) *timestamppb.Timestamp {
 	return nil
 }
 
-// The conversation of a session file: the header of the session for its id and folder, then each message of the person, the agent and
+// The conversation of a session file: the header of the session for its id and folder, then each message of the user, the agent and
 // the tools, read whether a line holds the message itself or carries it under message
 func parse(path string) (*sessions.Imported, error) {
 	objects, modified, err := sessions.Lines(path)

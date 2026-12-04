@@ -13,7 +13,7 @@ const imageTokens = 1500
 var imageParts = []string{"image", "image_url", "input_image"}
 
 // Rough tokens of the context a request body holds, about four characters a token: its messages and tools, a Responses body's input,
-// instructions and tools, else all of it; each picture at a flat price
+// instructions and tools, otherwise all of it. Each picture at a flat price
 func Tokens(body map[string]any) int {
 	if messages, ok := body["messages"]; ok {
 		return (chars(messages) + chars(body["tools"])) / 4

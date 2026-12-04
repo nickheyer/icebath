@@ -134,7 +134,7 @@ func (b *bot) resting(chat string) bool {
 }
 
 // Notes how showing typing in the chat went: a failure that passes, such as Telegram asking for a wait or being out of reach, leaves the
-// chat without typing for a while, as long as Telegram asked; anything else shows it again from the next time
+// chat without typing for a while, as long as Telegram asked. Anything else shows it again from the next time
 func (b *bot) typed(chat string, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

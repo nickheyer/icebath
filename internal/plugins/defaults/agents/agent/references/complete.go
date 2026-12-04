@@ -93,7 +93,7 @@ func Entries(folder, typed string, limit int, folders bool) []Entry {
 }
 
 // Entries of the folder a typed path names as offers after the prefix, in the style it was typed: from the session's folder, from the home
-// with ~, or whole; quoted as it was, or once a name holds a space
+// with ~, or whole. Quoted as it was, or once a name holds a space
 func entries(ask references.Ask, prefix, typed string, limit int, folders bool) []references.Offer {
 	quote := ""
 	if typed != "" && strings.IndexByte("`\"'", typed[0]) >= 0 {
@@ -125,7 +125,7 @@ func entries(ask references.Ask, prefix, typed string, limit int, folders bool) 
 }
 
 // Files and folders of the session's folder a word typed after an @ with no prefix matches by name: the name itself, its start, a part of
-// it, a part of the path, then its letters in order; files offered as @file and folders as @folder
+// it, a part of the path, then its letters in order. Files offered as @file and folders as @folder
 func (b *builtin) matches(ctx context.Context, ask references.Ask, typed string, limit int) []references.Offer {
 	if ask.Folder == "" {
 		return nil

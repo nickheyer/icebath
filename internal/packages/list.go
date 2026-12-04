@@ -29,7 +29,7 @@ func (s Standing) installed() bool {
 	return s == Current || s == Outdated || s == Broken
 }
 
-// A program a person can install: a package, or a Python set a feature runs in, with how it stands on this computer, the feature that needs
+// A program a user can install: a package, or a Python set a feature runs in, with how it stands on this computer, the feature that needs
 // it and what the profile chose of it
 type Program struct {
 	Name, Title, About, Feature string
@@ -38,7 +38,7 @@ type Program struct {
 	Unsupported string
 	// A Python set rather than a program of its own: installed, updated and removed, never pinned to a version
 	Python bool
-	// Version installed, empty when none is; the one pinned, empty when there is none; and the one this build pins
+	// Version installed, empty when none is. The one pinned, empty when there is none. And the one this build pins
 	Version, Pinned, Build string
 	// Installed only when asked for, and installed with the others though optional
 	Optional, Default bool
@@ -50,11 +50,11 @@ type Program struct {
 	Shared bool
 	// A Python set worked out again for newer packages than this build pins
 	Updated bool
-	// What is installed that needs it, as a person calls each, which keeps it from being removed
+	// What is installed that needs it, as a user calls each, which keeps it from being removed
 	NeededBy []string
 }
 
-// Every program and Python set a person can install with how each stands and what the profile of the settings chose of it, read once without
+// Every program and Python set a user can install with how each stands and what the profile of the settings chose of it, read once without
 // running, hashing or changing anything
 func (h *Packages) List(cfg *config.Config) ([]Program, error) {
 	l := h.lock()
@@ -157,7 +157,7 @@ func (h *Packages) dependents(names []string, standings map[string]Standing, tar
 	return out
 }
 
-// What is installed that needs a package, as a person calls each: the programs it goes before, and every Python set for the Python and
+// What is installed that needs a package, as a user calls each: the programs it goes before, and every Python set for the Python and
 // uv they run on
 func needing(name string, dependents map[string][]string, sets []ExtraState) []string {
 	out := slices.Clone(dependents[name])

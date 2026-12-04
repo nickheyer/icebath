@@ -76,7 +76,7 @@ func (s *Store) commits(name string) ([]string, error) {
 }
 
 // Builds the kept snapshots again on one another with their trees, dates and reasons, then moves the ref only if it did not move
-// meanwhile; the garbage collected now, or left for the next cleanup
+// meanwhile. The garbage collected now, or left for the next cleanup
 func (s *Store) rewrite(name string, original, keep []string, collect bool) error {
 	parent := ""
 	for _, sha := range keep {
@@ -86,7 +86,7 @@ func (s *Store) rewrite(name string, original, keep []string, collect bool) erro
 		}
 		fields := strings.SplitN(metadata, "\x00", 4)
 		if len(fields) != 4 {
-			return errors.New("The record of the checkpoint " + sha + " is not valid.")
+			return errors.New("The checkpoint record " + sha + " is not valid.")
 		}
 		args := []string{"commit-tree", fields[0], "--no-gpg-sign", "-m", fields[3]}
 		if parent != "" {
@@ -96,11 +96,11 @@ func (s *Store) rewrite(name string, original, keep []string, collect bool) erro
 			return err
 		}
 		if parent == "" {
-			return errors.New("git made no checkpoint.")
+			return errors.New("git did not create a checkpoint.")
 		}
 	}
 	if parent == "" {
-		return errors.New("The last checkpoint of a project cannot be removed.")
+		return errors.New("A project's last checkpoint cannot be removed.")
 	}
 	if _, err := s.must(step{}, "update-ref", name, parent, original[len(original)-1]); err != nil {
 		return err
@@ -224,7 +224,7 @@ type PruneOptions struct {
 	Orphans bool
 	// Megabytes the store is brought within, none for zero
 	MaxTotalMB int
-	// Projects, by hash, whose folder being gone lets them go; nil lets every one
+	// Projects, by hash, whose folder being gone lets them go. nil lets every one
 	Allow map[string]bool
 }
 
@@ -334,7 +334,7 @@ func (s *Store) settle(deleted bool, limit int64, pruned *Pruned) error {
 	}
 	if !fits {
 		pruned.Errors++
-		log.Warn().Msg("Checkpoint store remains over its size cap; minimum history retained")
+		log.Warn().Msg("Checkpoint store remains over its size cap with minimum history retained")
 	}
 	return nil
 }
@@ -419,7 +419,7 @@ func (s *Store) footprint(taken int64) string {
 	if !s.enabled || s.totalMB <= 0 || taken < int64(s.totalMB)*1024*1024 {
 		return ""
 	}
-	return fmt.Sprintf("Checkpoints take up %s, more than the limit of %s. The newest checkpoint of each project is always kept. If you "+
+	return fmt.Sprintf("Checkpoints use %s, more than the %s limit. Each project's newest checkpoint is always kept. If you "+
 		"don't use /rollback, turn off Save in /settings under Tools › Checkpoints and clear them in /checkpoints. If you do, lower "+
 		"Retention or raise Disk there in /settings.", strs.Size(float64(taken)),
 		s.told(checkpointsconfig.MaxTotalSize, strs.Size(float64(s.totalMB)*1024*1024)))
@@ -498,7 +498,7 @@ func (s *Store) Status(ctx context.Context) Status {
 	return status
 }
 
-// Projects of the store, each with its count of snapshots and whether its folder is there, several counted side by side; a count git
+// Projects of the store, each with its count of snapshots and whether its folder is there, several counted side by side. A count git
 // can't give, such as of a project with no snapshot or once the context ended, is none
 func (s *Store) counted(ctx context.Context, metas []project) []ProjectStatus {
 	if len(metas) == 0 {

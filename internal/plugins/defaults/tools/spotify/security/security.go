@@ -25,7 +25,7 @@ func (c checks) Checks(*config.Config) []security.Check {
 	}
 }
 
-// Whether people other than its owner may read or change the sign-in or its folder: its tokens play, read and change the person's Spotify
+// Whether people other than its owner may read or change the sign-in or its folder: its tokens play, read and change the user's Spotify
 // account, its playlists and library, from anywhere
 func readable(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var open []string
@@ -45,18 +45,18 @@ func readable(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 	if len(open) == 0 {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.High, Title: "Others can " + reach.Said() + " the Spotify sign-in of the profile",
+	return []security.Finding{{Severity: security.High, Title: "Others can " + reach.Said() + " the profile's Spotify sign-in",
 		About: reach.Subject() + " can " + reach.Said() + " " + open[0] + ", whose tokens play music on the account and read and change its " +
 			"playlists and library from any computer until Spotify takes them back.",
-		Fix:     "Make the Spotify folder of the profile yours alone, or sign out in /spotify and take the access back at spotify.com/account/apps.",
-		Repairs: "Makes the Spotify folder of the profile and the sign-in in it yours alone.",
+		Fix:     "Make the profile's Spotify folder private, or sign out in /spotify and revoke the access at spotify.com/account/apps.",
+		Repairs: "Makes the profile's Spotify folder and its sign-in private.",
 		Repair: func(context.Context) (string, error) {
 			for _, path := range open {
 				if err := security.Private(path); err != nil {
 					return "", err
 				}
 			}
-			return "The Spotify sign-in is yours alone now.", nil
+			return "The Spotify sign-in is private now.", nil
 		}}}, nil
 }
 
@@ -71,7 +71,7 @@ func (c checks) scopes(_ context.Context, cfg *config.Config) ([]security.Findin
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.Low, Title: "The Spotify sign-in allows more than the Spotify tools use",
-		About: "It holds " + strings.Join(beyond, ", ") + ", which no tool of icebath uses, so whoever gets its tokens may do more with the " +
+		About: "It includes " + strings.Join(beyond, ", ") + ", which icebath's tools do not use, so anyone with its tokens can do more with the " +
 			"account than icebath ever does.",
 		Fix: "Take those out of Permissions asked in /spotify, then sign in to Spotify again there."}}, nil
 }

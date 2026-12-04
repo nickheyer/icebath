@@ -13,7 +13,7 @@ import (
 )
 
 // Writes data to path whole or not at all, through a temporary file beside it that is flushed and renamed over it, so a reader sees the
-// old bytes or the new and a crash leaves one of them; the file gets perm, and its folder, made when missing, may be entered by whoever
+// old bytes or the new and a crash leaves one of them. The file gets perm, and its folder, made when missing, may be entered by whoever
 // may read the file
 func Write(path string, data []byte, perm os.FileMode) error {
 	return write(path, data, perm, perm)
@@ -130,7 +130,7 @@ func ExpandHome(path string) string {
 	return Expand(path, home)
 }
 
-// Path with a leading ~ standing for the home folder given expanded, such as the HOME a profile or a child process is handed; left as it is
+// Path with a leading ~ standing for the home folder given expanded, such as the HOME a profile or a child process is handed. Left as it is
 // when home is empty
 func Expand(path, home string) string {
 	if home == "" || path != "~" && !strings.HasPrefix(path, "~/") && !(runtime.GOOS == "windows" && strings.HasPrefix(path, `~\`)) {
@@ -148,7 +148,7 @@ func ExpandFrom(path string, getenv func(name string) string) string {
 	return ExpandHome(path)
 }
 
-// Path as a person reads it, the user's home folder at its start written ~, the path cleaned and left as it is outside the home folder
+// Path as a user reads it, the user's home folder at its start written ~, the path cleaned and left as it is outside the home folder
 func Tilde(path string) string {
 	path = filepath.Clean(path)
 	home, err := os.UserHomeDir()
@@ -188,7 +188,7 @@ func Resolved(path string) string {
 	return followed(path)
 }
 
-// Path as a person writes it, a leading ~ standing for the user's home folder, made whole with its links followed as Resolved follows them
+// Path as a user writes it, a leading ~ standing for the user's home folder, made whole with its links followed as Resolved follows them
 func Written(path string) string {
 	return Resolved(ExpandHome(path))
 }

@@ -21,7 +21,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Name the web_search tool goes by on xAI when the person's own search backend runs it, since xAI keeps web_search for its own
+// Name the web_search tool goes by on xAI when the user's own search backend runs it, since xAI keeps web_search for its own
 const xaiWebSearch = "icebath_web_search"
 
 // One request shaped for the Responses API
@@ -53,7 +53,7 @@ type prepared struct {
 	flex bool
 }
 
-// Kind of the route as its provider has it, its settings resolved, else as its plugin registers it
+// Kind of the route as its provider has it, its settings resolved, otherwise as its plugin registers it
 func (c *client) kind(cfg *config.Config) provider.Spec {
 	if instance, ok := c.r.providers.Instance(cfg, c.route.Provider); ok && instance.ID == c.route.Provider && instance.Spec.Name == c.route.Spec {
 		return instance.Spec
@@ -226,8 +226,8 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 }
 
 // Headers of the request: icebath's user agent, the route's own, those the kind and the kind claiming its address set for the request, the
-// request's own, those every request to the provider carries and the credential; on the official Codex backend the kinds' again, its
-// identity kept over anything that replaced it; an error in words for a header the provider adds that can't be sent
+// request's own, those every request to the provider carries and the credential. On the official Codex backend the kinds' again, its
+// identity kept over anything that replaced it. An error in words for a header the provider adds that can't be sent
 func (c *client) headers(p *prepared, extra map[string]string) (http.Header, error) {
 	h := http.Header{}
 	agent := "IcebathAgent"
@@ -272,8 +272,8 @@ func (c *client) headers(p *prepared, extra map[string]string) (http.Header, err
 	return h, nil
 }
 
-// Tools of the request as the Responses API takes them: web_search swapped for the provider's own server side search when the person's
-// search backend is the provider's, or sent under another name on xAI where its own search keeps the name; the names the kind keeps for its
+// Tools of the request as the Responses API takes them: web_search swapped for the provider's own server side search when the user's
+// search backend is the provider's, or sent under another name on xAI where its own search keeps the name. The names the kind keeps for its
 // own tools sent under other names
 func (c *client) tools(p *prepared, defs []map[string]any) ([]map[string]any, map[string]string) {
 	var tools []map[string]any
@@ -314,7 +314,8 @@ func (c *client) tools(p *prepared, defs []map[string]any) ([]map[string]any, ma
 }
 
 // Effort a request reasons at and whether it reasons: medium unless asked otherwise, clamped onto what the route takes, which on xAI is the
-// kind's list, else the kind's own declared list, else OpenAI's for the model's generation; off when asked none and the route takes none
+// kind's list, otherwise the kind's own declared list, otherwise OpenAI's for the model's generation. Off when asked none and the route
+// takes none
 func (c *client) reasoning(ctx context.Context, p *prepared, model string) (string, bool) {
 	ask := p.call.Ask
 	effort := cmp.Or(ask.Effort, "medium")
@@ -363,7 +364,7 @@ func rejectsReasoning(model string) bool {
 }
 
 // Reasoning and include fields of the body: the effort with a summary and the encrypted reasoning back, every turn's reasoning on the models
-// of api.openai.com that keep it; on xAI the encrypted reasoning and the effort where its model takes one; the kind's own reasoning field
+// of api.openai.com that keep it. On xAI the encrypted reasoning and the effort where its model takes one. The kind's own reasoning field
 // where it gives one; none, or effort none, when off
 func (c *client) reasoningFields(p *prepared, effort string, enabled, encrypted bool) map[string]any {
 	include := []any{}

@@ -109,7 +109,7 @@ func decodeJSON(raw []byte) map[string]any {
 }
 
 // Changes a cache file of entries under its lock, so two processes never write over each other: fresh gives the entries of the file
-// kept as they are, then the one given is set; a file that does not read as JSON is begun again
+// kept as they are, then the one given is set. A file that does not read as JSON is begun again
 func updateCache(path string, fresh func(entry map[string]any) bool, key string, value map[string]any) error {
 	return fsx.Update(path, 0o600, func(old []byte) ([]byte, error) {
 		data := map[string]any{}

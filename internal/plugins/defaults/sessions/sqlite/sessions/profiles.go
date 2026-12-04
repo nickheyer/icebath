@@ -62,8 +62,8 @@ func rekeyJSON(text, old, renamed, oldNS, newNS string) string {
 	return string(data)
 }
 
-// Moves every session of a profile, the keys of its chats and its routes to its new name, at once; refused when the new name already holds a
-// session title or a route the move would collide with
+// Moves every session of a profile, the keys of its chats and its routes to its new name, at once. Refused when the new name already holds
+// a session title or a route the move would collide with
 func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 	if old == renamed {
 		return nil

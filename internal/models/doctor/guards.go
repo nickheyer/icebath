@@ -27,9 +27,9 @@ func (c checks) guards(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		if len(stopping) == 0 {
 			continue
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: model + ", picked as " + picked.Where + ", is one the guards warn of, so " +
-			"runs nobody watches refuse it", Detail: warnings(stopping), Key: key,
-			Fix: "Confirm it, which adds it to Models not asked about in Model guards of /settings, or pick another model in " + picked.Where +
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: model + ", picked as " + picked.Where + ", has guard warnings, so " +
+			"unattended runs refuse it", Detail: warnings(stopping), Key: key,
+			Fix: "Confirm it, which adds it to Models not asked about under Model guards in /settings, or pick another model in " + picked.Where +
 				". " + g.Text(),
 			Repair: func(context.Context) (string, error) {
 				if err := c.models.Allow(cfg, g); err != nil {

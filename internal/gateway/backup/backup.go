@@ -45,7 +45,7 @@ func (k kept) Restored(scope backup.Scope) error {
 	}
 	for _, name := range names {
 		if err := k.gateway.Stop(name); err != nil {
-			log.Warn().Str("profile", name).Err(err).Msg("The chat apps of a profile could not be stopped to connect again after a restore")
+			log.Warn().Str("profile", name).Err(err).Msg("A profile's chat apps could not be stopped for a reconnect after a restore")
 		}
 	}
 	return nil

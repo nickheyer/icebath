@@ -66,10 +66,11 @@ type Target struct {
 	State        string
 	Detail       string
 	Instructions string
-	// Link the person opens to sign in, empty when none is needed, and the sign in it belongs to, which takes the address the browser ended on
+	// Link the user opens to sign in, empty when none is needed, and the sign in it belongs to, which takes the address the browser ended
+	// on
 	ConnectURL string
 	Signin     string
-	// Values the person gives before an install, those that have none yet
+	// Values the user gives before an install, those that have none yet
 	Required []mcp.EnvSpec
 	// Names of the tools it connected with, and why they could not be listed though it signed in
 	Tools          []string
@@ -128,7 +129,7 @@ func newOperations(m *Manager) *operations {
 	return &operations{m: m, open: map[string]*Operation{}, watchers: map[chan *Operation]watching{}}
 }
 
-// Watches the operations of a session of the profile, of every session of it for an empty one, until ctx ends; each change sends a copy
+// Watches the operations of a session of the profile, of every session of it for an empty one, until ctx ends. Each change sends a copy
 // of the operation
 func (o *operations) Watch(ctx context.Context, profile, session string) <-chan *Operation {
 	w := watching{profile: profile, session: session}
@@ -223,7 +224,7 @@ func (op *Operation) target(name string) *Target {
 
 func resolved(state string) bool { return state == TargetConnected || state == TargetSkipped }
 
-// Moves a target, refusing a move the operation's rules do not allow; false once the operation settled
+// Moves a target, refusing a move the operation's rules do not allow. false once the operation settled
 func (op *Operation) move(name, to string, update func(t *Target)) bool {
 	op.mu.Lock()
 	t := op.target(name)
@@ -409,8 +410,8 @@ func (m *Manager) validNames(cfg *config.Config, action string, names []string) 
 	return out
 }
 
-// Runs one manage_connections call: with an app watching, a card the person works through until every server is connected or skipped, or
-// the deadline; without, every target at once, the result carrying the links the person opens
+// Runs one manage_connections call: with an app watching, a card the user works through until every server is connected or skipped, or
+// the deadline; without, every target at once, the result carrying the links the user opens
 func (m *Manager) manage(ctx context.Context, call *tools.Call) string {
 	action := strings.ToLower(strings.TrimSpace(fmt.Sprint(orNil(call.Args["action"]))))
 	names, problem := targetNames(call.Args["connectors"])
@@ -501,7 +502,7 @@ func (m *Manager) close(op *Operation) {
 	}
 }
 
-// First step of each target: an authorize starts its sign in, an install asks for the values it lacks; authorize targets start together and
+// First step of each target: an authorize starts its sign in, an install asks for the values it lacks. Authorize targets start together and
 // their links are waited for once
 func (m *Manager) prepare(ctx context.Context, op *Operation) {
 	var wg sync.WaitGroup
@@ -699,7 +700,7 @@ func (m *Manager) Respond(profile, id string, answers []Answer, settle bool) err
 	return nil
 }
 
-// A target the person skipped
+// A target the user skipped
 var ErrSkippedTarget = errors.New("You skipped this server.")
 
 // One target's part of the card's answer
@@ -709,7 +710,7 @@ type Answer struct {
 	Env    map[string]string
 }
 
-// Starts a target's work once the person approved it: an authorize signs in again, an install installs with the values given, an enable
+// Starts a target's work once the user approved it: an authorize signs in again, an install installs with the values given, an enable
 // turns the server on and connects it
 func (m *Manager) approve(op *Operation, t *Target, values map[string]string) {
 	ctx := context.Background()
@@ -769,7 +770,7 @@ func (m *Manager) approve(op *Operation, t *Target, values map[string]string) {
 	}
 }
 
-// Installs an entry for a card: with its own OAuth through a sign in, the settings saved once a token came; else probed with the values
+// Installs an entry for a card: with its own OAuth through a sign in, the settings saved once a token came. Else probed with the values
 // given and saved only once it answered
 func (m *Manager) install(ctx context.Context, op *Operation, entry mcp.Entry, values map[string]string) {
 	for k := range values {
@@ -817,7 +818,7 @@ func (m *Manager) install(ctx context.Context, op *Operation, entry mcp.Entry, v
 	}()
 }
 
-// Runs every target at once with no card, the result carrying the links the person opens
+// Runs every target at once with no card, the result carrying the links the user opens
 func (m *Manager) detached(ctx context.Context, op *Operation) string {
 	for _, t := range op.Snapshot().Targets {
 		switch op.Action {
@@ -924,7 +925,7 @@ func (m *Manager) listing(cfg *config.Config, names []string) string {
 			line += ": " + description
 		}
 		if b.Len()+len(line)+1 > 1500 {
-			b.WriteString("…")
+			b.WriteString("...")
 			break
 		}
 		b.WriteString(line + "\n")

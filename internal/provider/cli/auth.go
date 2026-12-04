@@ -49,7 +49,7 @@ type auth struct {
 	signins  []credentials.SignIn
 	// Settings that keep the profile's choice of provider
 	choices []string
-	// Profile -p picked for the command, which every request names; the server's profile in use when it picked none
+	// Profile -p picked for the command, which every request names. The server's profile in use when it picked none
 	profile string
 	// Variable of the environment this computer keeps of a profile, which a sign-in run here reads
 	getenv func(profile, name string) string
@@ -101,9 +101,9 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 		RunE:    run(func(a *auth, args []string) error { return a.add(args[0], add) })}
 	flags := addCmd.Flags()
 	flags.StringVar(&add.kind, "type", "", "How the account signs in: oauth or api-key")
-	flags.StringVar(&add.name, "name", "", "Name of the account, or of an account the provider has to sign in again")
+	flags.StringVar(&add.name, "name", "", "Account name, for a new account or for an existing account to sign in again")
 	flags.BoolVar(&add.rotate, "rotate", false, "Make the new account take turns with the others")
-	flags.BoolVar(&add.makeDefault, "default", false, "Make the new account the one the provider uses")
+	flags.BoolVar(&add.makeDefault, "default", false, "Make the new account the provider's default")
 	flags.IntVar(&add.priority, "priority", -1, "Place in the order accounts are tried, 0 for first")
 	flags.StringVar(&add.key, "api-key", "", "API key to keep, instead of typing it")
 	flags.BoolVar(&add.noBrowser, "no-browser", false, "Do not open a browser to sign in")
@@ -112,30 +112,30 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 
 	var onExhausted string
 	rotation := &cobra.Command{Use: "rotation <provider> [mode] [accounts...]", Short: "Configure account rotation",
-		Long: "Shows which accounts of the provider take turns, or changes it. mode on makes the accounts you name take turns, every account " +
-			"when you name none, and the provider takes turns between them: each new session takes the account with the fewest sessions on " +
-			"it. off stops the ones you name, or with none makes the provider use the account in use alone. --on-exhausted sets what happens " +
-			"when the account in use reaches its limit.",
+		Long: "Shows or changes which provider accounts are in rotation. mode on adds the given accounts to the rotation, or every account " +
+			"when no accounts are given. Each new session then uses the account with the fewest sessions. mode off removes the given accounts, " +
+			"or turns rotation off when no accounts are given. --on-exhausted sets what happens " +
+			"when the current account reaches its limit.",
 		Example: "  icebath auth rotation anthropic on work home",
 		Args:    cobra.MinimumNArgs(1), RunE: run(func(a *auth, args []string) error { return a.rotation(args[0], args[1:], onExhausted) })}
 	rotation.Flags().StringVar(&onExhausted, "on-exhausted", "", "What happens when the account in use reaches its limit: fail or rotate")
 
 	var all bool
 	logout := &cobra.Command{Use: "logout <provider>", Short: "Remove a provider's default account, or all with --all",
-		Long: "Removes the account that the provider uses by default. With --all, logout removes every account of the provider and leaves " +
-			"out every key or sign-in it would find outside them.",
+		Long: "Removes the provider's default account. With --all, logout removes every account for the provider and turns off " +
+			"every key or sign-in that it would find outside its accounts.",
 		Args: cobra.ExactArgs(1),
 		RunE: run(func(a *auth, args []string) error { return a.logout(args[0], all) })}
-	logout.Flags().BoolVar(&all, "all", false, "Remove every account and saved API key of the provider")
+	logout.Flags().BoolVar(&all, "all", false, "Remove every account and saved API key for the provider")
 
 	root.AddCommand(addCmd,
 		&cobra.Command{Use: "list [provider]", Short: "List your accounts at each provider",
-			Long: "Lists the accounts of every provider, or of the one you name, with their names, which one is the default and which take turns.",
+			Long: "Lists the accounts for every provider or for one provider, with their names, the default and the accounts in rotation.",
 			Args: cobra.MaximumNArgs(1),
 			RunE: run(func(a *auth, args []string) error { return a.list(strs.First(args)) })},
 		&cobra.Command{Use: "remove <provider> <target>", Short: "Remove one account",
-			Long: "Removes one account of the provider, and clears every setting and session that named it. target is the account's name or " +
-				"its number in auth list. For a key or sign-in found outside the accounts, remove leaves it out, as auth outside does.",
+			Long: "Removes one provider account, and clears it from every setting and session. target is the account's name or " +
+				"its number in auth list. For a key or sign-in found outside the accounts, remove turns it off, like auth outside.",
 			Args: cobra.ExactArgs(2),
 			RunE: run(func(a *auth, args []string) error { return a.remove(args[0], args[1]) })},
 		&cobra.Command{Use: "use <provider> <target>", Short: "Select a provider's default account",
@@ -151,14 +151,14 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 			RunE: run(func(a *auth, args []string) error { return a.rename(args[0], args[1], args[2]) })},
 		rotation,
 		&cobra.Command{Use: "outside <provider> [source] [on|off]", Short: "Enable or disable externally discovered credentials",
-			Long: "Lists the keys in variables and the sign-ins of other programs that the provider finds outside its accounts, each on or " +
-				"off. Name one with on or off to turn its use on or off.",
+			Long: "Lists the environment variable keys and sign-ins from other programs that the provider finds outside its accounts, each on or " +
+				"off. Add a target with on or off to change it.",
 			Example: "  icebath auth outside anthropic\n  icebath auth outside anthropic claude-code off",
 			Args:    cobra.RangeArgs(1, 3),
 			RunE:    run(func(a *auth, args []string) error { return a.outside(args[0], second(args), third(args)) })},
 		&cobra.Command{Use: "reset <provider> [target]", Short: "Clear cached account limits",
-			Long: "Clears the mark that an account reached its limit, so the provider tries it again. With no target, reset clears every " +
-				"account of the provider.",
+			Long: "Clears an account's reached-limit mark, so the provider tries it again. With no target, reset clears every " +
+				"account for the provider.",
 			Args: cobra.RangeArgs(1, 2),
 			RunE: run(func(a *auth, args []string) error { return a.reset(args[0], second(args)) })},
 		&cobra.Command{Use: "priority <provider> <target> <priority>", Short: "Change the order in which accounts are tried",
@@ -166,7 +166,7 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 			Example: "  icebath auth priority anthropic work 0",
 			Args:    cobra.ExactArgs(3), RunE: run(func(a *auth, args []string) error { return a.priority(args[0], args[1], args[2]) })},
 		&cobra.Command{Use: "refresh <provider> [target]", Short: "Refresh OAuth credentials",
-			Long: "Renews the tokens of an account that signs in with OAuth and ends its wait before the next try. Name the account when the " +
+			Long: "Renews the tokens for an OAuth account and clears its retry delay. Give the account when the " +
 				"provider has more than one.",
 			Args: cobra.RangeArgs(1, 2),
 			RunE: run(func(a *auth, args []string) error { return a.refresh(args[0], second(args)) })},
@@ -179,12 +179,12 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 	var named string
 	var every bool
 	top := &cobra.Command{Use: "logout [provider]", GroupID: cli.GroupModels, Short: "Remove your account at a provider",
-		Long: "Removes the account that the provider uses by default, or with --all every account and saved API key of the provider. " +
+		Long: "Removes the provider's default account, or with --all every account and saved API key for the provider. " +
 			"Without a provider, logout acts on the provider that new sessions use.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: run(func(a *auth, args []string) error { return a.logout(cmp.Or(strs.First(args), named), every) })}
 	top.Flags().StringVar(&named, "provider", "", "Provider to sign out of, instead of the one new sessions use")
-	top.Flags().BoolVar(&every, "all", false, "Remove every account and saved API key of the provider, not only the default")
+	top.Flags().BoolVar(&every, "all", false, "Remove every account and saved API key for the provider, not only the default")
 	return []*cobra.Command{root, top}
 }
 
@@ -242,7 +242,7 @@ func kind(specs []*providerv1.Spec, name string) *providerv1.Spec {
 	return nil
 }
 
-// Provider of the profile the name means: one by its name there, else the first of the kind it names, with that kind
+// Provider of the profile the name means: one by its name there, otherwise the first of the kind it names, with that kind
 func (a *auth) find(name string) (*providerv1.Provider, *providerv1.Spec, []*providerv1.Spec, error) {
 	providers, specs, err := a.state()
 	if err != nil {
@@ -267,7 +267,7 @@ func (a *auth) find(name string) (*providerv1.Provider, *providerv1.Spec, []*pro
 }
 
 // Whether OpenRouter takes its key from OPENROUTER_API_KEY in the profile's environment, as the server finds it: for the profile's
-// OpenRouter provider, else for the kind found ready on the computer the server runs on
+// OpenRouter provider, otherwise for the kind found ready on the computer the server runs on
 func (a *auth) openRouterKey() bool {
 	const variable = "OPENROUTER_API_KEY"
 	found, spec, _, err := a.find("openrouter")
@@ -303,7 +303,7 @@ func (a *auth) unknown(name string, specs []*providerv1.Spec) error {
 // Provider of the profile the name means, an error when there is none
 func (a *auth) provider(name string) (*providerv1.Provider, error) {
 	if strings.TrimSpace(name) == "" {
-		return nil, a.fail("Name a provider. Run `icebath auth list` to see yours.")
+		return nil, a.fail("Give a provider. Run `icebath auth list` to see yours.")
 	}
 	found, spec, specs, err := a.find(name)
 	switch {
@@ -324,7 +324,7 @@ type login struct {
 	outside string
 }
 
-// Name a credential goes by: an account's key, else a key made from the variable or program
+// Name a credential goes by: an account's key, otherwise a key made from the variable or program
 func (l login) name() string {
 	if l.account != nil {
 		return l.account.GetName()
@@ -332,7 +332,7 @@ func (l login) name() string {
 	return providerconfig.KeyOf(credentials.SourceName(l.outside), "outside", func(string) bool { return false })
 }
 
-// Name a credential is shown by: an account's own, else the variable or program
+// Name a credential is shown by: an account's own, otherwise the variable or program
 func (l login) title() string {
 	if l.account != nil {
 		return l.account.GetTitle()
@@ -352,11 +352,11 @@ func logins(p *providerv1.Provider) []login {
 	return out
 }
 
-// Credential the target names: by its key, its number from 1, or a name no other credential shares; the index and the refusal when none
+// Credential the target names: by its key, its number from 1, or a name no other credential shares. The index and the refusal when none
 func target(p *providerv1.Provider, raw string) (int, login, string) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return 0, login{}, "Name an account of " + p.GetName() + ". Run `icebath auth list " + p.GetName() + "` to see them."
+		return 0, login{}, "Give a " + p.GetName() + " account. Run `icebath auth list " + p.GetName() + "` to see them."
 	}
 	rows := logins(p)
 	for i, row := range rows {
@@ -376,7 +376,7 @@ func target(p *providerv1.Provider, raw string) (int, login, string) {
 		return titled[0] + 1, rows[titled[0]], ""
 	case 0:
 	default:
-		return 0, login{}, fmt.Sprintf("More than one account of %s is named “%s”. Name it by its number instead.", p.GetName(), raw)
+		return 0, login{}, fmt.Sprintf("More than one %s account is named “%s”. Use its number instead.", p.GetName(), raw)
 	}
 	if n, err := strconv.Atoi(raw); err == nil {
 		if n >= 1 && n <= len(rows) {
@@ -419,7 +419,7 @@ func (a *auth) values(p *providerv1.Provider) map[string]string {
 
 // ---- add ----
 
-// Signs a new account of the provider in, or an account already there again when --name names one; the server names a new one as the app
+// Signs a new account of the provider in, or an account already there again when --name names one. The server names a new one as the app
 // does, after the name given, who signed in, or the way it signs in
 func (a *auth) add(name string, opts adding) error {
 	found, spec, specs, err := a.find(name)
@@ -534,7 +534,7 @@ func (a *auth) place(p *providerv1.Provider, name string, opts adding, previous 
 	return a.move(p.GetName(), name, opts.priority)
 }
 
-// Name an account of the provider is shown by, read now; its key when it can't be read
+// Name an account of the provider is shown by, read now. Its key when it can't be read
 func (a *auth) title(provider, name string) string {
 	if p, err := a.provider(provider); err == nil {
 		for _, account := range p.GetAccounts() {
@@ -588,17 +588,17 @@ func (a *auth) oauthKinds() []string {
 func noSignIn(kind string, oauth []string) string {
 	switch kind {
 	case "bedrock":
-		return "Bedrock has no sign-in of its own, because AWS signs it in. Run `aws sso login` or `aws configure`, or set AWS_PROFILE, " +
+		return "Bedrock signs in through AWS. Run `aws sso login` or `aws configure`, or set AWS_PROFILE, " +
 			"or add a Bedrock API key with `icebath auth add bedrock --type api-key`."
 	case "vertex":
-		return "Vertex has no sign-in of its own, because Google signs it in. Run `gcloud auth application-default login`, or add a " +
+		return "Vertex signs in through Google. Run `gcloud auth application-default login`, or add a " +
 			"service account file with `icebath auth add vertex`."
 	}
 	return fmt.Sprintf("%s takes only an API key, with no sign-in. Add a key with `icebath auth add %s --type api-key`.\nThese providers "+
 		"have a sign-in: %s.", kind, kind, strings.Join(oauth, ", "))
 }
 
-// Asks for an API key the way auth add does when no plugin adds its own key prompt; a second key of the provider asks its name too, as
+// Asks for an API key the way auth add does when no plugin adds its own key prompt. A second key of the provider asks its name too, as
 // the app does, unless the name was given or the key signs an account in again. The fields and the name
 func (a *auth) key(p *providerv1.Provider, opts adding, title string, again bool) (credentials.Signed, string, error) {
 	key := strings.TrimSpace(opts.key)
@@ -655,7 +655,7 @@ func (a *auth) signIn(p *providerv1.Provider, way *credentials.SignIn, opts addi
 }
 
 // Keeps what a sign-in gave in the account of the name, or in a new account named by the server when none is named, in one write that
-// replaces what the account kept to sign in and the limits it ran into; the account as kept
+// replaces what the account kept to sign in and the limits it ran into. The account as kept
 func (a *auth) store(p *providerv1.Provider, name, title string, signed credentials.Signed) (*providerv1.Account, error) {
 	fields := map[string]string{}
 	for field, value := range signed.Fields {
@@ -786,7 +786,7 @@ func origin(row login) string {
 	return "icebath"
 }
 
-// How a credential signs in, in words; nothing yet for no credential
+// How a credential signs in, in words. Nothing yet for no credential
 func signInWords(auth string) string {
 	switch auth {
 	case "":
@@ -880,7 +880,7 @@ func (a *auth) outside(name, raw, mode string) error {
 			rows = append(rows, []string{login{outside: source}.name(), source, "Off"})
 		}
 		if len(rows) == 0 {
-			a.say("%s finds no key or sign-in outside its accounts.", p.GetDisplayName())
+			a.say("%s did not find a key or sign-in outside its accounts.", p.GetDisplayName())
 			return nil
 		}
 		a.console.Table([]string{"Name", "From", "State"}, rows)
@@ -895,7 +895,7 @@ func (a *auth) outside(name, raw, mode string) error {
 		}
 	}
 	if source == "" {
-		return a.fail("%s finds no key or sign-in named “%s” outside its accounts. Run `icebath auth outside %s` to see them.", p.GetName(), raw,
+		return a.fail("%s did not find a key or sign-in named “%s” outside its accounts. Run `icebath auth outside %s` to see them.", p.GetName(), raw,
 			p.GetName())
 	}
 	switch strings.ToLower(strings.TrimSpace(mode)) {
@@ -929,7 +929,7 @@ func (a *auth) use(name, raw string) error {
 		return err
 	}
 	if strings.TrimSpace(raw) == "" {
-		return a.fail("Name an account, or @rotate. Run `icebath auth list %s` to see them.", p.GetName())
+		return a.fail("Give an account, or @rotate. Run `icebath auth list %s` to see them.", p.GetName())
 	}
 	account := providerconfig.Rotation
 	if raw != providerconfig.Rotation {
@@ -1069,7 +1069,7 @@ func (a *auth) reset(name, raw string) error {
 	if _, err := a.service.Reset(a.ctx, &providerv1.ResetRequest{Profile: a.profile, Provider: p.GetName(), Account: row.account.GetName()}); err != nil {
 		return a.fail("%s", tui.Reason(err))
 	}
-	a.say("✓ Cleared the limits of the %s account %s.", p.GetName(), row.account.GetTitle())
+	a.say("✓ Cleared the limits for the %s account %s.", p.GetName(), row.account.GetTitle())
 	return nil
 }
 
@@ -1101,7 +1101,7 @@ func (a *auth) refresh(name, raw string) error {
 	case len(rows) == 0:
 		return a.fail("%s has no accounts. Add one with `icebath auth add %s`.", p.GetName(), p.GetName())
 	case strings.TrimSpace(raw) == "" && len(rows) != 1:
-		return a.fail("%s has %s, so name the one to renew by its number or name. Run `icebath auth list %s` to see them.", p.GetName(),
+		return a.fail("%s has %s, so give the number or name for the account to renew. Run `icebath auth list %s` to see them.", p.GetName(),
 			strs.Count(len(rows), "account"), p.GetName())
 	case strings.TrimSpace(raw) == "":
 		index, row = 1, rows[0]
@@ -1116,22 +1116,22 @@ func (a *auth) refresh(name, raw string) error {
 	case row.account != nil:
 		account, label = row.account.GetName(), row.account.GetTitle()
 	case !p.GetOutsideUsed():
-		return a.fail("%s is not what %s uses now, so there is nothing of it to renew.", row.outside, p.GetName())
+		return a.fail("%s is not in use by %s, so there is nothing to renew.", row.outside, p.GetName())
 	}
 	renewed, err := a.service.Renew(a.ctx, &providerv1.RenewRequest{Profile: a.profile, Provider: p.GetName(), Account: account})
 	if err != nil {
 		if failure, ok := errors.AsType[*connect.Error](err); ok && failure.Code() == connect.CodeUnimplemented {
 			return a.fail("The %s account %s can't be renewed, because it is not a sign-in that renews.", p.GetName(), label)
 		}
-		return a.fail("The sign-in of the %s account %s could not be renewed: %s. Sign in again with `icebath auth add %s --type oauth`.",
+		return a.fail("The sign-in for the %s account %s could not be renewed: %s. Sign in again with `icebath auth add %s --type oauth`.",
 			p.GetDisplayName(), label, strings.TrimSuffix(tui.Reason(err), "."), p.GetName())
 	}
 	status := cmp.Or(renewed.GetAccount().GetStatus(), "ready")
 	if status == "ready" {
-		a.say("✓ Renewed the sign-in of the %s account %s.", p.GetName(), label)
+		a.say("✓ Renewed the sign-in for the %s account %s.", p.GetName(), label)
 		return nil
 	}
-	a.say("Took the newest sign-in of the %s account %s, which is still %s.", p.GetName(), label, strings.ReplaceAll(status, "_", " "))
+	a.say("Loaded the newest sign-in for the %s account %s, which is still %s.", p.GetName(), label, strings.ReplaceAll(status, "_", " "))
 	return nil
 }
 
@@ -1139,7 +1139,7 @@ func (a *auth) refresh(name, raw string) error {
 
 func (a *auth) status(name string) error {
 	if strings.TrimSpace(name) == "" {
-		return a.fail("Name a provider, such as `icebath auth status openai-codex`.")
+		return a.fail("Give a provider, such as `icebath auth status openai-codex`.")
 	}
 	p, err := a.provider(name)
 	if err != nil {
@@ -1167,7 +1167,7 @@ func (a *auth) status(name string) error {
 // Most sign-ins of other programs a provider is asked to leave out one after another, beside its variables
 const outsidePrograms = 8
 
-// Removes the provider's default account, or every account with all, and its saved keys; the profile's provider of sessions goes back to
+// Removes the provider's default account, or every account with all, and its saved keys. The profile's provider of sessions goes back to
 // none when it named this one and nothing of it is left
 func (a *auth) logout(name string, all bool) error {
 	if strings.TrimSpace(name) == "" {
@@ -1295,7 +1295,7 @@ func (a *auth) interactive() error {
 		return err
 	}
 	a.clouds()
-	choice, ok := a.console.Choose("What do you want to do?", []string{"Add an account", "Remove an account", "Clear the limits of a provider's accounts"})
+	choice, ok := a.console.Choose("What do you want to do?", []string{"Add an account", "Remove an account", "Clear a provider's account limits"})
 	if !ok {
 		return nil
 	}
@@ -1334,7 +1334,7 @@ func (a *auth) clouds() {
 	}
 }
 
-// Provider typed at the prompt, the known ones listed first; false at the end of the input
+// Provider typed at the prompt, the known ones listed first. false at the end of the input
 func (a *auth) pick(prompt string) (string, bool, error) {
 	providers, specs, err := a.state()
 	if err != nil {
@@ -1350,7 +1350,7 @@ func (a *auth) pick(prompt string) (string, bool, error) {
 	slices.Sort(kinds)
 	a.say("\nKinds you can add: %s", strings.Join(kinds, ", "))
 	if len(names) > 0 {
-		a.say("Providers of this profile: %s", strings.Join(names, ", "))
+		a.say("Providers in this profile: %s", strings.Join(names, ", "))
 	}
 	typed, ok := a.console.Input(prompt + ": ")
 	return strings.TrimSpace(typed), ok, nil

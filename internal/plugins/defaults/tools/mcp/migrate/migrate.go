@@ -41,7 +41,7 @@ func valueName(server, name string) string {
 	return strings.Trim(valueChars.ReplaceAllString(strings.ToUpper("MCP_"+server+"_"+name), "_"), "_")
 }
 
-// Name of the server here: its own when the settings take it, else one made of it
+// Name of the server here: its own when the settings take it, otherwise one made of it
 func serverName(v migrate.Server) string {
 	name := strings.ToLower(strings.TrimSpace(v.Name))
 	if config.Named(name) {
@@ -135,7 +135,7 @@ func anyList(values []string) []any {
 }
 
 // Why the server can't be saved: a name or a shape the servers refuse, settings that look like an attack once their values are put in, or
-// a package its launcher runs that OSV lists as malware; empty when it can
+// a package its launcher runs that OSV lists as malware. Empty when it can
 func (l landers) refused(ctx context.Context, cfg *config.Config, name string, v migrate.Server, out map[string]any,
 	values map[string]string) string {
 	if issues := l.manager.Check(name, out); len(issues) > 0 {
@@ -191,7 +191,7 @@ func (l landers) plan(ctx context.Context, cfg *config.Config, thing migrate.Thi
 		fit.State, fit.Does = migrate.Same, "The MCP server "+name+" is set so already"
 	default:
 		fit.State, fit.Held = migrate.Differs, "an MCP server "+name+" set otherwise"
-		fit.Does, fit.Settles = "Sets the MCP server "+name+" as it is there", []migrate.Settle{migrate.Replace, migrate.Rename}
+		fit.Does, fit.Settles = "Imports the MCP server "+name, []migrate.Settle{migrate.Replace, migrate.Rename}
 	}
 	return fit
 }
@@ -235,7 +235,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 		return migrate.Landed{}, errors.New(strs.Sentence(why))
 	}
 	for _, variable := range slices.Sorted(maps.Keys(values)) {
-		// A secret that came without its value is named in the settings, for the person to give on the server's page
+		// A secret that came without its value is named in the settings, for the user to give on the server's page
 		if values[variable] == "" {
 			continue
 		}
@@ -254,21 +254,21 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	landed.Name, landed.Digest = name, digest(l.manager.Stored(cfg, name))
 	switch landed.Did {
 	case migrate.Replaced:
-		landed.Said = "Set the MCP server " + name + " as it was there."
+		landed.Said = "Imported the MCP server " + name + "."
 	default:
 		landed.Said = "Added the MCP server " + name + "."
 	}
 	return landed, nil
 }
 
-// Removes a server the import added, or sets one it changed back, with the values it kept for it; unless it changed since
+// Removes a server the import added, or sets one it changed back, with the values it kept for it. Unless it changed since
 func (l landers) undo(_ context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	held := l.manager.Stored(cfg, landed.Name)
 	if held == nil {
 		return "The MCP server " + landed.Name + " was gone already.", nil
 	}
 	if digest(held) != landed.Digest {
-		return "The MCP server " + landed.Name + " changed since, so it stays as it is.", nil
+		return "The MCP server " + landed.Name + " changed after the import, so it was left alone.", nil
 	}
 	if before, ok := landed.Before.(map[string]any); ok && landed.Did == migrate.Replaced {
 		issues, err := l.manager.Save(cfg, landed.Name, before)
@@ -287,7 +287,7 @@ func (l landers) undo(_ context.Context, cfg *config.Config, landed migrate.Land
 		}
 	}
 	if landed.Did == migrate.Replaced {
-		return "Set the MCP server " + landed.Name + " back as it was.", nil
+		return "Restored the MCP server " + landed.Name + ".", nil
 	}
 	return "Removed the MCP server " + landed.Name + ".", nil
 }

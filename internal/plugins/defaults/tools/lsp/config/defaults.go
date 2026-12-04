@@ -61,15 +61,15 @@ func Fields(prefix string, added bool) []config.Setting {
 	return fields
 }
 
-// Every field a server's entry holds as the servers table declares them, each keyed inside the entry: those of a server a person added,
+// Every field a server's entry holds as the servers table declares them, each keyed inside the entry: those of a server a user added,
 // which holds every field of a server icebath knows and its own file types, project files, language name and description. An entry under
-// a name no server has is read as one a person added
+// a name no server has is read as one a user added
 func ServerFields() []config.Setting {
 	return declared(true)
 }
 
 // Keys of the fields of a server's entry, in the order they are declared: those of a server icebath knows, and for added those of a server
-// a person added, which holds those and its own besides
+// a user added, which holds those and its own besides
 func Keys(added bool) []string {
 	fields := declared(added)
 	keys := make([]string, len(fields))

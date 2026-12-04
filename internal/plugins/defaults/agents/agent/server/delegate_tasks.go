@@ -29,7 +29,7 @@ type task struct {
 	schema any
 	// Images its subagent must see, local paths or addresses
 	images []string
-	// Toolsets its subagent keeps to, of those its parent is offered; none for every one a subagent may use
+	// Toolsets its subagent keeps to, of those its parent is offered. None for every one a subagent may use
 	toolsets []string
 	// Completion bucket of its background unit, grouped for a task that names one
 	group   string
@@ -88,7 +88,7 @@ func normalizeRole(raw any) string {
 	return word
 }
 
-// Tasks of the call from tasks, or from the single goal of an older call, each checked; the error text the model reads when they are bad
+// Tasks of the call from tasks, or from the single goal of an older call, each checked. The error text the model reads when they are bad
 func parseTasks(args map[string]any, topRole string, limit int) ([]*task, string) {
 	rawTasks := args["tasks"]
 	if s, ok := rawTasks.(string); ok {
@@ -190,7 +190,7 @@ func parseTasks(args map[string]any, topRole string, limit int) ([]*task, string
 	return tasks, ""
 }
 
-// Toolsets the tasks name that are no toolset, composite or tool of the profile, in a sentence; empty when every one is known. A subagent
+// Toolsets the tasks name that are no toolset, composite or tool of the profile, in a sentence. Empty when every one is known. A subagent
 // is offered only the tools of its parent, so a toolset its parent lacks gives it nothing whatever the task names
 func (a *Agent) knownToolsets(cfg *config.Config, tasks []*task) string {
 	sets := a.tools.Sets(cfg)
@@ -205,11 +205,11 @@ func (a *Agent) knownToolsets(cfg *config.Config, tasks []*task) string {
 	if len(unknown) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("Unknown toolsets: %s. Name toolsets your own tools belong to, or a composite of them such as coding.",
+	return fmt.Sprintf("Unknown toolsets: %s. Use your own tools' toolsets, or a composite such as coding.",
 		strings.Join(unknown, ", "))
 }
 
-// Toolsets a task keeps its subagent to, as names; refused when they are not a list of names
+// Toolsets a task keeps its subagent to, as names. Refused when they are not a list of names
 func taskToolsets(value any, index int) ([]string, string) {
 	if value == nil {
 		return nil, ""
@@ -222,7 +222,7 @@ func taskToolsets(value any, index int) ([]string, string) {
 	for _, item := range list {
 		name, ok := item.(string)
 		if !ok || strings.TrimSpace(name) == "" {
-			return nil, fmt.Sprintf("Task %d toolsets holds %s, expected a toolset name.", index, jsonKind(item))
+			return nil, fmt.Sprintf("Task %d toolsets contains %s, expected a toolset name.", index, jsonKind(item))
 		}
 		if name = strings.TrimSpace(name); !slices.Contains(out, name) {
 			out = append(out, name)
@@ -278,7 +278,7 @@ func taskImages(raw any, i int) ([]string, string) {
 	return cleaned, ""
 }
 
-// Output schema of a task as a JSON schema object, a JSON text of one decoded; why it is no good, empty when it is or none was given
+// Output schema of a task as a JSON schema object, a JSON text of one decoded. Why it is no good, empty when it is or none was given
 func outputSchema(raw any) (any, string) {
 	if raw == nil {
 		return nil, ""
@@ -327,7 +327,7 @@ func withContract(context string, schema any) string {
 	}
 	block := "OUTPUT CONTRACT (machine-validated):\n" +
 		"Your FINAL response must be ONLY the JSON value that validates against this JSON Schema: no prose before or after it, no code fence, no " +
-		"explanation. Anything else costs a correction turn and, if it fails again, is handed to the caller unvalidated.\n" + string(text)
+		"explanation. Anything else costs a correction turn and, if it fails again, goes to the caller unvalidated.\n" + string(text)
 	if base := strings.TrimRightFunc(context, unicode.IsSpace); base != "" {
 		return base + "\n\n" + block
 	}

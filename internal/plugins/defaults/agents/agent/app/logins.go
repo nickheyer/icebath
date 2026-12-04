@@ -153,14 +153,14 @@ func (c *chat) dropLimit() tea.Cmd {
 	return c.kit.WM.DismissCard(sheet)
 }
 
-// Asks in the window what to do once the account the session is on reached its limit; a newer question takes the place of the one before
+// Asks in the window what to do once the account the session is on reached its limit. A newer question replaces the one before
 func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 	if c.readOnly() {
 		return nil
 	}
 	kit := c.kit
 	id, on := cmp.Or(event.GetSessionId(), c.id), c.on()
-	// The provider by its id in the profile for the server, by the name a person knows it for the words
+	// The provider by its id in the profile for the server, by the name a user knows it for the words
 	name, at, title := event.GetAccount().GetName(), event.GetProvider(), cmp.Or(event.GetProviderTitle(), event.GetProvider())
 	when := ""
 	if event.GetResets() != nil {
@@ -233,7 +233,7 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 				return setAccount(&agentv1.SetAccountRequest{SessionId: id, Provider: at, OnExhausted: providerconfig.Rotate, Retry: true, Profile: on},
 					"Your last message is sent again.")
 			}},
-			loginAction{"Always move on at " + title, "move to the next account by itself from now on, in every session of the profile", "move on",
+			loginAction{"Always move on at " + title, "switch to the next account automatically from now on, in every session for the profile", "move on",
 				func() tea.Cmd {
 					menu := c.menuProfile()
 					return tui.Async(func() func() tea.Cmd {
@@ -243,7 +243,7 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 							if err != nil {
 								return refuse(tui.Reason(err))
 							}
-							return wait(true, "Accounts of "+title+" now move on when one runs out. Your last message is sent again.")
+							return wait(true, title+" accounts now switch automatically when one runs out. Your last message is sent again.")
 						}
 					})
 				}})

@@ -31,7 +31,7 @@ const worktreeContext = "worktree"
 var worktreeKeys = []keys.Action{
 	{ID: "worktree.restore", Context: worktreeContext, Label: "restore", Doc: "Make the highlighted archived worktree again", Default: []string{"enter"}},
 	{ID: "worktree.preview", Context: worktreeContext, Label: "preview", Doc: "Show what a prune would delete, without deleting it", Default: []string{"d"}},
-	{ID: "worktree.prune", Context: worktreeContext, Label: "prune", Doc: "Delete the worktrees and merged branches that hold no work", Default: []string{"p"}},
+	{ID: "worktree.prune", Context: worktreeContext, Label: "prune", Doc: "Delete the worktrees and merged branches without unsaved work", Default: []string{"p"}},
 }
 
 type screens struct {
@@ -80,7 +80,7 @@ type worktree struct {
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
-	// Folder the session works in, else the terminal's, read once
+	// Folder the session works in, otherwise the terminal's, read once
 	cwd   string
 	audit *worktreesv1.AuditResponse
 	// Whether the folder is in a git repository, known once it was checked
@@ -88,7 +88,7 @@ type worktree struct {
 	loaded bool
 	err    error
 	rows   []entry
-	// Count of the notes of work in flight the list put under it, so a read again on the person's word clears its own note alone
+	// Count of the notes of work in flight the list put under it, so a read again on the user's word clears its own note alone
 	noted int
 	// Context of the reads made while the list is on screen, which ends as it leaves, and whether a read was dropped because it left,
 	// which is made again once the list is back
@@ -250,7 +250,7 @@ func (w *worktree) intro() []string {
 	if !w.repo {
 		return nil
 	}
-	lines := []string{"Worktrees of " + w.audit.GetRepo() + "."}
+	lines := []string{"Worktrees in " + w.audit.GetRepo() + "."}
 	if active := w.trees.Active(); active != nil {
 		said := "This session works in " + active.GetPath()
 		if branch := active.GetBranch(); branch != "" {
@@ -291,8 +291,8 @@ func (w *worktree) busy(text string) {
 	w.hub.Busy(text)
 }
 
-// Reads the worktrees again on the person's word, saying so under the list until they come unless other work in flight says something
-// there already; why they could not be read shows above the rows
+// Reads the worktrees again on the user's word, saying so under the list until they come unless other work in flight says something
+// there already. Why they could not be read shows above the rows
 func (w *worktree) reread() tea.Cmd {
 	if w.hub.Waiting() {
 		return w.load(nil, nil)
@@ -323,7 +323,7 @@ func (w *worktree) cells(e entry, active *worktreesv1.Tree) []string {
 		case strings.HasPrefix(e.tree.GetVerdict(), "reap"):
 			state = render.Dim("Can be pruned", t)
 		}
-		return []string{e.tree.GetName(), render.Dim(branchOf(e.tree.GetBranch()), t), state}
+		return []string{e.tree.GetName(), render.Dim(e.tree.GetBranch(), t), state}
 	case e.external != nil:
 		state := ""
 		switch {
@@ -334,17 +334,9 @@ func (w *worktree) cells(e entry, active *worktreesv1.Tree) []string {
 		case e.external.GetLocked():
 			state = render.Dim("Locked", t)
 		}
-		return []string{e.external.GetPath(), render.Dim(branchOf(e.external.GetBranch()), t), state}
+		return []string{e.external.GetPath(), render.Dim(e.external.GetBranch(), t), state}
 	}
-	return []string{e.archive.GetName(), render.Dim(branchOf(e.archive.GetBranch()), t), render.Dim("Archived "+render.When(e.archive.GetCreated().AsTime()), t)}
-}
-
-// Branch as a row names it, or what stands for none
-func branchOf(branch string) string {
-	if branch == "" {
-		return "No branch"
-	}
-	return branch
+	return []string{e.archive.GetName(), render.Dim(e.archive.GetBranch(), t), render.Dim("Archived "+render.When(e.archive.GetCreated().AsTime()), t)}
 }
 
 // Lines under the list about a row: where it is, how old and large, and why it holds work or can go
@@ -383,15 +375,15 @@ func (w *worktree) detail(e entry) []string {
 	return lines
 }
 
-// Checks the folder, then reads its worktrees; first runs before the read when given, then after it once the worktrees are in
+// Checks the folder, then reads its worktrees. First runs before the read when given, then after it once the worktrees are in
 func (w *worktree) load(first tea.Cmd, then func() tea.Cmd) tea.Cmd { return w.read(first, then, nil) }
 
-// Checks the folder, then reads its worktrees; first runs before the read when given, settled on the UI loop once the read answered
-// whatever came of it, then after it once the worktrees are in. The folder read before, else the terminal's to fall back on, is taken on the
-// UI loop as the read starts
+// Checks the folder, then reads its worktrees. First runs before the read when given, settled on the UI loop once the read answered
+// whatever came of it, then after it once the worktrees are in. The folder read before, otherwise the terminal's to fall back on, is taken
+// on the UI loop as the read starts
 func (w *worktree) read(first tea.Cmd, then func() tea.Cmd, settled func()) tea.Cmd {
 	cwd, window := w.cwd, w.kit.Env.WorkDir()
-	// A read for the list ends with the list leaving the screen; one made before the list is there runs with the app
+	// A read for the list ends with the list leaving the screen. One made before the list is there runs with the app
 	ctx := w.kit.Env.Ctx
 	if w.reads != nil {
 		ctx = w.reads()
@@ -441,7 +433,7 @@ func (w *worktree) read(first tea.Cmd, then func() tea.Cmd, settled func()) tea.
 	}))
 }
 
-// Folder the session works in, else the terminal's as the read started, read off the UI loop
+// Folder the session works in, otherwise the terminal's as the read started, read off the UI loop
 func (w *worktree) folder(window string) string {
 	if w.session != "" {
 		// The session alone is asked for, as reading it whole reads every message of it
@@ -454,7 +446,7 @@ func (w *worktree) folder(window string) string {
 }
 
 // Question asked before a prune
-var prunes = cards.Question{Text: "Delete the worktrees and merged branches that hold no work? Worktrees that hold work stay.", Verb: "Prune",
+var prunes = cards.Question{Text: "Delete the worktrees and merged branches without unsaved work? Worktrees with unsaved work are kept.", Verb: "Prune",
 	Deletes: true}
 
 // Pushes a page of lines over the list
@@ -496,13 +488,13 @@ func (w *worktree) listed() tea.Cmd {
 	if !w.repo {
 		return nil
 	}
-	w.busy("Reading the worktrees as git lists them...")
+	w.busy("Reading git's worktree list...")
 	cwd := w.cwd
 	return tui.Call(w.hub, func() (*worktreesv1.ListResponse, error) {
 		return w.service.List(w.kit.Env.Ctx, &worktreesv1.ListRequest{Directory: cwd})
 	}, func(listed *worktreesv1.ListResponse) tea.Cmd {
 		if len(listed.GetLines()) == 0 {
-			return w.hub.Say("git listed no worktrees.", cards.NoteInfo)
+			return w.hub.Say("git did not list any worktrees.", cards.NoteInfo)
 		}
 		w.hub.Quiet()
 		return w.page("As git lists them", listed.GetLines())
@@ -525,7 +517,7 @@ func (w *worktree) ask() tea.Cmd {
 	return w.hub.Push(form)
 }
 
-// Makes a worktree of the session's repository and moves the session and the terminal into it; a worktree the session could not enter is
+// Makes a worktree of the session's repository and moves the session and the terminal into it. A worktree the session could not enter is
 // settled again. What happened is paged
 func (w *worktree) create(name string) tea.Cmd {
 	w.busy("Making the worktree...")

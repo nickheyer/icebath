@@ -48,13 +48,13 @@ func (a *Agent) Editors() Editors {
 	return Editors{Agent: a}
 }
 
-// Text of the setting under the key as the person wrote it, every ${NAME} kept: what is shown of it
+// Text of the setting under the key as the user wrote it, every ${NAME} kept: what is shown of it
 func writtenText(settings *config.Config, key string) string {
 	return strings.TrimSpace(cast.ToString(settings.Written(key)))
 }
 
-// Model a route the settings name runs on as a person reads it, as the settings write it: the model the setting under the key names, a
-// shortcut it names as the shortcut writes its model, else the default model of the provider as the provider's settings write it
+// Model a route the settings name runs on as a user reads it, as the settings write it: the model the setting under the key names, a
+// shortcut it names as the shortcut writes its model, otherwise the default model of the provider as the provider's settings write it
 func shownModel(settings *config.Config, instance provider.Instance, key, model string) string {
 	named := strings.TrimSpace(settings.GetString(key))
 	if found, ok := lookupAlias(settings, named); ok {
@@ -74,7 +74,7 @@ func modelChoice(name, model string) string {
 	return name + "/" + model
 }
 
-// What a person sets on a session from their editor that the agent decides: the model that answers it, among those the providers of the
+// What a user sets on a session from their editor that the agent decides: the model that answers it, among those the providers of the
 // profile that are ready offer as the model picker lists them, and how hard that model thinks
 func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.Option {
 	a := e.Agent
@@ -87,8 +87,8 @@ func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.
 		value, _ := own.Values[key].(string)
 		return value
 	}
-	// The model that answers is the one of the session's settings: one chosen for it, else the one it was fixed with when it first ran, else
-	// for a session that has not run yet the one of its profile; it is shown as the settings write it
+	// The model that answers is the one of the session's settings: one chosen for it, otherwise the one it was fixed with when it first
+	// ran, otherwise for a session that has not run yet the one of its profile. It is shown as the settings write it
 	settings := cfg.In(session.GetProfile()).With(own.Layer())
 	name, model := settings.GetString(agentconfig.Provider), settings.GetString(agentconfig.Model)
 	shown, about := writtenText(settings, agentconfig.Model), writtenText(settings, agentconfig.Provider)
@@ -116,7 +116,7 @@ func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.
 		if err != nil {
 			continue
 		}
-		// The models picked for the provider, each titled as its settings write it, else those it offers as its list was last read
+		// The models picked for the provider, each titled as its settings write it, otherwise those it offers as its list was last read
 		ids, titles := instance.Models, instance.Listed
 		if len(ids) == 0 {
 			ids = a.models.Host().Catalog(a.ctx, cfg, route, false).IDs
@@ -138,12 +138,12 @@ func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.
 		picking.Choices = append([]acp.Choice{{Value: picking.Value, Title: cmp.Or(shown, model), About: cmp.Or(about, name)}}, picking.Choices...)
 	}
 	thinking := acp.Option{ID: effortOption, Title: "Reasoning effort", Kind: acp.Thought, Value: effortDefault,
-		Choices: []acp.Choice{{Value: effortDefault, Title: "Follow the profile", About: "As hard as the profile says"}},
+		Choices: []acp.Choice{{Value: effortDefault, Title: "Default", About: "The profile's reasoning effort"}},
 		Set: func(ctx context.Context, value string) (string, error) {
 			_, err := a.SetEffort(ctx, id, value, value == effortDefault)
 			return "", err
 		}}
-	for _, level := range provider.EffortOptions(config.Option{})[1:] {
+	for _, level := range provider.EffortChoices() {
 		thinking.Choices = append(thinking.Choices, acp.Choice{Value: level.Value, Title: level.Title, About: level.About})
 		if level.Value == kept(agentconfig.ReasoningEffort) {
 			thinking.Value = level.Value
@@ -280,12 +280,12 @@ func (w *window) tell(state *agentv1.WatchResponse, prompts []approvals.Prompt, 
 		case <-held.C:
 			// A session the agent closed says nothing more, and one held again later is another run of it
 			if !a.holds(w.run) {
-				say(acp.Event{Notice: "The session was closed, so this editor is told nothing more of it. Load it again to go on in it."})
+				say(acp.Event{Notice: "The session was closed, so this editor no longer gets its updates. Load it again to continue."})
 				return
 			}
 		case event, ok := <-w.events:
 			if !ok {
-				say(acp.Event{Notice: "This editor fell behind the session, so it is told nothing more of it. Load the session again to follow it."})
+				say(acp.Event{Notice: "This editor fell behind the session, so it no longer gets its updates. Load the session again to follow it."})
 				return
 			}
 			w.mu.Lock()
@@ -339,7 +339,7 @@ func (w *window) mark(end acp.End) {
 	mark(w.run, w.events, sign)
 }
 
-// Sends what a person wrote in the editor into the session, as a window's message goes: a command runs, anything else waits its turn,
+// Sends what a user wrote in the editor into the session, as a window's message goes: a command runs, anything else waits its turn,
 // steers the reply or stops it as the session's settings say. The editor is told under the id of the message once what it started has
 // ended, which for a message that starts no turn of its own is as soon as it was sent
 func (w *window) Send(ctx context.Context, said acp.Said) error {
@@ -381,7 +381,7 @@ func (w *window) Send(ctx context.Context, said acp.Said) error {
 	return err
 }
 
-// Stops what the message of the id started, its reply while that runs or the message itself while it waits; with no id, the reply
+// Stops what the message of the id started, its reply while that runs or the message itself while it waits. With no id, the reply
 // running in the session
 func (w *window) Stop(id string) {
 	if id == "" {
@@ -462,7 +462,7 @@ func editorApprovals(waiting *agentv1.Approvals) []acp.Approval {
 	return out
 }
 
-// The questions the agent waits on that have no answer yet, as an editor asks them; nil once none is left
+// The questions the agent waits on that have no answer yet, as an editor asks them. nil once none is left
 func editorQuestions(set *agentv1.Questions) *acp.Questions {
 	if set.GetId() == "" {
 		return nil

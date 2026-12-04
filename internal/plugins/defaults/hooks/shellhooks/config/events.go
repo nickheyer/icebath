@@ -5,7 +5,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 )
 
-// One event a hook or a webhook hears of: its name in the settings file, what a person calls it, what a hook of it does, and the heading it
+// One event a hook or a webhook hears of: its name in the settings file, what a user calls it, what a hook of it does, and the heading it
 // is listed under
 type Point struct {
 	Name, Title, About, Group string
@@ -23,7 +23,7 @@ const (
 	GroupBoard    = "Task board"
 )
 
-// Events hooks and webhooks hear of under their headings, in the order a person is shown them, those hooks are set on most first
+// Events hooks and webhooks hear of under their headings, in the order a user is shown them, those hooks are set on most first
 var Points = []Point{
 	{hooks.PreToolCall, "Before tool call", "Can block, modify or request approval for a tool call", GroupTools},
 	{hooks.PostToolCall, "After tool call", "Receives each tool call's result", GroupTools},
@@ -77,7 +77,7 @@ var Points = []Point{
 	{hooks.KanbanDispatchTick, "Task dispatch", "Runs on each task dispatch cycle", GroupBoard},
 }
 
-// The event of the name as a person reads it, the name itself as its title for one icebath does not know
+// The event of the name as a user reads it, the name itself as its title for one icebath does not know
 func PointOf(name string) Point {
 	for _, point := range Points {
 		if point.Name == name {

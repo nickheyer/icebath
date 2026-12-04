@@ -29,7 +29,8 @@ type session struct {
 	// Turns running with Relay, and those of them with a scope in the runtime
 	running map[string]bool
 	turns   map[string]bool
-	// Model requests with a scope, by request, each with its turn; those an exchange on the wire carried; what the hooks saw of each request
+	// Model requests with a scope, by request, each with its turn. Those an exchange on the wire carried. What the hooks saw of each
+	// request
 	calls     map[string]string
 	exchanged map[string]bool
 	views     map[string]any
@@ -109,7 +110,7 @@ func (h *Host) opened(ctx context.Context, child *bridge.Child, id string, s *se
 	return true
 }
 
-// The runtime a managed call of the session runs in, with the session's scope open there, and whether the turn has a scope; nil while
+// The runtime a managed call of the session runs in, with the session's scope open there, and whether the turn has a scope. nil while
 // Relay runs no plugin that manages calls, the runtime is not running, or the session's turn runs without Relay
 func (h *Host) managing(ctx context.Context, id, turn string) (*bridge.Child, bool) {
 	child := h.ready(ctx, h.settings().GetDuration(nemorelayconfig.ScopeTimeout))
@@ -243,7 +244,7 @@ func (r *Runtimes) TurnEnded(ctx context.Context, cfg *config.Config, e hooks.Tu
 	}
 }
 
-// The runtime running now, nil while none does; never starts one
+// The runtime running now, nil while none does. Never starts one
 func (h *Host) alive() *bridge.Child {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -336,7 +337,7 @@ func (r *Runtimes) HelperAsked(ctx context.Context, cfg *config.Config, e hooks.
 }
 
 // A helper model's call was answered or failed: the attempt recorded when no exchange on the wire carried it, the call's scope closed once
-// it was answered; a failed one stays open for the next route it is tried on, and closes with its turn or session
+// it was answered. A failed one stays open for the next route it is tried on, and closes with its turn or session
 func (r *Runtimes) HelperAnswered(ctx context.Context, cfg *config.Config, e hooks.AuxResponse) {
 	h := r.Of(cfg)
 	if h == nil || e.Session == "" {
@@ -460,7 +461,7 @@ func (r *Runtimes) Closed(ctx context.Context, cfg *config.Config, reason string
 	}
 }
 
-// Closes the session's scope in the runtime it was opened in, when that one still runs, and forgets the session; the caller holds its lock
+// Closes the session's scope in the runtime it was opened in, when that one still runs, and forgets the session. The caller holds its lock
 func (h *Host) shut(ctx context.Context, id string, s *session, reason string) {
 	if child := h.alive(); child != nil && s.generation == h.current() && s.generation > 0 {
 		h.step(ctx, child, id, bridge.MethodSessionClose, bridge.SessionClose{Session: id, Output: map[string]any{"reason": reason}, At: epoch(time.Now())},

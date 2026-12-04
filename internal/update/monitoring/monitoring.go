@@ -56,7 +56,7 @@ func (m measures) one(read func(update.Standing) (float64, bool)) func(ctx conte
 
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.update.available", About: "Whether the channel this install follows has a newer version", Unit: "1",
+		{Name: "icebath.update.available", About: "Whether this install's channel has a newer version", Unit: "1",
 			Kind: monitoring.Gauge, Read: m.one(func(s update.Standing) (float64, bool) { return flag(s.Offered && s.Offer.Newer()), true })},
 		{Name: "icebath.update.checked", About: "Time since the last look for a newer version", Unit: "s", Kind: monitoring.Gauge,
 			Read: m.one(func(s update.Standing) (float64, bool) {
@@ -64,7 +64,7 @@ func (m measures) Metrics() []monitoring.Metric {
 			})},
 		{Name: "icebath.update.check_failing", About: "Whether the last look for a newer version failed", Unit: "1", Kind: monitoring.Gauge,
 			Read: m.one(func(s update.Standing) (float64, bool) { return flag(s.Offered && s.Offer.Failure != ""), true })},
-		{Name: "icebath.update.going", About: "Whether an update of this install is going on", Unit: "1", Kind: monitoring.Gauge,
+		{Name: "icebath.update.going", About: "Whether this install is updating", Unit: "1", Kind: monitoring.Gauge,
 			Read: m.one(func(s update.Standing) (float64, bool) { return flag(s.Going != ""), true })},
 		{Name: "icebath.update.owed", About: "Steps the last update still owes", Unit: "{step}", Kind: monitoring.Gauge,
 			Read: m.one(func(s update.Standing) (float64, bool) { return float64(len(s.Owed)), true })},
@@ -98,7 +98,7 @@ func (measures) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
 		{Name: applied, About: "An update put a new version of icebath in place", Severity: monitoring.Info, Labels: labels,
 			Values: []string{"duration"}},
-		{Name: failed, About: "An update of icebath failed or was cut short", Severity: monitoring.Error, Labels: labels,
+		{Name: failed, About: "An icebath update failed or was interrupted", Severity: monitoring.Error, Labels: labels,
 			Values: []string{"duration"}},
 	}
 }

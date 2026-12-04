@@ -107,7 +107,7 @@ type client struct {
 	next     int64
 	docs     *documents
 	syncKind int
-	// The server answers pulled diagnostics; it turned the synchronous tsserver request down
+	// The server answers pulled diagnostics. It turned the synchronous tsserver request down
 	pullOK  bool
 	syncOff bool
 	// Shutdown asked for, so a closed connection is no failure
@@ -214,7 +214,7 @@ func (c *client) snapshot() (state string, folders []string, isRunning bool) {
 	return c.state, slices.Clone(c.folders), c.state == running && c.openLocked()
 }
 
-// Starts the server and runs the handshake; on failure the process is killed and its exit and last stderr lines join the error
+// Starts the server and runs the handshake. On failure the process is killed and its exit and last stderr lines join the error
 func (c *client) start(ctx context.Context) error {
 	c.mu.Lock()
 	if live(c.state) {
@@ -738,7 +738,7 @@ func (c *client) shutdown(ctx context.Context) error {
 	return err
 }
 
-// Ends the pipe readers, reaps or kills the process tree and hands its group back; from the reader itself its own end is not waited for
+// Ends the pipe readers, reaps or kills the process tree and hands its group back. From the reader itself its own end is not waited for
 func (c *client) cleanup(fromReader bool) {
 	c.cleaning.Lock()
 	defer c.cleaning.Unlock()
@@ -870,7 +870,7 @@ func (c *client) notify(ctx context.Context, method string, params any) error {
 	return nil
 }
 
-// Keeps a push tagged with the version it echoes or the document's current one; the seed push of a seeding server untagged
+// Keeps a push tagged with the version it echoes or the document's current one. The seed push of a seeding server untagged
 func (c *client) published(params json.RawMessage) {
 	var push struct {
 		URI         *string           `json:"uri"`
@@ -897,7 +897,7 @@ func (c *client) published(params json.RawMessage) {
 	c.pushed = make(chan struct{})
 }
 
-// Sends didOpen the first time and didChange after, the text read from disk when none is given; the version it is synced at
+// Sends didOpen the first time and didChange after, the text read from disk when none is given. The version it is synced at
 func (c *client) openFile(ctx context.Context, path, language string, content *string) (int, error) {
 	if !c.running() {
 		return 0, protocolErrorf("client not running")
@@ -1046,7 +1046,7 @@ func (c *client) pull(ctx context.Context, abs string) error {
 	return nil
 }
 
-// Waits for fresh diagnostics at the version, pulled and pushed at once; false means no data rather than no errors
+// Waits for fresh diagnostics at the version, pulled and pushed at once. false means no data rather than no errors
 func (c *client) awaitDiagnostics(ctx context.Context, path string, version int, mode string, timeout time.Duration) (bool, error) {
 	if timeout <= 0 {
 		timeout = documentWait
@@ -1063,7 +1063,7 @@ func (c *client) awaitDiagnostics(ctx context.Context, path string, version int,
 	c.mu.Lock()
 	pullOK := c.pullOK
 	c.mu.Unlock()
-	// The pull and the push wait run together; each channel is set to nil once its wait ended, which a select then never picks
+	// The pull and the push wait run together. Each channel is set to nil once its wait ended, which a select then never picks
 	var pulled, pushed chan struct{}
 	if pullOK {
 		pulled = make(chan struct{})

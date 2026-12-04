@@ -28,7 +28,7 @@ const (
 	Component = "main"
 )
 
-// Architecture of Termux's packages for each processor as Go names it; Termux builds for these four alone
+// Architecture of Termux's packages for each processor as Go names it. Termux builds for these four alone
 var Arches = map[string]string{"arm64": "aarch64", "arm": "arm", "amd64": "x86_64", "386": "i686"}
 
 // Address of the signed release of a mirror of the repository
@@ -56,7 +56,7 @@ func ContentsFile(arch string) string {
 	return "Contents-" + arch + ".gz"
 }
 
-// Line a person types in Termux to install its own build of the packages, in the words of the system's installers
+// Line a user types in Termux to install its own build of the packages, in the words of the system's installers
 func Install(names ...string) string {
 	return proc.Installer{Manager: "pkg", Package: strings.Join(names, " ")}.Command()
 }

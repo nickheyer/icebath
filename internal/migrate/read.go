@@ -29,7 +29,7 @@ import (
 // Byte order mark some programs write at the start of a text file
 var bom = []byte{0xef, 0xbb, 0xbf}
 
-// Finds the home folder of the person as the environment of the profile names it
+// Finds the home folder of the user as the environment of the profile names it
 func Home(cfg *config.Config) string {
 	return fsx.ExpandFrom("~", cfg.Getenv)
 }
@@ -44,7 +44,7 @@ func ReadText(path string) (string, error) {
 	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(strings.ToValidUTF8(string(data), "")), nil
 }
 
-// The object a JSON file holds, read as programs that let people write comments and trailing commas in theirs read it; nil and no error
+// The object a JSON file holds, read as programs that let people write comments and trailing commas in theirs read it. nil and no error
 // for a file that is not there
 func ReadJSON(path string) (map[string]any, error) {
 	text, err := ReadText(path)
@@ -112,7 +112,7 @@ func Plain(text string) string {
 	return b.String()
 }
 
-// The table a TOML file holds; nil and no error for a file that is not there
+// The table a TOML file holds. nil and no error for a file that is not there
 func ReadTOML(path string) (map[string]any, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -154,7 +154,7 @@ func Text(value any) string {
 	return ""
 }
 
-// Reads a list value as texts, the empty ones left out; a single text as a list of it
+// Reads a list value as texts, the empty ones left out. A single text as a list of it
 func Texts(value any) []string {
 	var out []string
 	switch v := value.(type) {
@@ -223,7 +223,7 @@ func Truth(value any) bool {
 	return ok && n != 0
 }
 
-// The fields of the YAML front matter a markdown file opens with, and the text after it; no fields for a file with none
+// The fields of the YAML front matter a markdown file opens with, and the text after it. No fields for a file with none
 func Frontmatter(text string) (map[string]any, string) {
 	text = strings.TrimPrefix(text, string(bom))
 	if !strings.HasPrefix(text, "---") {

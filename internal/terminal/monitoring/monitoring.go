@@ -20,7 +20,7 @@ func Register(host *monitoring.Monitoring, cfg *config.Config, tm *terminal.Term
 
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.terminal.processes", About: "Processes the agent's commands left running in the background", Unit: "{process}",
+		{Name: "icebath.terminal.processes", About: "Background processes left running by the agent's commands", Unit: "{process}",
 			Kind: monitoring.Gauge, Read: func(context.Context) []monitoring.Point {
 				running := 0
 				for _, job := range m.terminal.Jobs.List(m.config, "", false) {

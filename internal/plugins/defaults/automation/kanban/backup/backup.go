@@ -18,15 +18,15 @@ func Register(registry *backup.Registry) {
 }
 
 // The boards every profile shares, wherever the settings keep them: each board's file of tasks and what it says of itself, which a store
-// opens anew once a restore replaced them, and the attachments, logs and workspaces of its tasks
+// opens again once a restore replaced them, and the attachments, logs and workspaces of its tasks
 func (kept) Keeps(cfg *config.Config) []backup.Kept {
 	home := board.Home(cfg)
 	boards := filepath.Join(home, "boards", "*")
 	return []backup.Kept{
 		{Path: home, Shared: true, Kind: backup.State, Database: true, Title: "Task boards"},
-		{Path: filepath.Join(boards, "attachments"), Shared: true, Title: "Attachments of tasks"},
-		{Path: filepath.Join(boards, "logs"), Shared: true, Title: "Logs of tasks"},
-		{Path: filepath.Join(boards, "workspaces"), Shared: true, Title: "Workspaces of tasks"},
+		{Path: filepath.Join(boards, "attachments"), Shared: true, Title: "Task attachments"},
+		{Path: filepath.Join(boards, "logs"), Shared: true, Title: "Task logs"},
+		{Path: filepath.Join(boards, "workspaces"), Shared: true, Title: "Task workspaces"},
 	}
 }
 

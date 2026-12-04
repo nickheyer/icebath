@@ -11,8 +11,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// What the agent moves of its own as a profile is renamed: the runs of its sessions; why the profile can't move or go now, a reply being
-// written on it; and the letting go of its sessions of the profile before the profile's folder moves or goes
+// What the agent moves of its own as a profile is renamed: the runs of its sessions. Why the profile can't move or go now, a reply being
+// written on it. And the letting go of its sessions of the profile before the profile's folder moves or goes
 type Agent interface {
 	Move(old, renamed string) ([]string, error)
 	Holds(profile string) string
@@ -57,8 +57,8 @@ func (registrant) Summarize(cfg *config.Config) profile.Summary {
 		Provider: strings.TrimSpace(cast.ToString(cfg.Written(agentconfig.Provider)))}
 }
 
-// Sets the model a new profile was asked to run with, else has one that names no model and provider of its own, a clone's included, take
-// those of the profile it was made from
+// Sets the model a new profile was asked to run with, otherwise has one that names no model and provider of its own, a clone's included,
+// take those of the profile it was made from
 func (r registrant) Made(making profile.Making) ([]string, error) {
 	target := r.config.In(making.Profile)
 	if making.Model != "" && making.Provider != "" {

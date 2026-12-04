@@ -60,7 +60,7 @@ func (k *kept) Stream(ctx context.Context, request *provider.Request, fn provide
 	}
 }
 
-// Line once the route's credential was renewed after the refusal: the kind's own, else the generic one for a 401 or a stale credential
+// Line once the route's credential was renewed after the refusal: the kind's own, otherwise the generic one for a 401 or a stale credential
 func (k *kept) renewed(route provider.Route, failure *provider.APIError) string {
 	reason := "stale"
 	if failure.StatusCode == 401 || failure.Kind == provider.ErrAuth {

@@ -79,7 +79,7 @@ func headers(request *http.Request, target Target) {
 	request.Header.Set("User-Agent", "icebath/"+build())
 }
 
-// What Langfuse answered as a person reads it: the status and the message it gave
+// What Langfuse answered as a user reads it: the status and the message it gave
 func answered(response *http.Response, data []byte) string {
 	said := response.Status
 	var body any
@@ -119,7 +119,7 @@ func call(ctx context.Context, web *http.Client, target Target, method, path str
 	return nil
 }
 
-// Runs a step up to three times, waiting a random part of a second, then twice that, between tries; a refusal no later try changes ends it
+// Runs a step up to three times, waiting a random part of a second, then twice that, between tries. A refusal no later try changes ends it
 func tried(ctx context.Context, step func() error) error {
 	wait := time.Second
 	var err error

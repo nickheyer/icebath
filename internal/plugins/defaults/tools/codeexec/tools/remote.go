@@ -63,7 +63,7 @@ func (k *remoteKernel) alive() bool {
 func (k *remoteKernel) kill() {
 	pid := strs.Quote(k.pid)
 	for _, step := range [][2]string{
-		{fmt.Sprintf("pkill -TERM -P %s 2>/dev/null; kill %s 2>/dev/null; true", pid, pid), "remote kernel kill failed (transport?)"},
+		{fmt.Sprintf("pkill -TERM -P %s 2>/dev/null;kill %s 2>/dev/null;true", pid, pid), "remote kernel kill failed (transport?)"},
 		{"rm -rf " + strs.Quote(k.dir), "remote kernel dir cleanup failed"},
 	} {
 		if _, err := k.sh(step[0], 15*time.Second); err != nil {
@@ -103,8 +103,8 @@ func (rs *remotes) discard(kernel *remoteKernel) {
 	kernel.kill()
 }
 
-// Folder for the run's files in the sandbox: the environment's temp folder when it is absolute, else /tmp, which every sandbox the
-// scripts run in has; never a folder of this machine, which the sandbox does not see
+// Folder for the run's files in the sandbox: the environment's temp folder when it is absolute, otherwise /tmp, which every sandbox the
+// scripts run in has. Never a folder of this machine, which the sandbox does not see
 func sandboxTemp(env terminal.Environment) string {
 	if dir := env.TempDir(); strings.HasPrefix(dir, "/") {
 		return cmp.Or(strings.TrimRight(dir, "/"), "/")
@@ -182,7 +182,7 @@ func (r *registrant) spawnRemote(ctx context.Context, call *tools.Call, env term
 	return kernel
 }
 
-// Kernel of the key, made again when reset asks for it or the old one is gone; whether one was reused, reset or lost, nil when none could
+// Kernel of the key, made again when reset asks for it or the old one is gone. Whether one was reused, reset or lost, nil when none could
 // be started
 func (r *registrant) acquireRemote(ctx context.Context, call *tools.Call, env terminal.Environment, k remoteKey, set []string, reset bool) (
 	kernel *remoteKernel, reused, reseted, lost bool) {
@@ -289,7 +289,7 @@ func (k *remoteKernel) cell(ctx context.Context, rs *remotes, code string, timeo
 			var raw any
 			if json.Unmarshal([]byte(strings.TrimSpace(out)), &raw) == nil {
 				if _, isObject := raw.(map[string]any); !isObject {
-					return "", remoteReply{}, fmt.Errorf("the kernel replied with %T where a mapping was expected", raw)
+					return "", remoteReply{}, fmt.Errorf("the kernel replied with %T instead of a mapping", raw)
 				}
 				json.Unmarshal([]byte(strings.TrimSpace(out)), &got)
 				status = cmp.Or(got.Status, "error")
@@ -355,16 +355,16 @@ func (r *registrant) remoteCell(ctx context.Context, call *tools.Call, lease *te
 	case "timeout", "interrupted", "protocol-error", "no-result":
 		r.remotes.discard(kernel)
 		info.Ended, info.StateLost, res.ExitCode = true, true, -1
-		info.Note = "Remote kernel protocol failure; kernel killed, state lost."
+		info.Note = "Remote kernel protocol failure. Kernel killed, state lost."
 		switch status {
 		case "timeout":
 			res.Status = "timeout"
-			info.Note = "Cell timed out; the remote session kernel was killed and its state was lost. The next call starts a fresh kernel."
-			message := fmt.Sprintf("Cell timed out after %ss; the remote session kernel was killed and its state was lost. The next call starts "+
+			info.Note = "Cell timed out. The remote session kernel was killed and its state was lost. The next call starts a fresh kernel."
+			message := fmt.Sprintf("Cell timed out after %ss. The remote session kernel was killed and its state was lost. The next call starts "+
 				"fresh.", seconds(c.timeout))
 			res.Error, res.Output = message, timedOut(res.Output, message)
 		case "interrupted":
-			info.Note = "Interrupted; the remote session kernel was killed and its state was lost."
+			info.Note = "Interrupted. The remote session kernel was killed and its state was lost."
 			res.Error, res.Output = info.Note, interrupted(ctx, res.Output)
 		}
 		return res, nil
@@ -383,7 +383,7 @@ func (r *registrant) remoteCell(ctx context.Context, call *tools.Call, lease *te
 	}
 	if lost {
 		info.StateLost = true
-		info.Note = "The previous remote kernel was gone (transport drop, container restart, or idle self-exit); state from earlier calls was lost " +
+		info.Note = "The previous remote kernel was gone (transport drop, container restart, or idle self-exit). State from earlier calls was lost " +
 			"and a fresh kernel was started."
 	}
 	if trace := strings.TrimSpace(got.Traceback); status == "error" && trace != "" {
@@ -394,7 +394,7 @@ func (r *registrant) remoteCell(ctx context.Context, call *tools.Call, lease *te
 	return res, nil
 }
 
-// Runs the code in the session's sandbox: in its kernel there, else as a script shipped with the tools module into a private folder of
+// Runs the code in the session's sandbox: in its kernel there, otherwise as a script shipped with the tools module into a private folder of
 // its own, serving the script's calls through files while it runs
 func (r *registrant) remote(ctx context.Context, call *tools.Call, lease *terminal.Lease, code string, c cellRun) string {
 	start := time.Now()
@@ -409,12 +409,12 @@ func (r *registrant) remote(ctx context.Context, call *tools.Call, lease *termin
 	}
 	res, err := r.remoteCell(ctx, call, lease, code, c, start)
 	if err != nil {
-		log.Warn().Err(err).Msg("remote session-kernel path failed; falling back to per-call")
+		log.Warn().Err(err).Msg("remote session-kernel path failed, falling back to per-call")
 	}
 	if res != nil {
 		return tools.JSON(res)
 	}
-	log.Info().Msgf("remote session kernel unavailable on %s; using per-call path", backend)
+	log.Info().Msgf("remote session kernel unavailable on %s, using per-call path", backend)
 	return r.script(ctx, call, lease, code, c, start)
 }
 

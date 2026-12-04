@@ -34,7 +34,7 @@ func (v *Verbs) List(cfg *config.Config) ([]peers.Peer, string, error) {
 }
 
 // Verbs of /peers as a usage error names them
-const overview = "[list|add|set|remove|check|run|status|stop|help] …"
+const overview = "[list|add|set|remove|check|run|status|stop|help] ..."
 
 // The commands of /peers, each with what it does, and how to learn what one takes
 const guide = "**/peers** — connect this profile to other icebath instances.\n" +
@@ -57,7 +57,7 @@ type verb struct {
 	usage   string
 	// Names of the options that take a value, separated by spaces
 	values string
-	// Words of its own after which the rest of the line is its text as typed; none for zero
+	// Words of its own after which the rest of the line is its text as typed. None for zero
 	raw int
 	// It only reads, so a person a chat app limits to some of its commands runs it too
 	reads bool
@@ -169,8 +169,8 @@ func (c *call) key() (string, error) {
 		return "", nil
 	}
 	if c.from.Chat {
-		return "", errors.New("A key typed in a session stays in its transcript, so it is not taken here. Give it on the Peers " +
-			"screen, or put it in the .env of the profile.")
+		return "", errors.New("A key typed in a session stays in its transcript, so keys are not accepted here. Enter it on the Peers " +
+			"screen, or put it in the profile's .env.")
 	}
 	key := c.Value("key")
 	if key == "" {
@@ -182,7 +182,7 @@ func (c *call) key() (string, error) {
 // Lists the peers with where each is, the profile there and whether its key is kept, then the address others reach this icebath at
 func (v *Verbs) listed(c *call) (string, error) {
 	if len(c.Words) > 0 {
-		return "", c.Wrong("/peers list takes no words.")
+		return "", c.Wrong("/peers list has no arguments.")
 	}
 	listed, reached, err := v.List(c.from.Config)
 	if err != nil {
@@ -219,7 +219,7 @@ func (v *Verbs) listed(c *call) (string, error) {
 // Adds the peer of the name at the address
 func (v *Verbs) added(c *call) (string, error) {
 	if len(c.Words) != 2 {
-		return "", c.Wrong("Name the peer, then give the address of its server, such as /peers add spark http://spark.lan:7433.")
+		return "", c.Wrong("Give the peer, then its server address, such as /peers add spark http://spark.lan:7433.")
 	}
 	if _, err := v.peers.Peer(c.from.Config, c.Words[0]); err == nil {
 		return "", fmt.Errorf("There is a peer %s already. Change it with /peers set %s.", c.Words[0], c.Words[0])
@@ -240,7 +240,7 @@ func (v *Verbs) added(c *call) (string, error) {
 func kept(what string, peer peers.Peer) string {
 	said := fmt.Sprintf("%s the peer %s at %s.", what, peer.Name, peer.URL)
 	if !peer.Keyed {
-		said += " Give it the key of its profile on the Peers screen, or put it in the .env of this profile as " +
+		said += " Enter its profile's key on the Peers screen, or put it in this profile's .env as " +
 			peers.KeyVariable(peer.Name) + "."
 	}
 	return said
@@ -249,7 +249,7 @@ func kept(what string, peer peers.Peer) string {
 // Changes what the options name of the peer, the rest kept
 func (v *Verbs) changed(c *call) (string, error) {
 	if len(c.Words) != 1 {
-		return "", c.Wrong("Name the peer to change, then the options of what changes.")
+		return "", c.Wrong("Give the peer to change, then the options to change.")
 	}
 	found, err := v.peers.Peer(c.from.Config, c.Words[0])
 	if err != nil {
@@ -280,7 +280,7 @@ func (v *Verbs) changed(c *call) (string, error) {
 
 // Takes the peer out with its key
 func (v *Verbs) removed(c *call) (string, error) {
-	name, err := c.One("Name the peer to remove.")
+	name, err := c.One("Give the peer to remove.")
 	if err != nil {
 		return "", err
 	}
@@ -292,7 +292,7 @@ func (v *Verbs) removed(c *call) (string, error) {
 
 // Asks the peer whether it answers and takes its key
 func (v *Verbs) checked(c *call) (string, error) {
-	target, err := c.One("Name the peer to check, and the profile there after a slash where it is not the peer's own.")
+	target, err := c.One("Give the peer to check, and add a profile after a slash to use a profile other than its default.")
 	if err != nil {
 		return "", err
 	}
@@ -317,20 +317,20 @@ func (v *Verbs) checked(c *call) (string, error) {
 // Starts a run at the peer that answers the text after it, and tells how to follow it
 func (v *Verbs) started(c *call) (string, error) {
 	if len(c.Words) < 2 {
-		return "", c.Wrong("Name the peer, then write what it is to answer.")
+		return "", c.Wrong("Give the peer, then the prompt.")
 	}
 	started, err := v.peers.Run(c.ctx, c.from.Config, c.Words[0], c.Text(1), c.Value("key"), c.Value("session"))
 	if err != nil {
 		return "", err
 	}
-	said := fmt.Sprintf("Started the run %s of %s, under the key %s. /peers status %s %s tells how it stands.", started.Run,
+	said := fmt.Sprintf("Started the run %s on %s, under the key %s. /peers status %s %s shows its status.", started.Run,
 		started.Target, started.Key, started.Target, started.Run)
 	if started.Replayed {
-		said = fmt.Sprintf("The key %s started the run %s of %s before. /peers status %s %s tells how it stands.", started.Key,
+		said = fmt.Sprintf("The key %s already started the run %s on %s. /peers status %s %s shows its status.", started.Key,
 			started.Run, started.Target, started.Target, started.Run)
 	}
 	if !started.Durable {
-		said += " The peer does not keep the run's key across a restart, so keep the id of the run rather than starting it again."
+		said += " The peer does not keep the run's key across a restart, so save the run id rather than starting it again."
 	}
 	return said, nil
 }
@@ -338,7 +338,7 @@ func (v *Verbs) started(c *call) (string, error) {
 // The peer and the run the words name
 func (c *call) run() (string, string, error) {
 	if len(c.Words) != 2 {
-		return "", "", c.Wrong("Name the peer, then the run by the id its start gave.")
+		return "", "", c.Wrong("Give the peer, then the run id.")
 	}
 	return c.Words[0], c.Words[1], nil
 }
@@ -369,7 +369,7 @@ func (v *Verbs) stopped(c *call) (string, error) {
 	return standingSaid(standing), nil
 }
 
-// A standing of a run as a person reads it: the run and its status, what it waits on, and what it answered or why it failed
+// A standing of a run as a user reads it: the run and its status, what it waits on, and what it answered or why it failed
 func standingSaid(standing peers.Standing) string {
 	lines := []string{fmt.Sprintf("%s of %s: %s", standing.Run, standing.Target, strings.ReplaceAll(standing.Status, "_", " "))}
 	if standing.Waiting > 0 {

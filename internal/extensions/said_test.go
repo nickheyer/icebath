@@ -38,12 +38,12 @@ func TestSettingsAreSaidAsWritten(t *testing.T) {
 		t.Fatal("the settings are not read for use")
 	}
 	if got := settingText(cfg, extensionsconfig.CatalogURL); got != "${ICEBATH_TEST_CATALOG}" {
-		t.Fatalf("the catalog is said as %q", got)
+		t.Fatalf("the catalog is shown as %q", got)
 	}
 	if got := limitText(cfg, extensionsconfig.LoadLimit); got != "${ICEBATH_TEST_LIMIT}" {
-		t.Fatalf("the start limit is said as %q", got)
+		t.Fatalf("the start limit is shown as %q", got)
 	}
 	if got := limitText(cfg, extensionsconfig.DownloadLimit); got != strs.Span(time.Minute) {
-		t.Fatalf("the download limit is said as %q", got)
+		t.Fatalf("the download limit is shown as %q", got)
 	}
 }

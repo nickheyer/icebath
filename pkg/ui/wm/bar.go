@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// What a workspace or a waiting item reports, later signals needing the person more
+// What a workspace or a waiting item reports, later signals needing the user more
 type Signal int
 
 const (
@@ -35,7 +35,7 @@ type Lane struct {
 	Detail string
 }
 
-// Item waiting on the person, shown in the field until its action serves it
+// Item waiting on the user, shown in the field until its action serves it
 type Notice struct {
 	Text   string
 	Signal Signal
@@ -66,12 +66,12 @@ type Segment struct {
 
 // Everything the app shows on the bar
 type Status struct {
-	// Signal of each card that reports one; the chip of a space flags the cards that wait on the person
+	// Signal of each card that reports one. The chip of a space flags the cards that wait on the user
 	Cards  map[Card]Signal
 	Notice Notice
 	// Least important first, dropped from the left when the bar runs out of room
 	Dials []Segment
-	// Ongoing sessions of this terminal, in order of start. Open opens the one with the key; More names the command that lists them all
+	// Ongoing sessions of this terminal, in order of start. Open opens the one with the key. More names the command that lists them all
 	Sessions []Entry
 	Open     func(key string) tea.Cmd
 	More     string
@@ -110,7 +110,7 @@ type sessionSpot struct {
 	family int
 	front  bool
 	signal Signal
-	// Title, "+N" or "N sessions"; empty for a mark alone
+	// Title, "+N" or "N sessions". Empty for a mark alone
 	text string
 	// A blank stands before it
 	gap bool
@@ -187,7 +187,7 @@ type chipPart struct {
 	role chipRole
 }
 
-// Chip pieces of a space at a level, the notch leading the active one and a close mark when several are open; level 1 drops the detail
+// Chip pieces of a space at a level, the notch leading the active one and a close mark when several are open. Level 1 drops the detail
 func (m *Model) chipParts(i int, l Lane, level int) []chipPart {
 	g := m.theme.Glyphs
 	lead := chipPart{" ", chipPad}
@@ -272,8 +272,8 @@ type barFit struct {
 	shape                        barShape
 }
 
-// Reports whether the bar was last fitted from what it would be fitted from now, the fit it kept included, else takes what it is fitted
-// from now as what it was fitted from
+// Reports whether the bar was last fitted from what it would be fitted from now, the fit it kept included, otherwise takes what it is
+// fitted from now as what it was fitted from
 func (f *barFit) holds(m *Model, st Status, lanes map[*Workspace]Lane, dials []Segment) bool {
 	f.now = f.now[:0]
 	for _, ws := range m.spaces {
@@ -364,7 +364,7 @@ func (m *Model) BarChanged() {
 // Columns the bar keeps free before it gives room back
 const barSlack = 4
 
-// What tells a dial from the others from frame to frame: its action, else its style and its place counted from the right
+// What tells a dial from the others from frame to frame: its action, otherwise its style and its place counted from the right
 type dialKey struct {
 	action string
 	style  SegmentStyle
@@ -412,7 +412,7 @@ func (m *Model) steadyDials(dials []Segment) []Segment {
 }
 
 // How the bar fits into width columns, giving room back in this order: the field narrows, the chips drop their details, the least
-// important dials go, titles show only for the session in front and those waiting on the person, then for none, the field shrinks to its
+// important dials go, titles show only for the session in front and those waiting on the user, then for none, the field shrinks to its
 // least, children fold into "+N", the sessions fold into one entry, the field hides, the last dial goes. No title is ever cut
 func (m *Model) fitBar(width int, lanes map[*Workspace]Lane, dials []Segment, sessions []Entry) barShape {
 	want := m.fieldWant()
@@ -476,7 +476,7 @@ func (m *Model) barNeed(level int, lanes map[*Workspace]Lane, dials []Segment, s
 }
 
 // Parts the sessions take on the bar at a level of folding, without their columns: each entry with its mark and, where the level gives it,
-// its title, then the marks of its children or their "+N"; or one entry "N sessions" carrying the most urgent mark
+// its title, then the marks of its children or their "+N". Or one entry "N sessions" carrying the most urgent mark
 func (m *Model) sessionSpots(sessions []Entry, folded int) []sessionSpot {
 	if len(sessions) == 0 {
 		return nil
@@ -529,8 +529,8 @@ func (m *Model) sized(s sessionSpot) sessionSpot {
 	return s
 }
 
-// Mark of a session part: the spinner frame of the moment while it works, else the mark of its signal; an idle entry a hollow ring and an
-// idle child a small dot
+// Mark of a session part: the spinner frame of the moment while it works, otherwise the mark of its signal. An idle entry a hollow ring and
+// an idle child a small dot
 func (m *Model) sessionMark(kind barKind, s Signal, frame int) string {
 	g := m.theme.Glyphs
 	switch {
@@ -688,8 +688,8 @@ type fieldWords struct {
 	key         string
 }
 
-// Waiting item the app raised, else the empty field of the palette with the key that opens it. Its mark and tint follow the moment, the
-// spinner and the pulse; its words, count and key are made again only once the item, the keys or the language changed
+// Waiting item the app raised, otherwise the empty field of the palette with the key that opens it. Its mark and tint follow the moment,
+// the spinner and the pulse. Its words, count and key are made again only once the item, the keys or the language changed
 func (m *Model) closedField() fieldText {
 	t := m.theme
 	n := m.notice

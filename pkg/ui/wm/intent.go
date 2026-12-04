@@ -13,7 +13,7 @@ type Urgency int
 
 const (
 	Calm Urgency = iota
-	// Something waits on the person, such as an approval
+	// Something waits on the user, such as an approval
 	Pulse
 	// Something failed
 	Alarm

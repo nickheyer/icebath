@@ -13,7 +13,7 @@ func Register(cfg *config.Config) {
 		About:  "Reminders to check changes before finishing",
 		Order:  90,
 		Settings: []config.Setting{
-			{Key: OnStop, Title: "When to check", About: "When to remind the agent to check its edits.", Default: Off,
+			{Key: OnStop, Title: "Reminders", About: "When to remind the agent to check its edits.", Default: Off,
 				Options: config.Options(
 					config.Option{Value: Auto, Title: "Automatic", About: "Everywhere except in chat apps"},
 					config.Option{Value: On, Title: "Always", About: "After every reply that changed code"},

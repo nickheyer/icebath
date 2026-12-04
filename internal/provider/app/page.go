@@ -81,8 +81,8 @@ func (p *providers) settingOf(entry *providerv1.Provider, option string) *config
 	return nil
 }
 
-// Rows of the page: the accounts, the credentials found outside them, the row that adds an account; then the options, those of two
-// accounts or more only with two, the kind's own everyday settings; then usage, advanced and remove
+// Rows of the page: the accounts, the credentials found outside them, the row that adds an account. Then the options, those of two
+// accounts or more only with two, the kind's own everyday settings. Then usage, advanced and remove
 func (p *providers) entries(entry *providerv1.Provider, everyday []*configv1.Setting) []pageRow {
 	var rows []pageRow
 	for _, account := range entry.GetAccounts() {
@@ -290,7 +290,7 @@ func (p *providers) show(name string) tea.Cmd {
 }
 
 // What a provider signs in with and as whom, as its page says it under the first line: read as its page opens and again each time the
-// providers are read while the page is open, such as after an account is picked, removed or renewed. What a check the person asked for
+// providers are read while the page is open, such as after an account is picked, removed or renewed. What a check the user asked for
 // found besides, such as who the sign-in is, stays until the sign-in is read again, as it is of the sign-in that was checked
 type signedIn struct {
 	details []*providerv1.Detail
@@ -332,7 +332,7 @@ func (p *providers) signedLines(name string) []string {
 	return lines
 }
 
-// Checks the provider's sign-in as the person asked, off the UI thread: who it signs in as and whether it gives a token now, which a look
+// Checks the provider's sign-in as the user asked, off the UI thread: who it signs in as and whether it gives a token now, which a look
 // never asks the provider. What it found stays under the page's first line until the sign-in is read again
 func (p *providers) checkSigned(name string) tea.Cmd {
 	if p.signed == nil {
@@ -368,7 +368,7 @@ func (p *providers) checkSigned(name string) tea.Cmd {
 	})
 }
 
-// Reads what the provider signs in with and as whom off the UI thread, as the server keeps it, renewing nothing; a reading asked for while
+// Reads what the provider signs in with and as whom off the UI thread, as the server keeps it, renewing nothing. A reading asked for while
 // one is under way starts once it ends. What the last check found goes, as the sign-in it was of may have changed
 func (p *providers) readSigned(name string) tea.Cmd {
 	if p.signed == nil {
@@ -421,7 +421,7 @@ const loginsContext = "providers.logins"
 // Keys of an account on a provider's page, beside opening its page
 var loginKeys = []keys.Action{
 	{ID: "providers.logins.rotate", Context: loginsContext, Label: "rotate", Doc: "Make the highlighted account take turns, or stop", Default: []string{"t"}},
-	{ID: "providers.logins.reset", Context: loginsContext, Label: "forget", Doc: "Forget the limit that the highlighted account ran into",
+	{ID: "providers.logins.reset", Context: loginsContext, Label: "forget", Doc: "Clear the highlighted account's reached limit",
 		Default: []string{"R"}},
 	{ID: "providers.check", Context: loginsContext, Label: "check", Doc: "Ask the provider who the sign-in is and whether it gives a token now",
 		Default: []string{"c"}},
@@ -517,7 +517,7 @@ func (p *providers) entryDetail(entry *providerv1.Provider, row pageRow) []strin
 	case optionUsage:
 		return []string{"What " + name + " says the account in use may still spend."}
 	case optionAdvanced:
-		return []string{"Settings of " + name + " that few people change."}
+		return []string{"Advanced " + name + " settings."}
 	case optionRemove:
 		return []string{"Take " + name + " out of icebath, with its accounts."}
 	}
@@ -635,7 +635,7 @@ func (p *providers) turnOutside(entry *providerv1.Provider, source string, on bo
 	})
 }
 
-// Asks the name the provider is shown by, which the key it is kept under follows; the page opens again under its new key
+// Asks the name the provider is shown by, which the key it is kept under follows. The page opens again under its new key
 func (p *providers) renameProvider(entry *providerv1.Provider) tea.Cmd {
 	field := cards.Field{Label: "Name", Value: entry.GetDisplayName(), Select: true}
 	return p.kit.Ask(p.hub, "Rename", field, "Rename", func(title string) tea.Cmd { return p.rename(entry, title) })
@@ -711,14 +711,14 @@ func (p *providers) address(entry *providerv1.Provider) tea.Cmd {
 
 // Picks how the provider chooses among its accounts: every account in order, taking turns, or one account by name
 func (p *providers) pickUsed(entry *providerv1.Provider) tea.Cmd {
-	current := ""
+	current := providerconfig.Sequential
 	switch {
 	case entry.GetRotate():
 		current = providerconfig.Rotation
 	case entry.GetPinned():
 		current = entry.GetAccount()
 	}
-	choices := []tui.Choice{{ID: "", Title: "In order", Detail: "Try accounts in order; switch when one reaches its limit"},
+	choices := []tui.Choice{{ID: providerconfig.Sequential, Title: "Sequential", Detail: "Try accounts in order and switch when one reaches its limit"},
 		{ID: providerconfig.Rotation, Title: "Rotation", Detail: "Rotate requests across participating accounts"}}
 	for _, account := range entry.GetAccounts() {
 		choices = append(choices, tui.Choice{ID: account.GetName(), Title: account.GetTitle(), Detail: "Every request goes to this account"})
@@ -753,7 +753,7 @@ func (p *providers) pickChoice(entry *providerv1.Provider, setting *configv1.Set
 func (p *providers) removeAccount(l *cards.List, entry *providerv1.Provider, account *providerv1.Account) tea.Cmd {
 	text := "Remove the account " + account.GetTitle() + "? Every setting and session that names it is cleared."
 	if len(entry.GetAccounts()) == 1 {
-		text = "Remove the account " + account.GetTitle() + "? " + entry.GetDisplayName() + " then has no account of its own."
+		text = "Remove the account " + account.GetTitle() + "? " + entry.GetDisplayName() + " then has no accounts."
 	}
 	l.Confirm(cards.Question{Text: text, Verb: "Remove", Deletes: true}, func() tea.Cmd {
 		p.hub.Busy("Removing " + account.GetTitle() + "...")

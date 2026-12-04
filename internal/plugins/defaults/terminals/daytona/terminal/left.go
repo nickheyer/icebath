@@ -24,7 +24,7 @@ type Sandbox struct {
 }
 
 // The sandboxes icebath made on the Daytona account of the profile, and a key that tells that account from another without naming its
-// credentials; nothing for a profile with no account
+// credentials. Nothing for a profile with no account
 func SandboxesOf(ctx context.Context, cfg *config.Config) ([]Sandbox, string, bool, error) {
 	a := accountOf(cfg)
 	if !a.signed() {

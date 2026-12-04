@@ -28,7 +28,7 @@ const (
 	MinimumContext = 64_000
 )
 
-// Windows of model families, for when nothing that knows the provider knows the model; the longest name the model holds wins
+// Windows of model families, for when nothing that knows the provider knows the model. The longest name the model holds wins
 var families = []family{
 	{"claude-fable-5", 1000000}, {"claude-fable", 1000000}, {"claude-opus-5", 1000000}, {"claude-sonnet-5", 1000000},
 	{"claude-opus-4-8", 1000000}, {"claude-opus-4.8", 1000000}, {"claude-opus-4-7", 1000000}, {"claude-opus-4.7", 1000000},
@@ -160,7 +160,7 @@ type windowHit struct {
 	at     time.Time
 }
 
-// The context window a person set for the route's model, else for every model of its provider, the one place a window is set by hand;
+// The context window a person set for the route's model, otherwise for every model of its provider, the one place a window is set by hand;
 // false for none
 func (m *Models) WindowSet(cfg *config.Config, route provider.Route) (int, bool) {
 	if n, ok := m.overrideInt(cfg, m.explicit(cfg, route), modelsconfig.OverrideContext); ok {
@@ -170,8 +170,8 @@ func (m *Models) WindowSet(cfg *config.Config, route provider.Route) (int, bool)
 }
 
 // Tokens the route's model takes in at once: what the profile says of it, what the route's kind or endpoint states, what was found before,
-// what the models.dev registry and public directories list, what a server of this machine reports, the family's window, else the default.
-// What was found is used for five minutes, or until a window is kept or forgotten
+// what the models.dev registry and public directories list, what a server of this machine reports, the family's window, otherwise the
+// default. What was found is used for five minutes, or until a window is kept or forgotten
 func (m *Models) ContextLength(ctx context.Context, cfg *config.Config, route provider.Route) int {
 	s := m.of(cfg)
 	key := windowKey{route.Provider, route.Spec, route.Model, strings.TrimRight(route.BaseURL, "/"), fingerprint(route.APIKey)}
@@ -200,7 +200,7 @@ func (m *Models) contextLength(ctx context.Context, cfg *config.Config, route pr
 		base = ""
 	}
 	if strings.TrimSpace(model) == "" {
-		log.Info().Msgf("No model id provided for context length resolution — defaulting to %s tokens.", strs.Thousands(DefaultContext))
+		log.Info().Msgf("No model id provided for context length resolution, defaulting to %s tokens.", strs.Thousands(DefaultContext))
 		return DefaultContext
 	}
 	model = bareModel(m, model)
@@ -255,7 +255,7 @@ func (m *Models) contextLength(ctx context.Context, cfg *config.Config, route pr
 		lookup.Spec = effective
 		if n, ok := m.devContext(cfg, lookup); ok && n > 0 {
 			if f, ok := familyOf(model); ok && f.key == "minimax-m3" && n < f.window {
-				log.Info().Msgf("Rejecting models.dev context=%d for %q (MiniMax-M3 underreport); using hardcoded default %s",
+				log.Info().Msgf("Rejecting models.dev context=%d for %q (MiniMax-M3 underreport), using hardcoded default %s",
 					n, model, strs.Thousands(f.window))
 				n = f.window
 			}
@@ -265,7 +265,7 @@ func (m *Models) contextLength(ctx context.Context, cfg *config.Config, route pr
 	if effective == "" {
 		if row, ok := m.Registry.lookup(ctx, m.env(cfg, route, false), model); ok && row.Context > 0 {
 			if row.Context == 32768 && underreported(model) {
-				log.Info().Msgf("Rejecting OpenRouter metadata context=%d for %q (known 32K underreport); falling through to "+
+				log.Info().Msgf("Rejecting OpenRouter metadata context=%d for %q (known 32K underreport), falling through to "+
 					"hardcoded defaults", row.Context, model)
 			} else {
 				return row.Context
@@ -284,7 +284,7 @@ func (m *Models) contextLength(ctx context.Context, cfg *config.Config, route pr
 	return DefaultContext
 }
 
-// Window of a model on an endpoint no kind claims: its listing, a probe of a server of this machine, Ollama's show, else the family's
+// Window of a model on an endpoint no kind claims: its listing, a probe of a server of this machine, Ollama's show, otherwise the family's
 func (m *Models) endpointWindow(ctx context.Context, cfg *config.Config, route provider.Route, spec provider.Spec) int {
 	model, base, key, address := route.Model, route.BaseURL, route.APIKey, route.Address
 	if n, ok := m.endpointContext(ctx, cfg, model, base, key, address); ok {
@@ -301,8 +301,8 @@ func (m *Models) endpointWindow(ctx context.Context, cfg *config.Config, route p
 		}
 		return n
 	}
-	log.Info().Msgf("Could not detect context length for model %q at %s — defaulting to %s tokens (probe-down). Set its Context window "+
-		"in the model limits of /providers to override.", model, address.Put(base), strs.Thousands(DefaultContext))
+	log.Info().Msgf("Could not detect context length for model %q at %s, defaulting to %s tokens (probe-down). Set its Context window "+
+		"under model limits in /providers to override.", model, address.Put(base), strs.Thousands(DefaultContext))
 	if f, ok := familyOf(model); ok {
 		log.Info().Msgf("Using hardcoded context length %s for model %q (custom endpoint, catalog match on %q)",
 			strs.Thousands(f.window), model, f.key)
@@ -312,7 +312,7 @@ func (m *Models) endpointWindow(ctx context.Context, cfg *config.Config, route p
 	return DefaultContext
 }
 
-// Window a server of this machine reports, kept on disk when it is at least the least a session accepts; the address is logged as its
+// Window a server of this machine reports, kept on disk when it is at least the least a session accepts. The address is logged as its
 // settings write it
 func (m *Models) localProbe(ctx context.Context, cfg *config.Config, model, base, key string, spec provider.Spec, address provider.Written) int {
 	n := m.localWindow(ctx, cfg, model, base, key)
@@ -330,8 +330,8 @@ func (m *Models) defaulted(cfg *config.Config, model, base string, address provi
 	s.defaulted[model+"\x00"+base] = true
 	s.mu.Unlock()
 	if !seen {
-		log.Warn().Msgf("Could not determine context length for model %q (base_url=%s) — falling back to %s tokens. Set its Context window "+
-			"in the model limits of /providers to override.", model, cmp.Or(address.Put(base), "default"), strs.Thousands(DefaultContext))
+		log.Warn().Msgf("Could not determine context length for model %q (base_url=%s), falling back to %s tokens. Set its Context window "+
+			"under model limits in /providers to override.", model, cmp.Or(address.Put(base), "default"), strs.Thousands(DefaultContext))
 	}
 }
 
@@ -343,10 +343,10 @@ func (m *Models) validated(ctx context.Context, cfg *config.Config, model, base 
 	case kept <= 0:
 		log.Warn().Msgf("Dropping non-positive cache entry %s@%s -> %d; re-resolving", model, shown, kept)
 	case kept <= 32768 && underreported(model):
-		log.Info().Msgf("Dropping stale cached context entry %s@%s -> %s (known 32K underreport); re-resolving via hardcoded defaults",
+		log.Info().Msgf("Dropping stale cached context entry %s@%s -> %s (known 32K underreport), re-resolving via hardcoded defaults",
 			model, shown, strs.Thousands(kept))
 	case staleWindow(model, kept):
-		log.Info().Msgf("Dropping stale pre-catalog cache entry %s@%s -> %s; re-resolving via hardcoded defaults",
+		log.Info().Msgf("Dropping stale pre-catalog cache entry %s@%s -> %s, re-resolving via hardcoded defaults",
 			model, shown, strs.Thousands(kept))
 	case Local(base):
 		live := m.localWindow(ctx, cfg, model, base, key)
@@ -354,7 +354,7 @@ func (m *Models) validated(ctx context.Context, cfg *config.Config, model, base 
 			return kept
 		}
 		if live < MinimumContext {
-			log.Info().Msgf("Live local probe for %s@%s reports %s (< minimum %s); invalidating stale cache — agent init should reject",
+			log.Info().Msgf("Live local probe for %s@%s reports %s (< minimum %s), invalidating stale cache so agent init rejects it",
 				model, shown, strs.Thousands(live), strs.Thousands(MinimumContext))
 		} else {
 			log.Info().Msgf("Reconciling stale local cache entry %s@%s: %s -> %s (live probe)",
@@ -440,7 +440,7 @@ func (m *Models) CachedContext(cfg *config.Config, model, base string) (int, boo
 	return n, ok
 }
 
-// Keeps a window found for the model on the endpoint, such as one a provider's refusal stated; shown is the endpoint as the settings it was
+// Keeps a window found for the model on the endpoint, such as one a provider's refusal stated. Shown is the endpoint as the settings it was
 // read from write it, every ${NAME} kept, which is what is logged of it, empty for one read from none
 func (m *Models) SaveContext(cfg *config.Config, model, base string, n int, shown string) {
 	key := cacheKey(model, base)

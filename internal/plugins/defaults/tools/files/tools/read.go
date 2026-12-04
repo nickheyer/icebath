@@ -184,7 +184,7 @@ func (o *ops) hexView(resolved string, offset, limit int) string {
 	return result(view)
 }
 
-// Document read as paginated text: by its extension, or by its leading bytes when byContent; handled false hands the read back to the
+// Document read as paginated text: by its extension, or by its leading bytes when byContent. Handled false hands the read back to the
 // plain read
 func (o *ops) document(raw, resolved string, offset, limit int, byContent bool) (string, bool) {
 	bin := o.readBytes(resolved, document.MaxBytes)
@@ -293,7 +293,7 @@ func (o *ops) stub(key dedupKey, raw string) string {
 
 // Bookkeeping of a read that returned content: what may be stubbed, what the session holds whole, and how many times in a row the same
 // region was read. Only a read of a file settled before it (fsx.Settled) may be answered with the unchanged stub later, as one changed a
-// moment ago may change again without its version moving; the read is known by the version looked at before it, none when the file did not
+// moment ago may change again without its version moving. The read is known by the version looked at before it, none when the file did not
 // hold it through the read, so a write after it is told the file changed
 func (o *ops) noteRead(raw, resolved string, offset, limit int, key dedupKey, partial, redacted bool, end, total int, before fileMeta, hasBefore,
 	settled bool, snapshot *fileVersion) int {

@@ -372,7 +372,7 @@ func (r *jsonReader) str() (string, error) {
 	}
 }
 
-// Rune of the four hex digits at offset, with -1; else the offset of the first character that is no hex digit
+// Rune of the four hex digits at offset, with -1; otherwise the offset of the first character that is no hex digit
 func hex4(text string, offset int) (rune, int) {
 	var c rune
 	for k := offset; k < offset+4; k++ {

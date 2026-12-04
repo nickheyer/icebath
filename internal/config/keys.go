@@ -22,9 +22,10 @@ import (
 type match uint8
 
 const (
-	// Only to the name spelled exactly as the part: a name a person gives
+	// Only to the name spelled exactly as the part: a name a user gives
 	exact match = iota
-	// To the name spelled exactly, else to the first in order that matches in any case, which keeps its spelling: a name nothing declares
+	// To the name spelled exactly, otherwise to the first in order that matches in any case, which keeps its spelling: a name nothing
+	// declares
 	loose
 	// As loose, but written as the part spells it: a key icebath declares, or the name of an entry of a table whose names ignore case
 	spelled
@@ -64,8 +65,8 @@ func below(key, prefix string, how match) bool {
 	return len(key) > len(prefix) && key[len(prefix)] == '.' && same(key[:len(prefix)], prefix, how)
 }
 
-// Name of the names held that the part answers to: the one spelled exactly as it is, else, unless it answers only so, the first in order
-// that matches it in any case; false when none does
+// Name of the names held that the part answers to: the one spelled exactly as it is, otherwise, unless it answers only so, the first in
+// order that matches it in any case. false when none does
 func pick(names []string, part string, how match) (string, bool) {
 	if slices.Contains(names, part) {
 		return part, true
@@ -170,7 +171,7 @@ func plain(value any) any {
 	return value
 }
 
-// Why a name a person types for a thing, such as an entry of a table, can't be one part of a key, nil when it can
+// Why a name a user types for a thing, such as an entry of a table, can't be one part of a key, nil when it can
 func KeyName(name string) error {
 	switch {
 	case strings.TrimSpace(name) == "":
@@ -184,7 +185,7 @@ func KeyName(name string) error {
 // Why a key can't be written, nil when it can: a part of it is empty
 func writableKey(path keyPath) error {
 	if len(path.parts) == 0 || slices.Contains(path.parts, "") {
-		return fmt.Errorf("%q can't be the key of a setting. Check for a dot at its start or end, or two dots in a row.", path.String())
+		return fmt.Errorf("%q is not a valid setting key. Check for a leading or trailing dot, or two dots in a row.", path.String())
 	}
 	return nil
 }
@@ -204,7 +205,7 @@ type finder struct {
 	// Sections that come and go indexed by their keys, for a reading once they are made
 	movingIndex *index
 	// What a reading keeps: each section it found as the profile of the values reads it, for the whole reading, and what it read of the
-	// settings, until a write drops it; nil for a lookup of no reading
+	// settings, until a write drops it. nil for a lookup of no reading
 	of, stood *keeps
 	// Where a reading made while sections are made keeps those that come and go, once the first of its lookups that needs them has made
 	// them, for its other lookups
@@ -245,7 +246,7 @@ func (c *Config) lookup() *finder {
 }
 
 // Finder whose sections that come and go are made already for these settings: the reading's, or that of the reading these settings were
-// handed to the makers of; nil for none
+// handed to the makers of. nil for none
 func (c *Config) madeLook() *finder {
 	switch {
 	case c.look == nil:
@@ -379,7 +380,7 @@ func (f *finder) section(key string) (Section, bool) {
 }
 
 // Sections in the order lookups go through them, their keys and the keys of their settings indexed as a key answers to them, so a lookup
-// looks at the few that can answer to a key rather than going through them all; sections alone, gone through in order, until indexOf
+// looks at the few that can answer to a key rather than going through them all. Sections alone, gone through in order, until indexOf
 // indexes them
 type index struct {
 	sections []Section
@@ -606,7 +607,7 @@ func (f *finder) path(key string) keyPath {
 }
 
 // Parts of a path inside the table's value: the name of an entry as written, answering in any case where the table says that its names
-// ignore case; a declared field of an entry as declared; the names inside a group of values as written. While sections that come and go
+// ignore case. A declared field of an entry as declared. The names inside a group of values as written. While sections that come and go
 // are made, open, the names inside an entry of a table that declares no fields are declared by nothing known, and answer in any case
 func (s Setting) inside(rest string, open bool) keyPath {
 	var path keyPath
@@ -773,7 +774,7 @@ func (d *declared) declare(section Section, own int) {
 	}
 }
 
-// Place of the key, made when it is not there; the parts from the one at own on are names when own is not negative
+// Place of the key, made when it is not there. The parts from the one at own on are names when own is not negative
 func (d *declared) at(key string, own int) *declared {
 	node := d
 	for i, part := range strings.Split(key, ".") {
@@ -790,7 +791,7 @@ func (d *declared) at(key string, own int) *declared {
 	return node
 }
 
-// Declared name below the place that the name answers to and what is declared there; the name itself and nil for one nothing declares
+// Declared name below the place that the name answers to and what is declared there. The name itself and nil for one nothing declares
 func (d *declared) child(name string) (string, *declared) {
 	if d == nil {
 		return name, nil
@@ -832,7 +833,7 @@ func (d *declared) entry(name string) *declared {
 	return out
 }
 
-// What one entry declares: its named fields, or the one value it is; nil for an entry of no fields
+// What one entry declares: its named fields, or the one value it is. nil for an entry of no fields
 func entryOf(entry *Entry) *declared {
 	if entry == nil || len(entry.Fields) == 0 {
 		return nil
@@ -866,7 +867,7 @@ func (d *declared) caseless() bool {
 	return d != nil && d.setting != nil && d.setting.Kind() == Table && d.setting.Entry != nil && d.setting.Entry.IgnoreCase
 }
 
-// Place one name further down: an entry of a table, else the declared name below
+// Place one name further down: an entry of a table, otherwise the declared name below
 func (d *declared) step(name string) *declared {
 	if d == nil {
 		return nil
@@ -899,7 +900,7 @@ func (d *declared) record() *declared {
 }
 
 // Value with the names icebath declares in it spelled as declared, two that then share a spelling merged into one: the one spelled so
-// already wins, else the first in order. Names of entries and names inside groups of values stay as written
+// already wins, otherwise the first in order. Names of entries and names inside groups of values stay as written
 func (d *declared) canon(value any) any {
 	if d == nil {
 		return value

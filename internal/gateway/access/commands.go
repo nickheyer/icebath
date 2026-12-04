@@ -21,7 +21,7 @@ func Answered() []slash.Command {
 	return []slash.Command{{Name: whoami, Help: "Show who you are to the chat app, and the commands you may run here"}}
 }
 
-// The command a message starts with, in lower case and without its slash and whatever names the bot after an at sign; empty for a message
+// The command a message starts with, in lower case and without its slash and whatever names the bot after an at sign. Empty for a message
 // that is no command, such as one that starts with a path
 func commanded(text string) string {
 	text = strings.TrimSpace(text)
@@ -95,9 +95,9 @@ func runnable(allowed []string) []string {
 // What the sender of /whoami is told: the id the app knows them by with the other names it gave, where they write, the commands they may
 // run there and whether they may let others in
 func (a *Access) identity(p policy, request Request, several, limited, all bool, allowed []string) string {
-	where := "a chat of your own with the bot"
+	where := "a direct chat with the bot"
 	if several {
-		where = "a chat of several people"
+		where = "a group chat"
 	}
 	lines := []string{"You are " + cmp.Or(strings.TrimSpace(request.User), "someone the app did not name") + " on " + a.Title(p.cfg, p.app) +
 		", writing in " + where + "."}
@@ -113,7 +113,7 @@ func (a *Access) identity(p policy, request Request, several, limited, all bool,
 		lines = append(lines, "You may run "+strs.And(runnable(allowed))+" here.")
 	}
 	if p.approver(known(append([]string{request.User}, request.Aliases...)...)) {
-		lines = append(lines, "You may let others in with /pairing, in a chat of your own with the bot.")
+		lines = append(lines, "You can approve others with /pairing in a direct chat with the bot.")
 	}
 	return strings.Join(lines, "\n")
 }

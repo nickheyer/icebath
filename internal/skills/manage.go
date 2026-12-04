@@ -148,7 +148,7 @@ func descriptionOf(content string) (string, bool) {
 	return strings.Trim(strings.TrimSpace(text(v)), `'"`), ok
 }
 
-// Why a description this write sets is too wide for the index; one the file already had is let be
+// Why a description this write sets is too wide for the index. One the file already had is let be
 func budgetError(content string, before *string) string {
 	description, _ := descriptionOf(content)
 	n := utf8.RuneCountInString(description)
@@ -556,7 +556,7 @@ func (s *Scope) patch(ctx context.Context, op Op) (Result, error) {
 	result := Result{
 		"success": true,
 		"message": fmt.Sprintf("Patched %s in skill '%s' (%s).", label, op.Name, strs.Count(edit.Count, "replacement")),
-		"_change": map[string]any{"old": strs.Fit(*op.OldString, 201, "…"), "new": strs.Fit(*op.NewString, 201, "…")},
+		"_change": map[string]any{"old": strs.Fit(*op.OldString, 201, "..."), "new": strs.Fit(*op.NewString, 201, "...")},
 	}
 	if edit.Note != "" {
 		result["note"] = edit.Note
@@ -915,7 +915,7 @@ func misplaced(op Op) string {
 	if len(carried) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(" Note: this op carries %s. Move that text to %s.", strings.Join(carried, " and "), read.destination)
+	return fmt.Sprintf(" Note: this op includes %s. Move that text to %s.", strings.Join(carried, " and "), read.destination)
 }
 
 // Why an operation's arguments don't fit its action, empty when they do
@@ -1002,7 +1002,7 @@ func (s *Scope) batchOf(ctx context.Context, ops []Op, approved bool) (Result, e
 	}
 	if i := slices.IndexFunc(ops, func(op Op) bool { return op.Action == "delete" }); i >= 0 {
 		if len(ops) != 1 {
-			return toolError("delete must be the SOLE op in its call, as it doesn't compose with the rollback of other ops."), nil
+			return toolError("delete must be the SOLE op in its call because it can't be rolled back together with other ops."), nil
 		}
 		if ops[0].Name == "" {
 			return toolError("operations[0] (delete) needs a 'name'."), nil
@@ -1191,7 +1191,7 @@ func (s *Scope) rollback(snapshots []snapshot, written func(name string) []strin
 		if err := restoreSnapshot(snap, after, written(snap.name)); err != nil {
 			note := fmt.Sprintf("ROLLBACK FAILED for '%s' (%s)", snap.name, pathError(err))
 			if snap.copy != "" {
-				note += fmt.Sprintf("; snapshot preserved at '%s'", snap.copy)
+				note += fmt.Sprintf(" (snapshot preserved at '%s')", snap.copy)
 			}
 			notes = append(notes, note)
 		}
@@ -1269,7 +1269,7 @@ func configVars(fm Frontmatter) []ConfigVar {
 	return out
 }
 
-// Values every skill of the profile's folders declares, each once, named by the first skill declaring it; disabled skills and those
+// Values every skill of the profile's folders declares, each once, named by the first skill declaring it. Disabled skills and those
 // for other platforms left out
 func (s *Scope) declaredConfig() []ConfigVar {
 	var out []ConfigVar
@@ -1299,7 +1299,7 @@ func configKey(key string) string {
 
 var homeVariable = regexp.MustCompile(`\$(?:\{HOME\}|HOME)`)
 
-// Current value of each declared value: what the profile sets, else the declared default; ~ and $HOME taken as the home commands see
+// Current value of each declared value: what the profile sets, otherwise the declared default; ~ and $HOME taken as the home commands see
 func (s *Scope) resolved(vars []ConfigVar) map[string]any {
 	out := map[string]any{}
 	for _, v := range vars {

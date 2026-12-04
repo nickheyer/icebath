@@ -176,7 +176,7 @@ func dataURL(address string) ([]byte, string, bool) {
 // Reads what an address serves, where it leads to no private network: its bytes and the media type it was served as
 func (a *API) remote(ctx context.Context, cfg *config.Config, address string) ([]byte, string, error) {
 	if !web.SafeURL(cfg, address) {
-		return nil, "", unreadable("invalid_file_url", "The address leads into a private network, which nothing is read from.")
+		return nil, "", unreadable("invalid_file_url", "The address is on a private network, which is blocked.")
 	}
 	ctx, cancel := context.WithTimeout(ctx, remoteWait)
 	defer cancel()
@@ -187,20 +187,20 @@ func (a *API) remote(ctx context.Context, cfg *config.Config, address string) ([
 	response, err := web.Client(cfg, 0, true).Do(request)
 	if err != nil {
 		if _, blocked := errors.AsType[*web.BlockedError](err); blocked {
-			return nil, "", unreadable("invalid_file_url", "The address leads into a private network, which nothing is read from.")
+			return nil, "", unreadable("invalid_file_url", "The address is on a private network, which is blocked.")
 		}
 		return nil, "", unreadable("file_fetch_failed", "The file could not be read from its address.")
 	}
 	defer response.Body.Close()
 	if response.StatusCode/100 != 2 {
-		return nil, "", unreadable("file_fetch_failed", "The address of the file answered %s.", response.Status)
+		return nil, "", unreadable("file_fetch_failed", "The file URL returned %s.", response.Status)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, remoteLimit+1))
 	if err != nil {
 		return nil, "", unreadable("file_fetch_failed", "The file could not be read from its address.")
 	}
 	if len(data) > remoteLimit {
-		return nil, "", unreadable("file_too_large", "The file is larger than the %s a file read from an address may be.", strs.Size(remoteLimit))
+		return nil, "", unreadable("file_too_large", "The file is larger than the %s limit for files fetched by URL.", strs.Size(remoteLimit))
 	}
 	kind, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	return data, strings.ToLower(kind), nil
@@ -218,7 +218,7 @@ func (a *API) image(ctx context.Context, cfg *config.Config, p part) (*sessionsv
 	}
 	address = strings.TrimSpace(address)
 	if address == "" {
-		return nil, unreadable("invalid_image_url", "An image part names no image. Send its address or a data URL as image_url.")
+		return nil, unreadable("invalid_image_url", "An image part has no image. Send a URL or a data URL as image_url.")
 	}
 	lowered := strings.ToLower(address)
 	switch {
@@ -226,7 +226,7 @@ func (a *API) image(ctx context.Context, cfg *config.Config, p part) (*sessionsv
 		data, kind, ok := dataURL(address)
 		if !ok || !strings.HasPrefix(kind, "image/") || len(data) == 0 {
 			return nil, unreadable("unsupported_content_type",
-				"The data URL of an image part holds no image as base64. Send one as data:image/...;base64,...")
+				"An image part's data URL has no base64 image. Send one as data:image/...;base64,...")
 		}
 		return &sessionsv1.Media{MimeType: kind, Data: data}, nil
 	case strings.HasPrefix(lowered, "http://"), strings.HasPrefix(lowered, "https://"):
@@ -238,12 +238,12 @@ func (a *API) image(ctx context.Context, cfg *config.Config, p part) (*sessionsv
 			kind, _, _ = mime.ParseMediaType(http.DetectContentType(data))
 		}
 		if !strings.HasPrefix(kind, "image/") || len(data) == 0 {
-			return nil, unreadable("invalid_image_url", "The address of the image serves no image.")
+			return nil, unreadable("invalid_image_url", "The image URL did not return an image.")
 		}
 		return &sessionsv1.Media{MimeType: kind, Data: data}, nil
 	}
 	return nil, unreadable("invalid_image_url",
-		"An image part names its image by neither an http or https address nor a data URL. Send one of them.")
+		"An image part needs an http or https URL, or a data URL.")
 }
 
 // What a file part carries: an image the model is shown, or what the agent is told of a document, which is kept where its tools read it
@@ -269,20 +269,20 @@ func (a *API) file(ctx context.Context, cfg *config.Config, p part) (string, *se
 	case strings.TrimSpace(sent.URL) != "":
 		address := strings.TrimSpace(sent.URL)
 		if lowered := strings.ToLower(address); !strings.HasPrefix(lowered, "http://") && !strings.HasPrefix(lowered, "https://") {
-			return "", nil, unreadable("invalid_file_url", "The file_url of a file part is no http or https address. Send one that is.")
+			return "", nil, unreadable("invalid_file_url", "A file part's file_url must be an http or https URL.")
 		}
 		var err error
 		if data, kind, err = a.remote(ctx, cfg, address); err != nil {
 			return "", nil, err
 		}
 	case strings.TrimSpace(sent.ID) != "":
-		return "", nil, unreadable("invalid_content_part", "file_id names an upload of the Files API, which this server keeps none of. "+
+		return "", nil, unreadable("invalid_content_part", "file_id refers to a Files API upload, which this server does not support. "+
 			"Send the file inline as file_data, a data: URL or base64, or as file_url.")
 	default:
 		return "", nil, unreadable("invalid_content_part", "File parts need file_data, a data: URL or base64, or file_url.")
 	}
 	if len(data) == 0 {
-		return "", nil, unreadable("invalid_file_data", "The file sent holds nothing. Send one that does.")
+		return "", nil, unreadable("invalid_file_data", "The file is empty.")
 	}
 	if kind == "" || kind == "application/octet-stream" {
 		kind, _, _ = mime.ParseMediaType(http.DetectContentType(data))

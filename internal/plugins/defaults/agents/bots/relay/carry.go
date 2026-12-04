@@ -59,14 +59,14 @@ func (f *follow) carry(ctx context.Context) {
 				return
 			}
 			// It may have reached the peer, which is asked for its receipt under the same id
-			log.Info().Str("delivery", d.ID).Str("peer", target.String()).Err(err).Msg("A message to a bot of a peer may have reached it")
+			log.Info().Str("delivery", d.ID).Str("peer", target.String()).Err(err).Msg("A message to a peer bot may have been delivered")
 		} else if mail.Ended(receipt.Status) {
 			f.settleAs(ctx, receipt)
 			return
 		}
 		launched, err := r.store.Launch(context.WithoutCancel(ctx), d.ID, r.process, receipt.Session, strs.Filled(receipt.Run, "peer"))
 		if err != nil {
-			log.Warn().Str("delivery", d.ID).Err(err).Msg("That a message was handed to a bot of a peer could not be noted")
+			log.Warn().Str("delivery", d.ID).Err(err).Msg("A peer bot message's delivery could not be recorded")
 			return
 		}
 		f.delivery = launched
@@ -108,7 +108,7 @@ func (f *follow) unhanded(err error) mail.End {
 	case ok && failure.Code == CodeNoBot:
 		return refusal(mail.NoBot, strs.Full(failure.Error())+" It has no such bot, so the message was not delivered.")
 	case ok && failure.Status == http.StatusNotFound:
-		return refusal(mail.Rejected, strs.Full(failure.Error())+" It takes no messages of bots, so the message was not delivered.")
+		return refusal(mail.Rejected, strs.Full(failure.Error())+" It does not accept messages from bots, so the message was not delivered.")
 	case ok && failure.Status != 0:
 		return refusal(mail.Rejected, strs.Full(failure.Error())+" The message was not delivered. It is safe to send it again.")
 	}
@@ -117,7 +117,7 @@ func (f *follow) unhanded(err error) mail.End {
 
 // Reads the receipt of the delivery at the peer until it ended, each read held open by the peer until it changes, the claim renewed
 // between reads and a stop asked of it passed on to the peer. A peer that does not answer is asked again until it did not for half an
-// hour, after which what came of the delivery is not known; one that lost the delivery has it settled as never sent there and here
+// hour, after which what came of the delivery is not known. One that lost the delivery has it settled as never sent there and here
 func (f *follow) attend(ctx context.Context, target peers.Target) {
 	r := f.relay
 	d := f.delivery
@@ -136,7 +136,7 @@ func (f *follow) attend(ctx context.Context, target peers.Target) {
 		found, held, err := r.store.Renew(context.WithoutCancel(ctx), d.ID, r.process)
 		switch {
 		case err != nil:
-			log.Warn().Str("delivery", d.ID).Err(err).Msg("The claim on a message to a bot of a peer could not be renewed")
+			log.Warn().Str("delivery", d.ID).Err(err).Msg("The claim on a message to a peer bot could not be renewed")
 		case !held:
 			return
 		case found.Stop != "" && !stopped:
@@ -196,11 +196,11 @@ func (f *follow) begin(ctx context.Context) {
 		return
 	}
 	if _, err := f.relay.store.Begin(context.WithoutCancel(ctx), f.delivery.ID, f.relay.process); err != nil {
-		log.Warn().Str("delivery", f.delivery.ID).Err(err).Msg("That the reply to a message of a bot began could not be noted")
+		log.Warn().Str("delivery", f.delivery.ID).Err(err).Msg("The start of a reply to a bot message could not be recorded")
 	}
 }
 
-// Asks the peer to stop the delivery; whether it took the ask
+// Asks the peer to stop the delivery. Whether it took the ask
 func (f *follow) ask(ctx context.Context, target peers.Target, why string) bool {
 	err := target.Call(ctx, peers.Call{Method: http.MethodPost, Path: roster.Route("", "messages", f.delivery.ID, "stop"),
 		Body: map[string]any{"why": why}}, nil)
@@ -239,7 +239,7 @@ func (f *follow) unsent(ctx context.Context, target peers.Target) {
 		"again."))
 }
 
-// Settles the delivery as the receipt says once it ended, else reads its receipt on
+// Settles the delivery as the receipt says once it ended, otherwise reads its receipt on
 func (f *follow) settleOr(ctx context.Context, target peers.Target, receipt mail.Receipt) {
 	if mail.Ended(receipt.Status) {
 		f.settleAs(ctx, receipt)

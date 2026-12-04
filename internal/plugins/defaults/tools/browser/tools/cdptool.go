@@ -56,7 +56,7 @@ const (
 )
 
 // Schema of browser_cdp with its description naming the sibling tools the session has: browser_exec for the browsers icebath starts and
-// for stateful work, web_extract for the method reference; both named where no session is known
+// for stateful work, web_extract for the method reference. Both named where no session is known
 func (r *registrant) cdpSchema(env *tools.Env) map[string]any {
 	exec, extract := env == nil || r.offers(env, Exec), env == nil || r.offers(env, "web_extract")
 	description := cdpLead
@@ -148,7 +148,7 @@ func redactResult(value any, always, flagged [][]string, depth int) any {
 	return value
 }
 
-// Result of the method with the base64 it carries at its declared paths given to keep in its place, such as its size, for a person who
+// Result of the method with the base64 it carries at its declared paths given to keep in its place, such as its size, for a user who
 // can't read it
 func Opaque(method string, result any, keep func(data string) any) any {
 	return opaque(result, alwaysBinary[method], flaggedBinary[method], keep, 0)

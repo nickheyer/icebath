@@ -243,7 +243,7 @@ func maskProse(lines []string) []string {
 	return out
 }
 
-// Threat patterns and invisible characters in one file a scan reads, each pattern once per line; none for a file of another kind or
+// Threat patterns and invisible characters in one file a scan reads, each pattern once per line. None for a file of another kind or
 // one that is not UTF-8
 func scanFile(path, rel string) []Finding {
 	if rel == "" {
@@ -359,7 +359,7 @@ func contentDigest(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// Scan of a skill with its attestation; the cache folder, when given, answers for the same content from the same source scanned by
+// Scan of a skill with its attestation. The cache folder, when given, answers for the same content from the same source scanned by
 // these rules
 func scanCached(path, source, sourceURL, cacheDir string) (Result, provenance, error) {
 	digest, err := contentDigest(path)
@@ -409,7 +409,7 @@ func attest(result Result, hash, sourceURL string) provenance {
 		Trust: result.Trust, Findings: findings, Rules: rules, ScannedAt: result.ScannedAt, Summary: result.Summary, Fresh: true}
 }
 
-// What a verdict means for an install by its source's trust: allow, block, or ask the user; and why
+// What a verdict means for an install by its source's trust: allow, block, or ask the user. And why
 func decide(result Result, force bool) (string, string) {
 	rules, ok := policy[result.Trust]
 	if !ok {

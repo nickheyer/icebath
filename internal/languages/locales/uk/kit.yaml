@@ -123,7 +123,7 @@
   few: "%s рядки"
   many: "%s рядків"
   other: "%s рядка"
-"%s message put aside ⟨plural⟩ %s messages put aside":
+"%s stashed message ⟨plural⟩ %s stashed messages":
   one: "%s повідомлення відкладено"
   few: "%s повідомлення відкладено"
   many: "%s повідомлень відкладено"
@@ -137,15 +137,15 @@
   few: "%s дні тому"
   many: "%s днів тому"
   other: "%s дня тому"
-"Deleted the message put aside: %s": "Відкладене повідомлення видалено: %s"
-"No message is put aside.": "Відкладених повідомлень немає."
-"Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
+"Deleted the stashed message: %s": "Відкладене повідомлення видалено: %s"
+"No stashed messages.": "Відкладених повідомлень немає."
+"Deleted %s stashed message. ⟨plural⟩ Deleted %s stashed messages.":
   one: "Видалено %s відкладене повідомлення."
   few: "Видалено %s відкладені повідомлення."
   many: "Видалено %s відкладених повідомлень."
   other: "Видалено %s відкладеного повідомлення."
 "%s brings back: %s": "%s повертає: %s"
-"%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
+"%[1]s browses %[2]s stashed message ⟨plural⟩ %[1]s browses %[2]s stashed messages":
   one: "%[1]s гортає %[2]s відкладене повідомлення"
   few: "%[1]s гортає %[2]s відкладені повідомлення"
   many: "%[1]s гортає %[2]s відкладених повідомлень"
@@ -191,7 +191,7 @@
 "%s is done.": "%s: готово."
 "Press %s again to quit.": "Натисніть %s ще раз, щоб вийти."
 "icebath has been suspended. Run `fg` to bring icebath back.": "icebath призупинено. Виконайте `fg`, щоб повернути icebath."
-"Replies under way wait until then.": "Відповіді, що вже пишуться, до того часу чекають."
+"Replies in progress wait until then.": "Відповіді, що вже пишуться, до того часу чекають."
 "Suspending to the shell is not supported on Windows.": "Призупинення з виходом в оболонку не підтримується у Windows."
 "%s session ⟨plural⟩ %s sessions":
   one: "%s сеанс"
@@ -199,7 +199,7 @@
   many: "%s сеансів"
   other: "%s сеансу"
 "The desktop clipboard is unavailable.": "З цього термінала недоступний жоден буфер обміну робочого столу."
-"The image is %s; the limit is %s.": "Його розмір %s, більше за допустимі для зображення %s."
+"The image is %s, and the limit is %s.": "Його розмір %s, більше за допустимі для зображення %s."
 "Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "Це не зображення, яке може прочитати модель, наприклад PNG, JPEG, GIF, WebP, BMP або TIFF."
 "The image is %s by %s pixels and exceeds the pixel limit.": "Його розмір %s × %s пікселів, більше за допустимий для зображення."
 "Could not read the image.": "Його не вдалося прочитати як зображення."

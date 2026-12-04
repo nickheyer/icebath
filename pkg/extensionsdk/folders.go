@@ -14,9 +14,9 @@ type SessionWhere struct {
 	// The folder is a worktree of the repository whose main checkout is named, rather than that checkout
 	Worktree   bool
 	Repository string
-	// Project the folder lies in, by its id and name, and the project's main folder; empty for none
+	// Project the folder lies in, by its id and name, and the project's main folder. Empty for none
 	ProjectID, Project, ProjectFolder string
-	// What the person is told of a move, line by line, for MoveSession
+	// What the user is told of a move, line by line, for MoveSession
 	Lines []string
 }
 

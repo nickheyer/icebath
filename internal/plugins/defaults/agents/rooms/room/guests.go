@@ -26,14 +26,14 @@ type Guest struct {
 
 // Refusal of a seat that is not well formed
 func (g Guest) check() error {
-	for _, field := range [][2]string{{g.Room, "id of a room"}, {g.Member, "id of a member"}, {g.Profile, "profile of a member"},
-		{g.Home, "icebath a room was made on"}, {g.Authority, "icebath that hosts a room"}} {
+	for _, field := range [][2]string{{g.Room, "room id"}, {g.Member, "member id"}, {g.Profile, "member profile"},
+		{g.Home, "icebath a room was made on"}, {g.Authority, "host icebath"}} {
 		if err := exact(field[0], field[1]); err != nil {
 			return err
 		}
 	}
 	if g.Epoch < 1 {
-		return refuse(causeInvalid, "A seat names the epoch its room is hosted at, from 1.")
+		return refuse(causeInvalid, "A seat needs its room's host epoch, starting at 1.")
 	}
 	return nil
 }
@@ -253,14 +253,14 @@ func scanGuestRun(row scanner) (GuestRun, error) {
 // Takes in the run of a try of a reply for the seat: the run taken before for the try when its digest is the same, and true;
 // ErrTaskTaken when the try was taken with something else
 func (s *Store) AdmitGuest(ctx context.Context, run GuestRun) (GuestRun, bool, error) {
-	for _, field := range [][2]string{{run.Task, "id of a task"}, {run.Run, "id of a run"}, {run.Profile, "profile of a member"},
-		{run.Room, "id of a room"}, {run.Member, "id of a member"}} {
+	for _, field := range [][2]string{{run.Task, "task id"}, {run.Run, "run id"}, {run.Profile, "member profile"},
+		{run.Room, "room id"}, {run.Member, "member id"}} {
 		if err := exact(field[0], field[1]); err != nil {
 			return GuestRun{}, false, err
 		}
 	}
 	if run.Generation < 1 || run.Epoch < 1 || run.Scope == "" || run.Digest == "" || run.Origin == "" {
-		return GuestRun{}, false, refuse(causeInvalid, "A run of a reply for a room elsewhere names its seat, its try and what it answers.")
+		return GuestRun{}, false, refuse(causeInvalid, "A reply run for a remote room needs its seat, its try and its target message.")
 	}
 	var kept GuestRun
 	var replayed bool
@@ -272,7 +272,7 @@ func (s *Store) AdmitGuest(ctx context.Context, run GuestRun) (GuestRun, bool, e
 			kept, replayed = existing, true
 			return nil
 		case err == nil:
-			return refuse(causeTaskTaken, "That try of the reply was taken already with something else.")
+			return refuse(causeTaskTaken, "That reply try is already taken by a different run.")
 		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
@@ -288,7 +288,7 @@ func (s *Store) AdmitGuest(ctx context.Context, run GuestRun) (GuestRun, bool, e
 	return kept, replayed, err
 }
 
-// The run of the id of the seat; ErrNoTask when the seat has none of that id
+// The run of the id of the seat. ErrNoTask when the seat has none of that id
 func (s *Store) GuestRun(ctx context.Context, scope, run string) (GuestRun, error) {
 	var found GuestRun
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -296,7 +296,7 @@ func (s *Store) GuestRun(ctx context.Context, scope, run string) (GuestRun, erro
 		found, err = scanGuestRun(q.QueryRowContext(ctx, `SELECT `+guestRunColumns+` FROM guest_runs WHERE scope = ? AND run_id = ?`, scope,
 			run))
 		if errors.Is(err, sql.ErrNoRows) {
-			return refuse(causeNoTask, "There is no run %s of that seat.", run)
+			return refuse(causeNoTask, "That seat has no run %s.", run)
 		}
 		return err
 	})
@@ -340,7 +340,7 @@ func (s *Store) GuestTry(ctx context.Context, scope, task string, generation int
 	return found, ok, err
 }
 
-// Takes back the run of a reply that never started, so the same try asked again is taken afresh
+// Takes back the run of a reply that never started, so the same try asked again is taken again
 func (s *Store) DropGuest(ctx context.Context, run string) error {
 	return s.write(ctx, func(t *tx) error {
 		_, err := t.ExecContext(ctx, `DELETE FROM guest_runs WHERE run_id = ? AND status = ?`, run, GuestQueued)
@@ -348,7 +348,7 @@ func (s *Store) DropGuest(ctx context.Context, run string) error {
 	})
 }
 
-// Session the profile answered the member of the room in last, from the newest of its runs here that has one; empty for none
+// Session the profile answered the member of the room in last, from the newest of its runs here that has one. Empty for none
 func (s *Store) GuestSession(ctx context.Context, room, member, profile string) (string, error) {
 	var session string
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -394,7 +394,7 @@ func (s *Store) GuestRuns(ctx context.Context, room, profile string) ([]GuestRun
 }
 
 // Removes the runs of replies for rooms elsewhere past the time they are told, the seats past their time and the revocations no grant
-// could outlive; how many runs went
+// could outlive. How many runs went
 func (s *Store) PruneGuests(ctx context.Context) (int, error) {
 	var gone int
 	err := s.write(ctx, func(t *tx) error {

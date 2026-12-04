@@ -55,7 +55,7 @@ func RegisterHubKeys(km *keys.Map) {
 		// The same key as the form's empty key, which clears what was typed
 		{ID: "hub.empty", Context: HubEmptyContext, Label: "empty", Doc: "Leave the choice unset", Default: []string{"ctrl+l"}, Quiet: true},
 		{ID: "menu.in", Context: MenuAreasContext, Label: "open", Doc: "Focus the settings page", Default: []string{"right"}, Quiet: true},
-		{ID: "menu.out", Context: MenuPageContext, Label: "back", Doc: "Focus the settings sections", Default: []string{"left"}, Quiet: true},
+		{ID: "menu.out", Context: MenuPageContext, Label: "back", Doc: "Focus the section list", Default: []string{"left"}, Quiet: true},
 	} {
 		km.Register(a)
 	}
@@ -111,7 +111,7 @@ type Hub struct {
 	w, h     int
 	// Menu the hub sits in, as the page of an area or as the hub of its areas, nil for a dialog of its own
 	menu *Menu
-	// The next view pushed is the job the person came straight to
+	// The next view pushed is the job the user came straight to
 	job bool
 	// Runs once the hub holds depth views, once
 	next  func() tea.Cmd
@@ -137,7 +137,7 @@ type bodyShot struct {
 	text    string
 }
 
-// The note as last wrapped and painted, for the width, the height of the hub, the width of what leads it and the theme; the line beside a
+// The note as last wrapped and painted, for the width, the height of the hub, the width of what leads it and the theme. The line beside a
 // spinner painted again for each frame of the spinner, the others kept
 type noteShot struct {
 	ok           bool
@@ -179,7 +179,7 @@ func (h *Hub) Stick() { h.sticky = true }
 // Whether the hub waits beneath other overlays
 func (h *Hub) Sticky() bool { return h.sticky }
 
-// Keeps the hub as a prompt that came up by itself, not by a key the person pressed: a question as Stick keeps it, which also holds its
+// Keeps the hub as a prompt that came up by itself, not by a key the user pressed: a question as Stick keeps it, which also holds its
 // answer keys back a moment after it appears and while typing goes on, so keys meant for the window under it never answer it, and lets
 // the wheel turned beside it scroll the window under the pointer
 func (h *Hub) Prompted() { h.sticky, h.prompted = true, true }
@@ -291,8 +291,8 @@ func (h *Hub) At(depth int, then func() tea.Cmd) tea.Cmd {
 	return nil
 }
 
-// A job of one pick is done once the value picked is kept: in a menu the person came straight into for it and did nothing else in since,
-// the menu closes; nothing else closes, the picker having closed its own list
+// A job of one pick is done once the value picked is kept: in a menu the user came straight into for it and did nothing else in since,
+// the menu closes. Nothing else closes, the picker having closed its own list
 func (h *Hub) Picked() tea.Cmd {
 	if h.menu != nil && h.menu.direct {
 		return h.Leave()
@@ -300,7 +300,7 @@ func (h *Hub) Picked() tea.Cmd {
 	return nil
 }
 
-// Another view opened in the menu the hub sits in, so the job the person came straight to is no longer all they did there; the view of
+// Another view opened in the menu the hub sits in, so the job the user came straight to is no longer all they did there. The view of
 // that job itself, when it is the first pushed since Direct, leaves it so
 func (h *Hub) opened() {
 	switch {
@@ -311,7 +311,7 @@ func (h *Hub) opened() {
 	}
 }
 
-// View the person works in on top: the step in view of a job in steps, else the view on top itself
+// View the user works in on top: the step in view of a job in steps, otherwise the view on top itself
 func (h *Hub) face() wm.Card {
 	if steps, ok := h.Top().(*Steps); ok && len(steps.steps) > 0 {
 		return steps.Step()
@@ -319,7 +319,7 @@ func (h *Hub) face() wm.Card {
 	return h.Top()
 }
 
-// The job the person came for is done. In a menu they came straight into for this job and did nothing else in since, the menu closes;
+// The job the user came for is done. In a menu they came straight into for this job and did nothing else in since, the menu closes;
 // otherwise the view closes, nothing closing for no view. A dialog of its own closes itself for no view or its first
 func (h *Hub) Finish(view wm.Card) tea.Cmd {
 	switch {
@@ -333,7 +333,7 @@ func (h *Hub) Finish(view wm.Card) tea.Cmd {
 	return h.Close(view)
 }
 
-// Says the person came straight to one job on the hub, as a command that names one job does: the job of the next view pushed, which may
+// Says the user came straight to one job on the hub, as a command that names one job does: the job of the next view pushed, which may
 // come once something is read, or of the view on top when none is. In a menu, Finish then closes the menu unless they do something else
 // there first. A dialog of its own is unchanged
 func (h *Hub) Direct() {
@@ -343,8 +343,8 @@ func (h *Hub) Direct() {
 	}
 }
 
-// Closes the dialog the hub is in: the hub itself as a dialog of its own, else the menu it sits in. A note it shows that says what was done
-// is said again as a toast, since the dialog goes with it
+// Closes the dialog the hub is in: the hub itself as a dialog of its own, otherwise the menu it sits in. A note it shows that says what was
+// done is said again as a toast, since the dialog goes with it
 func (h *Hub) Leave() tea.Cmd {
 	var dialog wm.Card = h
 	if h.menu != nil {
@@ -506,7 +506,7 @@ func (h *Hub) names(names []string) []string {
 }
 
 // The mark that steps back and the names of a trail from the first view to the one in hand. A trail too long for the width folds its
-// middle and keeps the first and the last name; before the first paint the width is not known and nothing folds
+// middle and keeps the first and the last name. Before the first paint the width is not known and nothing folds
 func trail(g theme.Glyphs, names []string, w int) string {
 	names = slices.Clone(names)
 	sep := " " + g.Forward + " "
@@ -541,7 +541,8 @@ func (h *Hub) Selectable() bool { return true }
 // Columns and rows a hub takes on a screen with room to spare around it
 const hubWidth, hubHeight = 104, 30
 
-// Least the screen must show around a hub for it to float; with less it covers the screen, since a sliver of what lies beneath only reads as noise
+// Least the screen must show around a hub for it to float. With less it covers the screen, since a sliver of what lies beneath only reads
+// as noise
 const hubMarginX, hubMarginY = 12, 3
 
 // View of a hub that knows how many rows it fills at a width, so the hub opens no taller than what it holds
@@ -584,7 +585,7 @@ func (h *Hub) Raw() bool {
 }
 
 // Keymap contexts of the view on top, with going back and reloading while it takes no typing, or while the typing it takes only filters a
-// list to pick from; a key being recorded, a question or a cell being edited keeps them out
+// list to pick from. A key being recorded, a question or a cell being edited keeps them out
 func (h *Hub) Contexts() []string {
 	var out []string
 	if c, ok := h.Top().(wm.Contexter); ok {
@@ -827,7 +828,7 @@ func (h *Hub) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return h, h.send(h.Top(), msg)
 }
 
-// Whether the view the person works in asks a question along its bottom
+// Whether the view the user works in asks a question along its bottom
 func (h *Hub) asking() bool {
 	switch face := h.face().(type) {
 	case *List:

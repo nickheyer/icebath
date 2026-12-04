@@ -52,7 +52,7 @@ func regionOf(f Box, x, y int) region {
 	return rContent
 }
 
-// Fires the action the keymap binds the key to in the contexts of the overlay or the focused card, else hands the key over as text
+// Fires the action the keymap binds the key to in the contexts of the overlay or the focused card, otherwise hands the key over as text
 func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	// The interrupt key copies a mouse sweep still held, like any other selection.
 	if m.sel != nil && m.sel.moved && slices.Contains(m.keys.Lookup([]string{keys.Global}, msg), "interrupt") {
@@ -689,7 +689,7 @@ func (m *Model) ShowOverlay(c Card) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Drops the overlay and hands input back to the overlay it covered, else to the focused card, the sheet fading out behind the veil
+// Drops the overlay and hands input back to the overlay it covered, otherwise to the focused card, the sheet fading out behind the veil
 func (m *Model) Dismiss() tea.Cmd {
 	if m.overlay == nil {
 		return nil
@@ -968,8 +968,8 @@ func (m *Model) beginSelection(e *entry, x, y int) {
 	}
 }
 
-// Extends the sweep to the stage point, clamped to the card content; past the edge of text that scrolls under a sweep the text scrolls a row
-// per step toward the pointer and the start of the sweep moves with it
+// Extends the sweep to the stage point, clamped to the card content. Past the edge of text that scrolls under a sweep the text scrolls a
+// row per step toward the pointer and the start of the sweep moves with it
 func (m *Model) extendSelection(x, y int) bool {
 	s := m.sel
 	if s == nil {
@@ -1068,7 +1068,7 @@ func (m *Model) selects() bool {
 	return ok
 }
 
-// Text currently swept with the time now, else the text the last sweep copied with when it ended; empty when nothing was swept
+// Text currently swept with the time now, otherwise the text the last sweep copied with when it ended. Empty when nothing was swept
 func (m *Model) Selected() (string, time.Time) {
 	if m.sel == nil || !m.sel.moved {
 		return m.lastSel, m.lastSelAt

@@ -28,7 +28,7 @@ const (
 	Going = "running"
 	// The new program is in place and nothing is owed
 	Success = "success"
-	// The new program is in place and something is owed: a step after it, or what the person does
+	// The new program is in place and something is owed: a step after it, or what the user does
 	Partial = "partial"
 	// Nothing changed, or only what the reason says
 	FailedOutcome = "failed"
@@ -50,7 +50,7 @@ type Step struct {
 	At     time.Time `json:"at"`
 }
 
-// Step of what an update asks of the person or owes when a process of the install runs the old version until it is started again
+// Step of what an update asks of the user or owes when a process of the install runs the old version until it is started again
 const StepRestart = "restart"
 
 // Something an update owes after its change, and what retries it
@@ -108,7 +108,7 @@ type Receipt struct {
 	Backup    *Backed    `json:"backup,omitempty"`
 	Steps     []Step     `json:"steps"`
 	Followups []Followup `json:"followups,omitempty"`
-	// What the person has to do, such as start a server again that no service manager runs
+	// What the user has to do, such as start a server again that no service manager runs
 	Actions   []Followup `json:"actions,omitempty"`
 	Processes []Handed   `json:"processes,omitempty"`
 }
@@ -123,7 +123,7 @@ func (r *Receipt) owe(step, reason, retry string) {
 	r.Followups = append(r.Followups, Followup{Step: step, Reason: reason, Retry: retry, At: time.Now()})
 }
 
-// Records what the person has to do
+// Records what the user has to do
 func (r *Receipt) ask(step, reason string) {
 	r.Actions = append(r.Actions, Followup{Step: step, Reason: reason, At: time.Now()})
 }
@@ -197,7 +197,7 @@ func readReceipts(dir, id string) []Receipt {
 	return out
 }
 
-// The receipt of the id, or whose id starts with it; false when there is none, or several
+// The receipt of the id, or whose id starts with it. false when there is none, or several
 func readReceipt(dir, id string) (Receipt, bool) {
 	var found []Receipt
 	for _, r := range readReceipts(dir, "") {
@@ -217,7 +217,7 @@ func readReceipt(dir, id string) (Receipt, bool) {
 // Writes the receipt, a failure to write it said in the log and never ending the update
 func (u *Updater) keep(r *Receipt) {
 	if err := writeReceipt(u.receipts(), r); err != nil {
-		log.Warn().Err(err).Str("update", r.ID).Msg("The receipt of the update could not be written")
+		log.Warn().Err(err).Str("update", r.ID).Msg("The update receipt could not be written")
 	}
 }
 
@@ -244,7 +244,7 @@ func (u *Updater) note(update, line string) {
 }
 
 // Marks the receipts of updates of the install still under way as interrupted, with the last step they reached, the lock of the install's
-// updates held so none of them runs; those marked
+// updates held so none of them runs. Those marked
 func (u *Updater) interrupted(id string) []Receipt {
 	var marked []Receipt
 	for _, r := range readReceipts(u.receipts(), id) {

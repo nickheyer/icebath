@@ -12,7 +12,7 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// One exchange of a turn: what the person sent and what the agent answered last
+// One exchange of a turn: what the user sent and what the agent answered last
 type MemoryExchange struct {
 	User      string
 	Assistant string
@@ -26,7 +26,7 @@ type MemoryWrite struct {
 	Content string
 }
 
-// What memory is searched with for a turn: the message the person sent, and the question a helper model made of it, the message itself
+// What memory is searched with for a turn: the message the user sent, and the question a helper model made of it, the message itself
 // when none was made
 type MemoryAsk struct {
 	Message string
@@ -50,9 +50,9 @@ type MemoryDelegation struct {
 	Child  string
 }
 
-// Outside memory service the agent remembers with beside its notes, which a person picks as the profile's memory service in /memory as
-// one of icebath's own. Being the agent's memory reads what the person and the agent say in every session of the profile, so the manifest
-// grants the kind memory, which the person agrees to as the extension installs:
+// Outside memory service the agent remembers with beside its notes, which a user picks as the profile's memory service in /memory as
+// one of icebath's own. Being the agent's memory reads what the user and the agent say in every session of the profile, so the manifest
+// grants the kind memory, which the user agrees to as the extension installs:
 //
 //	grants:
 //	  kinds: [memory]
@@ -97,7 +97,7 @@ type MemoryDelegation struct {
 //
 //	func main() { extensionsdk.Main() }
 type MemoryProvider struct {
-	// As the memory service setting names it, in lower case, and what a person calls it
+	// As the memory service setting names it, in lower case, and what a user calls it
 	Name  string
 	Title string
 	About string
@@ -109,30 +109,30 @@ type MemoryProvider struct {
 	Settings []string
 	// Tools it gives the model while it is the profile's memory, each handled by its Handler
 	Tools []Tool
-	// Text of the system prompt about the service and its tools; BuildPrompt makes it for each session as it starts in its place
+	// Text of the system prompt about the service and its tools. BuildPrompt makes it for each session as it starts in its place
 	Prompt      string
 	BuildPrompt func(ctx context.Context) (string, error)
-	// Readies what it remembers with, as it is picked and before the first call of a process of the extension; nil for nothing to ready
+	// Readies what it remembers with, as it is picked and before the first call of a process of the extension. nil for nothing to ready
 	Open func(ctx context.Context) error
-	// What it recalls for the message the person sent, which the turn's message carries; empty for nothing. The ask holds the message and
+	// What it recalls for the message the user sent, which the turn's message carries. Empty for nothing. The ask holds the message and
 	// the question memory is searched with
 	Recall func(ctx context.Context, session string, ask MemoryAsk) (string, error)
-	// Told each turn of a session as the turn begins; nil for a service that has no use for it
+	// Told each turn of a session as the turn begins. nil for a service that has no use for it
 	Turn func(ctx context.Context, session string, turn MemoryTurn) error
-	// Recalls in the background after a turn for the session's next one, which its next Recall hands out at once; nil for none
+	// Recalls in the background after a turn for the session's next one, which its next Recall hands out at once. nil for none
 	Queue func(ctx context.Context, session string, ask MemoryAsk) error
-	// Told of the work of a subagent of a session once the subagent ended; nil for a service that has no use for it
+	// Told of the work of a subagent of a session once the subagent ended. nil for a service that has no use for it
 	Delegated func(ctx context.Context, session string, delegation MemoryDelegation) error
 	// Keeps one finished exchange of a session
 	Sync func(ctx context.Context, session string, exchange MemoryExchange) error
 	// Keeps what it wants of every message of a session that closed, and of one whose context was compacted
 	Ended     func(ctx context.Context, session string, conversation []MemoryExchange) error
 	Compacted func(ctx context.Context, session string, conversation []MemoryExchange) error
-	// Handed what a compaction of a session is about to fold away, the exchanges of the person and the agent alone, so it keeps what
-	// matters of it, answering what the summary is to keep, empty for nothing; with required the person's settings ask for a checkpoint
+	// Handed what a compaction of a session is about to fold away, the exchanges of the user and the agent alone, so it keeps what
+	// matters of it, answering what the summary is to keep, empty for nothing. With required the user's settings ask for a checkpoint
 	// before every compaction, so a failure stops it. Nil for a service that keeps nothing of it
 	Checkpoint func(ctx context.Context, session string, conversation []MemoryExchange, required bool) (string, error)
-	// What Checkpoint keeps is kept durably whenever it answers, so it answers a person's Require a checkpoint; else it is asked as best it
+	// What Checkpoint keeps is kept durably whenever it answers, so it answers a user's Require a checkpoint. Else it is asked as best it
 	// can, its failure let be
 	Checkpoints bool
 	// Hears each change the memory tool made to the agent's own notes, which it may mirror

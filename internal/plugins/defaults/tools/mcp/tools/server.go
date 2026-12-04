@@ -236,7 +236,7 @@ func (s *server) wait(ctx context.Context) error {
 	}
 }
 
-// Connecting, serving, reconnecting and parking until stopped; a sign in a connect needs goes to the signer it started with
+// Connecting, serving, reconnecting and parking until stopped. A sign in a connect needs goes to the signer it started with
 func (s *server) run(ctx context.Context, signer mcp.Signer) {
 	defer func() {
 		s.set(func() { s.state, s.session, s.running = stateStopped, nil, false })
@@ -608,7 +608,7 @@ func (s *server) lifecycle(ctx context.Context, session *mcp.Session, spec *spec
 	}
 }
 
-// Waits for a lifecycle event or the time given, forever for a negative one; false for event when the time passed first
+// Waits for a lifecycle event or the time given, forever for a negative one. false for event when the time passed first
 func (s *server) await(ctx context.Context, session *mcp.Session, spec *spec, wait time.Duration) (string, bool, error) {
 	var timer <-chan time.Time
 	if wait >= 0 {
@@ -701,7 +701,7 @@ func (s *server) keepalive(ctx context.Context, session *mcp.Session) error {
 	return list()
 }
 
-// Limit of an idle or long lived stdio child that has passed, empty when none; never while a call runs
+// Limit of an idle or long lived stdio child that has passed, empty when none. Never while a call runs
 func (s *server) recycleDue(spec *spec) string {
 	if spec.remote() || s.busy() {
 		return ""

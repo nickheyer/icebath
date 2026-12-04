@@ -34,9 +34,9 @@ func readSettled(settings string) settledRecord {
 	return record
 }
 
-// Mark of the install of this process that what its first start owes keys on: when its installer finished, as its stamp says, else, for a
-// program a package manager or an image holds, the version and commit of this build, so each version it puts in place owes once; empty for
-// an install that owes nothing, such as a program built and copied by hand
+// Mark of the install of this process that what its first start owes keys on: when its installer finished, as its stamp says, otherwise,
+// for a program a package manager or an image holds, the version and commit of this build, so each version it puts in place owes once.
+// Empty for an install that owes nothing, such as a program built and copied by hand
 func (i Install) mark() string {
 	if i.Tree != "" && !i.Stamp.Completed.IsZero() {
 		return i.Stamp.Completed.UTC().Format(time.RFC3339)

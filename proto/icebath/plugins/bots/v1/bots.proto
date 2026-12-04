@@ -11,13 +11,13 @@ service BotsService {
   rpc Bot(BotRequest) returns (BotResponse);
   // Makes a profile of this icebath a bot, or gives a bot another title
   rpc Add(AddRequest) returns (AddResponse);
-  // Takes a profile of this icebath off the roster; its Bot Session stays
+  // Takes a profile of this icebath off the roster. Its Bot Session stays
   rpc Remove(RemoveRequest) returns (RemoveResponse);
   // The Bot Session of a bot of this icebath, made when it has none
   rpc Chat(ChatRequest) returns (ChatResponse);
   // Puts the Bot Session of a bot of this icebath aside, so its next message starts a new one
   rpc Fresh(FreshRequest) returns (FreshResponse);
-  // Sends a message to a bot, which answers it in its Bot Session; waits a while for the answer when asked
+  // Sends a message to a bot, which answers it in its Bot Session. Waits a while for the answer when asked
   rpc Send(SendRequest) returns (SendResponse);
   // Messages to and from the bots of this icebath, or of one bot, newest first
   rpc Messages(MessagesRequest) returns (MessagesResponse);
@@ -41,7 +41,7 @@ message Bot {
   string profile = 2;
   // Peer of the profile it lives on, empty for a bot of this icebath
   string peer = 3;
-  // What a person reads for it: its title, else the display name of its profile, else its handle
+  // What a user reads for it: its title, otherwise the display name of its profile, otherwise its handle
   string name = 4;
   string title = 5;
   // One line of what it is, as its teammates read it
@@ -57,7 +57,7 @@ message Bot {
   Standing standing = 11;
   // The bot of the profile the request names
   bool self = 12;
-  // The newest session of its profile a person picks from, its Bot Session aside, unset for none and for a bot of a peer
+  // The newest session of its profile a user picks from, its Bot Session aside, unset for none and for a bot of a peer
   Chat newest = 13;
 }
 
@@ -66,11 +66,11 @@ message Chat {
   string session = 1;
   // Last activity
   google.protobuf.Timestamp active = 2;
-  // Messages a person sees of it
+  // Messages a user sees of it
   int64 messages = 3;
   // A reply runs in it, or a message waits for one
   bool busy = 4;
-  // Newest message of it on one line, filled by Bot alone for a Bot Session; the start of its first message for the newest session
+  // Newest message of it on one line, filled by Bot alone for a Bot Session. The start of its first message for the newest session
   string preview = 5;
   // Title of the session
   string title = 6;
@@ -106,7 +106,7 @@ message Message {
   string status = 7;
   // Word of why it was refused, failed, was stopped or is not known
   string reason = 8;
-  // What went wrong, a sentence a person reads
+  // What went wrong, a sentence a user reads
   string error = 9;
   // What the bot answered, and whether it stayed silent
   string reply = 10;

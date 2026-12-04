@@ -48,7 +48,7 @@ func (s Services) Engines(*config.Config) []Engine         { return s.Waking }
 type Chats interface {
 	// The chat apps of the profile of the settings as choices, by the name the sessions of each record as their source
 	ChatApps(cfg *config.Config) []config.Option
-	// How the names of the files the app of the name plays as voice messages end, such as ogg, m4a or amr; empty for an app that says
+	// How the names of the files the app of the name plays as voice messages end, such as ogg, m4a or amr. Empty for an app that says
 	// none
 	VoiceFormat(cfg *config.Config, app string) string
 }
@@ -64,7 +64,7 @@ func (r *Registry) Register(registrant Registrant) {
 }
 
 // Voices of the profile, a name an earlier voice took never given to a later one, so an extension or a program of yours never shadows a built
-// in voice; the voices of a voice's catalog offered in its pickers
+// in voice. The voices of a voice's catalog offered in its pickers
 func (r *Registry) Voices(cfg *config.Config) []Voice {
 	var out []Voice
 	for _, registrant := range r.registrants {
@@ -163,11 +163,11 @@ func (r *Registry) Engine(cfg *config.Config, name string) (Engine, bool) {
 	return Engine{}, false
 }
 
-// Names of the chat apps upload limits can be set for, with what a person calls each: the entry that covers every app not named on
+// Names of the chat apps upload limits can be set for, with what a user calls each: the entry that covers every app not named on
 // its own, the apps speech knows the limits of, and every other chat app the registrants that connect apps say there is, what an app
 // says of itself standing over what speech calls it
 func (s *Speech) chatApps() []config.Option {
-	options := []config.Option{{Value: "default", Title: "Every other app", About: "The chat apps not named on their own"}}
+	options := []config.Option{{Value: "default", Title: "Other apps", About: "Chat apps without their own limit"}}
 	for _, name := range slices.Sorted(maps.Keys(platformLimits)) {
 		if name != "default" {
 			options = append(options, config.Option{Value: name, Title: appTitles[name]})
@@ -195,8 +195,8 @@ func (s *Speech) chatApps() []config.Option {
 	return options
 }
 
-// The kind of file the chat app plays as a voice message, as the first registrant that connects apps and names one says, else as speech
-// knows the app; empty for none
+// The kind of file the chat app plays as a voice message, as the first registrant that connects apps and names one says, otherwise as
+// speech knows the app. Empty for none
 func (j *Job) noteFormat() string {
 	app := Normal(j.Platform)
 	if app == "" {
@@ -249,7 +249,7 @@ func New(cfg *config.Config, pk *packages.Packages, tm *terminal.Terminal, p *pr
 	return s
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (s *Speech) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = s
@@ -347,11 +347,11 @@ func (s *Speech) Reading(cfg *config.Config) *Job {
 type Job struct {
 	Speech *Speech
 	Config *config.Config
-	// Helper models, for the tags some voices add to text; those of the profile when the job runs in no session
+	// Helper models, for the tags some voices add to text. Those of the profile when the job runs in no session
 	Aux *auxiliary.Client
-	// Surface the speech is delivered on, such as telegram, which takes Ogg Opus voice bubbles; empty for this machine
+	// Surface the speech is delivered on, such as telegram, which takes Ogg Opus voice bubbles. Empty for this machine
 	Platform string
-	// Why a file the job is asked to write, or to read, may not be touched, such as a credential store; nil where nothing guards paths
+	// Why a file the job is asked to write, or to read, may not be touched, such as a credential store. nil where nothing guards paths
 	Unwritable, Unreadable func(path string) string
 	// What the reading the job is for looked up, nil for a job that looks everything up as it is asked and takes each credential as a call
 	// about to use it does

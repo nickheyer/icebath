@@ -18,7 +18,7 @@ const renameRest = 10 * time.Minute
 // name. Discord lets a thread be renamed twice in ten minutes: a rename past that is given up at once rather than waited out, as the
 // host waits on it, and the thread is given no other name until Discord lets it be
 func (b *bot) Rename(ctx context.Context, place gateway.Chat, from, to string) error {
-	to = strs.Fit(strs.Line(to), threadName, "…")
+	to = strs.Fit(strs.Line(to), threadName, "...")
 	if place.Thread == "" || to == "" {
 		return nil
 	}
@@ -33,7 +33,7 @@ func (b *bot) Rename(ctx context.Context, place gateway.Chat, from, to string) e
 		if err != nil {
 			return settled(err)
 		}
-		if thread.Name != strs.Fit(strs.Line(from), threadName, "…") || thread.Name == to {
+		if thread.Name != strs.Fit(strs.Line(from), threadName, "...") || thread.Name == to {
 			return nil
 		}
 	}

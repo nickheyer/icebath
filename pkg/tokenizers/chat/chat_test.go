@@ -14,7 +14,7 @@ var (
 )
 
 // Vectors of minja's tests/test-syntax.cpp (SimpleCases) that its suite also runs against Jinja2 itself, so each expected text is what
-// Jinja2 renders, fetched from github.com/google/minja for this package; none of those minja runs only without Jinja2 are here
+// Jinja2 renders, fetched from github.com/google/minja for this package. None of those minja runs only without Jinja2 are here
 var jinjaVectors = []struct {
 	opts      Options
 	src, want string

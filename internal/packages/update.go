@@ -150,7 +150,7 @@ func NpmLatest(cfg *config.Config, name string) (string, error) {
 		return "", err
 	}
 	if tags["latest"] == "" {
-		return "", fmt.Errorf("The npm registry names no latest version of %s.", name)
+		return "", fmt.Errorf("The npm registry has no latest version for %s.", name)
 	}
 	return tags["latest"], nil
 }
@@ -204,7 +204,7 @@ type decision struct {
 	build string
 	// Why its newest version could not be looked up, empty when it was
 	failure string
-	// Addresses of the archives of that build for a package compared by its minor version, when they are not the pinned ones; nil when they
+	// Addresses of the archives of that build for a package compared by its minor version, when they are not the pinned ones. nil when they
 	// are
 	moved []string
 }
@@ -227,7 +227,7 @@ func (d *decision) changed() bool {
 }
 
 // Newest version upstream offers a package for the target from what its pin there is, and for a package compared by its minor version
-// alone whether the archives of the newest build of its newest minor differ from the pinned ones; no version for a package pinned by hand
+// alone whether the archives of the newest build of its newest minor differ from the pinned ones. No version for a package pinned by hand
 // or one upstream lists none of. The settings are those of the operation that asks, whose index reads it shares
 func resolvePackage(cfg *config.Config, p *Package, target string, locked *string, pinned Archives) (*decision, error) {
 	d := &decision{name: p.Name, locked: locked, style: p.style()}
@@ -277,7 +277,7 @@ func resolvePackage(cfg *config.Config, p *Package, target string, locked *strin
 }
 
 // Archives of a decision for this computer, whose pins are its own, the digests of addresses that did not change kept and the others taken
-// from upstream or hashed, upstream asked with the variables of the profile whose update it is; the status says which download is checked
+// from upstream or hashed, upstream asked with the variables of the profile whose update it is. The status says which download is checked
 func pinArtifacts(ctx context.Context, cfg *config.Config, p *Package, d *decision, current Archives, r Reporter) (map[string]Archives, error) {
 	// The closure of a Termux package is planned by its install, from the repository as it stands then
 	if p.termux(CurrentTarget()) {
@@ -300,7 +300,7 @@ func pinArtifacts(ctx context.Context, cfg *config.Config, p *Package, d *decisi
 }
 
 // Archives of a version for this computer, whose pins are its own, each digest taken from upstream or hashed, upstream asked with the
-// variables of the profile whose pin it is; the status says which download is checked
+// variables of the profile whose pin it is. The status says which download is checked
 func (h *Packages) pinVersion(ctx context.Context, cfg *config.Config, p *Package, version string, r Reporter) (map[string]Archives, error) {
 	target := CurrentTarget()
 	if reason := p.Missing(target); reason != "" {

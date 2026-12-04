@@ -195,7 +195,7 @@ func (n names) sorted() []string {
 	return out
 }
 
-// The entries of a list a person wrote that name it, for taking them out again
+// The entries of a list a user wrote that name it, for taking them out again
 func (n names) among(entries []string) []string {
 	var out []string
 	for _, entry := range entries {

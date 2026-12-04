@@ -26,15 +26,15 @@ const (
 	mostAdded     = 512
 )
 
-// A pattern of what the redaction masks: a regular expression of Go's syntax, what it masks as a person reads it, and where it comes from,
-// such as the extension that added it; the patterns of one source count together against the most one may add
+// A pattern of what the redaction masks: a regular expression of Go's syntax, what it masks as a user reads it, and where it comes from,
+// such as the extension that added it. The patterns of one source count together against the most one may add
 type Pattern struct {
 	Expr   string
 	Title  string
 	Source string
 }
 
-// Registrant that adds patterns to what is masked, besides those the redaction carries; read quickly, whenever the host refreshes
+// Registrant that adds patterns to what is masked, besides those the redaction carries. Read quickly, whenever the host refreshes
 type Registrant interface {
 	Patterns() []Pattern
 }
@@ -67,7 +67,7 @@ func (r *Registry) Patterns() []Pattern {
 type Listed struct {
 	Pattern
 	Builtin bool
-	// Why it is not in force, a sentence; empty when it is
+	// Why it is not in force, a sentence. Empty when it is
 	Refused string
 }
 
@@ -86,7 +86,7 @@ func New() *Redaction {
 	return r
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (r *Redaction) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = r
@@ -115,7 +115,7 @@ func (r *Redaction) Refresh() {
 			case why != "":
 				entry.Refused = why
 			case per[pattern.Source] >= mostPerSource:
-				entry.Refused = fmt.Sprintf("Its source adds more than %d patterns, the most one may.", mostPerSource)
+				entry.Refused = fmt.Sprintf("Its source adds more than the limit of %d patterns.", mostPerSource)
 			case seen[pattern.Expr]:
 			case len(in) >= mostAdded:
 				entry.Refused = fmt.Sprintf("More than %d patterns are added in all, the most icebath masks with.", mostAdded)
@@ -156,18 +156,18 @@ func judge(expr string) (compiled, string) {
 	}
 	parsed, err := syntax.Parse(expr, syntax.Perl)
 	if err != nil {
-		return compiled{}, "It is no regular expression icebath reads: " + err.Error() + "."
+		return compiled{}, "It is not a supported regular expression: " + err.Error() + "."
 	}
 	program, err := syntax.Compile(parsed.Simplify())
 	if err != nil {
-		return compiled{}, "It is no regular expression icebath reads: " + err.Error() + "."
+		return compiled{}, "It is not a supported regular expression: " + err.Error() + "."
 	}
 	if len(program.Inst) > mostSteps {
 		return compiled{}, fmt.Sprintf("It compiles to more than %d steps.", mostSteps)
 	}
 	re, err := regexp.Compile(expr)
 	if err != nil {
-		return compiled{}, "It is no regular expression icebath reads: " + err.Error() + "."
+		return compiled{}, "It is not a supported regular expression: " + err.Error() + "."
 	}
 	prefix, _ := re.LiteralPrefix()
 	switch {
@@ -256,24 +256,24 @@ type carried struct{}
 func (carried) Patterns() []Pattern {
 	var out []Pattern
 	for _, expr := range prefixPatterns {
-		out = append(out, Pattern{Expr: expr, Title: "Token of a known vendor, starting " + literal(expr), Source: "icebath"})
+		out = append(out, Pattern{Expr: expr, Title: "Known vendor token, starting " + literal(expr), Source: "icebath"})
 	}
 	for _, kept := range []struct {
 		re    *regexp.Regexp
 		title string
 	}{
-		{zhipu, "Key of Zhipu AI"},
+		{zhipu, "Zhipu AI key"},
 		{jwt, "JSON web token"},
 		{privateKey, "Private key"},
-		{telegram, "Bot token of Telegram"},
+		{telegram, "Telegram bot token"},
 		{authHeader, "Value of an authorization header"},
 		{secretHeader, "Value of a header that carries a key or a token"},
-		{dbConnection, "Password in the address of a database"},
+		{dbConnection, "Password in a database address"},
 		{urlBareToken, "Token in an address"},
-		{webappLink, "Ticket of a link to icebath's web app"},
+		{webappLink, "Ticket in a link to icebath's web app"},
 		{phone, "Phone number"},
 		{envAssign, "Value of a variable whose name says it is secret, in text that holds secrets"},
-		{flagValue, "Value of a secret flag of a command line, in what leaves this computer"},
+		{flagValue, "Secret command line flag value, in text that leaves this computer"},
 		{cookieHeader, "Cookies, in what leaves this computer"},
 		{bareCredential, "Bearer or basic credential, in what leaves this computer"},
 	} {

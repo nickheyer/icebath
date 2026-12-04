@@ -43,7 +43,7 @@ var warpBroken = map[string]string{"stable": "v0.2026.03.25.08.24.stable_05", "p
 // Version of Warp's agent protocol icebath speaks
 const warpProtocol = 1
 
-// The terminal the environment names, as Identify names it, and how it shows notifications; any terminal it does not know takes OSC 9, as
+// The terminal the environment names, as Identify names it, and how it shows notifications. Any terminal it does not know takes OSC 9, as
 // alpha sends it
 func NotifierOf(getenv func(string) string) Notifier {
 	id := Identify(getenv)
@@ -98,7 +98,7 @@ func warpVersion(getenv func(string) string) int {
 }
 
 // What a notification says: its title and one line under it, and for Warp the event it is of, stop as a reply ends and
-// permission_request as the agent waits on the person, with the session and the folder it works in; the identity kitty keeps its parts
+// permission_request as the agent waits on the user, with the session and the folder it works in. The identity kitty keeps its parts
 // together by
 type Note struct {
 	Title, Body     string
@@ -128,7 +128,7 @@ func noteText(text string, most int) string {
 	return text
 }
 
-// Sequences that have the terminal show the notification, in its form, wrapped for tmux or screen; nothing for a terminal that shows
+// Sequences that have the terminal show the notification, in its form, wrapped for tmux or screen. Nothing for a terminal that shows
 // none. Warp gets alpha's OSC 9 and, where it renders it, its agent payload on OSC 777
 func (n Notifier) Sequence(note Note) string {
 	title, body := noteText(note.Title, noteTitle), noteText(note.Body, noteBody)

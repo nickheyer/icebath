@@ -54,7 +54,7 @@ type ChartSpec struct {
 type Chart struct {
 	env  *Env
 	spec ChartSpec
-	// Stretch under the cursor by its first moment, kept while the stretches are laid out again; zero for the newest
+	// Stretch under the cursor by its first moment, kept while the stretches are laid out again. Zero for the newest
 	at     time.Time
 	cursor int
 	// First stretch in view
@@ -93,7 +93,7 @@ type chartFrame struct {
 
 func (f chartFrame) Addressee() wm.Card { return f.chart }
 
-// Plays the timeline from its first stretch to its last, as it was learned, each stretch shown in turn; any key stops it at its end
+// Plays the timeline from its first stretch to its last, as it was learned, each stretch shown in turn. Any key stops it at its end
 func (c *Chart) Play() tea.Cmd {
 	c.play.gen++
 	c.play.on, c.play.frame = true, 0
@@ -123,7 +123,7 @@ func (c *Chart) Glyph() string    { return c.spec.Glyph }
 func (c *Chart) Selectable() bool { return true }
 func (c *Chart) Init() tea.Cmd    { return nil }
 
-// Names the chart anew, as its hub then names it in its trail
+// Names the chart again, as its hub then names it in its trail
 func (c *Chart) Retitle(title string) { c.spec.Title = title }
 
 func (c *Chart) Contexts() []string {
@@ -252,7 +252,7 @@ func (c *Chart) colors(t theme.Theme) []color.Color {
 }
 
 // Lays the moments out in stretches that fit the room and rows that fit the width, again only once either or the moments changed; the
-// cursor stays on the stretch it was on, else goes to the newest
+// cursor stays on the stretch it was on, otherwise goes to the newest
 func (c *Chart) lay(moments []render.Moment, room, w int, t theme.Theme) {
 	l := &c.laid
 	if l.ok && l.room == room && l.w == w && l.look == t.ID() && slices.Equal(l.moments, moments) {

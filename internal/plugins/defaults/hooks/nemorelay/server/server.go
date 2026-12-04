@@ -52,7 +52,7 @@ func (s *service) Mount(services *connect.Server) {
 	nemorelayv1connect.RegisterNemoRelayServiceHandler(services, s)
 }
 
-// A switch written in the settings runs as /nemorelay on or off runs it, its runtime installed first; one written as a reference to a
+// A switch written in the settings runs as /nemorelay on or off runs it, its runtime installed first. One written as a reference to a
 // variable switches as the variable says and is kept as it is written
 func (s *service) guard(cfg *config.Config, key string, value any) (bool, error) {
 	on := cast.ToBool(cfg.Expanded(value))

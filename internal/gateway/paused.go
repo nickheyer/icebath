@@ -10,7 +10,7 @@ import (
 )
 
 // What holds the messages of the chats of a profile while icebath is paused, the emergency stop: what the chats of the profile are told and
-// since when the stop holds; an empty notice while nothing holds them
+// since when the stop holds. An empty notice while nothing holds them
 type Hold func(profile string) (notice string, since time.Time)
 
 // What holds the messages of the chats, and the chats told of each stop by when it was put in force
@@ -28,7 +28,7 @@ func (g *Gateway) Holding(hold Hold) {
 }
 
 // Whether the message is held by a stop of icebath that holds the profile of the chat, its files let go and the chat told the notice the
-// first time for that stop; false while nothing holds it
+// first time for that stop. false while nothing holds it
 func (g *Gateway) pausing(ctx context.Context, link *Link, message Message) bool {
 	g.paused.mu.Lock()
 	hold := g.paused.hold
@@ -58,7 +58,7 @@ func (g *Gateway) pausing(ctx context.Context, link *Link, message Message) bool
 	return true
 }
 
-// Who wrote the message, as a person reads it beside what they did: their name in the app and the app
+// Who wrote the message, as a user reads it beside what they did: their name in the app and the app
 func writer(link *Link, from Person) string {
 	return cmp.Or(from.Name, strs.First(from.Aliases), from.ID, "someone") + " on " + link.Platform.Title
 }

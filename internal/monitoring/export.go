@@ -22,7 +22,7 @@ const gather = 2 * time.Second
 const flushTime = 5 * time.Second
 
 // The work of the monitoring service until the context ends: every registrant that looks at how its feature stands looking every while,
-// and while the export is on the measures sent every interval and the events as they come; as it stops, what is left is sent within the
+// and while the export is on the measures sent every interval and the events as they come. As it stops, what is left is sent within the
 // time it has
 func (m *Monitoring) Run(ctx context.Context) error {
 	m.secret()
@@ -53,7 +53,7 @@ running:
 		if plan.On {
 			m.sendEvents(ctx, t, plan)
 		}
-		// Only measures to send set a timer; with nothing to send the loop waits for an event or a change
+		// Only measures to send set a timer. With nothing to send the loop waits for an event or a change
 		var timer *time.Timer
 		var fire <-chan time.Time
 		if plan.On && plan.Metrics {
@@ -135,7 +135,7 @@ func watch(ctx context.Context, watcher Watcher, tell func(Event)) {
 	watcher.Watch(ctx, tell)
 }
 
-// Sends the measures as they stand to the collector, and notes how it went; the totals of a send that went are what the next send of
+// Sends the measures as they stand to the collector, and notes how it went. The totals of a send that went are what the next send of
 // delta counts from
 func (m *Monitoring) sendMetrics(ctx context.Context, t *transport, plan Plan, totals *sentTotals) {
 	measures := m.Measure(ctx)
@@ -232,9 +232,9 @@ func (m *Monitoring) Reach(ctx context.Context) []Tried {
 // What a test send of one signal came to
 type Tried struct {
 	Signal string
-	// Where it went, as a person reads it, and by what protocol
+	// Where it went, as a user reads it, and by what protocol
 	Where, Protocol string
-	// The collector took it, else why not; or the settings leave the signal out, said in Skipped
+	// The collector took it, otherwise why not. Or the settings leave the signal out, said in Skipped
 	Went    bool
 	Said    string
 	Skipped bool
@@ -242,8 +242,8 @@ type Tried struct {
 	Took time.Duration
 }
 
-// Sends what the export would send now, once and without trying again, whether the export is on or not, as a person asks to see that the
-// collector takes it: the measures as they stand, and a test event as a log record and as a span; each signal the settings leave out is
+// Sends what the export would send now, once and without trying again, whether the export is on or not, as a user asks to see that the
+// collector takes it: the measures as they stand, and a test event as a log record and as a span. Each signal the settings leave out is
 // said as skipped
 func (m *Monitoring) Test(ctx context.Context) []Tried {
 	plan := m.Plan()

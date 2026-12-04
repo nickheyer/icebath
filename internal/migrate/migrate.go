@@ -23,10 +23,10 @@ type Place struct {
 	Label string
 }
 
-// A group of things of a source a person takes or leaves as a whole, such as an option of OpenClaw's catalog
+// A group of things of a source a user takes or leaves as a whole, such as an option of OpenClaw's catalog
 type Option struct {
 	ID, Title, About string
-	// Left unless the person takes it
+	// Left unless the user takes it
 	Off bool
 	// It moves keys, tokens or passwords
 	Keys bool
@@ -38,7 +38,7 @@ type Preset struct {
 	Options     []string
 }
 
-// A value a person may give a source, such as the folder its workspace instructions go to
+// A value a user may give a source, such as the folder its workspace instructions go to
 type Field struct {
 	Name, Title, About string
 	// It names a folder of this computer
@@ -70,18 +70,18 @@ type Source struct {
 	About string
 	// Places its setup is kept on this computer as the environment of the profile names them, those there alone, the main one first
 	Find func(cfg *config.Config) []Place
-	// What of the setup at the place can come into a profile, read without changing anything; ask carries the text pasted and the
+	// What of the setup at the place can come into a profile, read without changing anything. Ask carries the text pasted and the
 	// values given
 	Read func(ctx context.Context, cfg *config.Config, place Place, ask Ask) (Setup, error)
-	// Groups of things a person takes or leaves as a whole, in the order a plan lists them
+	// Groups of things a user takes or leaves as a whole, in the order a plan lists them
 	Options []Option
 	Presets []Preset
 	Fields  []Field
-	// Processes of the program running now, each a phrase a person reads before an import; nil for a program that keeps none
+	// Processes of the program running now, each a phrase a user reads before an import. nil for a program that keeps none
 	Running func(ctx context.Context) []string
-	// Puts the program's folder aside at the person's ask, as OpenClaw's cleanup does; nil for a program whose folder stays as it is
+	// Puts the program's folder aside at the user's ask, as OpenClaw's cleanup does. nil for a program whose folder stays as it is
 	Clean func(ctx context.Context, place Place, dry bool) (Cleaned, error)
-	// What the person sends the program so it writes the export this source reads, empty for one whose files are read as they are
+	// What the user sends the program so it writes the export this source reads, empty for one whose files are read as they are
 	Prompt string
 	// It takes a reply pasted, such as the export a bot wrote in a chat
 	Pasted bool
@@ -104,7 +104,7 @@ const (
 	Fresh State = iota
 	// It is here as it is there: nothing to do
 	Same
-	// Something of its name is here and differs: a conflict the person settles
+	// Something of its name is here and differs: a conflict the user settles
 	Differs
 	// It can't come, as Why says
 	Refused
@@ -133,15 +133,15 @@ type Fit struct {
 	Held string
 	// What keeps it from coming, a sentence, for one refused
 	Why string
-	// Where it lands, as a person reads it
+	// Where it lands, as a user reads it
 	To string
 	// Ways besides keeping what is held a conflict may be settled
 	Settles []Settle
-	// What the profile holds of it now, summed up, which a later import compares with what it wrote; empty for a kind that only adds
+	// What the profile holds of it now, summed up, which a later import compares with what it wrote. Empty for a kind that only adds
 	Digest string
 	// Something to know before it comes, a sentence
 	Note string
-	// Why it comes only when the person takes it themselves, such as risky patterns a scan found in it; empty for one that comes as asked
+	// Why it comes only when the user takes it themselves, such as risky patterns a scan found in it. Empty for one that comes as asked
 	Ask string
 }
 
@@ -158,9 +158,9 @@ const (
 // What an import did with one thing, kept in the record for an undo and a later import
 type Landed struct {
 	Did Did `json:"did"`
-	// What it landed as, such as the key of a setting, the id of a provider or the path of a file; the new name of one renamed
+	// What it landed as, such as the key of a setting, the id of a provider or the path of a file. The new name of one renamed
 	Name string `json:"name,omitempty"`
-	// What the profile held before, for an undo; never a secret
+	// What the profile held before, for an undo. Never a secret
 	Before any `json:"before,omitempty"`
 	// What it wrote, summed up, which an undo and a later import compare with what is held then
 	Digest string `json:"digest,omitempty"`
@@ -178,9 +178,9 @@ type Lander struct {
 	Kind Kind
 	// What taking the thing in would do to the profile of the settings, read without changing anything
 	Plan func(ctx context.Context, cfg *config.Config, thing Thing) Fit
-	// Takes the thing in, settled as the person said for one that differs
+	// Takes the thing in, settled as the user said for one that differs
 	Land func(ctx context.Context, cfg *config.Config, thing Thing, settle Settle) (Landed, error)
-	// Takes back what an import did, leaving what changed since; what it did, a sentence. Earlier reads the profile as it was
+	// Takes back what an import did, leaving what changed since. What it did, a sentence. Earlier reads the profile as it was
 	Undo func(ctx context.Context, cfg *config.Config, landed Landed, earlier Earlier) (string, error)
 }
 
@@ -189,7 +189,7 @@ type Registrant interface {
 	Sources() []Source
 }
 
-// Registrant whose feature takes in things of other agents' setups; one that only lands returns no sources
+// Registrant whose feature takes in things of other agents' setups. One that only lands returns no sources
 type Taker interface {
 	Takes() []Lander
 }
@@ -209,7 +209,7 @@ func (l Landers) Takes() []Lander { return l }
 // Registrant whose feature reads variables of the profile's environment no setting names, such as the keys of voices, which a key another
 // agent kept may go into
 type Reader interface {
-	// What of icebath reads the variable, as a person reads it; empty for nothing of the registrant's
+	// What of icebath reads the variable, as a user reads it. Empty for nothing of the registrant's
 	Reads(cfg *config.Config, name string) string
 }
 
@@ -260,7 +260,7 @@ func (r *Registry) Takes() []Lander {
 	return out
 }
 
-// What of icebath the registrants say reads the variable, those of nested registries in their place; empty for nothing
+// What of icebath the registrants say reads the variable, those of nested registries in their place. Empty for nothing
 func (r *Registry) Reads(cfg *config.Config, name string) string {
 	for _, registrant := range r.registrants {
 		if reader, ok := registrant.(Reader); ok {
@@ -306,7 +306,7 @@ type Migrate struct {
 	backup   *backup.Backup
 
 	mu sync.Mutex
-	// What tells the person on a profile something once, nil until Telling names it
+	// What tells the user on a profile something once, nil until Telling names it
 	tell func(profile, text string)
 	// Imports going on in this process, by the record file of their profile, so two never write one record
 	busy map[string]bool
@@ -319,7 +319,7 @@ func New(cfg *config.Config, pr *profile.Profiles, bk *backup.Backup) *Migrate {
 	return m
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (m *Migrate) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = m
@@ -327,7 +327,7 @@ func (m *Migrate) Register(registrant Registrant) {
 	m.Registry.Register(registrant)
 }
 
-// Has the host tell the person on a profile something once, such as the setups it found at the profile's first start
+// Has the host tell the user on a profile something once, such as the setups it found at the profile's first start
 func (m *Migrate) Telling(tell func(profile, text string)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

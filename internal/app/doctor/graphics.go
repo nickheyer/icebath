@@ -20,8 +20,8 @@ import (
 const drawnWithin = 30 * 24 * time.Hour
 
 // What the terminals of this computer draw and why that way was picked, as their windows last told: GNU screen, which passes no image on;
-// tmux, which passes kitty's images on to kitty and Ghostty only while its allow-passthrough option is on; a protocol a terminal refused;
-// Images set to a way a terminal does not draw; and a terminal that did not answer what it draws
+// tmux, which passes kitty's images on to kitty and Ghostty only while its allow-passthrough option is on. A protocol a terminal refused;
+// Images set to a way a terminal does not draw. And a terminal that did not answer what it draws
 func graphics(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	drawn := app.Drawn(cfg.Dir())
 	mode := gfx.Mode(cfg.GetString(toolsconfig.InlineImages))

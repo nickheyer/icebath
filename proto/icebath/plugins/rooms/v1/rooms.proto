@@ -9,17 +9,17 @@ service RoomsService {
   rpc Capabilities(CapabilitiesRequest) returns (CapabilitiesResponse);
   // Rooms, the one that changed last first, each with how its work stands at a glance
   rpc List(ListRequest) returns (ListResponse);
-  // One room: its members, how its work stands, the replies not over yet and what waits on the person
+  // One room: its members, how its work stands, the replies not over yet and what waits on the user
   rpc State(StateRequest) returns (StateResponse);
   // Events of the log of a room after a cursor, oldest first, or its newest ones
   rpc Log(LogRequest) returns (LogResponse);
-  // Makes a room that seats profiles of this computer; the room that is there already when it is the same one
+  // Makes a room that seats profiles of this computer. The room that is there already when it is the same one
   rpc Create(CreateRequest) returns (CreateResponse);
   // Gives the room another name
   rpc Rename(RenameRequest) returns (RenameResponse);
   // Disbands the room for good: its work stops, its log stays readable for a time and its id is never used again
   rpc Disband(DisbandRequest) returns (DisbandResponse);
-  // Posts a message of the person, which starts a discussion among the members
+  // Posts a message of the user, which starts a discussion among the members
   rpc Send(SendRequest) returns (SendResponse);
   // Keeps a file in the room for a message that is sent next
   rpc Upload(UploadRequest) returns (UploadResponse);
@@ -61,10 +61,10 @@ message Member {
   string profile = 2;
   // Name it is addressed by with an @ before it, the name of the profile when empty as a room is created
   string handle = 3;
-  // What a person reads for it, its handle when empty
+  // What a user reads for it, its handle when empty
   string name = 4;
   // A member of another icebath: the peer it is seated through as the profile that seated it names it, or as a room to make names the
-  // peer to seat it at; the profile there, the peer's own when empty as a room is created; and the id of that icebath
+  // peer to seat it at. The profile there, the peer's own when empty as a room is created. And the id of that icebath
   string peer = 5;
   string peer_profile = 6;
   string installation = 7;
@@ -196,7 +196,7 @@ message Task {
   // How often it was started, and how often a stop of it was asked: what Retry and Discard are fenced on
   int64 generation = 7;
   int64 cancels = 8;
-  // Seq of the message of the person it answers
+  // Seq of the message of the user it answers
   int64 source = 9;
   google.protobuf.Timestamp created = 10;
   google.protobuf.Timestamp updated = 11;
@@ -207,7 +207,7 @@ message Task {
   // Why it waits or what kind of failure it was, and why it failed
   string reason = 15;
   string error = 16;
-  // The person may have it tried again
+  // The user may have it tried again
   bool retryable = 17;
 }
 
@@ -231,7 +231,7 @@ message Approval {
   string choice = 11;
 }
 
-// A reply, or the preparation of the room, that waits on the person
+// A reply, or the preparation of the room, that waits on the user
 message Pending {
   // What Retry and Discard take: the id of a task, or prepare: and a seq for the preparation of a room that stalled
   string task = 1;
@@ -270,9 +270,9 @@ message Status {
   bool working = 2;
   // A reply whose outcome is not known, or one that is being stopped, holds the next ones up
   bool blocked = 3;
-  // Its preparation failed too often, and is left alone until the person sends a message or has it tried again
+  // Its preparation failed too often, and is left alone until the user sends a message or has it tried again
   bool stalled = 4;
-  // How many things wait on the person: approvals, and replies to try again or let go
+  // How many things wait on the user: approvals, and replies to try again or let go
   int32 waiting = 5;
   // Replies of each standing
   map<string, int32> counts = 6;
@@ -289,9 +289,9 @@ message Status {
 message Actor {
   // user, member, host or system
   string kind = 1;
-  // Id of the member, of the icebath that hosts the room, or local for the person at this computer
+  // Id of the member, of the icebath that hosts the room, or local for the user at this computer
   string id = 2;
-  // What a person reads for it, and the profile a member answers as or a message was sent from
+  // What a user reads for it, and the profile a member answers as or a message was sent from
   string name = 3;
   string profile = 4;
 }
@@ -310,7 +310,7 @@ message File {
 
 // Where a reply stands in the discussion it is part of
 message Coordinates {
-  // Id of the event of the message of the person the discussion answers, and the thread that message is on
+  // Id of the event of the message of the user the discussion answers, and the thread that message is on
   string discussion = 1;
   string thread = 2;
   // Member whose reply it is, its place among the members that answer in its round and the round, both from 0
@@ -322,7 +322,7 @@ message Coordinates {
   string turn = 7;
 }
 
-// A message of the person: message.user
+// A message of the user: message.user
 message Message {
   string thread = 1;
   string text = 2;
@@ -371,7 +371,7 @@ message Cancellation {
   string reason = 3;
 }
 
-// A reply waits for the person to have it tried again or let go: turn.deferred
+// A reply waits for the user to have it tried again or let go: turn.deferred
 message Deferral {
   Coordinates coordinates = 1;
   int64 seen = 2;
@@ -411,7 +411,7 @@ message Activity {
   string reason = 4;
 }
 
-// The person let a discussion that paused go on: room.continued
+// The user let a discussion that paused go on: room.continued
 message Continuation {
   string discussion = 1;
   string thread = 2;

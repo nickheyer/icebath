@@ -1,5 +1,5 @@
 // Background work that waits while the computer runs on its battery: whether the settings hold a kind of work now and why, a wait until
-// they let it go, and what waits now. Any feature asks with its settings and the kind of its work; nothing here names a feature
+// they let it go, and what waits now. Any feature asks with its settings and the kind of its work. Nothing here names a feature
 package power
 
 import (
@@ -63,8 +63,8 @@ func folder(cfg *config.Config) string {
 	return filepath.Join(cfg.Dir(), "cache", "power")
 }
 
-// Why the settings hold work of the kind now, a sentence; empty when they let it run. Work waits while the computer runs on its battery
-// and the settings name its kind, unless its charge is above the one Runs anyway above gives; and while the system saves power, plugged in
+// Why the settings hold work of the kind now, a sentence. Empty when they let it run. Work waits while the computer runs on its battery
+// and the settings name its kind, unless its charge is above the one Runs anyway above gives. And while the system saves power, plugged in
 // or not, as Wait in power saving says. A computer with no battery, or whose battery the system does not tell, never holds work
 func Holds(cfg *config.Config, kind string) string {
 	if !slices.Contains(cfg.GetStringSlice(powerconfig.Waits), kind) {
@@ -90,12 +90,12 @@ func Holds(cfg *config.Config, kind string) string {
 	return "The computer runs on its battery, so this waits until it is plugged in."
 }
 
-// Whether the settings hold the work now, as Holds says; work held is among what waits until a later ask lets it go
+// Whether the settings hold the work now, as Holds says. Work held is among what waits until a later ask lets it go
 func Held(cfg *config.Config, kind, what string) bool {
 	return Waits(cfg, kind, what) != ""
 }
 
-// Why the settings hold the work now, as Holds says, empty when it may run; work held is among what waits until a later ask lets it go
+// Why the settings hold the work now, as Holds says, empty when it may run. Work held is among what waits until a later ask lets it go
 func Waits(cfg *config.Config, kind, what string) string {
 	why := Holds(cfg, kind)
 	note(cfg, kind, what, why)
@@ -121,7 +121,7 @@ func Release(kind, what string) {
 	note(nil, kind, what, "")
 }
 
-// Records work held, or lets it go when nothing holds it; what this process holds is written for the others whenever it changes, and
+// Records work held, or lets it go when nothing holds it. What this process holds is written for the others whenever it changes, and
 // every while it is asked about again
 func note(cfg *config.Config, kind, what, why string) {
 	held.mu.Lock()
@@ -151,7 +151,7 @@ func note(cfg *config.Config, kind, what, why string) {
 	}
 }
 
-// Writes what this process holds to its file, removing the file once it holds nothing; a write that fails leaves the others without it
+// Writes what this process holds to its file, removing the file once it holds nothing. A write that fails leaves the others without it
 func tell() {
 	if held.folder == "" {
 		return
@@ -211,7 +211,7 @@ func Waiting(cfg *config.Config) []Waiter {
 	return out
 }
 
-// What a person calls the kind, as the settings list it
+// What a user calls the kind, as the settings list it
 func Title(kind string) string {
 	for _, k := range powerconfig.Kinds {
 		if k.Value == kind {

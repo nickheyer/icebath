@@ -1,5 +1,5 @@
 // How a window shows the memory tool: the file it writes and how many changes beside its title, each entry the write added, changed or
-// removed under it, and why a write saved nothing in the words the tool told the person
+// removed under it, and why a write saved nothing in the words the tool told the user
 package app
 
 import (
@@ -40,7 +40,7 @@ func line(call toolsapp.Call) string {
 }
 
 // What became of the write: the entries it added, changed and removed as the lines of a diff under how full the file is now, a write held
-// for the person, or what the tool told the person in place of the reply
+// for the user, or what the tool told the user in place of the reply
 func result(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	if call.Failed {
 		return toolsapp.Failure(call, look)
@@ -81,7 +81,7 @@ func result(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: head, Rows: rows, Open: true}
 }
 
-// What the tool told the person of a write that changed nothing it lists, else that it saved
+// What the tool told the user of a write that changed nothing it lists, otherwise that it saved
 func told(call toolsapp.Call, look theme.Theme) *toolsapp.Shown {
 	if shown := toolsapp.Displayed(call, look); shown != nil {
 		return shown

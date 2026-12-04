@@ -22,7 +22,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
 	}
-	row := status.Row{Label: "Connections", Value: "As this computer orders the addresses of a host"}
+	row := status.Row{Label: "Connections", Value: "System address order"}
 	if r.network.IPv4() {
 		row.Value = "IPv4 first, as Prefer IPv4 says"
 		row.Notes = []string{"Node.js and the programs on it, and ssh, which icebath starts, try IPv4 first too."}

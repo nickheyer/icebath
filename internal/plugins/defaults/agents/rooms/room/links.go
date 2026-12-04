@@ -30,22 +30,22 @@ const (
 
 // Refusal of where a member of another icebath answers from that is not well formed
 func (p Peer) check() error {
-	if err := exact(p.Installation, "icebath of a member"); err != nil {
+	if err := exact(p.Installation, "member icebath"); err != nil {
 		return err
 	}
-	if err := exact(p.Profile, "profile of a member there"); err != nil {
+	if err := exact(p.Profile, "remote member profile"); err != nil {
 		return err
 	}
 	if len(p.URL) > 2048 || strings.ContainsAny(p.URL, " \r\n\t") {
-		return refuse(causeInvalid, "A member of another icebath is reached at the address of its profile there, with no space in it.")
+		return refuse(causeInvalid, "A member on another icebath needs its remote profile address, without spaces.")
 	}
 	if p.Via != "" {
-		if err := exact(p.Via, "profile that seated a member"); err != nil {
+		if err := exact(p.Via, "seating profile"); err != nil {
 			return err
 		}
 	}
 	if p.Name != "" {
-		if err := exact(p.Name, "peer of a member"); err != nil {
+		if err := exact(p.Name, "member peer"); err != nil {
 			return err
 		}
 	}
@@ -82,17 +82,17 @@ func scanLink(row scanner) (Link, error) {
 
 // Keeps the link to the member of the room, in place of the one before
 func (s *Store) SaveLink(ctx context.Context, link Link) error {
-	if err := exact(link.Room, "id of a room"); err != nil {
+	if err := exact(link.Room, "room id"); err != nil {
 		return err
 	}
-	if err := exact(link.Member, "id of a member"); err != nil {
+	if err := exact(link.Member, "member id"); err != nil {
 		return err
 	}
 	switch {
 	case link.URL == "" || len(link.URL) > 2048:
-		return refuse(causeInvalid, "A link names the address of the member's profile.")
+		return refuse(causeInvalid, "A link needs the member's profile address.")
 	case link.Grant == "" || len(link.Grant) > maxGrant:
-		return refuse(causeInvalid, "A link keeps the grant of the seat, of up to %d characters.", maxGrant)
+		return refuse(causeInvalid, "A link needs the seat grant, with up to %d characters.", maxGrant)
 	case len(link.Catalog) > maxCatalog:
 		return refuse(causeInvalid, "The catalog a link keeps takes %d bytes at most.", maxCatalog)
 	}
@@ -119,7 +119,7 @@ func (s *Store) SaveLink(ctx context.Context, link Link) error {
 	})
 }
 
-// Notes how the link to the member stands, and why it was not reached; nothing for a member with no link
+// Notes how the link to the member stands, and why it was not reached. Nothing for a member with no link
 func (s *Store) MarkLink(ctx context.Context, room, member, status, why string) error {
 	if status != LinkReady && status != LinkUnavailable && status != LinkReauthorize {
 		return refuse(causeInvalid, "A link is ready, unavailable or to be authorized again.")
@@ -228,18 +228,18 @@ func scanReceipt(row scanner) (Receipt, error) {
 	return receipt, nil
 }
 
-// Keeps the receipt of the try of the task; the one kept first for the try when there is one, which a second answer of the same
+// Keeps the receipt of the try of the task. The one kept first for the try when there is one, which a second answer of the same
 // admission names too
 func (s *Store) SaveReceipt(ctx context.Context, receipt Receipt) (Receipt, error) {
-	for _, field := range [][2]string{{receipt.Room, "id of a room"}, {receipt.Task, "id of a task"}, {receipt.Member, "id of a member"},
-		{receipt.Authority, "icebath that hosts a room"}, {receipt.Installation, "icebath of a member"},
-		{receipt.Profile, "profile of a member there"}, {receipt.Run, "id of a run"}} {
+	for _, field := range [][2]string{{receipt.Room, "room id"}, {receipt.Task, "task id"}, {receipt.Member, "member id"},
+		{receipt.Authority, "host icebath"}, {receipt.Installation, "member icebath"},
+		{receipt.Profile, "remote member profile"}, {receipt.Run, "run id"}} {
 		if err := exact(field[0], field[1]); err != nil {
 			return Receipt{}, err
 		}
 	}
 	if receipt.Generation < 1 || receipt.Epoch < 1 {
-		return Receipt{}, refuse(causeInvalid, "A receipt names the try of its reply and the epoch of its room, each from 1.")
+		return Receipt{}, refuse(causeInvalid, "A receipt needs its reply's try and its room's epoch, each starting at 1.")
 	}
 	var kept Receipt
 	err := s.write(ctx, func(t *tx) error {
@@ -328,8 +328,8 @@ func (s *Store) Secret(ctx context.Context) ([]byte, error) {
 	}
 	secret, err := hex.DecodeString(kept)
 	if err != nil || len(secret) < 32 {
-		return nil, errors.New("The key the rooms sign grants with is damaged in their file. Move the file of the rooms aside to have a " +
-			"new one made.")
+		return nil, errors.New("The room grant signing key is damaged in the rooms file. Move the rooms file away to generate a " +
+			"new key.")
 	}
 	s.mu.Lock()
 	s.secret = secret

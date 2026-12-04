@@ -222,7 +222,7 @@ func (ws *socket) took(ctx context.Context, f frame) error {
 	field := func(key string) (int, error) {
 		n, ok := number(data[key])
 		if !ok {
-			return 0, fmt.Errorf("a frame of Discord's voice gateway has no %s", key)
+			return 0, fmt.Errorf("a Discord voice gateway frame has no %s", key)
 		}
 		return int(n), nil
 	}
@@ -345,7 +345,7 @@ func (ws *socket) transition(op int, data map[string]any, field func(string) (in
 // Takes one frame of bytes, which are those of the key exchange of the end to end encryption
 func (ws *socket) tookBytes(data []byte) error {
 	if len(data) < 3 {
-		return errors.New("a frame of Discord's voice gateway is too short to read")
+		return errors.New("a Discord voice gateway frame is too short")
 	}
 	ws.mu.Lock()
 	ws.seen = int(binary.BigEndian.Uint16(data))
@@ -361,7 +361,7 @@ func (ws *socket) tookBytes(data []byte) error {
 		session.ExternalSender(data[3:])
 	case opProposals:
 		if len(data) < 4 {
-			return errors.New("a frame of proposals of Discord's voice gateway is too short to read")
+			return errors.New("a Discord voice gateway proposals frame is too short")
 		}
 		if commit := session.Proposals(data[3:]); len(commit) > 0 {
 			if err := ws.sendBytes(opCommitWelcome, commit); err != nil {
@@ -370,7 +370,7 @@ func (ws *socket) tookBytes(data []byte) error {
 		}
 	case opAnnounceCommit, opWelcome:
 		if len(data) < 5 {
-			return errors.New("a frame of keys of Discord's voice gateway is too short to read")
+			return errors.New("a Discord voice gateway key frame is too short")
 		}
 		id := int(binary.BigEndian.Uint16(data[3:]))
 		var err error

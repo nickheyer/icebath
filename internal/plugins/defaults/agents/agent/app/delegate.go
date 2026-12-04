@@ -43,7 +43,7 @@ func delegateLine(call toolsapp.Call) string {
 	return strs.Line(args.Goal)
 }
 
-// Results of the call, one row a task with how it ended; a call sent to the background says what it started
+// Results of the call, one row a task with how it ended. A call sent to the background says what it started
 func delegateResult(call toolsapp.Call, _ int, t theme.Theme) *toolsapp.Shown {
 	var result struct {
 		Status  string  `json:"status"`

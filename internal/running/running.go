@@ -78,7 +78,7 @@ type Window struct {
 type Child struct {
 	PID     int       `json:"pid"`
 	Started time.Time `json:"started"`
-	// Start time of the program as the system reads it, which tells it from a later program given the same pid; zero when unknown
+	// Start time of the program as the system reads it, which tells it from a later program given the same pid. Zero when unknown
 	Start int64 `json:"start_ticks,omitempty"`
 	// Boot of the computer it started in, empty where the system names none
 	Boot    string `json:"boot,omitempty"`
@@ -112,7 +112,7 @@ type Process struct {
 	Children []Child  `json:"children"`
 	// Number of the last act on a profile in the settings folder's journal this process stopped its work for
 	Acked int64 `json:"acked,omitempty"`
-	// When a process found it ended without closing its record; zero while it runs
+	// When a process found it ended without closing its record. Zero while it runs
 	Found time.Time `json:"found,omitzero"`
 }
 
@@ -135,18 +135,18 @@ type Self struct {
 	// The lock file as this process holds it, and what it was when it was locked, which a file put under its name by hand is not
 	lock *os.File
 	held os.FileInfo
-	// Whether the file system told that the lock file had a name when it was locked (fsx.Linked); one that counts no names tells
+	// Whether the file system told that the lock file had a name when it was locked (fsx.Linked). One that counts no names tells
 	// nothing by saying a file has none
 	counted bool
 	closed  bool
 	// What this process has that another would take from it once it read as ended, by name, besides its windows and the programs it
-	// started, which its record holds; and the end of the looks at its lock file, nil while it has none of them
+	// started, which its record holds. And the end of the looks at its lock file, nil while it has none of them
 	kept  map[string]bool
 	looks chan struct{}
 }
 
-// Keys of this process's own records, always live; keys found dead, which stay dead; keys of processes this one can't ask its system
-// about whose lock nobody held for lockWait, dead until their lock is found held; and the number of the watch on each such key whose
+// Keys of this process's own records, always live. Keys found dead, which stay dead. Keys of processes this one can't ask its system
+// about whose lock nobody held for lockWait, dead until their lock is found held. And the number of the watch on each such key whose
 // lock is watched now, out of the watches started so far
 var known struct {
 	sync.Mutex
@@ -165,7 +165,7 @@ var here struct {
 }
 
 // Place this process runs in, as a key carries it, in two halves: the computer, by its name, by what its system names it and by what
-// its pids are of; and the boot it is in. A pid names one process only among those of one place
+// its pids are of. And the boot it is in. A pid names one process only among those of one place
 func place() string {
 	here.once.Do(func() {
 		host, _ := os.Hostname()
@@ -252,7 +252,7 @@ func Join(dir string, p Process) (*Self, error) {
 	p.Key = cmp.Or(p.Key, NewKey())
 	// A key says which process made it, so another process can ask the system of it when its lock file is gone
 	if _, _, _, told := named(p.Key); !told || !shaped(p.Key) {
-		return nil, errors.New("the key " + strconv.Quote(p.Key) + " can't name a record")
+		return nil, errors.New("the key " + strconv.Quote(p.Key) + " is not a valid record key")
 	}
 	if p.PID == 0 {
 		p.PID = os.Getpid()
@@ -317,7 +317,7 @@ func locked(path string, again int) (*os.File, os.FileInfo, error) {
 	}
 }
 
-// Writes the record as it stands; others read it, so it is not private
+// Writes the record as it stands. Others read it, so it is not private
 func (s *Self) write(p Process) error {
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
@@ -457,7 +457,7 @@ func (s *Self) Mend() {
 }
 
 // Whether the name of this process's lock file leads to the file the process holds, and whether the look could tell. The name is looked
-// at and compared with the file as it was locked; the lock file is never opened a second time, as closing a second handle of a file
+// at and compared with the file as it was locked. The lock file is never opened a second time, as closing a second handle of a file
 // lets the lock of the first go on some network file systems. Where sure, the folder is opened first: a file system that keeps what
 // it knows of a folder for a while looks at the folder again when it is opened, and answers the look at the name from that
 func (s *Self) placed(path string, sure bool) (own, told bool) {
@@ -503,7 +503,7 @@ func (s *Self) mend(sure bool) {
 		// system keeps of names
 		unlinked = s.lock != nil && s.counted && !fsx.Linked(s.lock)
 	}
-	// The lock file is put in its place anew when its name is gone or leads to another file, and, as what this process knows of the name
+	// The lock file is put in its place again when its name is gone or leads to another file, and, as what this process knows of the name
 	// may be older than the name, when the file has no name left, its record went or a process of another place does not see the lock
 	// held
 	if told && !own || unlinked || sure && !written || asked {
@@ -519,7 +519,7 @@ func (s *Self) mend(sure bool) {
 }
 
 // Puts a lock file this process holds in the place of the name. It is made and locked under another name and moved over, so the name
-// never leads to a lock nobody holds; the file held before, which the name no longer leads to, is let go after
+// never leads to a lock nobody holds. The file held before, which the name no longer leads to, is let go after
 func (s *Self) remake(path string) {
 	// A folder deleted with it is made private again, as Join makes it
 	os.MkdirAll(filepath.Dir(path), 0o700)
@@ -560,7 +560,7 @@ func (s *Self) unbury() {
 	}
 }
 
-// Removes the record and releases its lock, moving children still running to the orphans list; closing again does nothing
+// Removes the record and releases its lock, moving children still running to the orphans list. Closing again does nothing
 func (s *Self) Close() error {
 	if s == nil {
 		return nil
@@ -599,7 +599,7 @@ func clone(p Process) Process {
 	return p
 }
 
-// Whether the process of the key still runs; a dead process's record moves to the ended ones
+// Whether the process of the key still runs. A dead process's record moves to the ended ones
 func Live(dir, key string) bool {
 	if !shaped(key) {
 		return false
@@ -653,7 +653,7 @@ func holds(dir, key string, sure bool) (bool, error) {
 	return fsx.Locked(lockPath(dir, key))
 }
 
-// Keeps the key as one found dead: for good when the system was asked about its very process (watch zero); else until its lock is found
+// Keeps the key as one found dead: for good when the system was asked about its very process (watch zero). Else until its lock is found
 // held, as nothing but the lock speaks for it then, and for a watch (above zero) only while that watch is still the one on its lock.
 // Whether it was kept
 func bury(key string, watch int) bool {
@@ -791,7 +791,7 @@ func Orphaned(dir string) bool {
 	return err == nil && info.Size() > int64(len("null\n"))
 }
 
-// Live processes of the settings folder, oldest first; records of dead ones move to the ended ones
+// Live processes of the settings folder, oldest first. Records of dead ones move to the ended ones
 func List(dir string) []Process {
 	entries, err := os.ReadDir(filepath.Join(dir, folder))
 	if err != nil {
@@ -869,7 +869,7 @@ func reap(dir, key string) {
 	os.Remove(askPath(dir, key))
 }
 
-// Processes that ended without closing their record; each is returned to one caller once, then removed
+// Processes that ended without closing their record. Each is returned to one caller once, then removed
 func Ended(dir string) []Process {
 	ended := filepath.Join(dir, folder, endedFolder)
 	// Records of processes gone are moved here as they are found
@@ -910,7 +910,7 @@ func adopt(dir string, children []Child) error {
 	})
 }
 
-// Long-lived programs whose icebath ended while they still ran, as last kept; some may have ended since
+// Long-lived programs whose icebath ended while they still ran, as last kept. Some may have ended since
 func Orphans(dir string) []Child {
 	kept, _ := fsx.ReadJSON[[]Child](filepath.Join(dir, folder, orphansFile))
 	return kept

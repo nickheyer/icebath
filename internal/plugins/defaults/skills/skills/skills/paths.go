@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Path a registry gave, with slashes, without empty and dot parts; an error for an empty, absolute or traversing path, one with a colon,
+// Path a registry gave, with slashes, without empty and dot parts. An error for an empty, absolute or traversing path, one with a colon,
 // or a nested one where a single name is wanted
 func clean(value, field string, nested bool) (string, error) {
 	raw := strings.TrimSpace(value)

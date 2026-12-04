@@ -23,7 +23,7 @@ type stderrRoute struct {
 	flush func(file uintptr) int32
 }
 
-// Found once; nil where the C library has no writable stderr variable (musl's is const, NetBSD's an array element) or stdio or a pipe is
+// Found once. nil where the C library has no writable stderr variable (musl's is const, NetBSD's an array element) or stdio or a pipe is
 // missing
 var route = sync.OnceValue(func() *stderrRoute {
 	var slot unsafe.Pointer
@@ -113,7 +113,7 @@ var window struct {
 }
 
 // Runs a call that opens or releases devices with the C library's stderr pointed into the debug log, since PortAudio prints with
-// vfprintf(stderr) and the distribution builds export no hook; overlapping calls share one window, the stream put back when the last
+// vfprintf(stderr) and the distribution builds export no hook. Overlapping calls share one window, the stream put back when the last
 // returns. Where the hook exists or the variable can't be written the call simply runs
 func quietly(call func()) {
 	r := route()

@@ -17,8 +17,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Address and key OpenAI image requests take: those of the provider Provider names, else of the profile's OpenAI provider, added the first
-// time an OpenAI key is found for it; the account is the one a request goes out with, its sign-in renewed when due
+// Address and key OpenAI image requests take: those of the provider Provider names, otherwise of the profile's OpenAI provider, added the
+// first time an OpenAI key is found for it. The account is the one a request goes out with, its sign-in renewed when due
 func (s services) endpoint(ctx context.Context, cfg *config.Config) provider.Route {
 	if name := strings.TrimSpace(cfg.GetString(openaiconfig.Provider)); name != "" {
 		if instance, ok := s.providers.Instance(cfg, name); ok {
@@ -70,8 +70,8 @@ func (s services) draw(ctx context.Context, job *generation.Job, request generat
 	t := pick(models, request.Model, true)
 	call := generation.Call{Provider: openaiconfig.Name, Model: t.id, Prompt: prompt, Aspect: aspect}
 	size := generation.Size(aspect)
-	// The organization and project of the OpenAI provider's settings, else of OPENAI_ORG_ID and OPENAI_PROJECT_ID for OpenAI's own host,
-	// with the provider's own Headers, as its model requests carry them
+	// The organization and project of the OpenAI provider's settings, otherwise of OPENAI_ORG_ID and OPENAI_PROJECT_ID for OpenAI's own
+	// host, with the provider's own Headers, as its model requests carry them
 	spec := provider.Spec{HeaderSources: openaiapiconfig.Headers}
 	if found, ok := s.providers.Spec(openaiapiconfig.Name); ok {
 		spec = found

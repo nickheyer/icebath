@@ -20,8 +20,8 @@ func Register(host *status.Status, tm *terminal.Terminal) {
 	host.Register(report{terminal: tm})
 }
 
-// Where the agent's commands run: the place in the brief report; whether it is ready, what its own checks found, the folder commands start
-// in and the sudo password in the full one; and what the machine of a place off this computer runs in the deep one
+// Where the agent's commands run: the place in the brief report. Whether it is ready, what its own checks found, the folder commands start
+// in and the sudo password in the full one. And what the machine of a place off this computer runs in the deep one
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	backend, err := r.terminal.Configured(cfg)
@@ -45,7 +45,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	case backend.Isolated:
 		place.Notes = append(place.Notes, "Kept away from this computer, so risky commands run without asking.")
 	case backend.Exposed != nil && backend.Exposed(cfg):
-		place.Notes = append(place.Notes, "Its settings hand it folders of this computer, so risky commands ask first.")
+		place.Notes = append(place.Notes, "Its settings mount folders from this computer, so risky commands ask first.")
 	}
 	if backend.Doctor != nil {
 		checks, err := backend.Doctor(cfg, "", true)

@@ -29,7 +29,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 }
 
 // Whether the keys of the profile's Langfuse project are set and read as keys while sending is on, and whether something keeps sending
-// off that the person may not know of; nothing for a profile that never set Langfuse up
+// off that the user may not know of. Nothing for a profile that never set Langfuse up
 func (c checks) keys(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	target := traces.Of(cfg)
 	set := target.Public != "" || target.Secret != ""
@@ -111,7 +111,7 @@ func (c checks) export(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	return out, nil
 }
 
-// Whether the profile's Langfuse takes what is sent with its keys, asked by a request that carries no span; nothing while sending is off
+// Whether the profile's Langfuse takes what is sent with its keys, asked by a request that carries no span. Nothing while sending is off
 func (c checks) reach(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	target := traces.Of(cfg)
 	if !target.Enabled || target.Public == "" || target.Secret == "" {

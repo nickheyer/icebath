@@ -159,7 +159,7 @@ func (p *journeyPage) open(target string) tea.Cmd {
 func (p *journeyPage) intro() []string {
 	t := p.kit.Env.Theme
 	if p.state == nil {
-		return []string{"What the agent learned and when: the skills it wrote or uses, and the entries of its notes."}
+		return []string{"A timeline: the skills the agent wrote or uses, and its note entries."}
 	}
 	skills, notes := 0, 0
 	for _, node := range p.state.GetNodes() {
@@ -225,7 +225,7 @@ func (p *journeyPage) load() tea.Cmd {
 			}
 			p.views.Refresh()
 			if err != nil && p.hub.Top() != p.root && p.hub.Top() != wm.Card(p.chart) {
-				// The first view says why in place of its rows; a view over it has the reason under it
+				// The first view says why in place of its rows. A view over it has the reason under it
 				return p.hub.Fail(tui.Reason(err))
 			}
 			return nil
@@ -233,7 +233,7 @@ func (p *journeyPage) load() tea.Cmd {
 	})
 }
 
-// Reads the journey again at the person's asking, the hub saying so until it answers
+// Reads the journey again at the user's asking, the hub saying so until it answers
 func (p *journeyPage) again() tea.Cmd {
 	p.hub.Busy("Reading the journey again...")
 	cmd := p.load()
@@ -241,7 +241,7 @@ func (p *journeyPage) again() tea.Cmd {
 	return cmd
 }
 
-// Kind of a node as the person reads it: a skill, or the file of an entry
+// Kind of a node as the user reads it: a skill, or the file of an entry
 func kindTitle(node *memoryv1.Node) string {
 	if node.GetKind() == memory.NodeSkill {
 		return "Skill"
@@ -290,7 +290,10 @@ func period(at *timestamppb.Timestamp) string {
 
 // Lines under a node: what it is, how it stands, what it is tied to and the file it lives in
 func nodeDetail(node *memoryv1.Node, t theme.Theme) []string {
-	lines := strings.Split(cmp.Or(node.GetDetail(), "No description."), "\n")
+	var lines []string
+	if detail := node.GetDetail(); detail != "" {
+		lines = strings.Split(detail, "\n")
+	}
 	if node.GetKind() == memory.NodeSkill {
 		state := strs.Capital(cmp.Or(node.GetState(), "active")) + ", in " + node.GetCategory()
 		if uses := node.GetUses(); uses > 0 {
@@ -357,7 +360,7 @@ func (p *journeyPage) edit(node *memoryv1.Node) tea.Cmd {
 	})
 }
 
-// Opens the text of a node to change: a skill's SKILL.md in the person's editor, an entry in a field; saved once it is back, the page it
+// Opens the text of a node to change: a skill's SKILL.md in the user's editor, an entry in a field. Saved once it is back, the page it
 // was read on closed then when there is one
 func (p *journeyPage) change(node *memoryv1.Node, text string, skill bool, page *cards.Page) tea.Cmd {
 	save := func(edited string) tea.Cmd {

@@ -42,7 +42,7 @@ type recognizer struct {
 	guest *extensions.Guest
 	key   string
 	spec  *protocolv1.Recognizer
-	// As stt.provider names it, and as a person knows it
+	// As stt.provider names it, and as a user knows it
 	name, title string
 }
 
@@ -60,7 +60,7 @@ func (s services) Recognizers(cfg *config.Config) []speech.Recognizer {
 }
 
 // The recognizer as the speech host offers it: whole files within the limits it takes, a live transcription where it hears live, the
-// models and languages a person picks from, and silence trimmed before a file goes to one that runs elsewhere
+// models and languages a user picks from, and silence trimmed before a file goes to one that runs elsewhere
 func (r recognizer) offered() speech.Recognizer {
 	e, needs := r.guest.Extension(), r.spec.GetNeeds()
 	out := speech.Recognizer{Name: r.name, Title: r.title, About: cmp.Or(r.spec.GetAbout(), "From the extension "+e.Title()), Label: label(r.title, e),
@@ -100,7 +100,7 @@ func (r recognizer) setting(name string) string {
 	return recognizersSection(r.guest.Extension().Name) + "." + r.name + "." + name
 }
 
-// What the person picked for one setting of the recognizer, empty when nothing is picked or its name can't key a setting
+// What the user picked for one setting of the recognizer, empty when nothing is picked or its name can't key a setting
 func (r recognizer) picked(job *speech.Job, name string) string {
 	if !config.Named(r.name) || job == nil || job.Config == nil {
 		return ""
@@ -108,7 +108,7 @@ func (r recognizer) picked(job *speech.Job, name string) string {
 	return strings.TrimSpace(job.Config.GetString(r.setting(name)))
 }
 
-// Model it hears with: the one the person picked, else its own default
+// Model it hears with: the one the user picked, otherwise its own default
 func (r recognizer) model(job *speech.Job) string {
 	if len(r.spec.GetModels()) > 0 {
 		if model := r.picked(job, pickedModel); model != "" {
@@ -118,7 +118,7 @@ func (r recognizer) model(job *speech.Job) string {
 	return r.spec.GetDefaultModel()
 }
 
-// Models of the recognizer a person picks from on its page
+// Models of the recognizer a user picks from on its page
 func (r recognizer) models(context.Context, *speech.Job) ([]speech.Pick, error) {
 	return modelPicks(r.spec.GetModels()), nil
 }
@@ -134,7 +134,7 @@ func (r recognizer) languages() []string {
 	return out
 }
 
-// Most one file sent to it holds, as it says it takes them within what one frame carries; false when it names none, so the host's own
+// Most one file sent to it holds, as it says it takes them within what one frame carries. false when it names none, so the host's own
 // limit of an upload holds
 func (r recognizer) limit() (speech.Limit, bool) {
 	bytes, seconds := r.spec.GetMaxBytes(), r.spec.GetMaxSeconds()
@@ -172,7 +172,7 @@ func (r recognizer) transcribe(ctx context.Context, job *speech.Job, path string
 
 // Opens a live transcription at the extension and feeds it through the speech host's feeds: the audio in order, the words heard as they
 // come, the end of the speech where the recognizer hears it when it says it does, and the transcription let go of at the extension once
-// icebath gives it up; how it ended is told to monitoring
+// icebath gives it up. How it ended is told to monitoring
 func (r recognizer) listen(ctx context.Context, _ *speech.Job, hints speech.Hints, partial func(string)) (speech.Live, error) {
 	title := r.guest.Extension().Title()
 	var opened protocolv1.ListenOpened
@@ -215,7 +215,7 @@ func (r recognizer) listen(ctx context.Context, _ *speech.Job, hints speech.Hint
 	return fed, nil
 }
 
-// Why a live transcription of the recognizer ended before its final words, in words a person reads; the recording is then transcribed
+// Why a live transcription of the recognizer ended before its final words, in words a user reads. The recording is then transcribed
 // whole
 func (r recognizer) lost(err error) error {
 	title := r.guest.Extension().Title()

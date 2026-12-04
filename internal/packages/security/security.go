@@ -20,7 +20,7 @@ func Register(host *security.Security, manager *packages.Packages) {
 }
 
 func (c checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "packages.store", Title: "Programs icebath installed", Global: true, Run: c.store}}
+	return []security.Check{{Name: "packages.store", Title: "Installed programs", Global: true, Run: c.store}}
 }
 
 // Every package of the programs, the Python sets and environments and the Node folders the package manager installed for the profile, each
@@ -32,7 +32,7 @@ func (c checks) Components(_ context.Context, cfg *config.Config) ([]security.Co
 		component := security.Component{Ecosystem: d.Ecosystem, Name: d.Name, Version: d.Version, Source: d.Of, Global: d.Shared}
 		names, what := []string{d.Update}, d.Of
 		if d.Update == "" {
-			names, what = nil, "everything the package manager installed, the Node packages of the profile's features among it"
+			names, what = nil, "everything the package manager installed, including the Node packages for the profile's features"
 		}
 		component.Fix = "Update " + what + " in /programs."
 		component.Repairs = "Updates " + what + " to the newest versions."
@@ -77,8 +77,8 @@ func (c checks) store(_ context.Context, cfg *config.Config) ([]security.Finding
 	}
 	// A folder of icebath's own that others may change is told by the check of the icebath folder
 	if above != "" && !fsx.Within(fsx.Resolved(above), fsx.Resolved(cfg.Dir())) {
-		finding := security.Finding{Key: "above", Severity: security.High, Title: "Others can put another store of programs in place of icebath's",
-			About: fmt.Sprintf("Others may change what is in %s, which holds %s, so they can swap the programs icebath runs for their own.",
+		finding := security.Finding{Key: "above", Severity: security.High, Title: "Others can replace icebath's program store",
+			About: fmt.Sprintf("Others may change the contents of %s, which contains %s, so they can swap icebath's programs for their own.",
 				above, root),
 			Fix: "Let only you change what is in " + above + ", or keep the programs elsewhere with ICEBATH_RUNTIME_DIR."}
 		if security.Owned(above) {

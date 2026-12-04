@@ -65,7 +65,7 @@ type prepared struct {
 	deployed bool
 }
 
-// Kind of the route as its provider has it, its settings resolved, else as its plugin registers it
+// Kind of the route as its provider has it, its settings resolved, otherwise as its plugin registers it
 func (c *client) kind(cfg *config.Config) provider.Spec {
 	if instance, ok := c.r.providers.Instance(cfg, c.route.Provider); ok && instance.ID == c.route.Provider && instance.Spec.Name == c.route.Spec {
 		return instance.Spec
@@ -221,7 +221,7 @@ func outputConfig(body map[string]any) map[string]any {
 }
 
 // Fields the request puts over the body: its own as they are, those it nests in extra_body, a response_format as the output format, and
-// the headers it names; the headers
+// the headers it names. The headers
 func (c *client) extra(p *prepared, body map[string]any, extra map[string]any, toWire func(string) string) map[string]string {
 	headers := map[string]string{}
 	var merge func(fields map[string]any)
@@ -280,7 +280,7 @@ func responseFormat(body map[string]any, format map[string]any) {
 	outputConfig(body)["format"] = map[string]any{"type": "json_schema", "schema": schema}
 }
 
-// Tool choice of an OpenAI shaped value: auto, any for required, a forced tool by its wire name; nil for none, which sends no tools
+// Tool choice of an OpenAI shaped value: auto, any for required, a forced tool by its wire name. nil for none, which sends no tools
 func toolChoice(value any, toWire func(string) string) any {
 	choice := ""
 	switch v := value.(type) {
@@ -339,8 +339,8 @@ func (c *client) betas(p *prepared) []string {
 	return list
 }
 
-// Headers of the request: icebath's user agent, the route's own, the kind's for the request, the extra headers the request and the
-// provider name, the betas, and the credential as the endpoint takes it; an error in words for a header the provider adds that can't be sent
+// Headers of the request: icebath's user agent, the route's own, the kind's for the request, the extra headers the request and the provider
+// name, the betas, and the credential as the endpoint takes it. An error in words for a header the provider adds that can't be sent
 func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, extra map[string]string) (http.Header, error) {
 	h := http.Header{}
 	h.Set("User-Agent", provider.UserAgent("IcebathAgent"))
@@ -401,8 +401,8 @@ func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, 
 	return h, nil
 }
 
-// How the route's credential is sent: off the API by the platform; an OAuth token as a bearer, as a Claude subscription's on Anthropic's own
-// host; a key as x-api-key, as a bearer to the endpoints that want one, and as a subscription's when it is a Claude sign-in token
+// How the route's credential is sent: off the API by the platform. An OAuth token as a bearer, as a Claude subscription's on Anthropic's
+// own host. A key as x-api-key, as a bearer to the endpoints that want one, and as a subscription's when it is a Claude sign-in token
 func authStyle(route provider.Route, where string) string {
 	key := strings.TrimSpace(route.APIKey)
 	switch {
@@ -461,7 +461,7 @@ func content(text string, media []*sessionsv1.Media) any {
 	return parts
 }
 
-// Whether a Converse turn was made by a model other than Claude, whose thinking Claude can't take; an application inference profile no one
+// Whether a Converse turn was made by a model other than Claude, whose thinking Claude can't take. An application inference profile no one
 // resolved counts as unknown
 func foreign(issuer string) bool {
 	lower := strings.ToLower(issuer)

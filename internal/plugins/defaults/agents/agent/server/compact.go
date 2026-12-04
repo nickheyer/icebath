@@ -73,7 +73,7 @@ func compressArgs(argument string) (preview, aggressive bool, keep int, focus st
 	return preview, aggressive, 0, text
 }
 
-// Keep count of the argument, between one and the ceiling, digits of any script read as their values; the default when it is no number
+// Keep count of the argument, between one and the ceiling, digits of any script read as their values. The default when it is no number
 func keepCount(value string) int {
 	digits := strings.Map(func(r rune) rune {
 		if r > unicode.MaxASCII && unicode.IsDigit(r) {
@@ -115,7 +115,7 @@ func (a *Agent) Compact(ctx context.Context, id, argument string) (string, error
 	if r.cx.running {
 		return "Older messages are already being summarized. Wait for that to finish.", nil
 	}
-	// The person asked for it, so what the queue held goes after it
+	// The user asked for it, so what the queue held goes after it
 	r.release()
 	r.push(queued{compact: &compactJob{focus: focus, aggressive: aggressive, keep: keep}})
 	if r.busy {
@@ -162,13 +162,13 @@ func (a *Agent) preview(ctx context.Context, r *run, keep int, focus string) (st
 
 // Refusal of a route whose provider keeps the session's messages itself while Require a checkpoint is on: the provider compacts it on
 // its own side with no checkpoint first, so the session neither runs nor is compacted there, alpha's fail closed rule for the Codex app
-// server; nil for any other route or with the setting off
+// server. nil for any other route or with the setting off
 func (a *Agent) uncheckpointed(settings *config.Config, route provider.Route) error {
 	if !settings.GetBool(contextsconfig.CheckpointRequired) || !a.transports.Holds(route) {
 		return nil
 	}
-	return fmt.Errorf("%s keeps this session's messages itself and summarizes them with no checkpoint first, so it does not run while Require a "+
-		"checkpoint is on. Turn Require a checkpoint off in /settings, or pick a model of another provider with /model.", route.Provider)
+	return fmt.Errorf("%s stores this session's messages itself and summarizes them without a checkpoint, so it can't run while Require a "+
+		"checkpoint is on. Turn Require a checkpoint off in /settings, or pick a model from another provider with /model.", route.Provider)
 }
 
 // Runs a compression the user asked for under the session's turn, telling them what came of it
@@ -228,7 +228,7 @@ func (a *Agent) compactNow(ctx context.Context, r *run, job *compactJob) error {
 		a.tell(r, "Older messages are already being summarized. Wait for that to finish.")
 		return nil
 	case "stale":
-		a.tell(r, "Nothing was summarized, because messages of this session changed while the summary was made. Try again.")
+		a.tell(r, "Nothing was summarized because the session's messages changed during the summary. Try again.")
 		return nil
 	case "saturated":
 		a.tell(r, "Nothing was summarized, because too many summaries are running right now. Try again shortly.")
@@ -262,7 +262,7 @@ func (a *Agent) feedback(done compressed, before, after int, focus string) strin
 		headline = fmt.Sprintf("The summary failed, so icebath kept a short stand-in in its place and removed %s.", strs.Count(dropped, "message"))
 		note = fmt.Sprintf("The session went from %s to %s.", strs.Count(countBefore, "message"), strs.Number(float64(countAfter)))
 	case unchanged:
-		headline = fmt.Sprintf("Nothing changed. The session still holds %s.", strs.Count(countBefore, "message"))
+		headline = fmt.Sprintf("Nothing changed. The session still has %s.", strs.Count(countBefore, "message"))
 	default:
 		headline = fmt.Sprintf("Summarized %s into %s.", strs.Count(countBefore, "message"), strs.Number(float64(countAfter)))
 		if countAfter < countBefore && after > before {
@@ -323,7 +323,7 @@ const (
 )
 
 // The context window of the session in detail: how full it is, when it compresses, what compressions did, what the calls took and what
-// takes up the window; with all, what each toolset and skill costs
+// takes up the window. With all, what each toolset and skill costs
 func (a *Agent) Context(ctx context.Context, id, argument string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {

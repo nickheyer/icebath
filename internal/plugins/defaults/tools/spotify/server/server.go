@@ -145,7 +145,7 @@ func (s *service) Control(ctx context.Context, request *spotifyv1.ControlRequest
 	return &spotifyv1.ControlResponse{Said: said}, nil
 }
 
-// Starts a sign-in and sends its link, then waits for it to end and sends how it ended; the window leaving stops it
+// Starts a sign-in and sends its link, then waits for it to end and sends how it ended. The window leaving stops it
 func (s *service) SignIn(ctx context.Context, request *spotifyv1.SignInRequest, stream spotifyv1connect.SpotifyServiceSignInServerStream) error {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -211,7 +211,7 @@ func (s *service) SignOut(ctx context.Context, request *spotifyv1.SignOutRequest
 	return &spotifyv1.SignOutResponse{Removed: removed}, nil
 }
 
-// Runs words of /spotify typed on the screen, by the person at the window, who may run every verb
+// Runs words of /spotify typed on the screen, by the user at the window, who may run every verb
 func (s *service) Command(ctx context.Context, request *spotifyv1.CommandRequest) (*spotifyv1.CommandResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

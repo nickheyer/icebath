@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Heading of the extensions of the project the window works in, and of those of other projects the person said something of
+// Heading of the extensions of the project the window works in, and of those of other projects the user said something of
 const (
 	projectGroup = "This project"
 	agreedGroup  = "Other projects"
@@ -31,7 +31,7 @@ type placeRow struct {
 }
 
 // The extensions of the project the window works in, each with how it stands and what it may do, allowed, turned on or off and forgotten in
-// place, its settings changed; what the person said of those of other projects, forgotten in place; and the folders left out with why
+// place, its settings changed. What the user said of those of other projects, forgotten in place. And the folders left out with why
 func (s *extensions) projectsPage() tea.Cmd {
 	folder := s.kit.Env.WorkDir()
 	var response *extensionsv1.ProjectsResponse
@@ -67,17 +67,17 @@ func (s *extensions) projectsPage() tea.Cmd {
 		})
 	}
 	view = cards.NewList(s.kit.Env, cards.ListSpec{
-		Title:   "Extensions of projects",
+		Title:   "Project extensions",
 		Glyph:   s.kit.Env.Theme.Glyphs.Ext,
 		Key:     Screen + ".projects",
 		Context: cards.HubContext,
 		Shared:  []string{extensionsContext},
 		Primary: "hub.use",
 		Intro: func() []string {
-			lines := []string{"A project may keep extensions in its folder " + projectplaces.Holder + ". Each runs in the sessions working in that " +
-				"project alone, once you allow it, and asks again whenever its files change."}
+			lines := []string{"A project can keep extensions in its " + projectplaces.Holder + " folder. Each runs only in that project's " +
+				"sessions once you allow it, and asks again whenever its files change."}
 			if response != nil && !response.GetOn() {
-				lines = append(lines, render.Warm("Project extensions is off in the settings of the extensions, so none loads.", s.kit.Env.Theme))
+				lines = append(lines, render.Warm("Project extensions is off in the Extensions settings, so none are loaded.", s.kit.Env.Theme))
 			}
 			if root := response.GetRoot(); root != "" {
 				lines = append(lines, render.Dim("This window works in the project at "+root+".", s.kit.Env.Theme))
@@ -131,7 +131,7 @@ func (s *extensions) projectsPage() tea.Cmd {
 			return lines
 		},
 		Empty: func() string {
-			return tui.Waiting(loaded, failed, "Neither this project nor any other keeps an extension you were asked of.")
+			return tui.Waiting(loaded, failed, "No project has extensions awaiting or holding a decision.")
 		},
 		Free: map[string]bool{"hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -222,11 +222,11 @@ func placeWord(e *extensionsv1.ProjectExtension, t theme.Theme) string {
 	return render.Bad("Broken", t)
 }
 
-// Shows what an extension of the project may do, as an install shows it, and allows it once the person says so
+// Shows what an extension of the project may do, as an install shows it, and allows it once the user says so
 func (s *extensions) allowPlace(folder string, e *extensionsv1.ProjectExtension, reload func() tea.Cmd) tea.Cmd {
 	f := s.kit.Flow(s.hub, "Allow "+strs.Filled(e.GetTitle(), e.GetName()))
 	choices := []tui.Choice{
-		{ID: "allow", Title: "Allow it", Detail: "For its files as they are; it asks again once they change", Verb: "Allow"},
+		{ID: "allow", Title: "Allow it", Detail: "For its current files. It asks again when they change", Verb: "Allow"},
 		{ID: "off", Title: "Disable", Detail: "It stays off until you turn it on here", Verb: "Disable"},
 	}
 	question := strings.Join(append([]string{"The project at " + e.GetRoot() + " keeps this extension."}, e.GetReview()...), "\n")
@@ -239,16 +239,16 @@ func (s *extensions) allowPlace(folder string, e *extensionsv1.ProjectExtension,
 		}, func(*extensionsv1.ProjectExtensionResponse) tea.Cmd {
 			told := e.GetName() + " stays off in its project."
 			if on {
-				told = e.GetName() + " runs in the sessions of its project from their next reply."
+				told = e.GetName() + " runs in its project's sessions from their next reply."
 			}
 			return tea.Batch(f.End(), s.hub.Done(told), reload())
 		})
 	})
 }
 
-// Asks the settings of an extension of the project, each with what it holds, and keeps those changed with what the person said of it
+// Asks the settings of an extension of the project, each with what it holds, and keeps those changed with what the user said of it
 func (s *extensions) placeSettings(folder string, e *extensionsv1.ProjectExtension, reload func() tea.Cmd) tea.Cmd {
-	f := s.kit.Flow(s.hub, "Settings of "+strs.Filled(e.GetTitle(), e.GetName()))
+	f := s.kit.Flow(s.hub, strs.Filled(e.GetTitle(), e.GetName())+" settings")
 	var fields []cards.Field
 	for _, setting := range e.GetSettings() {
 		value := ""
@@ -257,7 +257,7 @@ func (s *extensions) placeSettings(folder string, e *extensionsv1.ProjectExtensi
 		}
 		fields = append(fields, cards.Field{ID: setting.GetKey(), Label: setting.GetTitle(), Value: value, Help: setting.GetAbout()})
 	}
-	return f.Ask("Kept with what you said of the extension, not in your settings.", fields, "Save",
+	return f.Ask("Stored with your decision for this extension, not in your settings.", fields, "Save",
 		func(values map[string]string) tea.Cmd {
 			s.hub.Busy("Saving the settings...")
 			return tui.Call(s.hub, func() (struct{}, error) {

@@ -14,9 +14,9 @@ func Register(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The pets every profile shares: the person's own, hatched or taken from their files, which no download brings back; the downloaded ones
-// left out, as the record of where each came from is kept and they are fetched again after a restore; the hatches under way, whose
-// pictures cost money to draw again; and how the windows last drew the pet, which only this computer's windows say
+// The pets every profile shares: the user's own, hatched or taken from their files, which no download brings back. The downloaded ones
+// left out, as the record of where each came from is kept and they are fetched again after a restore. The hatches under way, whose
+// pictures cost money to draw again. And how the windows last drew the pet, which only this computer's windows say
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: path.Join(store.Folder, store.Mine), Shared: true, Kind: backup.Data, Title: "Pets"},

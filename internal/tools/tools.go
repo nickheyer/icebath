@@ -54,7 +54,7 @@ const (
 type Effect int
 
 const (
-	// May change something; nothing is known
+	// May change something. Nothing is known
 	MayChange Effect = iota
 	// Only reads: a call stopped midway or run again changes nothing
 	ReadOnly
@@ -71,16 +71,16 @@ type Def struct {
 	// What the tool lets the agent do, a phrase for a person with no period, at most 70 characters: "Read a file of the project".
 	// The description in Schema is written for the model and is not shown in its place
 	About string
-	// Heading the app lists the tools of the toolset under, such as Files; one tool of a toolset saying it is enough
+	// Heading the app lists the tools of the toolset under, such as Files. One tool of a toolset saying it is enough
 	Group string
 	// Glyph the app marks the tool with, one of the Icon names, a generic one when empty
 	Icon string
-	// Argument whose value the app shows next to the title, such as "path"; the first text argument when empty
+	// Argument whose value the app shows next to the title, such as "path". The first text argument when empty
 	Subject string
 	// Argument whose value is the line of the file the call names that the call starts at, such as "offset", which a code editor opens
-	// the file at; none for a tool whose calls name no line
+	// the file at. None for a tool whose calls name no line
 	Line string
-	// View the app shows the tool's calls with, for a tool of a kind whose calls all show one way, such as those of MCP servers; the view
+	// View the app shows the tool's calls with, for a tool of a kind whose calls all show one way, such as those of MCP servers. The view
 	// of the tool's own name when empty
 	View string
 	// Kinds of risky action the tool asks approval for, each the reason it hands to Env.Approve, offered in the approvals allowlist
@@ -90,7 +90,7 @@ type Def struct {
 	Dynamic func(env *Env) map[string]any
 	Handler Handler
 	Check   func(env *Env) bool
-	// What the tool lacks while Check says it can't run, in a person's words, such as "It needs a web search service that is ready."
+	// What the tool lacks while Check says it can't run, in a user's words, such as "It needs a web search service that is ready."
 	Lacks          func(env *Env) string
 	MaxResultChars int
 	// What a call does to the world: a read only call may be stopped or repeated freely, a mutating one that succeeds is progress
@@ -106,15 +106,15 @@ type Def struct {
 	Untrusted bool
 	// The tool is polled, so calling it again with the same arguments is no sign of being stuck
 	Polls bool
-	// Longest a call may take when longer than the agent's own limit, for a tool with a budget of its own; negative for a tool that
+	// Longest a call may take when longer than the agent's own limit, for a tool with a budget of its own. Negative for a tool that
 	// watches its own liveness and is given no limit. Such a call runs alone
 	Timeout time.Duration
 	// Left out of sessions in the coding focus posture, as having nothing to do with code, such as pictures, speech or scheduled jobs
 	Unfocused bool
 	// Most calls of a batch running at once while one of the tool's calls is in it, as a setting says, such as pictures drawn at the same
-	// time a service's rate limits allow; nil leaves the batch at its own limit
+	// time a service's rate limits allow. nil leaves the batch at its own limit
 	Workers func(env *Env) int
-	// Profile whose sessions alone get the tool, such as one of a server the profile set up; every profile when empty
+	// Profile whose sessions alone get the tool, such as one of a server the profile set up. Every profile when empty
 	Profile string
 	// How a session with more tools than its requests should carry reaches the tool while tool search is on: found by search, as the
 	// tools of plugins and MCP servers are, sent with every request, or one of the agent's own that few sessions use, found by search
@@ -123,7 +123,7 @@ type Def struct {
 	// under its name and tells of the servers set up for the profile whose tools can't run
 	MCP string
 	// What of the model's own writing the tool runs: commands, as the terminal does, or code by another name, such as a Python script, which
-	// a session is offered only while it is offered a tool that runs commands; nothing for most tools
+	// a session is offered only while it is offered a tool that runs commands. Nothing for most tools
 	Runs Runs
 	// The tool keeps the agent's own bookkeeping rather than doing the work, such as its notes, its task list, its skills or a search of
 	// past sessions: the words of a reply whose calls all went to such tools may stand as the answer when the next reply comes back with
@@ -190,7 +190,7 @@ func (d Def) Label() string { return cmp.Or(d.Title, d.Name) }
 var signs = map[string]string{IconRead: "📖", IconWrite: "📝", IconEdit: "✏️", IconFind: "🔎", IconSearch: "🔍", IconShell: "💻",
 	IconOutput: "📄", IconKill: "🛑", IconFetch: "🌐", IconAgent: "🤖", IconRecord: "💾", IconPlan: "📋", IconServer: "🔌", IconAsk: "❓"}
 
-// Sign a call of the tool is shown with where text alone shows it, by the glyph the tool marks itself with; a gear for a tool that names
+// Sign a call of the tool is shown with where text alone shows it, by the glyph the tool marks itself with. A gear for a tool that names
 // none, or a tool not known
 func (d Def) Sign() string {
 	if sign, ok := signs[d.Icon]; ok {
@@ -199,8 +199,8 @@ func (d Def) Sign() string {
 	return "⚙️"
 }
 
-// What a call of the tool works on in a line, as a person reads it beside the tool's name: the argument the tool names as what it works
-// on, else the first argument of the call that is text; empty for a call with neither
+// What a call of the tool works on in a line, as a user reads it beside the tool's name: the argument the tool names as what it works
+// on, otherwise the first argument of the call that is text. Empty for a call with neither
 func (d Def) SubjectOf(arguments string) string {
 	decoder := json.NewDecoder(strings.NewReader(arguments))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
@@ -228,7 +228,7 @@ func (d Def) SubjectOf(arguments string) string {
 	return strs.Line(first)
 }
 
-// Heading of each toolset by its name: the one a tool of it gives, else its name in words
+// Heading of each toolset by its name: the one a tool of it gives, otherwise its name in words
 func Groups(defs []Def) map[string]string {
 	groups := map[string]string{}
 	for _, def := range defs {
@@ -263,9 +263,9 @@ type Call struct {
 	Env        *Env
 	// Images or videos the result hands the model along with its text, which reach it only when Env.Aux says the main model takes them
 	Media []*sessionsv1.Media
-	// What the user is shown of the result in place of its text, such as the change a write made; never sent to the model
+	// What the user is shown of the result in place of its text, such as the change a write made. Never sent to the model
 	Display string
-	// Tells the user how far a long call got: progress out of total, total nil when not known, and what it is doing now; nil where
+	// Tells the user how far a long call got: progress out of total, total nil when not known, and what it is doing now. nil where
 	// nobody watches
 	Progress func(progress float64, total *float64, message string)
 }
@@ -274,51 +274,51 @@ type Env struct {
 	Cwd    string
 	Config *config.Config
 	// Asks the user to allow a flagged action, as the approvals decide, the answer remembered under the reason: nil when it may go ahead,
-	// else a *Refusal saying why not; nil where no one can be asked
+	// otherwise a *Refusal saying why not. nil where no one can be asked
 	Approve func(ctx context.Context, action, reason string) error
 	// Asks as Approve does, with the options of the gate, such as asking every time
 	Gate func(ctx context.Context, gate Gate) error
-	// Checks a shell command against the approval rules before it runs, asking the user when they flag it; isolated for a backend whose
+	// Checks a shell command against the approval rules before it runs, asking the user when they flag it. Isolated for a backend whose
 	// commands can't reach this machine, where only the always-deny patterns apply
 	Command func(ctx context.Context, command string, isolated bool) Verdict
 	// Asks the user the questions and waits for the answers, nil where no one can be asked
 	Clarify func(ctx context.Context, questions []Question) (Reply, error)
-	// Helper models of the session's profile, routed from its main model; nil where no session runs
+	// Helper models of the session's profile, routed from its main model. nil where no session runs
 	Aux *auxiliary.Client
 	// Adds a message to the session from outside a turn, such as one a background process sends as it ends: the agent answers it in a
-	// turn of its own, after the one running; an error when the session can't take it; nil where nothing can reach the session later
+	// turn of its own, after the one running. An error when the session can't take it. nil where nothing can reach the session later
 	Notify func(notice Notice) error
 	// Whether the user sent a message while the tool runs, consumed by the first tool that asks: a long tool hands its work to the
-	// background and returns, so the agent can answer; nil where no one can send one
+	// background and returns, so the agent can answer. nil where no one can send one
 	Yield func() bool
-	// Surface the session is shown on, such as "tui", whose own disabled skills are left out; none where not known
+	// Surface the session is shown on, such as "tui", whose own disabled skills are left out. None where not known
 	Platform string
-	// Where a session of a chat app talks, the chat and the person, which the commands the session runs are told of: for a subagent that
-	// of the session that delegated to it; nil or empty for a session of no chat app
+	// Where a session of a chat app talks, the chat and the user, which the commands the session runs are told of: for a subagent that
+	// of the session that delegated to it. nil or empty for a session of no chat app
 	Peer *sessionsv1.Peer
 	// The turn answers one query and the session ends, such as a one-shot run of the command line: what tools wait on to set up gets
 	// longer
 	OneShot bool
-	// Shell the user's client runs in, as the session froze it from the first message it was sent; nil when it was sent none
+	// Shell the user's client runs in, as the session froze it from the first message it was sent. nil when it was sent none
 	Client *Client
 	// Tokens the session's main model takes in at once, which sizes how much of a tool result stays in the session; 0 when not known
 	Window int
-	// Path the session's commands see a file of the profile's caches at, such as a saved tool result inside a sandbox; nil where host
+	// Path the session's commands see a file of the profile's caches at, such as a saved tool result inside a sandbox. nil where host
 	// paths hold
 	Visible func(host string) string
-	// The session runs as a subagent another session's agent delegated a task to; nil for a session of its own
+	// The session runs as a subagent another session's agent delegated a task to. nil for a session of its own
 	Delegated *Delegated
 	// Text the session keeps under the name from the first time it is made, such as the description of tool_search with its listing, so
-	// every request of the session carries it the same way and a provider's prompt cache holds; nil makes it each time
+	// every request of the session carries it the same way and a provider's prompt cache holds. nil makes it each time
 	Keep func(name string, make func() string) string
-	// Tokens of the text and of the tool definitions as the session's main model reads them, such as with its own tokenizer; nil where
+	// Tokens of the text and of the tool definitions as the session's main model reads them, such as with its own tokenizer. nil where
 	// nothing counts them for the session, where they are estimated
 	Count func(text string, definitions []map[string]any) int
 	// Answers the checks of one listing or one dispatch share, nil for an env made for neither
 	answers *answers
-	// What tool search found for the session as its tools were assembled, which the tools of the search read; nil before
+	// What tool search found for the session as its tools were assembled, which the tools of the search read. nil before
 	search *searched
-	// Why each tool that runs code the assembly held back is not offered, as the model reads it, by the tool's name; nil while it held none
+	// Why each tool that runs code the assembly held back is not offered, as the model reads it, by the tool's name. nil while it held none
 	withheld map[string]string
 }
 
@@ -402,7 +402,7 @@ type Delegated struct {
 // Shell of the user's client as a session froze it: the variables of it the session keeps, and the rules they were kept by
 type Client struct {
 	Env map[string]string `json:"env"`
-	// The client runs on this machine, so its toolchain holds here; of a remote one only the behaviour variables that name nothing of a
+	// The client runs on this machine, so its toolchain holds here. Of a remote one only the behaviour variables that name nothing of a
 	// machine are kept
 	Local bool `json:"local"`
 	// Behaviour variables kept, toolchain variables kept by name and by prefix, and the fragments that mark a name as a credential
@@ -412,7 +412,7 @@ type Client struct {
 	Secret    []string `json:"secret"`
 }
 
-// Main model of the session: its provider, by name and kind, and its model; empty where no session runs
+// Main model of the session: its provider, by name and kind, and its model. Empty where no session runs
 func (e *Env) Main() provider.Route {
 	if e.Aux == nil {
 		return provider.Route{}
@@ -476,7 +476,7 @@ type Preparer interface {
 // notifies on completion: a one-shot session waits for it before it ends
 type Lingerer interface {
 	// Waits until the session's work that will tell it of its end has, its notices handed to Env.Notify, the deadline passed or the
-	// context ended; whether there was any such work, and whether some of it still runs
+	// context ended. Whether there was any such work, and whether some of it still runs
 	Linger(ctx context.Context, env *Env, session string, deadline time.Time) (waited, running bool)
 }
 
@@ -484,7 +484,7 @@ type Lingerer interface {
 // did: the agent hands the notes to the model with the next results it stores and with the next message of the session, and before a turn
 // ends waits for those still coming, five seconds at most, going on with the turn to answer them three times at most
 type Noter interface {
-	// Notes of the session, each handed out once, oldest first; with a deadline ahead, first waits until the session's work that will note
+	// Notes of the session, each handed out once, oldest first. With a deadline ahead, first waits until the session's work that will note
 	// something settled, the deadline passed or the context ended
 	Notes(ctx context.Context, session string, deadline time.Time) []string
 }
@@ -495,7 +495,7 @@ type Checker interface {
 	Handles(cfg *config.Config, extension string) bool
 	// Whether it checks the file, so the per file shell check that floods false errors is left out
 	Checks(cfg *config.Config, path string) bool
-	// Diagnostics the edit brought in as a block the model reads, empty when there are none or the verdict comes after the call; a late
+	// Diagnostics the edit brought in as a block the model reads, empty when there are none or the verdict comes after the call. A late
 	// verdict is handed to the session, the owner
 	Check(ctx context.Context, cfg *config.Config, path string, before, after *string, owner string, started time.Time) string
 }
@@ -508,7 +508,7 @@ type Ender interface {
 
 // Registrant that runs every call through a pipeline of its own around everything else of the call, the hooks set on tool calls included,
 // such as a runtime whose plugins may change a call's arguments or refuse it: handed the call and what runs it on the arguments it leaves,
-// which it runs at most once; what it returns is the call's result. The arguments the call ran with are left on the call
+// which it runs at most once. What it returns is the call's result. The arguments the call ran with are left on the call
 type Wrapper interface {
 	Wrap(ctx context.Context, def Def, call *Call, next func(ctx context.Context, args map[string]any) string) string
 }
@@ -621,7 +621,7 @@ func (r *Registry) Ended(env *Env, session string) {
 	}
 }
 
-// Waits for the work every registrant that leaves some running has of the session, until the deadline; whether there was any, and whether
+// Waits for the work every registrant that leaves some running has of the session, until the deadline. Whether there was any, and whether
 // some of it still runs
 func (r *Registry) Linger(ctx context.Context, env *Env, session string, deadline time.Time) (waited, running bool) {
 	for _, registrant := range r.registrants {
@@ -714,7 +714,7 @@ func (r *Registry) Offered(env *Env) []Def {
 
 // What the model is sent of the tools, whatever registered each one, built in, of a plugin, of an MCP server or of an extension: its
 // parameters as schema.Make makes them, in a form every provider takes. One that already was is the very map the tool holds, one that was
-// not a copy, the tool's own left as it was; a call that names a key as it was sent is read back to the key the tool declares
+// not a copy, the tool's own left as it was. A call that names a key as it was sent is read back to the key the tool declares
 func Definitions(defs []Def, env *Env) []map[string]any {
 	definitions := make([]map[string]any, len(defs))
 	for i, def := range defs {
@@ -845,7 +845,7 @@ func parse(def Def, call *Call) error {
 	if err := coerce(call, parameters); err != nil {
 		return err
 	}
-	// Required as a tool built here lists it and as a schema read from JSON does, such as one of an MCP server; only the arguments the
+	// Required as a tool built here lists it and as a schema read from JSON does, such as one of an MCP server. Only the arguments the
 	// properties declare, the ones the model is sent as required
 	properties, _ := parameters["properties"].(map[string]any)
 	for _, name := range stringsOf(parameters["required"]) {
@@ -883,7 +883,7 @@ func (r *Registry) available(env *Env) []Def {
 }
 
 // The tool of the name the session may use, the first such among the tools as available lists them, only the checks of tools of that name
-// run, and for one that runs code those of the tools that run commands; one its place does not get is none, the tools of tool search aside
+// run, and for one that runs code those of the tools that run commands. One its place does not get is none, the tools of tool search aside
 func (r *Registry) named(env *Env, name string) (Def, bool) {
 	r.Prepare(env)
 	if slices.Contains(env.Config.GetStringSlice(toolsconfig.Disabled), name) {
@@ -913,7 +913,7 @@ func (r *Registry) Offers(env *Env, name string) bool {
 	return ok && env.withheld[name] == ""
 }
 
-// What a call of a tool the session may not use is answered: why, where a tool of the name is there, else that no tool has the name
+// What a call of a tool the session may not use is answered: why, where a tool of the name is there, otherwise that no tool has the name
 func (r *Registry) unknown(call *Call) string {
 	if reason := r.Unoffered(call.Env, call.Name); reason != "" {
 		return ErrorResult(errors.New(reason))
@@ -948,7 +948,7 @@ func New(cfg *config.Config, hk *hooks.Hooks) *Tools {
 	return t
 }
 
-// Adds a registrant; a registry nested in the host reaches the host's hooks
+// Adds a registrant. A registry nested in the host reaches the host's hooks
 func (t *Tools) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = t
@@ -1022,7 +1022,7 @@ func Outside(tool, result string) string {
 	return fmt.Sprintf(outsideOpen, tool) + outsideNote + outsideMark.ReplaceAllString(result, "untrusted-tool-result") + outsideClose
 }
 
-// Result as the tool returned it, out of the block Outside put it in; any other result as it is
+// Result as the tool returned it, out of the block Outside put it in. Any other result as it is
 func Unwrapped(result string) string {
 	rest, ok := strings.CutPrefix(result, "<untrusted_tool_result source=")
 	if !ok {
@@ -1070,7 +1070,7 @@ const ErrorChars = 2048
 // Error text of a result cut to the characters the model reads of an error
 func BoundError(text string) string {
 	if head := strs.Head(text, ErrorChars); len(head) < len(text) {
-		return head + "… [truncated]"
+		return head + "... [truncated]"
 	}
 	return text
 }

@@ -27,7 +27,7 @@ const declaredKeyFile = "declared.key"
 
 // The routes the settings of the profile declare, read as they stand now so a change of the settings holds at once: each a webhook marked
 // declared with the key it is declared at, why it can't be changed here when an administrator declares it, and why it does not read, which
-// names its key; one that does not read is kept, so the screens and the doctor say why. A route of a kind whose events icebath carries gets
+// names its key. One that does not read is kept, so the screens and the doctor say why. A route of a kind whose events icebath carries gets
 // its secret from the profile's key. A name a feature's route holds is refused, the feature's route kept
 func (s *Service) declared(ctx context.Context, cfg *config.Config, made map[string]*Hook) []*Hook {
 	table, _ := cfg.Get(webhooksconfig.Routes).(map[string]any)
@@ -68,7 +68,7 @@ func (s *Service) declared(ctx context.Context, cfg *config.Config, made map[str
 		}
 		problems := r.Problems
 		if old := made[hook.Name]; old != nil && old.Owner != "" {
-			problems = append(problems, r.Key+": the name is that of a route "+old.Owner+" keeps. Give the declared route another name.")
+			problems = append(problems, r.Key+": the name is already used by a route from "+old.Owner+". Give the declared route another name.")
 		}
 		if !s.of(hook).Posted && len(problems) == 0 {
 			secret, err := declaredSecret(ctx, cfg, hook.Name)
@@ -90,7 +90,7 @@ func (s *Service) declared(ctx context.Context, cfg *config.Config, made map[str
 }
 
 // The webhooks of the profile: those made on the screen and by features, and the routes the settings declare over them, as alpha's static
-// names win; a declared route is never written to the file of the webhooks
+// names win. A declared route is never written to the file of the webhooks
 func (s *Service) routes(ctx context.Context, cfg *config.Config) (map[string]*Hook, error) {
 	hooks, err := storeOf(cfg).Load()
 	if err != nil {
@@ -197,7 +197,7 @@ func readKey(path string) ([]byte, error) {
 	}
 	key, err := hex.DecodeString(strings.TrimSpace(string(data)))
 	if err != nil || len(key) != 32 {
-		return nil, errors.New("The key of the declared routes in " + path + " is damaged. Remove it, and a new one is made.")
+		return nil, errors.New("The declared routes key in " + path + " is damaged. Remove it, and a new key is created.")
 	}
 	return key, nil
 }

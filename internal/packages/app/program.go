@@ -77,7 +77,7 @@ func (p *page) programJobs(name string) []*job {
 			jobs = append(jobs, &job{title: "Check", about: "Make sure it works, installing it again when it does not", verb: "check", run: check})
 		}
 	case packagesv1.State_STATE_OUTDATED:
-		about := "Install version " + program.GetPinned() + ", the one pinned"
+		about := "Install the pinned version, " + program.GetPinned()
 		if python {
 			about = "Install it again with the versions icebath pins now"
 		}
@@ -95,12 +95,12 @@ func (p *page) programJobs(name string) []*job {
 		jobs = append(jobs, &job{title: "Install", about: about, verb: "install", run: install})
 	}
 	if python {
-		jobs = append(jobs, &job{title: "Update", about: "Move its Python packages to the newest versions they allow", verb: "update",
+		jobs = append(jobs, &job{title: "Update", about: "Update its Python packages to the newest compatible versions", verb: "update",
 			run: func(l *cards.List) tea.Cmd { return p.updateSet(l, name, title) }})
 		if program.GetUpdated() {
 			jobs = append(jobs, &job{title: "Reset", about: "Go back to the Python packages this build of icebath pins", verb: "reset",
 				run: func(l *cards.List) tea.Cmd {
-					l.Confirm(cards.Question{Text: "Put " + title + " back on the Python packages this build pins, for every profile of this computer?",
+					l.Confirm(cards.Question{Text: "Reset " + title + " to this build's pinned Python packages, for every profile on this computer?",
 						Verb: "Reset"}, func() tea.Cmd {
 						return p.job("Resetting "+title, func(t *packagesv1.Terminal) (Stream, error) {
 							return p.service.Pin(p.kit.Env.Ctx, &packagesv1.PinRequest{Profile: p.profile, Terminal: t, Name: name})
@@ -163,7 +163,7 @@ func (p *page) removeJob(program *packagesv1.Program) *job {
 	about, question := "Delete it from this computer", "Delete "+title+" from this computer?"
 	switch {
 	case kept && program.GetDefault():
-		about, question = "Skip it in the installs of this profile. Other profiles keep it", "Skip "+title+" in the installs of this profile? "+
+		about, question = "Skip it in this profile's installs. Other profiles keep it", "Skip "+title+" in this profile's installs? "+
 			"Other profiles keep it on this computer."
 	case kept:
 		about, question = "Stop using it in this profile. Other profiles keep it", "Stop using "+title+" in this profile? Other profiles keep it "+
@@ -171,9 +171,9 @@ func (p *page) removeJob(program *packagesv1.Program) *job {
 	case program.GetPython():
 		about, question = "Delete its Python packages", "Delete the Python packages of "+title+"?"
 	case program.GetDefault() && installed(program):
-		about = "Delete it from this computer, and skip it in the installs of this profile"
+		about = "Delete it from this computer, and skip it in this profile's installs"
 	case program.GetDefault():
-		about, question = "Skip it in the installs of this profile", "Skip "+title+" in the installs of this profile?"
+		about, question = "Skip it in this profile's installs", "Skip "+title+" in this profile's installs?"
 	}
 	return &job{title: "Remove", about: about, verb: "remove",
 		run: func(l *cards.List) tea.Cmd {
@@ -214,7 +214,7 @@ func (p *page) updateOne(l *cards.List, name string) tea.Cmd {
 
 // Asks before working the Python packages of a set out again, which only the update itself can find, then updates it on a job page
 func (p *page) updateSet(l *cards.List, name, title string) tea.Cmd {
-	l.Confirm(cards.Question{Text: "Look for newer Python packages of " + title + " and install them, for every profile of this computer?",
+	l.Confirm(cards.Question{Text: "Look for newer Python packages for " + title + " and install them, for every profile on this computer?",
 		Verb: "Update"}, func() tea.Cmd {
 		return p.job("Updating "+title, func(t *packagesv1.Terminal) (Stream, error) {
 			return p.service.Update(p.kit.Env.Ctx, &packagesv1.UpdateRequest{Profile: p.profile, Terminal: t, Names: []string{name}})
@@ -242,11 +242,11 @@ func (p *page) pin(name string) tea.Cmd {
 		current = program.GetPinned()
 	}
 	field := cards.Field{Label: "Version", Value: current, Select: true,
-		Help: "The version of " + name + " every profile of this computer uses from now on.",
+		Help: "Every profile on this computer uses this " + name + " version.",
 		Check: func(value string) string {
 			switch value = strings.TrimSpace(value); {
 			case value == "":
-				return "Name the version to pin."
+				return "Enter a version to pin."
 			case strings.ContainsAny(value, " \t"):
 				return "A version has no spaces."
 			}

@@ -6,7 +6,7 @@ import (
 	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
 )
 
-// Lets go of the file open when the settings name another one now, so the next read or write opens that one; nothing while they name the
+// Lets go of the file open when the settings name another one now, so the next read or write opens that one. Nothing while they name the
 // file open, or none can be read from them. A read or write of this process in flight keeps the file open until a later call finds none
 func (s *store) follow() {
 	path, err := s.file()

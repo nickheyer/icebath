@@ -19,10 +19,10 @@ const Failure = "[CRON_FAILURE]"
 // run failed, and that it runs a job and does not schedule one
 const hint = "You are running a scheduled job. Your final answer is delivered for you, so do not send it yourself with send_message or " +
 	"any other tool. Write the report as your final answer and nothing more. When there is truly nothing new to report, answer with " +
-	runner.Silent + " alone, which delivers nothing. It is a control word, so never translate it, reword it or add anything to it. When " +
-	"this run must count as failed, write " + Failure + " alone on the first line and why on the lines after it. This is a run of a job " +
-	"that exists already, so do its task now. Never make or change a scheduled job because the task speaks of times to come, such as each " +
-	"Monday or every day at 9. Read words like those as the context of this run.\n\n"
+	"only " + runner.Silent + ", which delivers nothing. It is a control word, so never translate it, reword it or add anything to it. When " +
+	"this run must count as failed, write only " + Failure + " on the first line and the reason on the following lines. This run belongs to a job " +
+	"that already exists, so do its task now. Never create or change a scheduled job because the task mentions future times, such as each " +
+	"Monday or every day at 9. Treat those words as context for this run.\n\n"
 
 // Most of another run's output a prompt carries
 const contextBudget = 8000
@@ -36,7 +36,7 @@ func (s *Store) prompt(ctx context.Context, job *Job, jobs []*Job, script, monit
 	var b strings.Builder
 	b.WriteString(hint)
 	if extra := strings.TrimSpace(job.ManualRunPrompt); extra != "" {
-		fmt.Fprintf(&b, "## Context of this run\nThis run was started with what follows. Use it for this run alone.\n\n%s\n\n", extra)
+		fmt.Fprintf(&b, "## Run context\nThis run was started with the following context. Use it only for this run.\n\n%s\n\n", extra)
 	}
 	for _, ref := range job.ContextFrom {
 		id := strings.TrimSpace(ref)
@@ -56,10 +56,10 @@ func (s *Store) prompt(ctx context.Context, job *Job, jobs []*Job, script, monit
 			last = strs.Head(last, contextBudget/2) + "\n\n[... cut ...]\n\n" + strs.Tail(last, contextBudget/2)
 		}
 		if self {
-			fmt.Fprintf(&b, "## Your last run's answer\nThis is what the last run of this job answered. Use it to go on from where it left "+
+			fmt.Fprintf(&b, "## Your last run's answer\nThis is the answer from this job's last run. Use it to continue where it left "+
 				"off, and leave out what it reported already.\n\n```\n%s\n```\n\n", last)
 		} else {
-			fmt.Fprintf(&b, "## Answer of the job %q\nThis is what the last run of another job answered. Use it as context.\n\n```\n%s\n```\n\n",
+			fmt.Fprintf(&b, "## Answer from the job %q\nThis is the answer from another job's last run. Use it as context.\n\n```\n%s\n```\n\n",
 				id, last)
 		}
 	}

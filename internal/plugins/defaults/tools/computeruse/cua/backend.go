@@ -447,10 +447,10 @@ func (b *Backend) emptyDiscovery() string {
 		return "No DISPLAY is set, so X11 and XWayland can't be reached from this process."
 	}
 	if darwin {
-		return "Window discovery found no windows. On macOS this usually means there is no display to share, as on a Mac without a screen or " +
+		return "Window discovery did not find any windows. On macOS this usually means there is no display to share, as on a Mac without a screen or " +
 			"with its panel asleep. Wake the display or attach a monitor or an HDMI dummy, then run Health in /computer."
 	}
-	return "Window discovery found no windows. Run Health in /computer, which checks the display and accessibility."
+	return "Window discovery did not find any windows. Run Health in /computer, which checks the display and accessibility."
 }
 
 // Forgets the target when a step of a capture failed
@@ -901,7 +901,7 @@ func (b *Backend) inputArgs(action string, window bool) (*Action, map[string]any
 	return nil, args
 }
 
-// Addressing of an input action: the first form given, with the window; refused when none is and missing says so
+// Addressing of an input action: the first form given, with the window. Refused when none is and missing says so
 func (b *Backend) address(tool string, args map[string]any, forms []struct {
 	what  string
 	extra func() map[string]any

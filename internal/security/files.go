@@ -23,7 +23,7 @@ type Reach struct {
 	Read bool
 	// They may change it, or for a folder add, rename and remove what is in it
 	Write bool
-	// Who they are, as a person reads it, such as every user of this computer
+	// Who they are, as a user reads it, such as every user of this computer
 	Who string
 }
 
@@ -50,7 +50,7 @@ func (r Reach) Said() string {
 	return "do nothing with"
 }
 
-// What people other than its owner may do with the file or folder at the path; nothing for a path that is not there
+// What people other than its owner may do with the file or folder at the path. Nothing for a path that is not there
 func Others(path string) (Reach, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -88,7 +88,7 @@ func Owned(path string) bool {
 }
 
 // The folder closest to the path that others may change the entries of, so they can put another file or folder in its place: the folder
-// itself or one above it, a folder whose entries only their owners may remove left out; empty when there is none
+// itself or one above it, a folder whose entries only their owners may remove left out. Empty when there is none
 func Replaceable(path string) (string, error) {
 	path, err := filepath.Abs(fsx.Resolved(path))
 	if err != nil {
@@ -109,8 +109,8 @@ func Replaceable(path string) (string, error) {
 }
 
 // What makes a program icebath runs unsafe to run: others may change the file of it, or what is in the folder it is in, so they swap it for
-// one of their own that runs as the person. The key starts the keys of the findings within their check, and what says what the program is,
-// such as the icebath program; none when neither is so
+// one of their own that runs as the user. The key starts the keys of the findings within their check, and what says what the program is,
+// such as the icebath program. None when neither is so
 func Swappable(path, key, what string) ([]Finding, error) {
 	path = fsx.Resolved(path)
 	var out []Finding
@@ -135,9 +135,9 @@ func Swappable(path, key, what string) ([]Finding, error) {
 	}
 	if folder != "" {
 		finding := Finding{Key: key + "folder", Severity: High, Title: "Others can put another program in place of " + what,
-			About: fmt.Sprintf("Others may change what is in %s, which holds %s, so they can swap the program for their own, which then "+
+			About: fmt.Sprintf("Others may change the contents of %s, which contains %s, so they can swap the program for their own, which then "+
 				"runs as you.", folder, path),
-			Fix: "Let only you, or the administrators, change " + folder + ", or keep the program in a folder of your own."}
+			Fix: "Restrict changes to " + folder + " to you or the administrators, or move the program to your own folder."}
 		if Owned(folder) {
 			finding.Repairs = "Takes the right to change what is in " + folder + " away from everyone but you."
 			finding.Repair = func(context.Context) (string, error) {
@@ -153,7 +153,7 @@ func Swappable(path, key, what string) ([]Finding, error) {
 }
 
 // Whether a listen address, as host and port, takes connections from other computers: an address with no host or a wildcard one takes
-// them on every network of this computer, one of a network this computer is on takes them from that network; a loopback one takes none
+// them on every network of this computer, one of a network this computer is on takes them from that network. A loopback one takes none
 func Listening(address string) bool {
 	host, _, err := net.SplitHostPort(strings.TrimSpace(address))
 	if err != nil {

@@ -75,7 +75,7 @@ func (g *Gateway) streaming(link *Link, chat Chat) *stream {
 }
 
 // Takes what the reply grew by, and shows the chat the reply as it stands once it grew enough and the last update is long enough ago. A
-// reply the agent writes anew starts from nothing, and the next update replaces what the chat was shown of it
+// reply the agent writes again starts from nothing, and the next update replaces what the chat was shown of it
 func (g *Gateway) grow(ctx context.Context, f *follow, event Event) {
 	if f.stream == nil {
 		if f.stream = g.streaming(f.link, f.route.chat()); f.stream == nil {
@@ -96,7 +96,7 @@ func (g *Gateway) grow(ctx context.Context, f *follow, event Event) {
 }
 
 // Shows the chat the reply as it stands, with the mark of a reply still being written after it: in the app's draft, or in the messages
-// that show it, the first posted as an answer to the person's message. A reply the app took no update of waits to be whole
+// that show it, the first posted as an answer to the user's message. A reply the app took no update of waits to be whole
 func (g *Gateway) show(ctx context.Context, f *follow, s *stream, written int, now time.Time) {
 	link, r := f.link, f.route
 	conn, err := link.connection()
@@ -131,7 +131,7 @@ func (g *Gateway) show(ctx context.Context, f *follow, s *stream, written int, n
 			s.drafted = true
 		} else if _, edits := conn.(Editor); edits && !s.drafted {
 			// An account the app gives no drafts shows its replies in messages that grow, from this reply on
-			link.Log().Debug().Err(err).Msg("The app took no draft, so replies grow in messages")
+			link.Log().Debug().Err(err).Msg("The app rejected the draft, so replies stream by editing messages")
 			link.mu.Lock()
 			link.undrafted = true
 			link.mu.Unlock()
@@ -146,7 +146,7 @@ func (g *Gateway) show(ctx context.Context, f *follow, s *stream, written int, n
 	}
 	if err != nil {
 		link.Log().Debug().Str("chat", chat.ID).Err(err).
-			Msg("A reply being written could not be shown, so the chat gets it once it is whole")
+			Msg("A reply in progress could not be shown, so the chat gets it when complete")
 		s.held = true
 		return
 	}
@@ -154,7 +154,7 @@ func (g *Gateway) show(ctx context.Context, f *follow, s *stream, written int, n
 }
 
 // Why a reply can't grow in a message of an app
-var errFixed = errors.New("the app tells no id of the message it posted, or takes no change of one")
+var errFixed = errors.New("the app returns no message id, or does not support edits")
 
 // Brings the messages that show the reply in line with its parts: a message whose part changed is changed, a part with no message yet is
 // posted, the first as an answer to the message asked, and a message past the last part goes where the app takes messages back. Each
@@ -242,7 +242,7 @@ func (g *Gateway) unshow(ctx context.Context, f *follow, lost bool) {
 
 // Brings what the chat was shown of a reply in line with the reply as the session kept it, true when that delivered the message: the
 // messages that showed it take their last form, what they do not hold of it is posted after them, and its files after that. A reply that
-// took longer to write than the profile lets one end quietly is posted anew instead, in the place of the messages that showed it, as is
+// took longer to write than the profile lets one end quietly is posted again instead, in the place of the messages that showed it, as is
 // one whose messages the app would not change. A draft goes by itself as the reply is posted
 func (g *Gateway) finish(ctx context.Context, f *follow, id int64, markdown string, interim bool) bool {
 	s := f.stream
@@ -330,7 +330,7 @@ func (g *Gateway) finish(ctx context.Context, f *follow, id int64, markdown stri
 	}
 	if err := s.lay(ctx, conn, chat, parts, "", calls, role); err != nil {
 		link.Log().Debug().Str("chat", chat.ID).Err(err).
-			Msg("The messages that showed a reply could not take their last form, so the reply is posted anew")
+			Msg("The messages that showed a reply could not take their last form, so the reply is posted again")
 		s.clear(ctx, conn, chat)
 		return false
 	}
@@ -357,7 +357,7 @@ func (g *Gateway) rest(ctx context.Context, f *follow, id int64, files, named []
 		notice := Outgoing{Text: link.Platform.render(fmt.Sprintf("%s could not be sent here: %s", whence(file, files, named),
 			strs.Full(link.sayErr(err).Error())))}
 		if _, err := conn.Send(ctx, chat, notice); err != nil {
-			link.Log().Warn().Str("chat", chat.ID).Err(link.sayErr(err)).Msg("A chat was not told that a file of a reply could not be sent")
+			link.Log().Warn().Str("chat", chat.ID).Err(link.sayErr(err)).Msg("A chat was not notified about a reply file that failed to send")
 		}
 	}
 	var delivered []File

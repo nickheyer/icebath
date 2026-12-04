@@ -121,7 +121,7 @@ func redacted(value any, secret bool) any {
 }
 
 // How the commands that show a value mask the credentials inside it: by what the setting declares of its entries, records and groups of
-// fields, and by the names of its parts, as credentials are commonly named; text cut to its ends and references to variables kept
+// fields, and by the names of its parts, as credentials are commonly named. Text cut to its ends and references to variables kept
 type shield struct{}
 
 var told shield
@@ -284,10 +284,10 @@ func (s *service) unknown(cfg *config.Config, key string, write bool) error {
 func spelling(key string) error {
 	trimmed := strings.TrimFunc(key, unicode.IsSpace)
 	if key != trimmed || trimmed == "" {
-		return connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("%q can't be the key of a setting. A key is not empty and has no spaces around it.", key))
+		return connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("%q is not a valid setting key. A key can't be empty or have surrounding spaces.", key))
 	}
 	if slices.Contains(strings.Split(key, "."), "") {
-		return connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("%q can't be the key of a setting. Check for a dot at its start or end, or two "+
+		return connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("%q is not a valid setting key. Check for a leading or trailing dot, or two "+
 			"dots in a row.", key))
 	}
 	return nil
@@ -392,9 +392,9 @@ func structured(text string) bool {
 	return strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{")
 }
 
-// Value text typed for a setting stands for: text as it is for a setting of text, else yes, no, nothing, a number, or a list or mapping
-// written in YAML or JSON. For a list, any other text is the items it splits into by the list's Split, as a file or a variable that holds
-// the same text is read, a number among them
+// Value text typed for a setting stands for: text as it is for a setting of text, otherwise yes, no, nothing, a number, or a list or
+// mapping written in YAML or JSON. For a list, any other text is the items it splits into by the list's Split, as a file or a variable that
+// holds the same text is read, a number among them
 func typed(setting config.Setting, known bool, text string) (any, error) {
 	if known && (setting.Kind() == config.Text || setting.Kind() == config.Choice) {
 		return text, nil
@@ -477,9 +477,11 @@ func (s *service) Put(ctx context.Context, request *configv1.PutRequest) (*confi
 		whole, inside = table, path
 		if part, declared := table.Part(path); declared {
 			// A part the table declares, the value of an entry or a field of one, is read as the field it is, so text stays as typed; a
-			// declared field of one entry is checked as that field too, as a write from the app is
+			// declared field of one entry is checked as that field too, as a write from the app is, and one emptied keeps its empty text in
+			// the entry
 			setting, verbatim = part, true
 			setting.Secret = setting.Secret || table.Secret
+			setting.Empty = setting.Empty || setting.Blank()
 			_, known = table.EntryField(path)
 		} else {
 			// Any other part of a table setting takes any value, text kept as typed where the table's default holds text
@@ -497,8 +499,8 @@ func (s *service) Put(ctx context.Context, request *configv1.PutRequest) (*confi
 			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 		}
 	}
-	// A secret given as the mask it is listed by stays as it is kept, before anything checks the value; what the value leaves as the listing
-	// answers it stays as the settings file holds it
+	// A secret given as the mask it is listed by stays as it is kept, before anything checks the value. What the value leaves as the
+	// listing answers it stays as the settings file holds it
 	sent := value
 	value, write := cfg.Restored(whole, inside, value)
 	if write {
@@ -610,7 +612,7 @@ func (s *service) Files(ctx context.Context, request *configv1.FilesRequest) (*c
 func (s *service) file(cfg *config.Config, path string) (string, error) {
 	shared, own := cfg.Files()
 	if path != shared && (own == "" || path != own) {
-		return "", connect.NewError(connect.CodePermissionDenied, path+" is not a settings file of this profile.")
+		return "", connect.NewError(connect.CodePermissionDenied, path+" is not one of this profile's settings files.")
 	}
 	return path, nil
 }
@@ -653,7 +655,7 @@ func (s *service) Write(ctx context.Context, request *configv1.WriteRequest) (*c
 	return &configv1.WriteResponse{Problem: problem([]byte(request.GetText()))}, nil
 }
 
-// Makes a config file of the profile that is not there yet from the example of its scope; an install a package manager keeps is refused
+// Makes a config file of the profile that is not there yet from the example of its scope. An install a package manager keeps is refused
 func (s *service) Seed(ctx context.Context, request *configv1.SeedRequest) (*configv1.SeedResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -680,7 +682,7 @@ func (s *service) Seed(ctx context.Context, request *configv1.SeedRequest) (*con
 	return &configv1.SeedResponse{Seeded: true}, nil
 }
 
-// What is wrong with the text of an edited config file, empty when it parses to a mapping of settings; the settings themselves are read
+// What is wrong with the text of an edited config file, empty when it parses to a mapping of settings. The settings themselves are read
 // again at their next read, as the version of the file changed
 func problem(text []byte) string {
 	if err := config.Problem(text); err != nil {
@@ -799,8 +801,8 @@ func (s *service) Show(ctx context.Context, request *configv1.ShowRequest) (*con
 }
 
 // What the saved settings leave inactive: keys of no setting, keys in the file of the other scope, values their setting refuses, and values
-// an environment variable or the administrator decide instead; then the keys of no setting Remote Config holds for the profile, which have no
-// file to take them out of
+// an environment variable or the administrator decide instead. Then the keys of no setting Remote Config holds for the profile, which have
+// no file to take them out of
 func (s *service) inactive(cfg *config.Config) (out, strays []string) {
 	shared, own := cfg.Files()
 	inFile := [2]string{"Remove it in Settings files in /settings.", "Remove them in Settings files in /settings."}
@@ -844,7 +846,7 @@ func (s *service) inactive(cfg *config.Config) (out, strays []string) {
 // Line naming the keys of a file that no setting declares, which nothing reads, and what takes one of them away and what takes several
 func stray(place string, edit [2]string, keys []string) string {
 	if len(keys) == 1 {
-		return fmt.Sprintf("%s holds %s, which is not a setting, so nothing reads it. %s", place, keys[0], edit[0])
+		return fmt.Sprintf("%s contains %s, which is not a setting and is ignored. %s", place, keys[0], edit[0])
 	}
 	return fmt.Sprintf("%s holds keys that are not settings, so nothing reads them: %s. %s", place, strings.Join(keys, ", "), edit[1])
 }
@@ -877,7 +879,7 @@ func (s *service) misfit(cfg *config.Config, place string, setting config.Settin
 		if shared {
 			where = "the settings file every profile shares"
 		}
-		return []string{fmt.Sprintf("%s holds %s, which is only read from %s. Here it has no effect.", place, setting.Key, where)}
+		return []string{fmt.Sprintf("%s contains %s, which only takes effect in %s.", place, setting.Key, where)}
 	}
 	if _, err := setting.Check(value); err != nil {
 		out = append(out, fmt.Sprintf("%s sets %s to %v, which can't be used. %s", place, setting.Key, shownValue(setting, value), err.Error()))

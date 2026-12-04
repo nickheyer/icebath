@@ -13,8 +13,8 @@ import (
 // Sections whose settings the area of Voice lists among its own, each the page of a part of Voice
 var parts = []string{speechconfig.STT, speechconfig.TTS, speechconfig.Wake}
 
-// Settings a page lists as options: those of the section a person changes there alone, the keys left out that the page shows elsewhere;
-// the advanced ones in place, last, while they are too few for the row of their own that OwnAdvanced gives, else behind it
+// Settings a page lists as options: those of the section a user changes there alone, the keys left out that the page shows elsewhere;
+// the advanced ones in place, last, while they are too few for the row of their own that OwnAdvanced gives, otherwise behind it
 func (p *page) section(key string, leave ...string) (shown, behind []*configv1.Setting) {
 	everyday, advanced := p.options.Own(key, leave...)
 	if _, _, ok := p.options.OwnAdvanced(key, leave...); ok {

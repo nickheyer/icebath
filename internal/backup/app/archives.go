@@ -80,7 +80,7 @@ func (a *archives) open() tea.Cmd {
 			}
 			return []string{map[int]string{rowTake: "Save selected profiles in a signed archive.",
 				rowImport:    "Restore a local archive from this or another installation.",
-				rowCheck:     "Check all databases and restore damaged ones from snapshots.",
+				rowCheck:     "Check all databases and restore any that are damaged from snapshots.",
 				rowSnapshots: "Quick snapshots of settings, sessions and keys, taken on a schedule and before updates and restores."}[a.extra(i)]}
 		},
 		Empty: func() string { return tui.Waiting(a.loaded, a.err, "") },
@@ -223,7 +223,7 @@ func (a *archives) detail(one *backupv1.Archive) []string {
 	lines := []string{fsx.Tilde(one.GetPath()), render.Dim(fmt.Sprintf("%s, %s before compression, of %s.", strs.Count(int(one.GetFiles()),
 		"file"), strs.Size(float64(one.GetBytes())), what), t)}
 	if !one.GetSecrets() {
-		lines = append(lines, render.Dim("It holds no keys or passwords.", t))
+		lines = append(lines, render.Dim("It contains no keys or passwords.", t))
 	}
 	if left := one.GetLeft(); len(left) > 0 {
 		lines = append(lines, render.Dim("Left out: "+strs.And(left)+".", t))
@@ -284,7 +284,7 @@ func (a *archives) restore(path, title string, profiles []string, shared bool) t
 	return pickParts(r, profiles, shared)
 }
 
-// Asks the parts of a backup a restore writes back, the name of one profile written back under another, and the person's word
+// Asks the parts of a backup a restore writes back, the name of one profile written back under another, and the user's word
 func pickParts(r *restoring, profiles []string, shared bool) tea.Cmd {
 	choices := []tui.Choice{{ID: "", Title: "Everything", Detail: "All profiles and shared data"}}
 	for _, name := range profiles {
@@ -310,11 +310,11 @@ func pickParts(r *restoring, profiles []string, shared bool) tea.Cmd {
 			r.request.Common = true
 			return confirm(r, "Restore shared data?")
 		}
-		return confirm(r, "Write back everything "+r.title+" holds?")
+		return confirm(r, "Restore everything in "+r.title+"?")
 	})
 }
 
-// Asks the person's word before the restore writes over what icebath keeps
+// Asks the user's word before the restore writes over what icebath keeps
 func confirm(r *restoring, question string) tea.Cmd {
 	return r.kit.Pick(r.hub, question, "Restore", []tui.Choice{
 		{ID: "yes", Title: "Restore", Detail: "Creates a snapshot first so you can undo the restore"},
@@ -492,7 +492,7 @@ func (a *archives) remove(one *backupv1.Archive) tea.Cmd {
 	})
 }
 
-// Checks every database on a job page; damaged ones are offered a repair from the snapshots
+// Checks every database on a job page. Damaged ones are offered a repair from the snapshots
 func (a *archives) check(mend bool) tea.Cmd {
 	title := "Check databases"
 	if mend {

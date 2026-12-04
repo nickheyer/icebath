@@ -90,10 +90,10 @@ func Renames(properties any) map[string]string {
 }
 
 // Parameters of a tool as alpha's sanitizer sends them: a copy, the parameters given left as they are. Property keys every provider takes,
-// with suffixes where two clash and required following them; a bare type name where a schema belongs made the schema of that type, and
-// any other text the empty object; a list of types made one type, or an anyOf of one type each, null making it nullable; a property that
-// says it is required with a flag of its own, as JSON schema's third draft did, named in its object's required; an object given its
-// properties and a required naming only those; then at the top an object with properties and required, a union of one branch and null
+// with suffixes where two clash and required following them. A bare type name where a schema belongs made the schema of that type, and
+// any other text the empty object. A list of types made one type, or an anyOf of one type each, null making it nullable. A property that
+// says it is required with a flag of its own, as JSON schema's third draft did, named in its object's required. An object given its
+// properties and a required naming only those. Then at the top an object with properties and required, a union of one branch and null
 // collapsed into that branch marked nullable, the combinators strict providers refuse there dropped, and default beside $ref dropped
 // everywhere. What a schema holds as data, such as a const, a default, an example or the values of an enum, is left as it is
 func Sanitize(parameters any) map[string]any {
@@ -589,7 +589,7 @@ func legacyDefinitions(schema any) any {
 }
 
 // References a schema can't follow taken out, so it stays one every provider takes and nothing is ever fetched: one to a schema outside
-// it, and one inside it that points at nothing; what else the referring schema says stays
+// it, and one inside it that points at nothing. What else the referring schema says stays
 func danglingRefs(root map[string]any) map[string]any {
 	out, _ := rewrite(root, func(node map[string]any) any {
 		ref, ok := node["$ref"].(string)
@@ -636,7 +636,7 @@ type Made struct {
 // Parameters of a tool made what the model is sent, the one pass every tool's schema goes through whoever registered the tool: fitted,
 // unions of constants made enums, legacy definitions moved to $defs, sanitized as Sanitize does, references that can't be followed taken
 // out, then checked with nothing fetched from outside. One that does not check is sent without its patterns and formats when that
-// checks, else as an object of any properties, with why
+// checks, otherwise as an object of any properties, with why
 func Make(parameters any) Made {
 	params, ok := asMap(parameters)
 	if !ok {
@@ -659,8 +659,8 @@ func Make(parameters any) Made {
 }
 
 // What the model is sent of the tools in the OpenAI shape, each tool's parameters as Make makes them: the list itself when every tool
-// already was, else a copy holding each tool that was as the very map it is; and the tools whose schema could not be made valid, by name
-// with why
+// already was, otherwise a copy holding each tool that was as the very map it is. And the tools whose schema could not be made valid, by
+// name with why
 func Definitions(tools []map[string]any) ([]map[string]any, map[string]string) {
 	fitted, _ := FitTools(tools)
 	var out []map[string]any
@@ -721,7 +721,7 @@ var checkedCount struct {
 type unfetched struct{}
 
 func (unfetched) Load(address string) (any, error) {
-	return nil, errors.New(address + " is not fetched, as a tool's schema never reaches outside itself")
+	return nil, errors.New(address + " is not fetched because a tool schema can't reference outside addresses")
 }
 
 // Why the schema is no valid JSON schema, nil when it is one: compiled as the latest draft reads it, nothing loaded from elsewhere

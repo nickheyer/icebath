@@ -14,22 +14,22 @@ service MigrateService {
   rpc Plan(PlanRequest) returns (PlanResponse);
   // Brings in what the plan takes: lines as it goes, each thing as it lands, then what came of it
   rpc Apply(ApplyRequest) returns (stream ApplyResponse);
-  // Brings in again what changed at the source of the newest import of a program since, as the person asked of it then
+  // Brings in again what changed at the source of the newest import of a program since, as the user asked of it then
   rpc Again(AgainRequest) returns (stream ApplyResponse);
   // Takes an import back, each thing through the feature that took it in, leaving what changed since
   rpc Undo(UndoRequest) returns (stream ApplyResponse);
-  // Puts the folder of a program aside at the person's ask, or says where it would go and what it holds
+  // Puts the folder of a program aside at the user's ask, or says where it would go and what it holds
   rpc Clean(CleanRequest) returns (CleanResponse);
   // The setups the profile brought in, and, when asked to look, how each stands against its source now
   rpc Imports(ImportsRequest) returns (ImportsResponse);
 }
 
-// A group of things of a program a person takes or leaves as a whole
+// A group of things of a program a user takes or leaves as a whole
 message Option {
   string id = 1;
   string title = 2;
   string about = 3;
-  // Left unless the person takes it
+  // Left unless the user takes it
   bool off = 4;
   // It moves keys, tokens or passwords
   bool keys = 5;
@@ -42,7 +42,7 @@ message Preset {
   repeated string options = 3;
 }
 
-// A value a person may give a program, such as a folder
+// A value a user may give a program, such as a folder
 message Field {
   string name = 1;
   string title = 2;
@@ -54,7 +54,7 @@ message Field {
 // An import into a profile as its record keeps it
 message Imported {
   string id = 1;
-  // Program, by name and as a person calls it
+  // Program, by name and as a user calls it
   string source = 2;
   string title = 3;
   // Where its setup was read, empty for a reply pasted
@@ -69,7 +69,7 @@ message Imported {
   int32 left = 9;
   int32 failed = 10;
   google.protobuf.Timestamp undone = 11;
-  // Where it kept files for the person
+  // Where it kept files for the user
   string folder = 12;
   // It brought keys, tokens and passwords
   bool keys = 13;
@@ -93,7 +93,7 @@ message Source {
   repeated Option options = 5;
   repeated Preset presets = 6;
   repeated Field fields = 7;
-  // What the person sends the program so it writes the export icebath reads, empty for a program whose files are read as they are
+  // What the user sends the program so it writes the export icebath reads, empty for a program whose files are read as they are
   string prompt = 8;
   // It takes a reply pasted
   bool pasted = 9;
@@ -102,7 +102,7 @@ message Source {
 }
 
 message SourcesRequest {
-  // Which profile is asked about, the terminal's, else the one in use, when empty
+  // Which profile is asked about, the terminal's, otherwise the one in use, when empty
   string profile = 1;
 }
 
@@ -110,14 +110,14 @@ message SourcesResponse {
   repeated Source sources = 1;
 }
 
-// What the person said of one thing of a plan
+// What the user said of one thing of a plan
 message Choice {
   bool take = 1;
   // keep, replace, rename or merge
   string settle = 2;
 }
 
-// What a person asks of a program
+// What a user asks of a program
 message Ask {
   string source = 1;
   // Where to read, the first place found when empty
@@ -166,7 +166,7 @@ enum Again {
   AGAIN_CHANGED = 2;
   // Came, changed at its source and here since
   AGAIN_EDITED = 3;
-  // The person left it
+  // The user left it
   AGAIN_DROPPED = 4;
 }
 
@@ -200,7 +200,7 @@ message Item {
   bool take = 17;
   string settle = 18;
   bool comes = 19;
-  // Why it comes only when the person takes it themselves, such as risky patterns a scan found in it
+  // Why it comes only when the user takes it themselves, such as risky patterns a scan found in it
   string ask = 20;
 }
 
@@ -239,7 +239,7 @@ message PlanResponse {
 message ApplyRequest {
   string profile = 1;
   Ask ask = 2;
-  // The plan the person saw, summed up as Plan answered it, unchecked when empty
+  // The plan the user saw, summed up as Plan answered it, unchecked when empty
   string digest = 3;
 }
 
@@ -280,7 +280,7 @@ message Result {
 
 message ApplyResponse {
   oneof kind {
-    // Something a person reads as it goes, one line
+    // Something a user reads as it goes, one line
     string line = 1;
     Outcome outcome = 2;
     Result result = 3;
@@ -322,7 +322,7 @@ message Standing {
   int32 edited = 5;
 }
 
-// A folder of a program put aside at the person's ask
+// A folder of a program put aside at the user's ask
 message Aside {
   string source = 1;
   string from = 2;

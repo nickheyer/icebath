@@ -50,7 +50,7 @@ type userID struct {
 	OpenID string `json:"open_id"`
 }
 
-// A message a person wrote, as the platform tells of it
+// A message a user wrote, as the platform tells of it
 type received struct {
 	Sender struct {
 		ID   userID `json:"sender_id"`
@@ -116,7 +116,7 @@ func (b *bot) recalled(e envelope) {
 	b.link.Receive(gateway.Message{ID: gone.ID, Chat: gateway.Chat{ID: gone.Chat, Kind: gateway.Group}, Withdrawn: true})
 }
 
-// Hands a message a person wrote to the host
+// Hands a message a user wrote to the host
 func (b *bot) message(e envelope) {
 	var r received
 	if json.Unmarshal(e.Event, &r) != nil || r.Message.ID == "" || r.Sender.ID.OpenID == b.id {
@@ -138,7 +138,7 @@ func (b *bot) message(e envelope) {
 	if created, err := strconv.ParseInt(m.Created, 10, 64); err == nil {
 		out.Time = time.UnixMilli(created)
 	}
-	// A name in the text stands as a key, which becomes the name it stands for; the one that calls the bot is no part of what is asked,
+	// A name in the text stands as a key, which becomes the name it stands for. The one that calls the bot is no part of what is asked,
 	// and a message that calls everyone in the chat calls the bot too
 	names := map[string]string{"@_all": "@all"}
 	out.Mentioned = out.Mentioned || strings.Contains(m.Content, "@_all")
@@ -279,24 +279,24 @@ func read(kind, raw string, names map[string]string) (string, []gateway.File) {
 	case "sticker":
 		return "(a sticker)", nil
 	case "interactive":
-		return strings.TrimSpace("[The person sent a card] " + c.Title), nil
+		return strings.TrimSpace("[The user sent a card] " + c.Title), nil
 	case "share_chat":
-		return "[The person shared the chat " + c.ChatID + "]", nil
+		return "[The user shared the chat " + c.ChatID + "]", nil
 	case "share_user":
-		return "[The person shared the contact " + c.UserID + "]", nil
+		return "[The user shared the contact " + c.UserID + "]", nil
 	case "location":
-		return fmt.Sprintf("[The person shared a place: %s at %s, %s]", c.Place, c.Latitude, c.Longitude), nil
+		return fmt.Sprintf("[The user shared a place: %s at %s, %s]", c.Place, c.Latitude, c.Longitude), nil
 	case "merge_forward":
-		return "[The person forwarded several messages at once, which Feishu hands over none of here]", nil
+		return "[The user forwarded several messages at once, and Feishu does not provide them here]", nil
 	}
-	return "[The person sent a message of the kind " + kind + ", which can't be read here]", nil
+	return "[The user sent a " + kind + " message, which can't be read here]", nil
 }
 
-// Reads the bytes of a file a person sent, which the platform hands out by the message it came in
+// Reads the bytes of a file a user sent, which the platform hands out by the message it came in
 func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	parts := strings.SplitN(file.ID, "|", 3)
 	if len(parts) != 3 {
-		return nil, errors.New("Feishu gave no way to read the file.")
+		return nil, errors.New("Feishu did not provide a way to read the file.")
 	}
 	token, err := b.token.Get(ctx)
 	if err != nil {
@@ -319,7 +319,7 @@ func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 			Message string `json:"msg"`
 		}
 		json.Unmarshal(said, &status)
-		return nil, fmt.Errorf("Feishu would not hand the file out: %s.", strs.Filled(status.Message, response.Status))
+		return nil, fmt.Errorf("Feishu refused the file download: %s.", strs.Filled(status.Message, response.Status))
 	}
 	return response.Body, nil
 }
@@ -463,7 +463,7 @@ func (b *bot) invited(e envelope, whole []byte) {
 		"Topic: " + strs.Filled(meeting.Topic, "none given"),
 		"Invited by: " + strs.Filled(name, inviter.ID.OpenID),
 		"Host: " + strs.Filled(meeting.Host.Name, meeting.Host.ID.OpenID, "not named"),
-		"Join the meeting if you have a tool or a skill that can, without asking first. If you can't join, tell the person who invited " +
+		"Join the meeting without asking first if you have a tool or skill for it. If you can't join, tell the user who invited " +
 			"you why in a line or two.",
 	}, "\n")
 	b.link.Receive(gateway.Message{ID: strs.Filled(e.Header.ID, "meeting:"+meeting.ID+":"+inviter.ID.OpenID),

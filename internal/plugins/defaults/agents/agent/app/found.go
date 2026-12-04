@@ -83,7 +83,7 @@ func (d *desk) agentPages(kit *tui.Kit, profile string) []tui.Page {
 	pages = append(pages, tui.Page{Title: prompt.GetTitle(), About: prompt.GetDescription(), Argument: jobPrompt,
 		Keys: []string{agentconfig.PromptKey + "."}})
 	personalities := "Your personalities"
-	pages = append(pages, tui.Page{Title: personalities, Trail: []string{prompt.GetTitle()}, About: "Personalities of your own that you can pick by name",
+	pages = append(pages, tui.Page{Title: personalities, Trail: []string{prompt.GetTitle()}, About: "Custom personalities that you can pick by name",
 		Words: "personality", Argument: jobPersonalities, Keys: []string{agentconfig.Personalities}})
 	held, order = entriesOf(setting(agentconfig.Personalities))
 	for _, name := range order {

@@ -13,7 +13,7 @@ import (
 )
 
 // Addresses the weather asks: Open-Meteo's search of places and its forecast, as alpha's weather asks them, and ipwho.is, which says where
-// this computer is by its address, asked only once the person turned that on. The ticker's are those of its sources (quotes.go)
+// this computer is by its address, asked only once the user turned that on. The ticker's are those of its sources (quotes.go)
 const (
 	Geocoding = "https://geocoding-api.open-meteo.com/v1/search"
 	Forecast  = "https://api.open-meteo.com/v1/forecast"
@@ -88,7 +88,7 @@ func PlaceQuery(name string) url.Values {
 	return url.Values{"count": {"1"}, "format": {"json"}, "language": {"en"}, "name": {name}}
 }
 
-// Place Open-Meteo's search answered, the first it found; an error that says none is called so
+// Place Open-Meteo's search answered, the first it found. An error that says none is called so
 func ParsePlace(data []byte, asked string) (Place, error) {
 	var found struct {
 		Results []struct {
@@ -114,7 +114,7 @@ func ParsePlace(data []byte, asked string) (Place, error) {
 		Zone: either(at.Timezone, "auto")}, nil
 }
 
-// Place ipwho.is says this computer is in by its address; an error where it does not know
+// Place ipwho.is says this computer is in by its address. An error where it does not know
 func ParseLocated(data []byte) (Place, error) {
 	var here struct {
 		Success   bool    `json:"success"`
@@ -136,7 +136,7 @@ func ParseLocated(data []byte) (Place, error) {
 		Zone: either(here.Timezone.ID, "auto")}, nil
 }
 
-// The text, else the fallback where it says nothing
+// The text, otherwise the fallback where it says nothing
 func either(text, fallback string) string {
 	if text != "" {
 		return text
@@ -253,7 +253,7 @@ func (w Weather) Condition() string {
 }
 
 // The weather as alpha's widget shows it, for a widget the width wide: the drawing of the sky beside the place, the sky, the
-// temperature and how it feels, the wind and the humidity; the facts alone where the drawing leaves them too little room
+// temperature and how it feels, the wind and the humidity. The facts alone where the drawing leaves them too little room
 func (w Weather) Lines(width int) []Line {
 	degrees, speed := "°C", "km/h"
 	if w.Imperial {
@@ -343,7 +343,7 @@ func (q Quote) Lines(width int, spark bool) []Line {
 // Line a widget shows in place of what it could not fetch, a mark and the reason
 func Failed(reason string) []Line { return []Line{line("error", "⚠ "+reason)} }
 
-// Line a widget shows under what it fetched before, which a fetch since could not bring anew
+// Line a widget shows under what it fetched before, which a fetch since could not bring again
 func Stale(reason string) []Line { return []Line{line("warn", "⚠ Not refreshed. "+reason)} }
 
 // Row of a symbol the ticker has no price of, in its place among the others: the symbol, and why, such as the key prices of stocks need

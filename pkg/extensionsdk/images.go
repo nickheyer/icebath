@@ -57,7 +57,7 @@ type ImageService struct {
 	// It changes the pictures it is handed besides drawing from text, and takes this many pictures at most, the main one and its references
 	Edits      bool
 	References int
-	// Models a person can pick, and the one it draws with when none is picked
+	// Models a user can pick, and the one it draws with when none is picked
 	Models  []ImageModel
 	Default string
 	// It takes the high resolution pass of image_generate's upscale, and these of icebath's creative controls: creativity, thinking,
@@ -68,17 +68,17 @@ type ImageService struct {
 	Style bool
 	// Lines its page and image_generate say of it
 	Notes []string
-	// Arguments of its own as a JSON schema of an object, nil for none; a property of a name every service shares is left out
+	// Arguments of its own as a JSON schema of an object, nil for none. A property of a name every service shares is left out
 	Arguments map[string]any
 	// The picture made
 	Generate func(ctx context.Context, request ImageRequest) (Picture, error)
 	// Factors it enlarges a picture by, the first taken when a call names none, and the upscale, telling how far it got through progress, a
-	// percent from 0 to 100 or below 0 when not known, and what it does now; none for a service that upscales nothing
+	// percent from 0 to 100 or below 0 when not known, and what it does now. None for a service that upscales nothing
 	Factors []int
 	Upscale func(ctx context.Context, request UpscaleRequest, progress func(percent float64, status string)) (Picture, error)
 }
 
-// Model of an image service: its id, the name a person knows it by, and what it is good at
+// Model of an image service: its id, the name a user knows it by, and what it is good at
 type ImageModel struct {
 	ID    string
 	Title string
@@ -97,7 +97,7 @@ type ImageRequest struct {
 	Model string
 	// The high resolution pass asked for, nil for the service's own default
 	Upscale *bool
-	// Creative controls the call gave of those it takes, and its own arguments, the call's over the person's, each fitting its schema
+	// Creative controls the call gave of those it takes, and its own arguments, the call's over the user's, each fitting its schema
 	Controls  map[string]any
 	Arguments map[string]any
 }
@@ -110,7 +110,7 @@ type UpscaleRequest struct {
 	Model  string
 }
 
-// A picture made: a URL, a data URL or a path of this computer such as a file of the extension's data folder; the model that made it, the
+// A picture made: a URL, a data URL or a path of this computer such as a file of the extension's data folder. The model that made it, the
 // dollars it cost where known, and fields the agent reads, such as the prompt as the service revised it
 type Picture struct {
 	Image string
@@ -132,7 +132,7 @@ func (s ImageService) bind() (*binding, error) {
 	}
 	arguments, err := structOf(s.Arguments)
 	if err != nil {
-		return nil, fmt.Errorf("the arguments of image service %s are no JSON object: %w", name, err)
+		return nil, fmt.Errorf("the arguments for image service %s are not a JSON object: %w", name, err)
 	}
 	spec := &protocolv1.ImageService{Name: name, Title: s.Title, About: s.About, Needs: variables(s.Needs), Edits: s.Edits,
 		References: count(s.References), DefaultModel: s.Default, Pass: s.Pass, Controls: s.Controls, Style: s.Style, Notes: s.Notes,
@@ -175,7 +175,7 @@ func (s ImageService) bind() (*binding, error) {
 func pictureOf(picture Picture) (*protocolv1.Picture, error) {
 	extra, err := structOf(picture.Extra)
 	if err != nil {
-		return nil, fmt.Errorf("the fields of the picture are no JSON object: %w", err)
+		return nil, fmt.Errorf("the picture fields are not a JSON object: %w", err)
 	}
 	return &protocolv1.Picture{Image: picture.Image, Model: picture.Model, Cost: picture.Cost, Extra: extra}, nil
 }
@@ -248,7 +248,7 @@ func (j *upscaling) touch() {
 	}
 }
 
-// How the upscale of the handle stands, once it ended or said how far it got or the hold ran out; an ended upscale is let go of once told
+// How the upscale of the handle stands, once it ended or said how far it got or the hold ran out. An ended upscale is let go of once told
 func (u *upscales) poll(ctx context.Context, handle string) (*protocolv1.UpscaleProgress, error) {
 	u.mu.Lock()
 	job := u.running[handle]

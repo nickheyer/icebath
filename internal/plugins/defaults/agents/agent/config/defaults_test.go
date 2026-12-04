@@ -30,7 +30,7 @@ func settings(t *testing.T) (*config.Config, string) {
 }
 
 // How session windows show, what they do while the agent works and how a command line session prints are kept once for every profile, in the file every
-// profile shares; the agent's own settings are kept by each profile
+// profile shares. The agent's own settings are kept by each profile
 func TestWhatTheChatsShowIsKeptOnceForEveryProfile(t *testing.T) {
 	cfg, dir := settings(t)
 	for key, value := range map[string]any{agentconfig.Density: toggle.DensityCompact, agentconfig.BellDone: true,

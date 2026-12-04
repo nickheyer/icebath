@@ -82,7 +82,7 @@ func (s *seal) close(message []byte) string {
 	return base64.StdEncoding.EncodeToString(sealed)
 }
 
-// Decrypts bytes with a key of WeCom's, whose first half is also where the chain starts; nil for bytes that are no whole blocks
+// Decrypts bytes with a key of WeCom's, whose first half is also where the chain starts. nil for bytes that are no whole blocks
 func decrypt(key, sealed []byte) []byte {
 	block, err := aes.NewCipher(key)
 	if err != nil || len(sealed) == 0 || len(sealed)%aes.BlockSize != 0 {
@@ -110,7 +110,7 @@ func unpad(plain []byte) ([]byte, error) {
 	return plain[:len(plain)-padding], nil
 }
 
-// Decrypts a file a person sent the bot, with the key its message carried
+// Decrypts a file a user sent the bot, with the key its message carried
 func decryptFile(sealed []byte, encodedKey string) ([]byte, error) {
 	key, err := base64.StdEncoding.DecodeString(encodedKey + strings.Repeat("=", (4-len(encodedKey)%4)%4))
 	if err != nil || len(key) != 32 {

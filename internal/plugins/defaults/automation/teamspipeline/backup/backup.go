@@ -11,7 +11,7 @@ func Register(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The meetings of the profile, their transcripts and summaries and the state of the pipeline, kept as data; the lock of the icebath that
+// The meetings of the profile, their transcripts and summaries and the state of the pipeline, kept as data. The lock of the icebath that
 // runs them never
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{

@@ -24,7 +24,7 @@ func (a *attempt) after(ran *runner.Run, err error) (message, bool) {
 	run, open, readErr := a.store.Current(a.quiet, a.task.ID, a.run.ID)
 	if readErr != nil {
 		log.Warn().Str("board", a.slug).Str("task", a.task.ID).Int64("run", a.run.ID).Err(readErr).
-			Msg("The run of an attempt could not be read after its turn, so the attempt is let go for the next pass to settle")
+			Msg("An attempt's run could not be read after its turn, so the next pass settles the attempt")
 		return message{}, false
 	}
 	if !open || run.Outcome != "" {
@@ -100,7 +100,7 @@ func throttled(cause string) bool {
 	return cause == string(provider.ErrRateLimit) || cause == string(provider.ErrQuota)
 }
 
-// Whether the provider refused the credential or the model of the profile, which only a person mends
+// Whether the provider refused the credential or the model of the profile, which only a user mends
 func rejected(cause string) bool {
 	return cause == string(provider.ErrAuth) || cause == string(provider.ErrModelNotFound)
 }
@@ -112,21 +112,21 @@ func futile(cause string) bool {
 		cause == string(provider.ErrContentFilter)
 }
 
-// Notes in the task's log how its run closed without the dispatcher: the worker's own handoff, or someone else's change; nothing for a
+// Notes in the task's log how its run closed without the dispatcher: the worker's own handoff, or someone else's change. Nothing for a
 // run no longer on the board, whose task went with its log
 func (a *attempt) over(run board.Run) {
 	switch {
 	case run.ID == 0:
 	case slices.Contains(board.Handed, run.Outcome):
-		a.log("The worker handed the task back: " + run.Outcome + ".")
+		a.log("The worker finished the task: " + run.Outcome + ".")
 	case run.Outcome != "":
 		a.log("The run was closed on the board as " + run.Outcome + ".")
 	default:
-		a.log("The run is no longer the open run of the task.")
+		a.log("The run is no longer the task's open run.")
 	}
 }
 
-// Blocks the task for a person with the reason, closing the attempt's run as the worker's own block would; a block the board could not
+// Blocks the task for a person with the reason, closing the attempt's run as the worker's own block would. A block the board could not
 // write settles the attempt crashed with the reason instead
 func (a *attempt) block(reason string) {
 	landed, err := a.store.Block(a.quiet, a.task.ID, board.Blocking{Run: a.run.ID, Reason: reason, Kind: board.NeedsInput,
@@ -134,15 +134,15 @@ func (a *attempt) block(reason string) {
 	if err != nil {
 		if _, refused := errors.AsType[*board.Refusal](err); refused {
 			log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).
-				Msg("A task was not blocked for a person, as its run closed meanwhile")
+				Msg("A task was not blocked for human input because its run closed in the meantime")
 			return
 		}
 		log.Warn().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("A task could not be blocked for a person")
 		a.settle(board.Ending{Outcome: board.OutcomeCrashed, Error: reason, Counts: true})
 		return
 	}
-	a.log(fmt.Sprintf("Blocked for a person, the task now %s: %s", landed.Status, reason))
-	log.Info().Str("board", a.slug).Str("task", a.task.ID).Str("status", landed.Status).Msg("Blocked a task of the board for a person")
+	a.log(fmt.Sprintf("Blocked for human input. The task is now %s: %s", landed.Status, reason))
+	log.Info().Str("board", a.slug).Str("task", a.task.ID).Str("status", landed.Status).Msg("Blocked a board task for human input")
 }
 
 // Most retries in place the setting may give
@@ -200,7 +200,7 @@ const (
 // Asks the goal judge of the reply of a goal-mode turn that ended clean with no handoff: the worker goes on toward the goal, is asked once
 // to finish when the judge finds it done, even after the last turn it may take, or the task is blocked for a person when the goal can't be
 // reached, the worker does not finish or it took every turn it may take. A judge that can't be asked ends the attempt as a run with no
-// handoff would; a run closed while the judge was asked ends it as it is
+// handoff would. A run closed while the judge was asked ends it as it is
 func (a *attempt) judge(reply runner.Reply) (message, bool) {
 	if _, stopped := a.halted(); stopped {
 		return message{}, true
@@ -257,12 +257,12 @@ func (a *attempt) judge(reply runner.Reply) (message, bool) {
 const violationLimit = 3
 
 // Settles a run that ended with no handoff: crashed but not counted, blocking the task for good once as many runs in a row ended so as the
-// task's own failure limit, else three
+// task's own failure limit, otherwise three
 func (a *attempt) violation(words string) {
 	streak, err := a.store.Violations(a.quiet, a.task.ID)
 	if err != nil {
 		log.Warn().Str("board", a.slug).Str("task", a.task.ID).Err(err).
-			Msg("The runs of a task that ended with no handoff could not be counted")
+			Msg("The runs for a task that ended without a handoff could not be counted")
 	}
 	streak++
 	most := a.task.MaxRetries

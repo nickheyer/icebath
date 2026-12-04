@@ -20,19 +20,19 @@ type Command struct {
 	Skill bool
 	// Apps the command is turned off in alone, such as one of a skill turned off in the terminal app, whose lists leave it out
 	Off []string
-	// A command of the person's own, such as a quick command of the profile, which never takes a name or alias another command has in
+	// A command of the user's own, such as a quick command of the profile, which never takes a name or alias another command has in
 	// any case, whatever order they were registered in
 	Own bool
 	// It steers the work of the session: stops it, takes it back, sends it again, answers what it waits on or sets more beside it. A chat
 	// of several people that keeps the steering of its session to one of them has that one alone run it
 	Steers bool
 	// Roots of the projects whose sessions alone have the command, such as one extensions those projects keep bring: it is one of a session
-	// working in one of those folders or below it, and of no other; every session's when empty
+	// working in one of those folders or below it, and of no other. Every session's when empty
 	Folders []string
-	// Values a hole of its usage takes, such as the names of the profiles for [name], read as a person completes the line (complete.go);
+	// Values a hole of its usage takes, such as the names of the profiles for [name], read as a user completes the line (complete.go);
 	// nil for a command whose holes take anything, or whose words its usage writes
 	Values func(ctx context.Context, ask Ask) []Value
-	// Loads a bundle of skills rather than one; and a skill shipped with icebath, with how often it was used, which the list of commands
+	// Loads a bundle of skills rather than one. And a skill shipped with icebath, with how often it was used, which the list of commands
 	// ranks skills by
 	Bundle  bool
 	Bundled bool
@@ -63,13 +63,13 @@ type Call struct {
 	Platform string
 	// Settings of the session: those of its profile with the session's own over them
 	Config *config.Config
-	// The commands the person who typed it may run where they typed it, by name without the slash, where a chat app limits theirs: what
+	// The commands the user who typed it may run where they typed it, by name without the slash, where a chat app limits theirs: what
 	// lists the commands lists these alone. Nil where they may run every one
 	Commands []string
 	// Commands the place it was typed in answers itself before the server is asked, such as the one a chat app starts a chat over with:
 	// none of them is run here, and what lists the commands lists them with the server's
 	Answered []Command
-	// The place it was typed in shows a question of the session as choices a person picks, as a chat app does: a command typed there with
+	// The place it was typed in shows a question of the session as choices a user picks, as a chat app does: a command typed there with
 	// nothing after it asks what it takes rather than listing it
 	Picks bool
 }
@@ -89,8 +89,8 @@ func (r *Registry) Register(registrant Registrant) {
 }
 
 // Every command of the profile of the settings, in the order they were registered, a name or alias an earlier command took never given to
-// a later one. The person's own commands come after all the others, so none of them shadows one, and one that names another in any case
-// is left out; those of projects come last, so a repository's command never takes a name from one every session has
+// a later one. The user's own commands come after all the others, so none of them shadows one, and one that names another in any case
+// is left out. Those of projects come last, so a repository's command never takes a name from one every session has
 func (r *Registry) Commands(cfg *config.Config) []Command {
 	var commands, own, projects []Command
 	for _, registrant := range r.registrants {
@@ -106,7 +106,7 @@ func (r *Registry) Commands(cfg *config.Config) []Command {
 		}
 	}
 	var out []Command
-	// The names taken so far as they are written, and in any case for the person's own commands, which a name in another case names too
+	// The names taken so far as they are written, and in any case for the user's own commands, which a name in another case names too
 	taken, takenAnyCase := map[string]bool{}, map[string]bool{}
 	for _, command := range slices.Concat(commands, own, projects) {
 		named := func(name string) bool { return taken[name] || command.Own && takenAnyCase[folded(name)] }
@@ -134,7 +134,7 @@ func folded(name string) string {
 	}, name)
 }
 
-// Command of the profile of the settings the text starts with and the argument after its name; false when the text names none
+// Command of the profile of the settings the text starts with and the argument after its name. false when the text names none
 func (r *Registry) Command(cfg *config.Config, text string) (Command, string, bool) {
 	word, argument, _ := strings.Cut(strings.TrimSpace(text), " ")
 	name, ok := strings.CutPrefix(word, "/")

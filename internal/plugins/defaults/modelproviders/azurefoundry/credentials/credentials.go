@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	// How long minting a token may take, and with the browser sign-in in the chain, which waits five minutes for the person
+	// How long minting a token may take, and with the browser sign-in in the chain, which waits five minutes for the user
 	mintWait    = 30 * time.Second
 	browserWait = 6 * time.Minute
 	// How long a status waits for a token
@@ -85,7 +85,7 @@ type minter struct {
 }
 
 // Token kept from the last mint while it lasts, read without waiting for a mint under way. With the failure of the last mint a moment ago
-// while none is kept; false while a mint is under way
+// while none is kept. false while a mint is under way
 func (m *minter) kept() (token, error, bool) {
 	if !m.mu.TryLock() {
 		return token{}, nil, false
@@ -115,7 +115,7 @@ func (s *source) library(account credentials.Account) msal {
 	}
 }
 
-// Way the account signs in: its own, else its provider's, else with an API key
+// Way the account signs in: its own, otherwise its provider's, otherwise with an API key
 func Mode(account credentials.Account) string {
 	for _, mode := range []string{account.Fields.GetString(azurefoundryconfig.AuthMode), account.Provider.Settings.GetString(azurefoundryconfig.AuthMode)} {
 		if mode = strings.ToLower(strings.TrimSpace(mode)); mode != "" {
@@ -130,7 +130,7 @@ func scopeOf(setting string) string {
 	return cmp.Or(strings.TrimSpace(setting), azurefoundryconfig.DefaultScope)
 }
 
-// Variables of the account's profile, its own service principal's fields standing in for theirs; a variable the provider ignores reads
+// Variables of the account's profile, its own service principal's fields standing in for theirs. A variable the provider ignores reads
 // as unset. Whether the account has a service principal of its own
 func env(account credentials.Account) (environment, bool) {
 	owned := false
@@ -253,7 +253,7 @@ func probe(ctx context.Context, m *minter, timeout time.Duration) (token, bool, 
 	}
 }
 
-// Who a token signs in as: the user, else the application of a service principal or managed identity
+// Who a token signs in as: the user, otherwise the application of a service principal or managed identity
 func identity(value string) string {
 	claims := credentials.Claims(value)
 	return cmp.Or(credentials.Identity(value), credentials.Text(claims["appid"]), credentials.Text(claims["azp"]))
@@ -308,7 +308,7 @@ func (s *source) signer(m *minter) func(request *http.Request, body []byte) erro
 	}
 }
 
-// Whether a request needs an Entra token minted first: none is kept, or the one kept is near expiry or past its refresh_on; never while a
+// Whether a request needs an Entra token minted first: none is kept, or the one kept is near expiry or past its refresh_on. Never while a
 // token is being minted, nor a moment after minting failed
 func (s *source) Due(account credentials.Account) bool {
 	if account.Spec() != azurefoundryconfig.Name || Mode(account) != azurefoundryconfig.EntraID {
@@ -361,7 +361,7 @@ func (s *source) Why(account credentials.Account) (string, bool) {
 	return "", false
 }
 
-// Endpoint, scope and tenant of an Entra sign-in, and the token kept from the last mint; under a check the person asked for, whether a
+// Endpoint, scope and tenant of an Entra sign-in, and the token kept from the last mint. Under a check the user asked for, whether a
 // token can be minted now, waiting at most ten seconds
 func (s *source) Report(ctx context.Context, account credentials.Account) ([]credentials.Detail, bool) {
 	if account.Spec() != azurefoundryconfig.Name || Mode(account) != azurefoundryconfig.EntraID {

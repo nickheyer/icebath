@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Wait before an outside clock that ended is started again, the scheduler's own clock deciding meanwhile; how long claims hold, how early a
+// Wait before an outside clock that ended is started again, the scheduler's own clock deciding meanwhile. How long claims hold, how early a
 // fire owns its occurrence and how late a job that runs once is still fired here are alpha's, in cron/clocks
 const clockRetry = time.Minute
 
@@ -105,7 +105,7 @@ func (s *Scheduler) Driving(profile string) Driving {
 	return Driving{Clock: d.clock, Since: d.since, Fired: d.fired, Failure: d.failure, Ended: d.ended}
 }
 
-// Starts the outside clock for the profile unless it runs, after the claims a process that ended left are let go of; a clock of another
+// Starts the outside clock for the profile unless it runs, after the claims a process that ended left are let go of. A clock of another
 // name deciding for it before is stopped first, and one that ended on its own of late is left until its wait is over
 func (s *Scheduler) drive(ctx context.Context, cfg *config.Config, clock runner.Clock) {
 	profile := cfg.Profile()
@@ -131,12 +131,12 @@ func (s *Scheduler) drive(ctx context.Context, cfg *config.Config, clock runner.
 		s.mu.Lock()
 		d.failure, d.ended = cmp.Or(failure, "it stopped on its own"), time.Now()
 		s.mu.Unlock()
-		log.Warn().Str("profile", profile).Str("scheduler", clock.Name).Msg("An outside scheduler of jobs stopped: " + d.failure)
+		log.Warn().Str("profile", profile).Str("scheduler", clock.Name).Msg("An external job scheduler stopped: " + d.failure)
 	}()
 }
 
 // Recovers what fires of a process that ended left, then has the clock decide for the profile until it ends, answering why it ended on
-// its own; a panic of the clock is its failure too
+// its own. A panic of the clock is its failure too
 func (s *Scheduler) decide(ctx context.Context, cfg *config.Config, clock runner.Clock, d *drive) (failure string) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -153,7 +153,7 @@ func (s *Scheduler) decide(ctx context.Context, cfg *config.Config, clock runner
 	}
 	if recovered > 0 {
 		log.Warn().Str("profile", cfg.Profile()).Str("scheduler", clock.Name).Int("fires", recovered).
-			Msg("Fires of scheduled jobs a process that ended left were let go of")
+			Msg("Scheduled job fires left by an exited process were released")
 	}
 	if err := clock.Run(ctx, cfg, &fires{scheduler: s, config: cfg, drive: d}); err != nil {
 		return err.Error()
@@ -246,7 +246,7 @@ func (s *Scheduler) unclaim(cfg *config.Config, id, by string) {
 		}
 		return nil
 	}); err != nil {
-		log.Debug().Str("profile", cfg.Profile()).Str("job", id).Err(err).Msg("Could not let go of the claim of a fire of a scheduled job")
+		log.Debug().Str("profile", cfg.Profile()).Str("job", id).Err(err).Msg("Could not release the claim on a scheduled job fire")
 	}
 }
 
@@ -283,7 +283,7 @@ func (f *fires) Claim(ctx context.Context, id string, force, manual bool) (*runn
 		if err != nil || job.State == Completed || !force && !job.Runnable() || store.held(job, now) {
 			return jobs, nil
 		}
-		// A fire of a job a provider's limit holds waits for the hold to end (outages.go); one by hand or forced goes
+		// A fire of a job a provider's limit holds waits for the hold to end (outages.go). One by hand or forced goes
 		if !force && !manual && f.scheduler.Holding(f.config, job) != nil {
 			return jobs, nil
 		}
@@ -365,7 +365,7 @@ func (s *Scheduler) changed(cfg *config.Config) {
 		}
 		if err != nil {
 			log.Warn().Str("profile", cfg.Profile()).Str("scheduler", clock.Name).Err(err).
-				Msg("An outside scheduler was not told the jobs changed")
+				Msg("An external scheduler was not notified about job changes")
 		}
 	})
 }

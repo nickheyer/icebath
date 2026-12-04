@@ -12,7 +12,7 @@ import (
 const Key = "providers"
 
 // The item of a provider's Models that offers none of its models in the model list, the models after it kept for when it is listed
-// again; it starts with @, which no model id does
+// again. It starts with @, which no model id does
 const NoModels = "@none"
 
 // Names of the settings of one provider, below its name
@@ -50,7 +50,7 @@ const (
 	// Headers every request to it carries, over the built in ones, and the query parameters every request address carries
 	ExtraHeaders = "extra_headers"
 	ExtraQuery   = "extra_query"
-	// Header its requests carry the session id in, for a server that keeps a session on one backend; empty for none
+	// Header its requests carry the session id in, for a server that keeps a session on one backend. Empty for none
 	AffinityHeader = "session_affinity_header"
 	// API its requests take, the kind's own when empty
 	APIMode = "api_mode"
@@ -59,8 +59,13 @@ const (
 	Args    = "args"
 )
 
-// Value of Account that has the accounts marked to take turns take turns, each new session taking the one with the fewest sessions on it
-const Rotation = "@rotate"
+// Values of Account that name no one account. Sequential, the default, tries the accounts in order and goes on to the next when one
+// reaches its limit. Rotation has the accounts marked to take turns take turns, each new session taking the one with the fewest sessions
+// on it
+const (
+	Sequential = "@sequential"
+	Rotation   = "@rotate"
+)
 
 // What a provider held to one account does at its limit
 const (
@@ -89,7 +94,7 @@ const (
 // provider's page
 func Rotations() []config.Setting {
 	return []config.Setting{
-		{Key: OnExhausted, Title: "At account limit", About: "What to do when the active account reaches its limit.", Default: Fail,
+		{Key: OnExhausted, Title: "Account limit", About: "What to do when the active account reaches its limit.", Default: Fail,
 			Custom: true, Options: config.Options(config.Option{Value: Fail, Title: "Stop"},
 				config.Option{Value: Rotate, Title: "Switch", About: "Switch accounts"})},
 		{Key: Ignored, Title: "Excluded sources", About: "Exclude these environment variables and programs from credential detection.", Default: []string{},
@@ -104,7 +109,7 @@ func Kept(keyed bool) []config.Setting {
 		{Key: InRotation, Title: "Rotation", About: "Include this account in automatic account selection.", Default: false, Custom: true},
 		{Key: Program, Title: "Program", About: "Local program that supplies this account's sign-in.", Default: "", Empty: true,
 			Internal: true, Custom: true},
-		{Key: Priority, Title: "Order", About: "Account priority; lower values are tried first.", Default: 0, Internal: true,
+		{Key: Priority, Title: "Order", About: "Account priority. Lower values are tried first.", Default: 0, Internal: true,
 			Custom: true},
 		{Key: SignIn, Title: "Signed in with", About: "Extension used to sign in.", Default: "", Empty: true,
 			Internal: true, Custom: true},
@@ -115,7 +120,7 @@ func Kept(keyed bool) []config.Setting {
 	}
 	if keyed {
 		settings = append(settings, config.Setting{Key: KeyEnv, Title: "Variable", About: "Environment variable containing the API key.",
-			Help: "Overrides a key saved here.", Default: "", Custom: true})
+			Help: "Overrides the saved key.", Default: "", Custom: true})
 	}
 	return settings
 }
@@ -145,7 +150,7 @@ func Under(prefix string, settings []config.Setting) []config.Setting {
 	return out
 }
 
-// Settings every provider keeps, with the defaults of its kind; own says its address is the person's to give, as a server of their own's
+// Settings every provider keeps, with the defaults of its kind. Own says its address is the user's to give, as a server of their own's
 // is, which its page then shows among its options. accounts gives the provider's accounts by name with their titles
 func Instance(kind, title, base, baseEnv, model string, own bool, accounts func() []config.Option) []config.Setting {
 	var env []string
@@ -158,9 +163,10 @@ func Instance(kind, title, base, baseEnv, model string, own bool, accounts func(
 		{Key: DefaultModel, Title: "Default model", Default: model, Picks: PickModel, Custom: true},
 		{Key: Models, Title: "Models", About: "Models available in the picker.",
 			Help: "Leave empty to include all listed models.", Default: []string{}, Empty: true, Picks: PickModel, Custom: true},
-		{Key: Account, Title: "Account", About: "Account used for requests.", Default: "", Names: accounts, Picks: PickAccount,
+		{Key: Account, Title: "Account", About: "Account used for requests.", Default: Sequential, Names: accounts, Picks: PickAccount,
 			Custom: true, Options: func() []config.Option {
-				return append([]config.Option{{Title: "Sequential", About: "Try accounts in order; switch when one reaches its limit"},
+				return append([]config.Option{
+					{Value: Sequential, Title: "Sequential", About: "Try accounts in order and switch when one reaches its limit"},
 					{Value: Rotation, Title: "Rotation", About: "Distribute sessions across participating accounts"}}, accounts()...)
 			}},
 		{Key: BaseURL, Title: "Address", About: "Provider API endpoint.",

@@ -75,7 +75,7 @@ type Unresolved struct {
 type Supply struct {
 	// Whether the name has a value there for the profile of the settings
 	Has func(values *Config, name string) bool
-	// Where a person gives one, as a sentence names it after "in", such as the Values of MCP servers
+	// Where a user gives one, as a sentence names it after "in", such as the Values of MCP servers
 	Where string
 }
 
@@ -127,13 +127,13 @@ func (c *Config) Unresolved(setting Setting, value any) []Unresolved {
 	return out
 }
 
-// What a person reads of the references in a value of the setting that stand for nothing, empty when there are none: which variables are
+// What a user reads of the references in a value of the setting that stand for nothing, empty when there are none: which variables are
 // not set and where they are looked for, and which secret stores config.yaml can't read. It never says the value of a variable that is set
 func (c *Config) Unset(setting Setting, value any) string {
 	return c.Note(setting, c.Unresolved(setting, value))
 }
 
-// What a person reads of the references of a value of the setting that Unresolved found to stand for nothing, as Unset says it: for whoever
+// What a user reads of the references of a value of the setting that Unresolved found to stand for nothing, as Unset says it: for whoever
 // found them already
 func (c *Config) Note(setting Setting, unresolved []Unresolved) string {
 	var names, stores []string
@@ -181,7 +181,7 @@ func referenced(body string) string {
 }
 
 // Value with every reference in its text replaced by the variable it names, a reference to a variable that isn't set kept as written. One
-// written ${env:NAME}, which names the environment alone, is told once with where the variable is looked for; a bare ${NAME} is not, as
+// written ${env:NAME}, which names the environment alone, is told once with where the variable is looked for. A bare ${NAME} is not, as
 // the reader of a setting may put in a value of its own for it (Supply)
 func (c *core) expand(value any, lookup func(name string) (string, bool), where func() string) any {
 	switch v := value.(type) {
@@ -205,7 +205,7 @@ func (c *core) expand(value any, lookup func(name string) (string, bool), where 
 			}
 			if strings.HasPrefix(inner, "env:") {
 				if place := where(); c.once("unset", raw, place) {
-					log.Warn().Msgf("Config ref %q: %s is not set (check %s); keeping the literal placeholder", raw, name, place)
+					log.Warn().Msgf("Config ref %q: %s is not set (check %s), keeping the literal placeholder", raw, name, place)
 				}
 			}
 			return raw

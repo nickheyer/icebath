@@ -29,7 +29,7 @@ func Recordings() string { return filepath.Join(os.TempDir(), "icebath_voice") }
 func recordingPath(ext string) (string, error) {
 	dir := Recordings()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("The folder recordings are kept in could not be made. The error was: %s.", strings.TrimSuffix(err.Error(), "."))
+		return "", fmt.Errorf("The recordings folder could not be created. The error was: %s.", strings.TrimSuffix(err.Error(), "."))
 	}
 	return filepath.Join(dir, "recording_"+time.Now().Format("20060102_150405.000")+"_"+strs.Random(6)+"."+ext), nil
 }
@@ -374,9 +374,9 @@ func (r *audioRecorder) ensure(pa portaudio.Audio) error {
 		}
 		opened = nil
 		if attempt > 0 || !strings.Contains(strings.ToLower(err.Error()), "timed out") {
-			return fmt.Errorf("The microphone did not open: %s. Check that a microphone is plugged in and that icebath may use it.", strings.TrimSuffix(err.Error(), "."))
+			return fmt.Errorf("The microphone did not open: %s. Check that a microphone is connected and that icebath has permission to use it.", strings.TrimSuffix(err.Error(), "."))
 		}
-		log.Info().Msg("Audio input stream start timed out; retrying once")
+		log.Info().Msg("Audio input stream start timed out, retrying once")
 	}
 	r.mu.Lock()
 	r.stream = opened
@@ -546,7 +546,7 @@ func (r *audioRecorder) shutdown() {
 	log.Info().Msg("AudioRecorder shut down")
 }
 
-// The Termux:API recorder where it can capture, else PortAudio's
+// The Termux:API recorder where it can capture, otherwise PortAudio's
 func newRecorder(live func(ctx context.Context, rate int) *liveSession) recorder {
 	base := limits{threshold: speechconfig.DefaultSilence, duration: speechconfig.DefaultSilenceSecs, live: live}
 	if termuxCapture() {

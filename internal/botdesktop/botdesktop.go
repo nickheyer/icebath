@@ -1,5 +1,5 @@
 // The Bot Desktop: each profile's own headless screen, a TigerVNC and Xfce desktop on this machine or inside the terminal backend's
-// sandbox, that computer use and the browser drive and that a person can take over, the agent's actions refused until they hand it back
+// sandbox, that computer use and the browser drive and that a user can take over, the agent's actions refused until they hand it back
 package botdesktop
 
 import (
@@ -95,7 +95,7 @@ func New(cfg *config.Config, host *terminal.Terminal, b *browser.Browser) *Deskt
 		listeners: map[int]func(*config.Config, Event){}}
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (d *Desktop) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = d
@@ -295,7 +295,7 @@ func (d *Desktop) look(ctx context.Context, cfg *config.Config) {
 	d.tell(cfg, Event{Kind: Runtime, Running: running, Display: display, Lease: d.Lease(cfg)})
 }
 
-// One line telling the agent of its screen: running on a display with who holds it, or no longer running; empty for a running screen
+// One line telling the agent of its screen: running on a display with who holds it, or no longer running. Empty for a running screen
 // whose display or holder is not known
 func Note(running bool, display, holder string) string {
 	if !running {
@@ -348,7 +348,7 @@ func (d *Desktop) Delete(profile string) error {
 }
 
 // Watches from now the screen of the profile icebath uses, one that ever ran: its launcher leaves the idle stop to this process while it
-// runs, and a person's hold the launcher judged abandoned as it stopped the screen with no icebath running is handed back
+// runs, and a user's hold the launcher judged abandoned as it stopped the screen with no icebath running is handed back
 func (d *Desktop) Use(profile string) error {
 	if cfg := d.config.In(profile); fsx.IsDir(StateDir(cfg)) {
 		d.watch(cfg)

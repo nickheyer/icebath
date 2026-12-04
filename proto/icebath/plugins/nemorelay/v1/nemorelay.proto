@@ -30,7 +30,7 @@ message ProfileRequest {
 
 // How NeMo Relay stands for one profile
 message Standing {
-  // The person turned it on
+  // The user turned it on
   bool on = 1;
   // stopped, installing, starting, running, waiting or broken, why when it is not running, and since when
   string phase = 2;
@@ -43,7 +43,7 @@ message Standing {
   // absent, current, outdated, broken or unsupported: how its Python set stands on this computer, and why it can't be installed here
   string installed = 8;
   string unsupported = 9;
-  // active, disabled, foreign, failed or empty before an activation, and what a person reads of it
+  // active, disabled, foreign, failed or empty before an activation, and what a user reads of it
   string plugins_state = 10;
   string plugins_said = 11;
   repeated Plugin plugins = 12;

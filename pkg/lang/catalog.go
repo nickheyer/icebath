@@ -19,7 +19,7 @@ type Entry struct {
 // Whether the entry's words follow a count
 func (e Entry) Plural() bool { return e.Forms != nil }
 
-// Words of the form, those of other when the entry has no such form; the words of an entry that is no plural
+// Words of the form, those of other when the entry has no such form. The words of an entry that is no plural
 func (e Entry) Form(form plural.Form) string {
 	if e.Forms == nil {
 		return e.Text
@@ -128,7 +128,7 @@ type Verb struct {
 }
 
 // Verbs fmt formats an argument with. A percent sign starts a placeholder only where fmt reads one of them after it with no space among
-// its flags; every other percent sign is a percent sign, as "70% of", "80%:" and "100%" at an end are in every language, where fmt alone
+// its flags. Every other percent sign is a percent sign, as "70% of", "80%:" and "100%" at an end are in every language, where fmt alone
 // would read the verbs "% o" and "%:" and a format cut short
 const verbs = "vTtbcdoOqxXUeEfFgGspw"
 
@@ -169,7 +169,7 @@ func percents(format string) []percent {
 }
 
 // The placeholder the percent sign at s starts, the argument before it being the one numbered next from 0, and the number the argument
-// after it has; false where fmt reads no verb of an argument there, an argument numbered wrong, or the space flag
+// after it has. false where fmt reads no verb of an argument there, an argument numbered wrong, or the space flag
 func placeholder(format string, s, next int) (percent, int, bool) {
 	end, i := len(format), s+1
 	var sharp, zero, plus, minus bool

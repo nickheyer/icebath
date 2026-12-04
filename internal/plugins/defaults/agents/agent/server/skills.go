@@ -17,13 +17,13 @@ type runner struct {
 
 func (runner) Sources(*config.Config) []skills.Source { return nil }
 
-// Sends the text to the model as the user's next message of the session, queued behind a reply in progress; display is what the user typed,
+// Sends the text to the model as the user's next message of the session, queued behind a reply in progress. Display is what the user typed,
 // which the session's title and transcript show in place of the text
 func (a *Agent) Submit(ctx context.Context, id, text, display string) error {
 	return a.submit(ctx, id, queued{text: text, display: display})
 }
 
-// Queues the message behind a reply in progress, starting its turn when none runs. The person's own lets what the queue held go; what runs
+// Queues the message behind a reply in progress, starting its turn when none runs. The user's own lets what the queue held go. What runs
 // nobody types into send waits behind what is held, one a run's command line sends among it, which takes what the run asks of its turn.
 // A message whose turn takes a run's settings keeps no record in the store, so a restart never sends it, or picks its turn up, without them
 func (a *Agent) submit(ctx context.Context, id string, message queued) error {

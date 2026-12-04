@@ -43,7 +43,7 @@ func Saving(cfg *config.Config) bool {
 }
 
 // Saves the trajectory of the session as the reply that just ended leaves it: the session's messages as the ShareGPT turns training tools
-// read, headed by the tools it was offered, with its model and whether the reply ended in an answer, every secret masked; added as one line
+// read, headed by the tools it was offered, with its model and whether the reply ended in an answer, every secret masked. Added as one line
 // to the samples of the profile, or its failures
 func (t *Trajectories) Turn(cfg *config.Config, transcript *sessionsv1.Transcript, definitions []map[string]any, model string,
 	completed bool) error {
@@ -72,7 +72,7 @@ func (t *Trajectories) Turn(cfg *config.Config, transcript *sessionsv1.Transcrip
 }
 
 // Adds one line to a file of trajectories under the lock of the file itself, which other programs appending to it take too, so lines of
-// several writers never mix; the file made the owner's alone in a folder that is too
+// several writers never mix. The file made the owner's alone in a folder that is too
 func Append(path string, line []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -125,7 +125,7 @@ type Listed struct {
 	Modified time.Time
 }
 
-// The file with its size, the trajectories it holds and when it last changed; false for one that is gone
+// The file with its size, the trajectories it holds and when it last changed. false for one that is gone
 func List(file File) (Listed, bool) {
 	info, err := os.Stat(file.Path)
 	if err != nil || info.IsDir() {
@@ -165,15 +165,15 @@ func (t *Trajectories) Size(cfg *config.Config) int64 {
 	return total
 }
 
-// Sends a file of trajectories the profile keeps to the person's Hugging Face dataset of trajectories at the path its feature names, each
-// line masked of what must not leave this computer, the profile's secrets among it; what a person is told of it, and whether it went
+// Sends a file of trajectories the profile keeps to the user's Hugging Face dataset of trajectories at the path its feature names, each
+// line masked of what must not leave this computer, the profile's secrets among it. What a user is told of it, and whether it went
 func (t *Trajectories) Upload(ctx context.Context, cfg *config.Config, path string, public bool, token string) (string, bool, error) {
 	path = filepath.Clean(fsx.ExpandHome(strings.TrimSpace(path)))
 	// The files are listed once, as a session saved meanwhile can add one ahead of the file found
 	kept := t.Kept(cfg)
 	i := slices.IndexFunc(kept, func(f File) bool { return f.Path == path })
 	if i < 0 {
-		return "", false, fmt.Errorf("%s is no file of trajectories of the profile. The files are listed on the Trajectories screen.", path)
+		return "", false, fmt.Errorf("%s is not one of the profile's trajectory files. The files are listed on the Trajectories screen.", path)
 	}
 	file := kept[i]
 	data, err := os.ReadFile(path)
@@ -189,8 +189,8 @@ func (t *Trajectories) Upload(ctx context.Context, cfg *config.Config, path stri
 		}
 		decoded, err := jsonx.Decode([]byte(line))
 		if err != nil {
-			return "", false, errors.New("Nothing was uploaded, because a line of the file is no JSON, so its secrets could not be masked " +
-				"safely. Check the file, and upload it once every line reads.")
+			return "", false, errors.New("Nothing was uploaded because one line in the file is not JSON, so its secrets could not be masked " +
+				"safely. Fix the file, then upload it again.")
 		}
 		masked, err := jsonx.Encode(export.Mask(decoded, mask))
 		if err != nil {

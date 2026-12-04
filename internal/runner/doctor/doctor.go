@@ -113,7 +113,7 @@ func (c checks) attempts(_ context.Context, cfg *config.Config) ([]doctor.Findin
 }
 
 // The services of this icebath and of the other icebaths of this computer: one that stays down for good, keeps dying, went past its time
-// to stop or is not ready for long is wrong, and one a person took down is a fact worth knowing; each that icebath can start is started
+// to stop or is not ready for long is wrong, and one a user took down is a fact worth knowing. Each that icebath can start is started
 // by its repair
 func (c checks) services(context.Context, *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
@@ -163,7 +163,7 @@ func (c checks) repair(name, verb string, pid int) func(ctx context.Context) (st
 	}
 }
 
-// Runs that went on without progress past the idle limit; what their results came to is the check of the deliveries
+// Runs that went on without progress past the idle limit. What their results came to is the check of the deliveries
 func (c checks) runs(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	idle := cfg.GetDuration(runnerconfig.Idle)

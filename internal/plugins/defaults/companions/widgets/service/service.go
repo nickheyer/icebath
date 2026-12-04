@@ -40,8 +40,8 @@ const failedFor = time.Minute
 const forgetAfter = time.Hour
 
 // What the weather and the ticker fetch, through the web's client and its checks of every address and redirect and the profile's
-// blocklist, each answer kept for as long as the refresh of its widget and the allowance of its source say; the calls each source with an
-// allowance was made, by profile; and how the last fetch of each widget of a profile went
+// blocklist, each answer kept for as long as the refresh of its widget and the allowance of its source say. The calls each source with an
+// allowance was made, by profile. And how the last fetch of each widget of a profile went
 type Service struct {
 	mu    sync.Mutex
 	kept  map[string]fetched
@@ -81,9 +81,9 @@ func (s *Service) Off(cfg *config.Config, id string) error {
 	return nil
 }
 
-// The weather of the place named, else of Weather place, else of where ipwho.is says this computer is once Locate by address is on, never
-// the address of the computer told without that; fetched anew where asked, else as kept within Weather refresh and never more often than
-// the floor that keeps under Open-Meteo's limits. With a key of a paid plan set, Open-Meteo is asked as its customer
+// The weather of the place named, otherwise of Weather place, otherwise of where ipwho.is says this computer is once Locate by address is
+// on, never the address of the computer told without that. Fetched again where asked, otherwise as kept within Weather refresh and never
+// more often than the floor that keeps under Open-Meteo's limits. With a key of a paid plan set, Open-Meteo is asked as its customer
 func (s *Service) Weather(ctx context.Context, cfg *config.Config, named string, anew bool) (feeds.Weather, error) {
 	weather, err := s.weather(ctx, cfg, named, anew)
 	s.record(cfg, WeatherID, weather.Place, err)
@@ -129,7 +129,7 @@ func (s *Service) weather(ctx context.Context, cfg *config.Config, named string,
 	return feeds.ParseWeather(body, place.Name, imperial)
 }
 
-// Body of the answer of a service of the weather, a refusal or a failure of it said as such; a refusal that explains itself in its body,
+// Body of the answer of a service of the weather, a refusal or a failure of it said as such. A refusal that explains itself in its body,
 // as Open-Meteo's of a question it can't answer, is handed on to be read
 func (s *Service) body(ctx context.Context, cfg *config.Config, service, address string, fresh time.Duration) ([]byte, error) {
 	answer, err := s.get(ctx, cfg, feeds.Ask{URL: address}, fresh, "", feeds.Budget{})
@@ -145,7 +145,7 @@ func (s *Service) body(ctx context.Context, cfg *config.Config, service, address
 	return answer.Body, nil
 }
 
-// What the ticker shows: the symbols named, split at spaces and commas and in upper case, else those of Ticker symbols
+// What the ticker shows: the symbols named, split at spaces and commas and in upper case, otherwise those of Ticker symbols
 func Symbols(cfg *config.Config, named string) []string {
 	symbols := strings.Fields(strings.ReplaceAll(named, ",", " "))
 	if len(symbols) == 0 {
@@ -172,7 +172,7 @@ func Listed(cfg *config.Config) []feeds.Source {
 	return out
 }
 
-// Why a listed source is passed over: switched off, its terms forbidding programs; or needing a key that is not set
+// Why a listed source is passed over: switched off, its terms forbidding programs. Or needing a key that is not set
 const (
 	SwitchedOff = "switched off"
 	NeedsKey    = "needs a key"
@@ -245,8 +245,8 @@ func (a Asked) Why() error {
 	return errors.New(strings.Join(said, " "))
 }
 
-// The prices of each symbol from the first of the sources asked that has it, fetched anew where asked, else as kept within Ticker refresh
-// and the time a source's allowance asks for the symbols; an error where there is nothing to ask
+// The prices of each symbol from the first of the sources asked that has it, fetched again where asked, otherwise as kept within Ticker
+// refresh and the time a source's allowance asks for the symbols. An error where there is nothing to ask
 func (s *Service) Quotes(ctx context.Context, cfg *config.Config, symbols []string, anew bool) ([]Asked, error) {
 	if len(symbols) == 0 {
 		err := errors.New("Name a symbol: /ticker AAPL, or set Ticker symbols in /settings, under Widgets.")
@@ -291,7 +291,7 @@ func (s *Service) Quotes(ctx context.Context, cfg *config.Config, symbols []stri
 }
 
 // The quote of one source, with the key set for it, its prices of the day fetched apart where it keeps them apart and kept at least as long
-// as it asks; a failure of those leaves the quote without its sparkline
+// as it asks. A failure of those leaves the quote without its sparkline
 func (s *Service) quote(ctx context.Context, cfg *config.Config, source feeds.Source, symbol, spelled string,
 	fresh time.Duration) (feeds.Quote, error) {
 	key := strings.TrimSpace(cfg.GetString(widgetsconfig.SourceKey(source.Name)))
@@ -313,7 +313,7 @@ func (s *Service) quote(ctx context.Context, cfg *config.Config, source feeds.So
 	return quote, nil
 }
 
-// The errors as one, their sentences one after another; a lone one as it is, and nil for none
+// The errors as one, their sentences one after another. A lone one as it is, and nil for none
 func Joined(errs []error) error {
 	switch len(errs) {
 	case 0:
@@ -342,9 +342,9 @@ func (s *Service) record(cfg *config.Config, id, shown string, err error) {
 	s.last[cfg.Profile()+" "+id] = Outcome{At: time.Now(), Shown: shown, Err: err}
 }
 
-// The answer of the question for the profile: as it was fetched within fresh, else fetched again. A refusal or a failure of the service,
-// or no answer at all, is kept a minute at most before it is asked again; a 404, a symbol the source does not know, as long as an answer.
-// A source with an allowance is asked only while the calls of the last minute and the last day leave room, what was kept answering
+// The answer of the question for the profile: as it was fetched within fresh, otherwise fetched again. A refusal or a failure of the
+// service, or no answer at all, is kept a minute at most before it is asked again. A 404, a symbol the source does not know, as long as an
+// answer. A source with an allowance is asked only while the calls of the last minute and the last day leave room, what was kept answering
 // meanwhile. An address the profile's blocklist refuses is never asked, whatever was kept
 func (s *Service) get(ctx context.Context, cfg *config.Config, ask feeds.Ask, fresh time.Duration, source string,
 	budget feeds.Budget) (feeds.Answer, error) {
@@ -412,7 +412,7 @@ func (s *Service) spend(who string, budget feeds.Budget) bool {
 }
 
 // Fetches the question through the web's client, its answer read to a megabyte whatever its status, which the reader of the service
-// weighs; an error only where no answer came, said without the address, which may carry a key
+// weighs. An error only where no answer came, said without the address, which may carry a key
 func fetch(ctx context.Context, cfg *config.Config, ask feeds.Ask) (feeds.Answer, error) {
 	site := "the service"
 	if parsed, err := url.Parse(ask.URL); err == nil {

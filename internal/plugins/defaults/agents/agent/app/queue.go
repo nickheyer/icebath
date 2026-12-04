@@ -16,13 +16,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Page of the messages the person sent that the agent has not read yet in a window's session
+// Page of the messages the user sent that the agent has not read yet in a window's session
 const queueScreen = "queue"
 
 // Messages the queue dock lists at most before it says how many more wait
 const queueDockRows = 3
 
-// Names in quotes as a person lists them
+// Names in quotes as a user lists them
 func quotedNames(names []string) string {
 	quoted := make([]string, len(names))
 	for i, name := range names {
@@ -31,7 +31,7 @@ func quotedNames(names []string) string {
 	return strs.And(quoted)
 }
 
-// Where a message the person sent is, in plain words: steering the reply and who read it so far, queued after it, or held
+// Where a message the user sent is, in plain words: steering the reply and who read it so far, queued after it, or held
 func whereIs(p *agentv1.Pending) string {
 	switch p.GetState() {
 	case agentv1.PendingState_PENDING_STATE_STEERING:
@@ -49,7 +49,7 @@ func whereIs(p *agentv1.Pending) string {
 }
 
 // The rows above the prompt that list the messages the agent has not read yet, at most limit of them: the head with how many wait, then
-// as many of them as fit with where each is, the last row saying how many more wait when not all fit; the head alone when only it fits
+// as many of them as fit with where each is, the last row saying how many more wait when not all fit. The head alone when only it fits
 func (c *chat) queueDock(w, limit int) []string {
 	waiting := c.log.queued.GetMessages()
 	if len(waiting) == 0 || limit < 1 {
@@ -86,7 +86,7 @@ func holds(waiting []*agentv1.Pending) bool {
 }
 
 // /queue alone or with list opens the page of the waiting messages, and /queue edit N puts message N in the prompt, sending it changing the
-// message in its place; with anything else the command goes to the server
+// message in its place. With anything else the command goes to the server
 func (c *chat) queue(argument string) (tea.Cmd, bool) {
 	words := strings.Fields(argument)
 	switch {
@@ -136,7 +136,7 @@ func (c *chat) requeued(text string) tea.Cmd {
 	})
 }
 
-// Page of the messages the person sent that the agent has not read yet in a window's session: each one to change, take out, move, add to the
+// Page of the messages the user sent that the agent has not read yet in a window's session: each one to change, take out, move, add to the
 // reply running or send now, and all of them to take out
 type queueBoard struct {
 	chat    *chat
@@ -208,7 +208,7 @@ func (b *queueBoard) follow(queue *agentv1.Queue) {
 	b.list.Refresh()
 }
 
-// What a change of the queue answers: what the person is told, and the messages that wait after it
+// What a change of the queue answers: what the user is told, and the messages that wait after it
 type queueChange struct {
 	said    string
 	waiting []*agentv1.Pending

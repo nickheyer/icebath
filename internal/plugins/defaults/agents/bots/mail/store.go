@@ -34,7 +34,7 @@ const lockWait = 10 * time.Second
 type Store struct {
 	// Settings every profile shares, whose folder holds the file
 	config *config.Config
-	// Host that tells the person when the file was set aside
+	// Host that tells the user when the file was set aside
 	host *runner.Runner
 	// Held while the file is opened or closed, and over the fields below
 	mu sync.Mutex
@@ -84,7 +84,7 @@ func (s *Store) Release() error {
 	return s.Close()
 }
 
-// Takes the file up again once a restore wrote over it, opened anew the next time it is needed
+// Takes the file up again once a restore wrote over it, opened again the next time it is needed
 func (s *Store) Reopen() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -103,7 +103,7 @@ func (s *Store) shut() error {
 	db := s.db
 	s.db = nil
 	if _, err := db.Exec("PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
-		log.Debug().Err(err).Msg("The write-ahead log of the bots was not passed into their file as it closed")
+		log.Debug().Err(err).Msg("The bot message store's write-ahead log was not checkpointed on close")
 	}
 	return db.Close()
 }
@@ -120,7 +120,7 @@ func (t *tx) stamp() int64 {
 }
 
 // Runs the change in one IMMEDIATE transaction, tried again while another writer holds the lock up to the lock wait. The change may run
-// more than once, so it sets what it gives back anew each time
+// more than once, so it sets what it gives back again each time
 func (s *Store) write(ctx context.Context, change func(t *tx) error) error {
 	db, err := s.open(ctx)
 	if err != nil {
@@ -148,7 +148,7 @@ func (s *Store) write(ctx context.Context, change func(t *tx) error) error {
 			return plainly(s.Path(), err)
 		}
 		if time.Since(start) >= lockWait {
-			log.Warn().Dur("wait", lockWait).Msg("The file of the bots stayed locked by another writer for the whole lock wait")
+			log.Warn().Dur("wait", lockWait).Msg("The bot message file stayed locked by another writer for the whole lock wait")
 			return ErrBusy
 		}
 		if err := pause(ctx); err != nil {
@@ -199,7 +199,7 @@ func contended(err error) bool {
 	return strings.Contains(text, "database is locked") || strings.Contains(text, "database is busy")
 }
 
-// Failure of SQLite on the file of the bots said so a person can act on it, by what SQLite reported; any other failure as it is
+// Failure of SQLite on the file of the bots said so a user can act on it, by what SQLite reported. Any other failure as it is
 func plainly(path string, err error) error {
 	var problem *sqlite.Error
 	if !errors.As(err, &problem) {
@@ -209,25 +209,25 @@ func plainly(path string, err error) error {
 	case 5, 6:
 		return ErrBusy
 	case 3, 8, 23:
-		return fmt.Errorf("icebath can't write the messages of the bots, because their file %s or the folder it is in is read-only for "+
+		return fmt.Errorf("icebath can't write bot messages because the file %s or its folder is read-only for "+
 			"your user. Make them writable, then try again.", path)
 	case 10:
-		return fmt.Errorf("The disk that holds the messages of the bots reported an error as their file %s was read or written. Check the "+
+		return fmt.Errorf("The disk reported an error while reading or writing the bot message file %s. Check the "+
 			"disk, then try again.", path)
 	case 11, 26:
-		return fmt.Errorf("The file %s of the messages of the bots is damaged. Move it aside, then open the bots again: their messages "+
-			"start empty.", path)
+		return fmt.Errorf("The bot message file %s is damaged. Move it away, then open the bots again. The message store "+
+			"starts empty.", path)
 	case 13:
-		return fmt.Errorf("The disk that holds the messages of the bots is full. Free some space in %s, then try again.", filepath.Dir(path))
+		return fmt.Errorf("The disk with the bot messages is full. Free some space in %s, then try again.", filepath.Dir(path))
 	case 14:
-		return fmt.Errorf("icebath can't open the file %s of the messages of the bots. Check that the folder %s is there and that your "+
+		return fmt.Errorf("icebath can't open the bot message file %s. Check that the folder %s exists and that your "+
 			"user may write to it.", path, filepath.Dir(path))
 	}
 	return err
 }
 
 // Connections to the file of the bots, opened the first time they are needed: the folder made owner only, a damaged file or one of
-// another layout moved aside with the person told, and the file brought into the shape of the schema, one icebath of this computer at a
+// another layout moved aside with the user told, and the file brought into the shape of the schema, one icebath of this computer at a
 // time
 func (s *Store) open(ctx context.Context) (*sql.DB, error) {
 	s.mu.Lock()
@@ -240,26 +240,26 @@ func (s *Store) open(ctx context.Context) (*sql.DB, error) {
 	}
 	folder, path := s.Folder(), s.Path()
 	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return nil, fmt.Errorf("The folder %s of the bots can't be made: %s Check that your user may write there.", folder,
+		return nil, fmt.Errorf("The bots folder %s can't be created: %s Check that your user can write there.", folder,
 			strs.Sentence(err.Error()))
 	}
 	var db *sql.DB
 	err := sqlitex.FirstOpen(path, 5*time.Second, func(locked bool) error {
 		if !locked {
-			log.Warn().Str("path", path).Msg("The lock of the first open of the bots was not taken within 5s; opening without it, and a " +
-				"damaged file or one of another version is left in place")
+			log.Warn().Str("path", path).Msg("The bot store's first-open lock was not acquired within 5s. Opening without it, and a " +
+				"damaged or incompatible file is left in place")
 		} else if kind, size, err := sqlitex.Damaged(path); err != nil {
 			return err
 		} else if kind != "" {
 			backup, err := sqlitex.Aside(path, kind)
 			if err != nil {
-				return fmt.Errorf("The file of the messages of the bots is damaged, and it could not be moved aside: %s Move %s somewhere "+
+				return fmt.Errorf("The bot message file is damaged, and it could not be moved away: %s Move %s somewhere "+
 					"else, then open the bots again.", strs.Sentence(err.Error()), path)
 			}
-			log.Error().Int64("bytes", size).Str("backup", backup).Msg("The file of the bots was damaged, so it was moved aside and their " +
-				"messages start empty")
-			s.host.Tell(s.config, fmt.Sprintf("The file of the messages of the bots was damaged, so it was moved aside to %s. Their "+
-				"messages start empty.", backup))
+			log.Error().Int64("bytes", size).Str("backup", backup).Msg("The bot message file was damaged, so it was moved away and the " +
+				"message store starts empty")
+			s.host.Tell(s.config, fmt.Sprintf("The bot message file was damaged, so it was moved to %s. The "+
+				"message store starts empty.", backup))
 		}
 		var err error
 		db, err = s.connect(ctx, path)
@@ -267,17 +267,17 @@ func (s *Store) open(ctx context.Context) (*sql.DB, error) {
 			return err
 		}
 		if !locked {
-			return errors.New("The messages of the bots were kept by another version of icebath, and another icebath is setting them up " +
+			return errors.New("The bot messages were written by another icebath version, and another icebath is migrating them " +
 				"right now. Try again in a moment.")
 		}
 		backup, err := sqlitex.Aside(path, sqlitex.OtherVersion)
 		if err != nil {
-			return fmt.Errorf("The messages of the bots were kept by another version of icebath, and their file could not be moved aside: "+
+			return fmt.Errorf("The bot messages were written by another icebath version, and the file could not be moved away: "+
 				"%s Move %s somewhere else, then open the bots again.", strs.Sentence(err.Error()), path)
 		}
-		log.Warn().Str("backup", backup).Msg("The file of the bots has another layout, so it was moved aside and their messages start empty")
-		s.host.Tell(s.config, fmt.Sprintf("The messages of the bots were kept by another version of icebath, so their file was moved "+
-			"aside to %s. Their messages start empty.", backup))
+		log.Warn().Str("backup", backup).Msg("The bot message file has another layout, so it was moved away and the message store starts empty")
+		s.host.Tell(s.config, fmt.Sprintf("The bot messages were written by another icebath version, so the file was moved "+
+			"to %s. The message store starts empty.", backup))
 		db, err = s.connect(ctx, path)
 		return err
 	})
@@ -327,7 +327,7 @@ func (s *Store) prepare(ctx context.Context, db *sql.DB, path string) error {
 		return err
 	}
 	if id != 0 && id != application {
-		return fmt.Errorf("The file %s is not the file of the messages of icebath's bots. Move it aside, then open the bots again.", path)
+		return fmt.Errorf("The file %s is not icebath's bot message file. Move it away, then open the bots again.", path)
 	}
 	want, err := sqlitex.Declare(ctx, schema)
 	if err != nil {
@@ -354,7 +354,7 @@ func (s *Store) prepare(ctx context.Context, db *sql.DB, path string) error {
 			remade[i] = o.Name
 		}
 		log.Info().Str("path", path).Strs("added", plan.Added).Strs("remade", remade).
-			Msg("Brought the file of the bots into the current layout")
+			Msg("Migrated the bot message file to the current layout")
 	}
 	if _, err := begun.ExecContext(ctx, schema); err != nil {
 		return err
@@ -373,8 +373,8 @@ func walMode(ctx context.Context, db *sql.DB) bool {
 	return db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode) == nil && strings.EqualFold(mode, "wal")
 }
 
-// Puts the file in write-ahead log mode, else, where its file system can't keep one, in delete mode with a warning once. A file that keeps
-// a log stays as it is, and one another icebath holds open in delete mode stays in it, as SQLite changes the mode only while no other
+// Puts the file in write-ahead log mode, otherwise, where its file system can't keep one, in delete mode with a warning once. A file that
+// keeps a log stays as it is, and one another icebath holds open in delete mode stays in it, as SQLite changes the mode only while no other
 // connection uses the file. Called holding the lock of the store
 func (s *Store) journal(ctx context.Context, db *sql.DB, path string) error {
 	if walMode(ctx, db) {
@@ -386,13 +386,13 @@ func (s *Store) journal(ctx context.Context, db *sql.DB, path string) error {
 	case err == nil && strings.EqualFold(mode, "wal"):
 		return nil
 	case err != nil && contended(err):
-		log.Debug().Str("path", path).Msg("The file of the bots is held open in delete mode by another icebath, so it stays in that mode")
+		log.Debug().Str("path", path).Msg("Another icebath has the bot message file open in delete mode, so it stays in that mode")
 		return nil
 	}
 	if !s.warned {
 		s.warned = true
 		log.Warn().Str("path", path).Str("mode", mode).Err(err).
-			Msg("The file of the bots can't keep a write-ahead log where it is, so it uses a delete journal, slower but working")
+			Msg("The bot message file's location does not support a write-ahead log, so it uses a slower delete journal")
 	}
 	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=DELETE"); err != nil && !contended(err) {
 		return err

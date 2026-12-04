@@ -108,7 +108,7 @@ func (c *companion) pick(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	return tui.Call(hub, func() (*petv1.ListResponse, error) {
 		return c.service.List(kit.Env.Ctx, &petv1.ListRequest{Profile: ask.Profile})
 	}, func(listed *petv1.ListResponse) tea.Cmd {
-		choices := append([]tui.Choice{}, ask.First...)
+		var choices []tui.Choice
 		for _, p := range listed.GetPets() {
 			detail := p.GetDescription()
 			if p.GetHatched() {

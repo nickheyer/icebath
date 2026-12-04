@@ -7,7 +7,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// What now holds past before: each counter and cost less before's, the status, source and pricing of the cost those of now; all of now when
+// What now holds past before: each counter and cost less before's, the status, source and pricing of the cost those of now. All of now when
 // before is nil
 func Since(now, before *sessionsv1.Usage) *sessionsv1.Usage {
 	return &sessionsv1.Usage{Input: now.GetInput() - before.GetInput(), Output: now.GetOutput() - before.GetOutput(),
@@ -38,8 +38,9 @@ func Empty(used *sessionsv1.Usage) bool {
 	return used.GetApiCalls() == 0 && used.GetInput()+used.GetOutput()+used.GetCacheRead()+used.GetCacheWrite() == 0
 }
 
-// A session's whole usage split by who made the calls: its own model calls, the turns the voice mode model ran counted among them; what each
-// task of the helper models took, the tasks that took nothing left out; and the helpers' together. The whole counts the helpers' calls too
+// A session's whole usage split by who made the calls: its own model calls, the turns the voice mode model ran counted among them. What
+// each task of the helper models took, the tasks that took nothing left out. And the helpers' together. The whole counts the helpers' calls
+// too
 func Split(whole *sessionsv1.Usage, helpers map[string]*sessionsv1.Usage) (*sessionsv1.Usage, map[string]*sessionsv1.Usage, *sessionsv1.Usage) {
 	byTask := map[string]*sessionsv1.Usage{}
 	aux := &sessionsv1.Usage{}

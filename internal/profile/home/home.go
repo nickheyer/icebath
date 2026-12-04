@@ -1,4 +1,4 @@
-// Package home works out the folder of icebath's settings and profiles and how its folders are made, from the variables a person sets and
+// Package home works out the folder of icebath's settings and profiles and how its folders are made, from the variables a user sets and
 // what the system says: ICEBATH_HOME names the folder, ICEBATH_DATA_DIR_SUFFIX puts a suffix on the name of the default one so several
 // installs or channels live side by side, ICEBATH_HOME_MODE names the mode its folders are made with in place of the owner's alone, and
 // ICEBATH_UID and ICEBATH_GID (PUID and PGID, as NAS images name them) the owner a process running as root gives them to. It reads
@@ -56,21 +56,21 @@ var profileName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 type Facts struct {
 	// Variables of this process
 	Getenv func(name string) string
-	// The user's own home folder, which a ~ in ICEBATH_HOME stands for, and the config folder of the system for the user; empty when the
+	// The user's own home folder, which a ~ in ICEBATH_HOME stands for, and the config folder of the system for the user. Empty when the
 	// system names none. The working folder, which a path ICEBATH_HOME names from it is taken from
 	User, Config, Cwd string
 	// The system is Windows, whose access lists decide who opens a folder rather than modes and ids
 	Windows bool
 	// The process runs in a container, whose deployment decides the modes
 	Contained bool
-	// Package manager that keeps the install and its modes, such as nixos; empty for none
+	// Package manager that keeps the install and its modes, such as nixos. Empty for none
 	Managed string
 	// The process runs from the container image of icebath, whose start gives its account the ids the variables ask for
 	Imaged bool
 	// Effective user id of the process, -1 where the system has none
 	UID int
 	// Owner of the folder as it stands, -1 when it is not there or can't be told: a process running as root gives what it makes to that
-	// owner when no variable names one, so it never takes a person's folder away from them
+	// owner when no variable names one, so it never takes a user's folder away from them
 	OwnerUID, OwnerGID int
 }
 
@@ -80,12 +80,13 @@ type Home struct {
 	Root, Pinned string
 	// Suffix put on the name of the default folder, empty for none
 	Suffix string
-	// Mode the folders are made with and set to each start; ModeAsked when ICEBATH_HOME_MODE named it. Kept, when not empty, says who decides
-	// the modes instead, so none is set: "the package manager nixos", "the container", "ICEBATH_SKIP_CHMOD", "Windows"
+	// Mode the folders are made with and set to each start. ModeAsked when ICEBATH_HOME_MODE named it. Kept, when not empty, says who
+	// decides the modes instead, so none is set: "the package manager nixos", "the container", "ICEBATH_SKIP_CHMOD", "Windows"
 	Mode      fs.FileMode
 	ModeAsked bool
 	Kept      string
-	// Owner the folders and files are given to, -1 leaving that id as it is; By says what named it: a variable, or "the owner of the folder"
+	// Owner the folders and files are given to, -1 leaving that id as it is. By says what named it: a variable, or "the owner of the
+	// folder"
 	UID, GID int
 	By       string
 	// What of the variables is not taken, each in whole sentences: what was wrong, and what is done instead
@@ -102,10 +103,10 @@ func (h Home) Open() bool {
 	return h.Kept == "" && h.Mode&0o077 != 0
 }
 
-// Works out the home from the facts: the folder ICEBATH_HOME names, its ~ and variables expanded, else the system's config folder's icebath
-// with ICEBATH_DATA_DIR_SUFFIX after the name; the mode of its folders, ICEBATH_HOME_MODE else the owner's alone, unless a package manager,
-// the container, ICEBATH_SKIP_CHMOD or Windows decides; the owner a process running as root gives them to. An error when no folder can be
-// named at all
+// Works out the home from the facts: the folder ICEBATH_HOME names, its ~ and variables expanded, otherwise the system's config folder's
+// icebath with ICEBATH_DATA_DIR_SUFFIX after the name. The mode of its folders, ICEBATH_HOME_MODE otherwise the owner's alone, unless a
+// package manager, the container, ICEBATH_SKIP_CHMOD or Windows decides. The owner a process running as root gives them to. An error when
+// no folder can be named at all
 func Resolve(f Facts) (Home, error) {
 	h := Home{UID: -1, GID: -1, Mode: Private}
 	getenv := f.Getenv
@@ -120,8 +121,8 @@ func Resolve(f Facts) (Home, error) {
 		dir := expand(raw, f.User, getenv)
 		if !filepath.IsAbs(dir) {
 			if f.Cwd == "" {
-				return h, fmt.Errorf("%s is %q, which names a folder from the working folder, and this process has none. Name the folder "+
-					"from the root, such as %s.", Variable, raw, filepath.Join(string(filepath.Separator)+"srv", Name))
+				return h, fmt.Errorf("%s is %q, a relative path, and this process has no working folder. Give an absolute "+
+					"path, such as %s.", Variable, raw, filepath.Join(string(filepath.Separator)+"srv", Name))
 			}
 			dir = filepath.Join(f.Cwd, dir)
 		}
@@ -131,12 +132,12 @@ func Resolve(f Facts) (Home, error) {
 			h.Root, h.Pinned = filepath.Dir(filepath.Dir(dir)), filepath.Base(dir)
 		}
 		if suffix != "" {
-			h.Refused = append(h.Refused, fmt.Sprintf("%s is set, but %s names the folder itself, so the suffix is not used.", SuffixVariable,
+			h.Refused = append(h.Refused, fmt.Sprintf("%s is set, but %s sets the whole folder, so the suffix is not used.", SuffixVariable,
 				Variable))
 		}
 	} else {
 		if strings.TrimSpace(f.Config) == "" {
-			return h, fmt.Errorf("The system names no config folder for this user, so icebath has no folder for its settings. Set %s to one.",
+			return h, fmt.Errorf("The system has no config folder for this user, so icebath has nowhere to store its settings. Set %s to a folder.",
 				Variable)
 		}
 		h.Root, h.Suffix = filepath.Join(f.Config, Name+suffix), suffix
@@ -178,9 +179,9 @@ func ParseMode(raw string) (fs.FileMode, error) {
 	bits, err := strconv.ParseUint(text, 8, 32)
 	switch {
 	case text == "" || err != nil && !errors.Is(err, strconv.ErrRange):
-		return 0, fmt.Errorf("%s is %q, which is no mode in octal, such as 0750.", ModeVariable, raw)
+		return 0, fmt.Errorf("%s is %q, which is not an octal mode such as 0750.", ModeVariable, raw)
 	case err != nil || bits > 0o7777:
-		return 0, fmt.Errorf("%s is %q, past 7777, the largest mode a folder takes.", ModeVariable, raw)
+		return 0, fmt.Errorf("%s is %q, which is over 7777, the maximum folder mode.", ModeVariable, raw)
 	case bits&0o700 != 0o700:
 		return 0, fmt.Errorf("%s is %q, which keeps the owner from listing, changing or entering the folders icebath works in. Give the "+
 			"owner 7, such as 0750.", ModeVariable, raw)
@@ -198,7 +199,7 @@ func ParseMode(raw string) (fs.FileMode, error) {
 	return mode, nil
 }
 
-// The mode as a person writes it in octal, four digits
+// The mode as a user writes it in octal, four digits
 func Octal(mode fs.FileMode) string {
 	bits := uint32(mode.Perm())
 	if mode&fs.ModeSetuid != 0 {
@@ -214,8 +215,8 @@ func Octal(mode fs.FileMode) string {
 }
 
 // Works out the mode of the folders, as alpha decided it: a package manager keeps the install's modes whatever is asked; else
-// ICEBATH_HOME_MODE names one; else a container, ICEBATH_CONTAINER or ICEBATH_SKIP_CHMOD leave them to the deployment; else the owner's
-// alone. Windows decides who opens a folder by its access lists, which icebath makes its owner's alone there
+// ICEBATH_HOME_MODE names one. Otherwise a container, ICEBATH_CONTAINER or ICEBATH_SKIP_CHMOD leave them to the deployment. Otherwise the
+// owner's alone. Windows decides who opens a folder by its access lists, which icebath makes its owner's alone there
 func (h *Home) mode(f Facts, getenv func(string) string) {
 	asked := strings.TrimSpace(getenv(ModeVariable))
 	var mode fs.FileMode
@@ -236,7 +237,7 @@ func (h *Home) mode(f Facts, getenv func(string) string) {
 	case f.Managed != "":
 		h.Kept = "the package manager " + f.Managed
 		if asked != "" {
-			h.Refused = append(h.Refused, ModeVariable+" is set, but "+f.Managed+" keeps the install and the modes of its folders, so it is "+
+			h.Refused = append(h.Refused, ModeVariable+" is set, but "+f.Managed+" manages the install and its folder modes, so it is "+
 				"not used.")
 		}
 	case asked != "":
@@ -248,7 +249,7 @@ func (h *Home) mode(f Facts, getenv func(string) string) {
 	}
 }
 
-// The id the first set of the variables names, -1 for none, and the variable; why one set is not taken: no whole number, or past the
+// The id the first set of the variables names, -1 for none, and the variable. Why one set is not taken: no whole number, or past the
 // ids an owner takes
 func asked(names []string, getenv func(string) string) (int, string, string) {
 	for _, name := range names {
@@ -260,7 +261,7 @@ func asked(names []string, getenv func(string) string) (int, string, string) {
 		id, err := strconv.ParseInt(text, 10, 64)
 		switch {
 		case err != nil && !errors.Is(err, strconv.ErrRange):
-			return -1, name, fmt.Sprintf("%s is %q, which is no whole number, so the owner keeps that id.", name, raw)
+			return -1, name, fmt.Sprintf("%s is %q, which is not a whole number, so the owner keeps that id.", name, raw)
 		case err != nil || id < -1 || id > idMost:
 			return -1, name, fmt.Sprintf("%s is %q, outside the ids from -1, which leaves the id, to %d, so the owner keeps that id.", name, raw,
 				idMost)

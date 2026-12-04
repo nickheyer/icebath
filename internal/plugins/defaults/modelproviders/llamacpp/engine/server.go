@@ -78,7 +78,7 @@ func (e *Engine) recordPath() string {
 	return filepath.Join(e.Dir(), "server.json")
 }
 
-// The server's record, live or not; false when there is none
+// The server's record, live or not. false when there is none
 func (e *Engine) record() (Record, bool) {
 	data, err := os.ReadFile(e.recordPath())
 	if err != nil {
@@ -100,7 +100,7 @@ func (e *Engine) Running() (Record, bool) {
 	return r, true
 }
 
-// The record of a server that stopped, removed; nothing for one that runs
+// The record of a server that stopped, removed. Nothing for one that runs
 func (e *Engine) forget() {
 	if r, ok := e.record(); ok && !r.Live() {
 		_ = os.Remove(e.recordPath())
@@ -230,7 +230,7 @@ func (e *Engine) Installed() []Pick {
 	return out
 }
 
-// Engine a start takes: the first backend of the ladder that is not out and is installed; false when none is
+// Engine a start takes: the first backend of the ladder that is not out and is installed. false when none is
 func (e *Engine) Pick() (Pick, bool) {
 	for _, step := range e.Ladder() {
 		if step.Out {
@@ -305,7 +305,8 @@ func (e *Engine) Start(ctx context.Context, cfg *config.Config, tell func(string
 		"computer.")
 }
 
-// A port of this computer the server may listen on: the settings', else the default, else one the system hands out when that is taken
+// A port of this computer the server may listen on: the settings', otherwise the default, otherwise one the system hands out when that is
+// taken
 func (e *Engine) freePort() (int, error) {
 	if l, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(e.port()))); err == nil {
 		l.Close()
@@ -438,7 +439,7 @@ func (e *Engine) spawn(ctx context.Context, cfg *config.Config, pick Pick, tell 
 	}
 }
 
-// The last lines of the server's log after a colon, as a failure says them; empty when it wrote none
+// The last lines of the server's log after a colon, as a failure says them. Empty when it wrote none
 func (e *Engine) tail() string {
 	data, err := os.ReadFile(e.LogPath())
 	if err != nil {
@@ -453,7 +454,7 @@ func (e *Engine) tail() string {
 	return ", and its log ends with: " + text
 }
 
-// Stops the server, its models with it, and forgets its record; whether one ran
+// Stops the server, its models with it, and forgets its record. Whether one ran
 func (e *Engine) Stop(cfg *config.Config) bool {
 	r, ok := e.record()
 	if !ok {

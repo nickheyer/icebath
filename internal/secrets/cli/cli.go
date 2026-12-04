@@ -21,7 +21,7 @@ import (
 )
 
 const about = "Secret stores load your API keys each time icebath starts, so you do not have to keep them in the keys file. icebath works " +
-	"with Bitwarden Secrets Manager, 1Password and a helper command of your own. In the app, /secrets shows them."
+	"with Bitwarden Secrets Manager, 1Password and your own helper command. In the app, /secrets shows them."
 
 // Commands of the secret stores, under icebath secrets
 type Commands struct {
@@ -76,7 +76,7 @@ func standing(source *secretsv1.Source) string {
 func status(service secretsv1connect.SecretServiceClient) *cobra.Command {
 	reload := false
 	command := &cobra.Command{Use: "status", Short: "Show each secret store and what it loaded",
-		Long: "Shows every secret store in the order they are asked, how each stands and which variables it set. Variables a store left alone " +
+		Long: "Shows every secret store in lookup order, with its status and the variables it set. Variables that a store skipped " +
 			"are listed with the reason. With --reload, every store loads again first.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -92,7 +92,7 @@ func status(service secretsv1connect.SecretServiceClient) *cobra.Command {
 				return err
 			}
 			for _, source := range response.GetSources() {
-				loads := "Every variable the store holds"
+				loads := "Every variable in the store"
 				if source.GetShape() == secrets.Mapped {
 					loads = "Each variable you set from it"
 				}
@@ -107,7 +107,7 @@ func status(service secretsv1connect.SecretServiceClient) *cobra.Command {
 					label string
 					names []string
 				}{{"Left as you set them", source.GetExisting()}, {"Set by a store before it", source.GetClaimed()},
-					{"Hold the token of a store", source.GetProtected()}, {"Not variable names", source.GetInvalid()}} {
+					{"Contain a store token", source.GetProtected()}, {"Not variable names", source.GetInvalid()}} {
 					if len(kept.names) > 0 {
 						rows = append(rows, [2]string{kept.label, strings.Join(kept.names, ", ")})
 					}

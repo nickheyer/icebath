@@ -59,7 +59,7 @@ func Register(registry *auxiliary.Registry, kinds *extensions.Registry, provider
 // No task is fixed: every one comes and goes with its extension
 func (*tasks) Tasks() []auxiliary.Task { return nil }
 
-// Tasks the extensions running for the profile bring, in the order of their extensions' names; one whose name can't be part of a key left
+// Tasks the extensions running for the profile bring, in the order of their extensions' names. One whose name can't be part of a key left
 // out, as is one whose name a task before it has
 func (t *tasks) Live(profile string) []auxiliary.Task {
 	var out []auxiliary.Task
@@ -73,12 +73,12 @@ func (t *tasks) Live(profile string) []auxiliary.Task {
 	return out
 }
 
-// Name of a task of an extension, as its settings are kept under it: the spec's, else the key, lower case
+// Name of a task of an extension, as its settings are kept under it: the spec's, otherwise the key, lower case
 func named(item extensions.Item[*protocolv1.AuxiliaryTask]) string {
 	return strings.ToLower(strings.TrimSpace(cmp.Or(item.Spec.GetName(), item.Key)))
 }
 
-// What brought a task of an extension, as a person reads it
+// What brought a task of an extension, as a user reads it
 func from(e *extensions.Extension) string {
 	return "the extension " + e.Title()
 }
@@ -177,7 +177,7 @@ func messages(asked []*protocolv1.TaskMessage) ([]*sessionsv1.Message, error) {
 }
 
 // Runs a helper task of the asking extension on the helper models of its profile, routed, retried and falling back as the task's
-// settings say; what the call took is counted to the task, and to the session it names
+// settings say. What the call took is counted to the task, and to the session it names
 func (t *tasks) run(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.RunTask)
 	name, err := t.resolve(asker, asked.GetTask())

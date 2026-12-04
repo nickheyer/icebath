@@ -27,8 +27,8 @@ func unmadeAnew() *footer.Record {
 	return &footer.Record{}
 }
 
-// Keeps the failure of an edit of each path a call named, the first of each file standing, or clears the failures of the files an edit
-// made good: the files its result says it wrote, else the paths it named. A call failed that wrote nothing and whose result is an error
+// Keeps the failure of an edit of each path a call named, the first of each file standing, or clears the failures of the files an edit made
+// good: the files its result says it wrote, otherwise the paths it named. A call failed that wrote nothing and whose result is an error
 func (u unmaking) Finished(call *tools.Call, result string) {
 	a := u.a
 	a.mu.Lock()
@@ -80,8 +80,8 @@ func (u unmaking) Finished(call *tools.Call, result string) {
 }
 
 // Puts the footer of the turn's failed edits under the reply the turn ends with, where Report failed edits is on and an edit failed and
-// was never made good, by a later edit of the file or by its change on disk: the person and a chat app read it under the reply, the
-// model is sent its own words alone, and the hooks after the turn hear the reply as the person was shown it
+// was never made good, by a later edit of the file or by its change on disk: the user and a chat app read it under the reply, the
+// model is sent its own words alone, and the hooks after the turn hear the reply as the user was shown it
 func (a *Agent) footed(ctx context.Context, r *run, settings *config.Config, message *sessionsv1.Message) {
 	if strings.TrimSpace(message.GetText()) == "" || !settings.GetBool(agentconfig.FailedEdits) {
 		return

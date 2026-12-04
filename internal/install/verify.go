@@ -16,24 +16,24 @@ import (
 // Suffix of the file beside a signed file that holds its signature
 const SignatureSuffix = ".sig"
 
-// Whether this build carries a key to check the signature of a release with; without one a release is checked by its digests alone
+// Whether this build carries a key to check the signature of a release with. Without one a release is checked by its digests alone
 func Keyed() bool {
 	return len(trusted) > 0
 }
 
-// What this build checks a release by, as a person reads it
+// What this build checks a release by, as a user reads it
 func Checked() string {
 	if Keyed() {
 		return "Releases are checked by the signature of their checksums, made with a key this build trusts, and by their digests."
 	}
-	return "This build carries no key to check the signature of a release with, so releases are checked by their digests alone."
+	return "This build has no release signing key, so releases are verified only by digest."
 }
 
 // Checks the signature of data, published at the time: base64 as cosign writes it, of ECDSA P-256 over the SHA-256 of the data or of
-// Ed25519 over the data, made by a key this build trusts that was not retired by then. An error a person reads when no such key made it
+// Ed25519 over the data, made by a key this build trusts that was not retired by then. An error a user reads when no such key made it
 func Verify(what string, data, signature []byte, published time.Time) error {
 	if !Keyed() {
-		return fmt.Errorf("This build carries no key to check the signature of %s with.", what)
+		return fmt.Errorf("This build has no key to verify the signature on %s.", what)
 	}
 	text := strings.TrimSpace(string(signature))
 	if text == "" {
@@ -49,7 +49,7 @@ func Verify(what string, data, signature []byte, published time.Time) error {
 	for _, key := range trusted {
 		public, err := parseKey(key.PEM)
 		if err != nil {
-			broken = append(broken, fmt.Sprintf("the key added %s does not read: %v", key.Added.Format(time.DateOnly), err))
+			broken = append(broken, fmt.Sprintf("the key added %s is invalid: %v", key.Added.Format(time.DateOnly), err))
 			continue
 		}
 		var ok bool
@@ -81,7 +81,7 @@ func Verify(what string, data, signature []byte, published time.Time) error {
 func parseKey(text string) (any, error) {
 	block, _ := pem.Decode([]byte(text))
 	if block == nil {
-		return nil, errors.New("it is no PEM")
+		return nil, errors.New("it is not PEM")
 	}
 	public, err := x509.ParsePKIXPublicKey(block.Bytes)
 	if err != nil {

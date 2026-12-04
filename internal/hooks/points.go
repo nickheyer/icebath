@@ -28,8 +28,8 @@ type Ask struct {
 	Rule    string
 }
 
-// Runs the pre_tool_call hooks: the first block that says why wins, else the first approval asked for; the arguments every modify gives are
-// laid over the call's in turn
+// Runs the pre_tool_call hooks: the first block that says why wins, otherwise the first approval asked for. The arguments every modify
+// gives are laid over the call's in turn
 func (h *Hooks) PreToolCall(ctx context.Context, cfg *config.Config, call ToolCall) Directive {
 	var d Directive
 	for _, r := range h.Fire(ctx, cfg, call) {
@@ -63,16 +63,16 @@ func (h *Hooks) PreToolCall(ctx context.Context, cfg *config.Config, call ToolCa
 
 // What the pre_command hooks made of a slash command
 type Verdict struct {
-	// Block, Handled or Rewrite; empty to let the command run as it was typed
+	// Block, Handled or Rewrite. Empty to let the command run as it was typed
 	Action string
-	// What the person is told: why it was refused or what the hook did instead, empty when the hook said nothing
+	// What the user is told: why it was refused or what the hook did instead, empty when the hook said nothing
 	Message string
 	// Command, without its slash, and the words after it, that a rewrite turns the command into
 	Command, Args string
 }
 
 // Runs the pre_command hooks: the first, in the order they were set, that refuses the command, handles it itself or turns it into another
-// command decides; a rewrite that names no command decides nothing
+// command decides. A rewrite that names no command decides nothing
 func (h *Hooks) PreCommand(ctx context.Context, cfg *config.Config, command Command) Verdict {
 	for _, r := range h.Fire(ctx, cfg, command) {
 		switch r.Action {
@@ -87,7 +87,7 @@ func (h *Hooks) PreCommand(ctx context.Context, cfg *config.Config, command Comm
 	return Verdict{}
 }
 
-// What the person is told of a command the hooks refused or handled: the hook's words, else for a refusal that a hook blocked it
+// What the user is told of a command the hooks refused or handled: the hook's words, otherwise for a refusal that a hook blocked it
 func (v Verdict) Said(command string) string {
 	if v.Message == "" && v.Action == Block {
 		return "Command `/" + command + "` was blocked by a hook."
@@ -110,7 +110,7 @@ func (h *Hooks) TransformResult(ctx context.Context, cfg *config.Config, result 
 	return replaced(h.Fire(ctx, cfg, result))
 }
 
-// Runs the transform_terminal_output hooks: the output the first that replaces it gives, else the output as it was
+// Runs the transform_terminal_output hooks: the output the first that replaces it gives, otherwise the output as it was
 func (h *Hooks) TransformTerminal(ctx context.Context, cfg *config.Config, output TerminalOutput) string {
 	if text, ok := replaced(h.Fire(ctx, cfg, output)); ok {
 		return text
@@ -121,7 +121,7 @@ func (h *Hooks) TransformTerminal(ctx context.Context, cfg *config.Config, outpu
 // Said in place of a reply held back for a hook that failed to rewrite it
 const withheld = "A plugin that rewrites replies in this session failed, so this reply is held back."
 
-// Runs the transform_llm_output hooks: the first rewrite that holds text, and whether there was one; a reply held back from the screen is
+// Runs the transform_llm_output hooks: the first rewrite that holds text, and whether there was one. A reply held back from the screen is
 // withheld when every hook failed to rewrite it
 func (h *Hooks) TransformReply(ctx context.Context, cfg *config.Config, reply Reply, held bool) (string, bool) {
 	if reply.Text == "" {
@@ -181,7 +181,7 @@ func (h *Hooks) Finalize(ctx context.Context, cfg *config.Config, finalized Fina
 }
 
 // Runs the transform_api_error_classification hooks: the first classification whose reason the agent knows, in registration order, its
-// message cut to 500 characters; nil when none gave one
+// message cut to 500 characters. nil when none gave one
 func (h *Hooks) Classify(ctx context.Context, cfg *config.Config, failure Classify, known func(reason string) bool) *Classification {
 	var picks []*Classification
 	for _, r := range h.Fire(ctx, cfg, failure) {
@@ -209,19 +209,19 @@ func (h *Hooks) Classify(ctx context.Context, cfg *config.Config, failure Classi
 // Fields pre_transcription hooks may set
 var transcriptionFields = []string{"model", "language", "prompt"}
 
-// Runs the pre_transcription hooks: the model, language and prompt they set, each the last hook's that set it, what none set kept; the file
+// Runs the pre_transcription hooks: the model, language and prompt they set, each the last hook's that set it, what none set kept. The file
 // is never theirs to change
 func (h *Hooks) Transcribe(ctx context.Context, cfg *config.Config, audio Transcription) (model, language, prompt string) {
 	model, prompt = strs.Deref(audio.Model), strs.Deref(audio.Prompt)
 	set := map[string]string{}
 	for _, r := range h.Fire(ctx, cfg, audio) {
 		if r.Context != "" {
-			log.Debug().Msg("pre_transcription hook returned unsupported field context — ignoring.")
+			log.Debug().Msg("pre_transcription hook returned unsupported field context, ignoring.")
 		}
 		for _, key := range slices.Sorted(maps.Keys(r.Set)) {
 			switch {
 			case key == "file_path":
-				log.Warn().Msg("pre_transcription hook attempted to change file_path (read-only) — ignoring the attempt.")
+				log.Warn().Msg("pre_transcription hook attempted to change file_path (read-only), ignoring the attempt.")
 			case !slices.Contains(transcriptionFields, key):
 				log.Debug().Msg("pre_transcription hook returned unsupported field " + key + " — ignoring.")
 			default:

@@ -30,7 +30,7 @@ const (
 
 // Skills a plugin contributes
 type Source struct {
-	// Name of the set, such as "bundled" or "official"; the namespace of a namespaced source's skills
+	// Name of the set, such as "bundled" or "official". The namespace of a namespaced source's skills
 	Name string
 	Kind Kind
 	// Category folders over skill folders, each skill a folder holding a SKILL.md
@@ -47,7 +47,7 @@ type Registrant interface {
 // What runs sessions, the agent: takes text into a session as the user's next message to the model. A registrant that runs sessions says
 // so by having this too
 type Runner interface {
-	// Sends the text to the model as the user's next message of the session, queued behind a reply in progress; display is what the user
+	// Sends the text to the model as the user's next message of the session, queued behind a reply in progress. Display is what the user
 	// typed, which the session's title and transcript show in place of the text
 	Submit(ctx context.Context, session, text, display string) error
 }
@@ -78,7 +78,7 @@ type Shell interface {
 	Environment(cfg *config.Config, session string) map[string]string
 	// Program the name resolves to on the search path of the variables, empty when it is on none
 	Which(name string, variables map[string]string) string
-	// Backend the commands of the profile of the settings run on when it is off this machine, by name; none for this machine
+	// Backend the commands of the profile of the settings run on when it is off this machine, by name. None for this machine
 	Remote(cfg *config.Config) string
 }
 
@@ -89,7 +89,7 @@ type Apps interface {
 	App(name string) (declared, offerable bool)
 }
 
-var ErrNoRunner = errors.New("Nothing runs sessions here, so the message was not sent.")
+var ErrNoRunner = errors.New("Sessions are unavailable here, so the message was not sent.")
 
 type Registry struct {
 	registrants []Registrant
@@ -121,7 +121,7 @@ type state struct {
 	packages *packages.Packages
 	// Hook points that hear of each change of a skill's state its usage records
 	hooks *hooks.Hooks
-	// Tells the person on a profile something once, such as a write that waits for their approval; nil before it is handed over
+	// Tells the user on a profile something once, such as a write that waits for their approval. nil before it is handed over
 	tell func(profile, text string)
 }
 
@@ -228,7 +228,7 @@ func New(cfg *config.Config, toolset *tools.Registry, pm *packages.Packages, poi
 	return s
 }
 
-// Hands the host what tells the person on a profile something once, where they look next, such as a write of a skill held for their
+// Hands the host what tells the user on a profile something once, where they look next, such as a write of a skill held for their
 // approval
 func (s *Skills) Telling(tell func(profile, text string)) {
 	s.shared().tell = tell

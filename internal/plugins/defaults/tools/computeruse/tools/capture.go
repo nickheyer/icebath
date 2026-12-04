@@ -80,7 +80,7 @@ type Control struct {
 	Label string `json:"label"`
 }
 
-// The capture a result's summary text tells of, as the model that sees the screenshot reads it in place of the fields; false for a text
+// The capture a result's summary text tells of, as the model that sees the screenshot reads it in place of the fields. false for a text
 // that holds none
 func ReadSummary(text string) (Screen, bool) {
 	var s Screen
@@ -290,7 +290,7 @@ func (r *registrant) respond(ctx context.Context, tc *tools.Call, c *cua.Capture
 	}
 	mime, _ := format(c)
 	unchanged := withImage && tc.SessionID != "" && r.unchanged(tc.SessionID, digest(c), [2]string{c.App, c.Title})
-	// The person sees a thumbnail of each new screen under the call
+	// The user sees a thumbnail of each new screen under the call
 	if withImage && !unchanged {
 		if small, kind := tools.Thumbnail(raw); small != nil {
 			tc.Display = generation.DataURL(kind, small)
@@ -376,7 +376,7 @@ func visible(env *tools.Env, path string) string {
 	return path
 }
 
-// Copy of the screenshot among the profile's images, for surfaces that attach it; empty when it could not be saved
+// Copy of the screenshot among the profile's images, for surfaces that attach it. Empty when it could not be saved
 func (r *registrant) persist(cfg *config.Config, env *tools.Env, c *cua.Capture) string {
 	_, ext := format(c)
 	path, err := cacheFile(cfg, "cache/images", "computer_use_"+strs.Random(16)+ext, "computer_use_*.*")
@@ -393,7 +393,7 @@ func (r *registrant) persist(cfg *config.Config, env *tools.Env, c *cua.Capture)
 	return visible(env, path)
 }
 
-// The whole element tree with untruncated labels in a file read_file and search_files can open; empty when it could not be written
+// The whole element tree with untruncated labels in a file read_file and search_files can open. Empty when it could not be written
 func (r *registrant) spillElements(cfg *config.Config, env *tools.Env, c *cua.Capture) string {
 	elements := make([]map[string]any, len(c.Elements))
 	for i, e := range c.Elements {
@@ -414,7 +414,7 @@ func (r *registrant) spillElements(cfg *config.Config, env *tools.Env, c *cua.Ca
 	return visible(env, path)
 }
 
-// Screenshot shrunk to fit the longest side, with how to map positions back; the bytes as they are when they fit or can't be decoded
+// Screenshot shrunk to fit the longest side, with how to map positions back. The bytes as they are when they fit or can't be decoded
 func shrink(raw []byte, ext string) ([]byte, string) {
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
@@ -451,7 +451,7 @@ func shrink(raw []byte, ext string) ([]byte, string) {
 	return buf.Bytes(), fmt.Sprintf("Screenshot downscaled from %dx%d to %dx%d for vision. %s", w, h, nw, nh, strs.Capital(clause))
 }
 
-// What the vision model sees in the screenshot, for a main model that can't look itself; empty when it could not be asked
+// What the vision model sees in the screenshot, for a main model that can't look itself. Empty when it could not be asked
 func (r *registrant) describe(ctx context.Context, tc *tools.Call, raw []byte, c *cua.Capture, summary string) string {
 	if raw == nil || tc.Env.Aux == nil {
 		return ""
@@ -466,7 +466,7 @@ func (r *registrant) describe(ctx context.Context, tc *tools.Call, raw []byte, c
 	analysis, err := tc.Env.Aux.Complete(ctx, auxiliary.Request{Task: auxiliaryconfig.Vision, Messages: auxiliary.Prompt("", prompt,
 		&sessionsv1.Media{MimeType: mime, Data: raw}), Temperature: &temperature})
 	if err != nil {
-		log.Warn().Msgf("computer_use: auxiliary.vision pre-analysis failed (%v), so the caller gets no aux analysis", err)
+		log.Warn().Msgf("computer_use: auxiliary.vision pre-analysis failed (%v), so the caller does not get aux analysis", err)
 		return ""
 	}
 	return strings.TrimSpace(analysis)

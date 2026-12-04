@@ -299,7 +299,7 @@ func (m *Markdown) Lines(src string, width int, t theme.Theme) []string {
 }
 
 // Markdown of a text that grows at its end, such as a reply as it streams in. Each run of blocks that no later text can change is rendered
-// once and kept; only the block still open after them is rendered again as the text grows, so a long reply costs the same per word as a
+// once and kept. Only the block still open after them is rendered again as the text grows, so a long reply costs the same per word as a
 // short one. The lines read as the whole text rendered at once does
 type Stream struct {
 	width int
@@ -313,7 +313,7 @@ type Stream struct {
 }
 
 // Lines of the text at width in the theme, rendering again only the block still open once the text is the one asked for before with more
-// after it; any other text, width or theme starts over
+// after it. Any other text, width or theme starts over
 func (s *Stream) Lines(m *Markdown, text string, width int, t theme.Theme) []string {
 	if width != s.width || t.ID() != s.look || !strings.HasPrefix(text, s.source) {
 		*s = Stream{width: width, look: t.ID()}
@@ -400,7 +400,7 @@ func opensBlock(line string, whole bool) bool {
 		rest := line[1:]
 		return rest != "" && rest[0] != ' ' && rest[0] != '\t' && strings.Trim(line, string(r)+" \t") != ""
 	case r == '`' || r == '~':
-		// Three marks open fenced code; fewer start code or struck text inside a paragraph
+		// Three marks open fenced code. Fewer start code or struck text inside a paragraph
 		marks := len(line) - len(strings.TrimLeft(line, string(r)))
 		return marks < 3 && marks < len(line)
 	case r >= '0' && r <= '9':

@@ -72,7 +72,7 @@ const usageText = `Available commands:
   icebath config path                Print where the settings file is
   icebath config env-path            Print where the keys file is`
 
-// Whether a package manager keeps the settings, which it then says on standard error; the command ends without failing, as the install
+// Whether a package manager keeps the settings, which it then says on standard error. The command ends without failing, as the install
 // is not broken
 func managed(cmd *cobra.Command, service configv1connect.ConfigServiceClient, profile string) (bool, error) {
 	files, err := service.Files(cmd.Context(), &configv1.FilesRequest{Profile: profile})
@@ -159,7 +159,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			return nil
 		},
 	}
-	path.Flags().BoolVar(&shared, "shared", false, "The settings file every profile shares, not the profile's own")
+	path.Flags().BoolVar(&shared, "shared", false, "Use the shared settings file instead of the profile's own file")
 	var editShared bool
 	edit := &cobra.Command{
 		Use:   "edit",
@@ -169,7 +169,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return editConfig(cmd, service, profile, editShared) },
 	}
-	edit.Flags().BoolVar(&editShared, "shared", false, "Edit the settings file every profile shares, not the profile's own")
+	edit.Flags().BoolVar(&editShared, "shared", false, "Edit the shared settings file instead of the profile's own file")
 	root.AddCommand(
 		&cobra.Command{Use: "show", Short: "List settings and configuration file locations", Args: cobra.NoArgs, RunE: show,
 			Long: "Prints where the settings file and the keys file are, which API keys are set, and every setting with its value."},
@@ -318,7 +318,7 @@ func named(variable *configv1.Variable) string {
 	return variable.GetName()
 }
 
-// Runs the editor on the file at the terminal; an editor that ends with a status of its own is not a failure of the command
+// Runs the editor on the file at the terminal. An editor that ends with a status of its own is not a failure of the command
 func runEditor(ctx context.Context, editor, path string) error {
 	run := term.EditorCommand(ctx, editor, path)
 	run.Stdin, run.Stdout, run.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -330,8 +330,8 @@ func runEditor(ctx context.Context, editor, path string) error {
 	return nil
 }
 
-// Opens the profile's config.yaml, or the shared one, in an editor: in place when it is on this machine, else a copy whose edit is saved
-// back through the server; the settings are read again after
+// Opens the profile's config.yaml, or the shared one, in an editor: in place when it is on this machine, otherwise a copy whose edit is
+// saved back through the server. The settings are read again after
 func editConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient, profile string, shared bool) error {
 	ctx := cmd.Context()
 	files, err := service.Files(ctx, &configv1.FilesRequest{Profile: profile})

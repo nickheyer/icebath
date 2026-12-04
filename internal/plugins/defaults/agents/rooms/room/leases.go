@@ -32,7 +32,7 @@ type Lease struct {
 	Reclaimed bool
 }
 
-// The lease row of the room as the querier reads it, with when it was released; false for no row
+// The lease row of the room as the querier reads it, with when it was released. false for no row
 func leaseOf(ctx context.Context, q sqlitex.Querier, room string) (Lease, time.Time, bool, error) {
 	lease := Lease{Binding: Binding{Room: room}}
 	var expires int64
@@ -75,11 +75,11 @@ func (t *tx) holds(ctx context.Context, lease Lease) error {
 // preparation of the room stands is left as it is: a room that stalled stays so whoever takes it. ErrLeaseHeld while another run of
 // this host holds it, ErrNoRoom for a room that is gone or disbanded, ErrAuthority for one that changed hands
 func (s *Store) Acquire(ctx context.Context, binding Binding, process string, ttl time.Duration) (Lease, error) {
-	room, err := ident(binding.Room, "id of a room")
+	room, err := ident(binding.Room, "room id")
 	if err != nil {
 		return Lease{}, err
 	}
-	if process, err = ident(process, "id of a run of icebath"); err != nil {
+	if process, err = ident(process, "icebath run id"); err != nil {
 		return Lease{}, err
 	}
 	if ttl <= 0 {
@@ -134,7 +134,7 @@ func (s *Store) Acquire(ctx context.Context, binding Binding, process string, tt
 	return taken, nil
 }
 
-// Makes the lease last the time given from now, never less than it already lasts; ErrStaleLease once it is no longer the room's
+// Makes the lease last the time given from now, never less than it already lasts. ErrStaleLease once it is no longer the room's
 func (s *Store) Renew(ctx context.Context, lease Lease, ttl time.Duration) (Lease, error) {
 	if ttl <= 0 {
 		return Lease{}, refuse(causeInvalid, "A lease lasts some time.")
@@ -172,7 +172,7 @@ func (s *Store) Renew(ctx context.Context, lease Lease, ttl time.Duration) (Leas
 }
 
 // Lets the lease go so another run of icebath takes the room at once, which a run does as it stops. A lease let go before is left as it
-// is; ErrStaleLease for one that is another's now or ran out, ErrTransition while a reply of the room still runs
+// is. ErrStaleLease for one that is another's now or ran out, ErrTransition while a reply of the room still runs
 func (s *Store) Release(ctx context.Context, lease Lease) error {
 	return s.write(ctx, func(t *tx) error {
 		if _, err := hosted(ctx, t, lease.Binding); err != nil {
@@ -195,7 +195,7 @@ func (s *Store) Release(ctx context.Context, lease Lease) error {
 			return err
 		}
 		if running {
-			return refuse(causeTransition, "The room can't be let go while one of its replies still runs.")
+			return refuse(causeTransition, "The room can't be released while one of its replies is still running.")
 		}
 		_, err = t.ExecContext(ctx, `UPDATE leases SET expires_at = ?, updated_at = ?, released_at = ? WHERE room_id = ? AND generation = ?`,
 			t.stamp(), t.stamp(), t.stamp(), lease.Room, lease.Generation)
@@ -205,7 +205,7 @@ func (s *Store) Release(ctx context.Context, lease Lease) error {
 
 // The lease of the room as it stands, and whether some run of icebath holds it now: false for a room nobody runs the replies of
 func (s *Store) Lease(ctx context.Context, room string) (Lease, bool, error) {
-	room, err := ident(room, "id of a room")
+	room, err := ident(room, "room id")
 	if err != nil {
 		return Lease{}, false, err
 	}

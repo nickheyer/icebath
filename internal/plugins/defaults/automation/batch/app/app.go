@@ -50,8 +50,8 @@ var speeds = []cards.Choice{{Value: "normal", Label: "Normal"}, {Value: "slow", 
 
 var batchKeys = []keys.Action{
 	{ID: "batches.stop", Context: batchContext, Label: "stop", Doc: "Pause or resume the selected batch", Default: []string{"s"}},
-	{ID: "batches.stats", Context: batchContext, Label: "statistics", Doc: "Show the statistics of the selected batch", Default: []string{"i"}},
-	{ID: "batches.log", Context: batchContext, Label: "log", Doc: "Show the log of the selected batch", Default: []string{"l"}},
+	{ID: "batches.stats", Context: batchContext, Label: "statistics", Doc: "Show the selected batch's statistics", Default: []string{"i"}},
+	{ID: "batches.log", Context: batchContext, Label: "log", Doc: "Show the selected batch's log", Default: []string{"l"}},
 	{ID: "batches.distributions", Context: batchContext, Label: "distributions", Doc: "Show the toolset distributions a batch samples from",
 		Default: []string{"d"}},
 }
@@ -186,7 +186,7 @@ func (p *page) open(argument string) tea.Cmd {
 			"batches.distributions": func(*cards.List, int) tea.Cmd { return p.distributions() },
 			"hub.remove": func(l *cards.List, i int) tea.Cmd {
 				name := p.batches[i].GetOptions().GetName()
-				l.Confirm(cards.Question{Text: "Remove the batch " + name + "? Its files and the sessions of its rows go with it.",
+				l.Confirm(cards.Question{Text: "Remove the batch " + name + "? Its files and its rows' sessions are deleted too.",
 					Verb: "Remove", Deletes: true}, func() tea.Cmd { return p.remove(name) })
 				return nil
 			},
@@ -212,7 +212,7 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.load(then), p.watch())
 }
 
-// What a person calls the state of a batch, in the colour of what it means
+// What a user calls the state of a batch, in the colour of what it means
 func stateWords(state string, t theme.Theme) string {
 	switch state {
 	case "running":
@@ -251,7 +251,7 @@ func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	return stamp.AsTime()
 }
 
-// Money in dollars as a person reads it
+// Money in dollars as a user reads it
 func cost(dollars float64) string {
 	if dollars == 0 {
 		return "no cost known"
@@ -338,7 +338,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Reads the batches again every little while, while the list is in view; the tick alone ends the chain and lets the flag go
+// Reads the batches again every little while, while the list is in view. The tick alone ends the chain and lets the flag go
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -364,7 +364,7 @@ func (p *page) tick() tea.Cmd {
 }
 
 // What the key that stops or continues does to the batch: stop one going on, continue one that stopped, failed, was cut short or ended with
-// rows that failed, which run again; nothing for one done whole
+// rows that failed, which run again. Nothing for one done whole
 func toggled(b *batchv1.Batch) string {
 	switch {
 	case b.GetState() == "running":
@@ -416,7 +416,7 @@ func number(n int32) string {
 	return strconv.Itoa(int(n))
 }
 
-// Whole number a field holds, zero for none; false for text that is no whole number
+// Whole number a field holds, zero for none. false for text that is no whole number
 func whole(text string) (int32, bool) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -459,32 +459,32 @@ func (p *page) startForm(toolsets []cards.Choice) tea.Cmd {
 	}
 	fields := []cards.Field{
 		{ID: "dataset", Label: "Dataset", Required: true, Path: cards.PathFile,
-			Help: "A JSONL file whose every line is an object with a prompt, and may name an image, a folder, a system prompt and toolsets."},
+			Help: "A JSONL file. Each line is an object with a prompt and optional image, folder, system prompt and toolsets."},
 		{ID: "name", Label: "Name", Help: "The batch's name and the name of its folder."},
 		{ID: "distribution", Label: "Toolsets", Kind: cards.FieldChoice, Value: defaults.GetDistribution(), Choices: choices,
-			Help: "The distribution each row's toolsets are sampled from."},
+			Help: "The distribution for sampling each row's toolsets."},
 		{ID: "size", Label: "Batch size", Kind: cards.FieldNumber, Value: number(defaults.GetBatchSize()),
-			Help: "Rows one worker runs in turn."},
+			Help: "Rows per worker, run one after another."},
 		{ID: "workers", Label: "Workers", Kind: cards.FieldNumber, Value: number(defaults.GetWorkers()), Help: "Batches of rows run at once."},
 		{ID: "reasoning", Label: "Reasoning", Kind: cards.FieldBool, Value: strconv.FormatBool(defaults.GetRequireReasoning()),
-			Help: "Discard a row none of whose replies holds reasoning."},
+			Help: "Discard rows without any reasoning in their replies."},
 		{ID: "compress", Label: "Compress", Kind: cards.FieldBool, Value: strconv.FormatBool(defaults.GetCompress()),
-			Help: "Shrink the trajectories to the token budget of Trajectories once the batch ends."},
+			Help: "Shrink the trajectories to the Trajectories token budget when the batch ends."},
 		{ID: "model", Label: "Model", More: true, Help: "The model every row runs on."},
-		{ID: "provider", Label: "Provider", More: true, Help: "The provider of that model."},
+		{ID: "provider", Label: "Provider", More: true, Help: "The model's provider."},
 		{ID: "effort", Label: "Effort", Kind: cards.FieldChoice, Choices: efforts, Unset: true, More: true, Help: "How much the model thinks."},
 		{ID: "speed", Label: "Speed", Kind: cards.FieldChoice, Value: cmp.Or(defaults.GetSpeed(), "normal"), Choices: speeds, More: true,
 			Help: "How fast the provider serves the rows. Slow is cheaper, for a batch that can wait."},
 		{ID: "turns", Label: "Model calls", Kind: cards.FieldNumber, Value: number(defaults.GetMaxTurns()), More: true,
-			Help: "The most model calls of a row."},
+			Help: "Model call limit per row."},
 		{ID: "toolsets", Label: "Only toolsets", Kind: cards.FieldList, Choices: append([]cards.Choice{noToolsets}, toolsets...), More: true,
-			Adding: "Add a toolset", Help: "Toolsets every row is held to, the distribution unused."},
+			Adding: "Add a toolset", Help: "Use only these toolsets for every row and ignore the distribution."},
 		{ID: "instructions", Label: "Instructions", More: true,
-			Help: "What the agent is told on top of what every session is told. It is kept out of the trajectories."},
+			Help: "Extra instructions for the agent. They are not saved in the trajectories."},
 		{ID: "prefill", Label: "Examples", Path: cards.PathFile, More: true,
-			Help: "A JSON file of messages every model call sends before a row's own, a list of role and content."},
-		{ID: "samples", Label: "Rows", Kind: cards.FieldNumber, More: true, Help: "Run the first rows alone."},
-		{ID: "limit", Label: "Time limit", Value: limit, More: true, Help: "The longest a row may take."},
+			Help: "A JSON file with example messages (role and content) sent before each row's messages."},
+		{ID: "samples", Label: "Rows", Kind: cards.FieldNumber, More: true, Help: "Only run this many rows from the start."},
+		{ID: "limit", Label: "Time limit", Value: limit, More: true, Help: "Time limit per row."},
 		{ID: "retries", Label: "Retries", Kind: cards.FieldNumber, Value: number(defaults.GetRetries()), More: true,
 			Help: "Retry limit per failed row."},
 		{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Path: cards.PathFolder, More: true, Adding: "Add a folder",
@@ -492,7 +492,7 @@ func (p *page) startForm(toolsets []cards.Choice) tea.Cmd {
 	}
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title:  "New batch",
-		Intro:  []string{"Each row of the dataset runs as a session of its own, and its trajectory is kept."},
+		Intro:  []string{"Each dataset row runs in its own session, and its trajectory is saved."},
 		Fields: fields,
 		Submit: "Start",
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
@@ -724,7 +724,7 @@ func (p *page) stats(name string) tea.Cmd {
 				lines = append(lines, fmt.Sprintf("%s of the agent, %d with reasoning and %d without.", strs.Count(int(turns), "reply"),
 					stats.GetWithReasoning(), stats.GetWithoutReasoning()))
 			} else {
-				lines = append(lines, "No reply of the agent was kept.")
+				lines = append(lines, "No agent replies were saved.")
 			}
 			lines = append(lines, "", render.Group("Tools", t))
 			if len(stats.GetTools()) == 0 {
@@ -736,7 +736,7 @@ func (p *page) stats(name string) tea.Cmd {
 			}
 			lines = append(lines, "", render.Group("Tokens", t), tokens(stats.GetUsage()))
 		}
-		return p.hub.Push(cards.NewPage(p.kit.Env, cards.PageSpec{Title: "Statistics of " + name, Key: "batches.stats",
+		return p.hub.Push(cards.NewPage(p.kit.Env, cards.PageSpec{Title: name + " statistics", Key: "batches.stats",
 			Lines: func(w int) []string { return wrapped(lines, w) }}))
 	})
 }
@@ -776,7 +776,7 @@ func (p *page) log(name string) tea.Cmd {
 			}
 		})
 	}
-	page = cards.NewPage(p.kit.Env, cards.PageSpec{Title: "Log of " + name, Key: "batches.log", Follow: true,
+	page = cards.NewPage(p.kit.Env, cards.PageSpec{Title: name + " log", Key: "batches.log", Follow: true,
 		Lines: func(w int) []string { return wrapped(lines, w) }})
 	return tea.Batch(p.hub.Push(page), read())
 }
@@ -796,7 +796,7 @@ func (p *page) distributions() tea.Cmd {
 		}
 		lines = append(lines, title, render.Dim(d.GetDescription(), t), strings.Join(chances, ", "), "")
 	}
-	lines = append(lines, render.Dim("Add your own under Own distributions in the settings of Batches.", t))
+	lines = append(lines, render.Dim("Add your own under Own distributions in the Batches settings.", t))
 	return p.hub.Push(cards.NewPage(p.kit.Env, cards.PageSpec{Title: "Distributions", Key: "batches.distributions",
 		Lines: func(w int) []string { return wrapped(lines, w) }}))
 }

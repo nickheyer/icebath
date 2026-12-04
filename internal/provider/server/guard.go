@@ -18,7 +18,7 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
-// Takes every write a person asks for of a provider's settings and of the model list's settings that name providers, so that the page,
+// Takes every write a user asks for of a provider's settings and of the model list's settings that name providers, so that the page,
 // the command line and the settings service end in the same function and none stores what another would refuse
 func (s *service) guard() {
 	s.config.Guard(providerconfig.Key, config.Guard{Check: s.checkProvider, Write: s.writeProvider, Rename: s.renameProvider})
@@ -80,7 +80,7 @@ func (s *service) writeProvider(cfg *config.Config, key string, value any) (bool
 	switch {
 	case at.setting == "":
 		if value != nil {
-			return false, errors.New("A provider is added in /providers, not written whole.")
+			return false, errors.New("Add providers in /providers. A provider can't be written as one value.")
 		}
 		_, err := s.providers.Remove(ctx, cfg, instance.ID)
 		return true, err
@@ -112,7 +112,7 @@ func (s *service) writeProvider(cfg *config.Config, key string, value any) (bool
 	}
 	switch at.setting {
 	case providerconfig.Type:
-		return false, fmt.Errorf("The kind of %s can't change. Add a provider of the other kind instead.", instance.Label())
+		return false, fmt.Errorf("The kind for %s can't change. Add a provider with the other kind instead.", instance.Label())
 	case providerconfig.Title:
 		_, err := s.providers.Rename(ctx, cfg, instance.ID, text)
 		return true, err
@@ -139,8 +139,8 @@ func (s *service) writeProvider(cfg *config.Config, key string, value any) (bool
 	return false, s.checkProvider(cfg, key, value)
 }
 
-// Makes a rename a person asks for under providers through the one function of what it renames: a provider or one of its accounts kept
-// under the key given in place, with every setting and everything else that named it carried over; an entry of a table of a provider or
+// Makes a rename a user asks for under providers through the one function of what it renames: a provider or one of its accounts kept
+// under the key given in place, with every setting and everything else that named it carried over. An entry of a table of a provider or
 // of an account, such as the time limits of a model, checked under its new name as a write of it is and left to the generic rename. The
 // settings of a provider and the fields of an account keep the names icebath gives them
 func (s *service) renameProvider(cfg *config.Config, key, to string) (bool, error) {
@@ -153,7 +153,7 @@ func (s *service) renameProvider(cfg *config.Config, key, to string) (bool, erro
 	if !ok || instance.ID != at.provider {
 		return false, fmt.Errorf("The profile has no provider named %s.", at.provider)
 	}
-	fixed := fmt.Errorf("%s keeps the name icebath gives it. Rename the provider, an account or an entry of a list instead.", key)
+	fixed := fmt.Errorf("%s has a fixed name. Rename the provider, an account or a list entry instead.", key)
 	switch {
 	case at.setting == "":
 		return true, s.providers.Rekey(ctx, cfg, instance.ID, to)
@@ -186,7 +186,7 @@ func (s *service) renameProvider(cfg *config.Config, key, to string) (bool, erro
 var timeoutFields = []string{providerconfig.ModelRequestTimeout, providerconfig.ModelStaleTimeout}
 
 // Refusal of a key that names a model with a dot in its name, which a key split on its dots can't say
-const dottedModel = "A model whose name holds a dot can't be named in a key, as a key is split on its dots."
+const dottedModel = "A model name with a dot can't be used in a key because keys are split on dots."
 
 // Whether the provider keeps time limits of its own for the model, the model one name whatever it holds
 func timed(cfg *config.Config, instance provider.Instance, model string) bool {
@@ -195,7 +195,7 @@ func timed(cfg *config.Config, instance provider.Instance, model string) bool {
 }
 
 // Makes a write of a field of an account through the one function of what it changes: its name, its key or variable, taking turns and its
-// place; removing it when the whole account is cleared
+// place. Removing it when the whole account is cleared
 func (s *service) writeAccount(ctx context.Context, cfg *config.Config, instance provider.Instance, at place, value any) (bool, error) {
 	if !slices.Contains(instance.Accounts, at.account) {
 		return false, fmt.Errorf("%s has no account named %s.", instance.Label(), at.account)
@@ -217,7 +217,7 @@ func (s *service) writeAccount(ctx context.Context, cfg *config.Config, instance
 	case providerconfig.APIKeyField, providerconfig.KeyEnv:
 		if strings.TrimSpace(text) == "" {
 			if !credentials.Of(instance, at.account).Holds(at.field) {
-				return false, fmt.Errorf("The account %s keeps nothing else to sign in with, so it stays as it is. Remove the account instead.",
+				return false, fmt.Errorf("The account %s has no other sign-in, so it was not changed. Remove the account instead.",
 					instance.AccountTitle(at.account))
 			}
 			return false, nil
@@ -251,7 +251,7 @@ func (s *service) setIgnored(cfg *config.Config, instance provider.Instance, val
 	default:
 		return errors.New("The places a provider leaves out are a list of variables and programs.")
 	}
-	// What the list holds is compared as written with what it is to hold, as a person writes the list
+	// What the list holds is compared as written with what it is to hold, as a user writes the list
 	have := cast.ToStringSlice(instance.Settings.Written(providerconfig.Ignored))
 	for _, source := range have {
 		if !slices.Contains(wanted, source) {
@@ -283,16 +283,16 @@ func (s *service) checkProvider(cfg *config.Config, key string, value any) error
 	text = strings.TrimSpace(text)
 	if at.account != "" {
 		if at.field == providerconfig.KeyEnv && text != "" && !config.EnvName(text) {
-			return fmt.Errorf("%s can't name a variable. A variable name has only letters, digits and underscores, and starts with a letter.", text)
+			return fmt.Errorf("%s is not a valid variable name. A variable name has only letters, digits and underscores, and starts with a letter.", text)
 		}
 		return nil
 	}
 	switch {
 	case at.setting == providerconfig.Account && text == providerconfig.Rotation:
 		if !slices.ContainsFunc(instance.Accounts, func(name string) bool { return instance.AccountFields(name).GetBool(providerconfig.InRotation) }) {
-			return fmt.Errorf("None of the accounts of %s takes turns yet. Turn on Takes turns for the accounts that should.", instance.Label())
+			return fmt.Errorf("No %s account is in rotation yet. Turn on Takes turns for the accounts to rotate.", instance.Label())
 		}
-	case at.setting == providerconfig.Account && text != "" && !slices.Contains(instance.Accounts, text):
+	case at.setting == providerconfig.Account && text != "" && text != providerconfig.Sequential && !slices.Contains(instance.Accounts, text):
 		return fmt.Errorf("%s has no account named %s.", instance.Label(), text)
 	case at.setting == providerconfig.BaseURL && text != "":
 		return provider.WrittenAddress(cfg, text)
@@ -306,7 +306,7 @@ func (s *service) checkProvider(cfg *config.Config, key string, value any) error
 func (s *service) checkModel(ctx context.Context, cfg *config.Config, instance provider.Instance, model string) error {
 	model = strings.TrimSpace(model)
 	if model == "" {
-		return errors.New("Name the model.")
+		return errors.New("Give a model.")
 	}
 	read, _ := cfg.Expanded(model).(string)
 	if read = strings.TrimSpace(read); read == "" {
@@ -333,7 +333,7 @@ func (s *service) checkModel(ctx context.Context, cfg *config.Config, instance p
 	return nil
 }
 
-// Default model of the provider, checked as /model checks one; empty puts the kind's own back
+// Default model of the provider, checked as /model checks one. Empty puts the kind's own back
 func (s *service) setDefaultModel(ctx context.Context, cfg *config.Config, instance provider.Instance, model string) error {
 	if model = strings.TrimSpace(model); model == "" {
 		return instance.Settings.Set(providerconfig.DefaultModel, nil)
@@ -344,7 +344,7 @@ func (s *service) setDefaultModel(ctx context.Context, cfg *config.Config, insta
 	return instance.Settings.Set(providerconfig.DefaultModel, model)
 }
 
-// Models of the provider the model list offers, each checked as /model checks one; none offers every model it lists. A list holding
+// Models of the provider the model list offers, each checked as /model checks one. None offers every model it lists. A list holding
 // NoModels offers none and keeps the models after it for when the provider is listed again
 func (s *service) setModels(ctx context.Context, cfg *config.Config, instance provider.Instance, value any) error {
 	var models []string
@@ -382,7 +382,7 @@ func (s *service) setModels(ctx context.Context, cfg *config.Config, instance pr
 // refused as /model refuses it, then makes it in place: the table itself keeps its name
 func (s *service) renameLimits(cfg *config.Config, key, to string) (bool, error) {
 	if len(strings.Split(key, ".")) < 3 {
-		return false, fmt.Errorf("%s keeps the name icebath gives it. Rename a provider or a model of it instead.", key)
+		return false, fmt.Errorf("%s has a fixed name. Rename a provider or one of its models instead.", key)
 	}
 	if _, err := s.writeLimits(cfg, key[:strings.LastIndex(key, ".")+1]+to, cfg.Get(key)); err != nil {
 		return false, err
@@ -558,7 +558,7 @@ func (s *service) checkCatalogs(cfg *config.Config, key string, value any) error
 		address, _ := value.(string)
 		return provider.WrittenAddress(cfg, strings.TrimSpace(address))
 	case len(parts) > 1:
-		return fmt.Errorf("A list of models is kept by its address alone, not %s.", parts[1])
+		return fmt.Errorf("A model list is keyed only by its address, not %s.", parts[1])
 	}
 	return nil
 }

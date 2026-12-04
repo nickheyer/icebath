@@ -19,9 +19,9 @@ import (
 const completeWait = 60 * time.Millisecond
 
 // Offers what the slash line being typed completes to. Its name is found here at once among every command the window lists, anywhere in a
-// name, an alias or what the command does, ranked as the slash list ranks them. After the name the server is asked, off the UI loop once the
-// keys rest, for the skills a skill's line stacks and the words and live values the argument takes at the place typed; an answer a later key
-// outran is dropped, and a server that can't be asked says so in a row with why
+// name, an alias or what the command does, ranked as the slash list ranks them. After the name the server is asked, off the UI loop once
+// the keys rest, for the skills a skill's line stacks and the words and live values the argument takes at the place typed. An answer a
+// later key outran is dropped, and a server that can't be asked says so in a row with why
 func (c *chat) complete() tea.Cmd {
 	asked := c.slashed.Add(1)
 	value := c.composer.Value()
@@ -97,7 +97,7 @@ func (c *chat) complete() tea.Cmd {
 	})
 }
 
-// Offers again the commands the name being typed finds once the commands of the server were read anew, while the popup is open on a name
+// Offers again the commands the name being typed finds once the commands of the server were read again, while the popup is open on a name
 func (c *chat) renamed() bool {
 	value := c.composer.Value()
 	typed, slashed := strings.CutPrefix(value, "/")
@@ -158,7 +158,7 @@ func (c *chat) fills(name string) func(kit *tui.Kit, hole string, words []string
 }
 
 // Rows of the values a screen fills the holes at the place typed with, found by the word being typed and ranked as the server ranks its
-// own; a value that is a folder takes no space after it, so its entries come next. Read off the UI loop on a still kit
+// own. A value that is a folder takes no space after it, so its entries come next. Read off the UI loop on a still kit
 func screenValues(kit *tui.Kit, fill func(kit *tui.Kit, hole string, words []string) []cards.Offer, usage string, done []string,
 	typing string) []cards.Offer {
 	if fill == nil {

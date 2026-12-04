@@ -129,7 +129,7 @@ func (r *Response) OK() bool {
 	return r.Status >= 200 && r.Status < 300
 }
 
-// Answer as text, read in the charset its Content-Type names, else as UTF-8
+// Answer as text, read in the charset its Content-Type names, otherwise as UTF-8
 func (r *Response) Text() string {
 	return strings.ToValidUTF8(string(Decoded(r.Header.Get("Content-Type"), r.Body)), "�")
 }
@@ -224,7 +224,7 @@ func asciiDigits(text string) string {
 	}, text)
 }
 
-// Error naming the page's own HTTP answer when the status is 400 or above, the reason after it; empty for any other status
+// Error naming the page's own HTTP answer when the status is 400 or above, the reason after it. Empty for any other status
 func OriginError(status any, reason string) string {
 	code, ok := Status(status)
 	if !ok || code < 400 {
@@ -245,7 +245,7 @@ func (p *Page) WithStatus(status any, reason string) *Page {
 	return p
 }
 
-// Page a vendor listed as failed: the page's own answer when the vendor gives a usable status, else what the vendor said
+// Page a vendor listed as failed: the page's own answer when the vendor gives a usable status, otherwise what the vendor said
 func Refused(url string, status any, reason, body string) *Page {
 	if failure := OriginError(status, ""); failure != "" {
 		return &Page{URL: url, Error: failure, Content: body, Source: url}
@@ -253,7 +253,7 @@ func Refused(url string, status any, reason, body string) *Page {
 	return &Page{URL: url, Error: cmp.Or(body, reason, "extraction failed"), Source: url}
 }
 
-// Answer of a GET read as JSON into v, else the failed search to give back: the backend could not be reached, answered with a status
+// Answer of a GET read as JSON into v, otherwise the failed search to give back: the backend could not be reached, answered with a status
 // that is not 2xx, or not with JSON. Reach names what could not be reached, the label when empty. The request goes as Send sends it for
 // the profile of the settings
 func GetJSON(ctx context.Context, cfg *config.Config, label, reach string, request Request, v any) *Results {

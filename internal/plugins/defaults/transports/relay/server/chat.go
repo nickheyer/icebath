@@ -71,7 +71,7 @@ func invalid(message string, args ...any) *failure {
 	return &failure{Status: http.StatusBadRequest, Kind: "invalid_request", Message: fmt.Sprintf(message, args...)}
 }
 
-// The picture a data URL holds; an address of the web is refused, as the relay reaches nothing but the providers
+// The picture a data URL holds. An address of the web is refused, as the relay reaches nothing but the providers
 func picture(address string) (*sessionsv1.Media, error) {
 	rest, ok := strings.CutPrefix(address, "data:")
 	head, data, found := strings.Cut(rest, ",")

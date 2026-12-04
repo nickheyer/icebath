@@ -23,8 +23,8 @@ const (
 	// Channel prompts go through, and what a failed one falls back to
 	Transport         = Key + ".transport"
 	TransportFallback = Key + ".transport_fallback"
-	// The prompt waits in the session too while the channel shows it, the first answer taken; the kinds of approval the channel takes, the
-	// rest asked in the session; and whether an answer through it may last past that one time
+	// The prompt waits in the session too while the channel shows it, the first answer taken. The kinds of approval the channel takes, the
+	// rest asked in the session. And whether an answer through it may last past that one time
 	TransportBeside  = Key + ".transport_beside"
 	TransportKinds   = Key + ".transport_kinds"
 	TransportLasting = Key + ".transport_lasting"

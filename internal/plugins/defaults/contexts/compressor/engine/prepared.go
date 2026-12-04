@@ -59,7 +59,7 @@ type window struct {
 	identities []identity
 }
 
-// Why the window can't take the place of the middle of the messages with the head ending at start, empty when it can
+// Why the window can't replace the middle of the messages with the head ending at start, empty when it can
 func (w window) mismatch(messages []*sessionsv1.Message, session string, start int) string {
 	switch {
 	case w.session != session:
@@ -298,7 +298,7 @@ func (c *compressor) run(ctx context.Context, env *contexts.Env, worker *compres
 	}
 }
 
-// Summary prepared for the window of the messages starting at start, waiting for a pass still running that covers it; nil for a fresh
+// Summary prepared for the window of the messages starting at start, waiting for a pass still running that covers it. nil for a fresh
 // compaction, one a memory provider adds context to, or none that fits
 func (c *compressor) takePrepared(ctx context.Context, messages []*sessionsv1.Message, start int, fresh, memory bool) *preparedSummary {
 	st := c.prepared

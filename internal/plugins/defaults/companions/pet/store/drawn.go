@@ -46,7 +46,7 @@ func (s *Store) Drawn(profile string) (Drawing, bool) {
 	return drawing, ok
 }
 
-// The record of how the windows drew the pet, by profile; empty when there is none or it does not read
+// The record of how the windows drew the pet, by profile. Empty when there is none or it does not read
 func (s *Store) drawings() map[string]Drawing {
 	drawings := map[string]Drawing{}
 	if data, err := os.ReadFile(filepath.Join(s.dir, DrawnRecord)); err == nil && len(data) <= recordMost {

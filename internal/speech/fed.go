@@ -19,7 +19,7 @@ const (
 )
 
 // What one feed of a live transcription heard: the words since the last feed, each interim one replacing the interim words before it and
-// each final one kept; whether the recognizer heard the speaker stop; and once it finished after the end of the audio, the whole text it
+// each final one kept. Whether the recognizer heard the speaker stop. And once it finished after the end of the audio, the whole text it
 // heard, empty to take the final words, and whether nothing was said
 type Hearing struct {
 	Words    []Words
@@ -36,12 +36,12 @@ type Words struct {
 }
 
 // Hands a recognizer the audio of a live transcription in order, one feed at a time: the audio spoken since the last feed, and whether the
-// audio ended, a feed of none after the end asking for what is left; answered with what it heard since
+// audio ended, a feed of none after the end asking for what is left. Answered with what it heard since
 type Feeder func(ctx context.Context, pcm []byte, end bool) (Hearing, error)
 
 // A live transcription fed to a recognizer that hears in feeds, such as one of an extension: the audio sent in order on one worker, all
-// that came while a feed was out going in the next, so a slow recognizer gets larger feeds and never two at once; the partial text the
-// final words so far and the interim ones after them; the end of the speech said where the recognizer hears it
+// that came while a feed was out going in the next, so a slow recognizer gets larger feeds and never two at once. The partial text the
+// final words so far and the interim ones after them. The end of the speech said where the recognizer hears it
 type Fed struct {
 	provider string
 	partial  func(string)
@@ -146,7 +146,7 @@ func (f *Fed) Ended() <-chan struct{} { return f.ended }
 // Closed once the transcription ended
 func (f *Fed) Done() <-chan struct{} { return f.done }
 
-// How the transcription ended, once it did: heard, cancelled, failed or timeout; and how long it lasted
+// How the transcription ended, once it did: heard, cancelled, failed or timeout. And how long it lasted
 func (f *Fed) How() (string, time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -232,8 +232,8 @@ func (f *Fed) hear(heard Hearing) {
 	}
 }
 
-// Final transcript of a recognizer that finished: the whole text it said, else the final words it heard and any interim ones after them;
-// nothing said when it says so or heard nothing
+// Final transcript of a recognizer that finished: the whole text it said, otherwise the final words it heard and any interim ones after
+// them; nothing said when it says so or heard nothing
 func (f *Fed) transcript(heard Hearing) Transcript {
 	f.mu.Lock()
 	defer f.mu.Unlock()

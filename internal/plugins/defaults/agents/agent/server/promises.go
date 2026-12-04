@@ -32,8 +32,8 @@ const (
 )
 
 // Sends a reply that calls no tool back to work when it only says what the model will do, ends on a step it announced, gives a plan in its
-// reasoning alone or ends the work on a fragment: the reply stays in the transcript as an interim answer the person reads, the nudge goes to
-// the model as a message the person is not shown, and the turn goes on; true then. At most promiseRetries times in a row, the count
+// reasoning alone or ends the work on a fragment: the reply stays in the transcript as an interim answer the user reads, the nudge goes to
+// the model as a message the user is not shown, and the turn goes on. true then. At most promiseRetries times in a row, the count
 // starting over once a reply stands. Sent counts them over the turn
 func (a *Agent) sendBack(ctx context.Context, store sessions.Store, r *run, settings *config.Config, th *turning, route provider.Route,
 	reply *sessionsv1.Message, asked string, history []*sessionsv1.Message, offered bool, sent *int) (bool, error) {
@@ -52,7 +52,7 @@ func (a *Agent) sendBack(ctx context.Context, store sessions.Store, r *run, sett
 		logged = log.Warn()
 	}
 	logged.Str("session", r.sessionID()).Str("model", route.Model).Str("kind", kind).Int("results", resultsSince(history)).
-		Msgf("The reply called no tool and ended on %s; asking the model to act (%d/%d)", endedOn[kind], *sent, promiseRetries)
+		Msgf("The reply ended on %s without a tool call, asking the model to act (%d/%d)", endedOn[kind], *sent, promiseRetries)
 	reply.FinishReason = sentBack
 	a.interim(ctx, settings, th, route, reply)
 	if err := a.append(store, r, reply); err != nil {
@@ -69,14 +69,14 @@ func (a *Agent) sendBack(ctx context.Context, store sessions.Store, r *run, sett
 var endedOn = map[string]string{
 	NudgePromise:  "a promise of work",
 	NudgeTrailing: "a step it announced",
-	NudgePlan:     "a plan in its reasoning alone",
+	NudgePlan:     "a plan that was only in its reasoning",
 	NudgeFragment: "a fragment",
 }
 
-// Why a reply that calls no tool is sent back to work, and what the model is told; empty when it stands. What the reply says is its text
-// as the person reads it, or its reasoning when it shows no text. A step it announced at its end or a plan of its reasoning go back while
-// Stop when stuck is on and the turn offers tools; a fragment after the turn's tools gave results while Stop when stuck is on and Continue
-// after intent is not off for the model; a reply that only promises work while Continue after intent is on for it and the turn offers
+// Why a reply that calls no tool is sent back to work, and what the model is told. Empty when it stands. What the reply says is its text
+// as the user reads it, or its reasoning when it shows no text. A step it announced at its end or a plan of its reasoning go back while
+// Stop when stuck is on and the turn offers tools. A fragment after the turn's tools gave results while Stop when stuck is on and Continue
+// after intent is not off for the model. A reply that only promises work while Continue after intent is on for it and the turn offers
 // tools, one about the workspace alone where that is all it is on for
 func (a *Agent) unkept(settings *config.Config, route provider.Route, reply *sessionsv1.Message, asked string, history []*sessionsv1.Message,
 	offered bool) (string, string) {
@@ -107,7 +107,7 @@ func (a *Agent) unkept(settings *config.Config, route provider.Route, reply *ses
 	return "", ""
 }
 
-// Tool results the session got since the last message the model was sent as the person's, the person's own or one icebath added
+// Tool results the session got since the last message the model was sent as the user's, the user's own or one icebath added
 func resultsSince(history []*sessionsv1.Message) int {
 	n := 0
 	for i := len(history) - 1; i >= 0; i-- {

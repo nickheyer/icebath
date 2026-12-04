@@ -26,7 +26,7 @@ func TestRenameInPlace(t *testing.T) {
 			text: "net:\n  servers:\n    one: &base\n      command: run\n    two: *base\n",
 			path: []string{"net", "servers", "one"}, to: "three", from: []string{"    one: &base"}, into: []string{"    three: &base"},
 		},
-		"spells a name anew where names ignore case": {
+		"spells a name again where names ignore case": {
 			text: "net:\n  headers:\n    # who calls\n    Authorization: Bearer ${TOKEN}\n    Accept: text/plain\n",
 			path: []string{"net", "headers", "Authorization"}, to: "authorization", caseless: true,
 			from: []string{"    Authorization: Bearer"}, into: []string{"    authorization: Bearer"},
@@ -68,7 +68,7 @@ func TestRenameInPlace(t *testing.T) {
 			if string(after) != want {
 				t.Fatalf("renamed, the text reads\n%s\nrather than\n%s", after, want)
 			}
-			// Every comment the person wrote is there still
+			// Every comment the user wrote is there still
 			for line := range strings.SplitSeq(tc.text, "\n") {
 				if _, comment, ok := strings.Cut(line, "# "); ok && !strings.Contains(string(after), comment) {
 					t.Fatalf("renamed, the text lost the comment %q:\n%s", comment, after)

@@ -27,8 +27,8 @@ func shape(call *provider.Call) (map[string]any, map[string]any) {
 	return nil, nil
 }
 
-// Effort LM Studio is sent for the ask: medium unasked, none when off, else the level asked when it takes it; false when the model publishes
-// options that don't hold it
+// Effort LM Studio is sent for the ask: medium unasked, none when off, otherwise the level asked when it takes it. false when the model
+// publishes options that don't hold it
 func resolve(ask provider.Ask, allowed []string) (string, bool) {
 	effort := "medium"
 	if ask.Set {

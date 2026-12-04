@@ -37,7 +37,7 @@ func ParseKeys(data []byte) (Keys, error) {
 		} `json:"keys"`
 	}
 	if err := json.Unmarshal(data, &set); err != nil {
-		return nil, fmt.Errorf("the signing keys of Microsoft do not read: %w", err)
+		return nil, fmt.Errorf("Microsoft's signing keys are invalid: %w", err)
 	}
 	keys := Keys{}
 	for _, key := range set.Keys {
@@ -107,7 +107,7 @@ func CheckToken(token string, keys Keys, apps, tenants []string, now time.Time) 
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil || json.Unmarshal(raw, &header) != nil {
-		return "", errors.New("the header of the validation token does not read")
+		return "", errors.New("the validation token's header is invalid")
 	}
 	if header.Algorithm != "RS256" {
 		return "", fmt.Errorf("the validation token is signed with %s, not RS256", header.Algorithm)
@@ -118,7 +118,7 @@ func CheckToken(token string, keys Keys, apps, tenants []string, now time.Time) 
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		return "", errors.New("the signature of the validation token does not read")
+		return "", errors.New("the validation token's signature is invalid")
 	}
 	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	if rsa.VerifyPKCS1v15(key, crypto.SHA256, digest[:], signature) != nil {
@@ -127,7 +127,7 @@ func CheckToken(token string, keys Keys, apps, tenants []string, now time.Time) 
 	var c claims
 	raw, err = base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil || json.Unmarshal(raw, &c) != nil {
-		return "", errors.New("the claims of the validation token do not read")
+		return "", errors.New("the validation token's claims are invalid")
 	}
 	switch {
 	case c.Expires == 0 || now.After(time.Unix(int64(c.Expires), 0).Add(skew)):
@@ -145,7 +145,7 @@ func CheckToken(token string, keys Keys, apps, tenants []string, now time.Time) 
 		return "", errors.New("the validation token was not issued by Microsoft for its tenant")
 	}
 	if len(tenants) > 0 && !slices.ContainsFunc(tenants, func(t string) bool { return strings.EqualFold(strings.TrimSpace(t), tenant) }) {
-		return "", errors.New("the validation token was issued for a tenant no notification of the batch names")
+		return "", errors.New("the validation token was issued for a tenant that is not in the batch")
 	}
 	caller := c.Party
 	if c.Version == "1.0" {

@@ -55,7 +55,7 @@ func state(options []Option) *acp.SessionState {
 	return out
 }
 
-// Has the session take a value for the option, refused for one that is none of its choices; what the person is told of it beside, empty
+// Has the session take a value for the option, refused for one that is none of its choices. What the user is told of it beside, empty
 // for nothing
 func take(ctx context.Context, option Option, value string) (string, error) {
 	if !slices.ContainsFunc(option.Choices, func(choice Choice) bool { return choice.Value == value }) {

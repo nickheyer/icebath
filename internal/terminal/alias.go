@@ -16,7 +16,7 @@ type seeder interface {
 }
 
 // Has the session's commands run in the environments of the parent session, as a subagent works in the sandbox of the agent that delegated
-// to it, starting in the folder given; its own folder and its own snapshot of exports kept apart from the parent's from then on, the
+// to it, starting in the folder given. Its own folder and its own snapshot of exports kept apart from the parent's from then on, the
 // snapshot starting as a copy of the parent's as it stands now
 func (t *Terminal) Alias(cfg *config.Config, session, parent, cwd string) {
 	t.mu.Lock()

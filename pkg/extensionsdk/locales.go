@@ -23,14 +23,14 @@ import (
 //	  other: "%d Notizen"
 //
 // Words for a language icebath speaks are taken for texts icebath carries none for alone, such as the titles of the extension's settings;
-// a language icebath does not speak is taken whole and spoken once a person picks it, which the manifest grants:
+// a language icebath does not speak is taken whole and spoken once a user picks it, which the manifest grants:
 //
 //	grants:
 //	  kinds: [languages]
 //
 // Words that keep other placeholders than their English, or other plural forms than their language takes, leave their language out: an
 // install whose manifest brings them is refused, and the doctor says why of a pack the code registered. Registered from code, a pack always
-// takes the grant, and can be a folder the extension fills as it runs, such as one of its data folder; icebath reads it again once its
+// takes the grant, and can be a folder the extension fills as it runs, such as one of its data folder. Icebath reads it again once its
 // files change. A whole extension that keeps the words it carries in its data folder:
 //
 //	//go:embed words

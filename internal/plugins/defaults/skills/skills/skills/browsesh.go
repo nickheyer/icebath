@@ -70,7 +70,7 @@ func browseShItems(ctx context.Context, at *reach, address string) []browseItem 
 	return data.Skills
 }
 
-// Every item of the catalog at the address as a skill; whole is false when the catalog gave none
+// Every item of the catalog at the address as a skill. Whole is false when the catalog gave none
 func browseShCatalog(ctx context.Context, at *reach, address string) (results []Meta, whole bool) {
 	for _, item := range browseShItems(ctx, at, address) {
 		if m := browseMeta(item); m != nil {
@@ -140,7 +140,7 @@ func (b *browseSh) Inspect(ctx context.Context, identifier string) *Meta {
 	return nil
 }
 
-// The skill's SKILL.md from the address its detail names, else from its source when that is raw GitHub content
+// The skill's SKILL.md from the address its detail names, otherwise from its source when that is raw GitHub content
 func (b *browseSh) Fetch(ctx context.Context, identifier string) *Bundle {
 	item := b.item(ctx, identifier)
 	if item == nil {

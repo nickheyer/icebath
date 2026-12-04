@@ -62,7 +62,7 @@ func raw(value any) ([]byte, error) {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
-// Value as JSON the way hooks read it: ", " between items and ": " after keys, text left unescaped; with ascii every character past ASCII
+// Value as JSON the way hooks read it: ", " between items and ": " after keys, text left unescaped. With ascii every character past ASCII
 // written as its \u escape
 func encode(value any, ascii bool) (string, error) {
 	compact, err := raw(value)

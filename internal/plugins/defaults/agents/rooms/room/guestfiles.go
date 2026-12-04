@@ -61,7 +61,7 @@ func (s *Store) guestFolder() string {
 // Path of the bytes of a file held for a seat
 func (s *Store) guestPath(id string) (string, error) {
 	if !guestFileID.MatchString(id) {
-		return "", refuse(causeNoFile, "This icebath holds no such file.")
+		return "", refuse(causeNoFile, "This icebath does not have that file.")
 	}
 	folder := s.guestFolder()
 	if err := os.MkdirAll(folder, 0o700); err != nil {
@@ -174,7 +174,7 @@ func (s *Store) BeginGuest(ctx context.Context, scope string, file GuestFile) (G
 	return held, err
 }
 
-// Writes one chunk of a file of the seat at the offset held so far; the file whole once its last chunk came, checked against its
+// Writes one chunk of a file of the seat at the offset held so far. The file whole once its last chunk came, checked against its
 // digest and its type, and dropped when it is not what was declared. ErrChanged for an offset past what is held
 func (s *Store) ChunkGuest(ctx context.Context, scope, id string, offset int64, data []byte) (GuestFile, error) {
 	if len(data) == 0 || len(data) > MaxGuestChunk {
@@ -191,7 +191,7 @@ func (s *Store) ChunkGuest(ctx context.Context, scope, id string, offset int64, 
 		file, err := scanGuestFile(t.QueryRowContext(ctx, `SELECT `+guestFileColumns+` FROM guest_files WHERE id = ? AND scope = ? AND `+
 			`direction = 'in'`, id, scope))
 		if errors.Is(err, sql.ErrNoRows) {
-			return refuse(causeNoFile, "This icebath holds no such file.")
+			return refuse(causeNoFile, "This icebath does not have that file.")
 		}
 		if err != nil {
 			return err
@@ -201,11 +201,11 @@ func (s *Store) ChunkGuest(ctx context.Context, scope, id string, offset int64, 
 			return nil
 		}
 		if offset < 0 || offset > file.Received {
-			return refuse(causeChanged, "This icebath holds %d bytes of %s.", file.Received, file.Name)
+			return refuse(causeChanged, "This icebath has %d bytes from %s.", file.Received, file.Name)
 		}
 		end := offset + int64(len(data))
 		if end > file.Size {
-			return refuse(causeFile, "The chunk goes past the size %s was declared with.", file.Name)
+			return refuse(causeFile, "The chunk goes past the declared size for %s.", file.Name)
 		}
 		out, err := os.OpenFile(path, os.O_WRONLY, 0o600)
 		if err != nil {
@@ -232,7 +232,7 @@ func (s *Store) ChunkGuest(ctx context.Context, scope, id string, offset int64, 
 			kind, _ := classify(file.Name, file.Mime, whole)
 			switch {
 			case int64(len(whole)) != file.Size || hex.EncodeToString(sum[:]) != file.SHA256:
-				refused = refuse(causeDamaged, "%s came with another sha256 digest than it was declared with. Send it again.", file.Name)
+				refused = refuse(causeDamaged, "%s does not match its declared sha256 digest. Send it again.", file.Name)
 			case kind != file.Kind:
 				refused = refuse(causeFile, "%s was declared as a kind of file its bytes are not.", file.Name)
 			}
@@ -257,7 +257,7 @@ func (s *Store) ChunkGuest(ctx context.Context, scope, id string, offset int64, 
 	return held, err
 }
 
-// The bytes of a whole file of the seat of the digest, its time to be held started again; ErrNoFile when none came whole, ErrDamaged
+// The bytes of a whole file of the seat of the digest, its time to be held started again. ErrNoFile when none came whole, ErrDamaged
 // when what is on disk is no longer what came
 func (s *Store) HeldGuest(ctx context.Context, scope, digest string, size int64) (GuestFile, []byte, error) {
 	var file GuestFile
@@ -266,7 +266,7 @@ func (s *Store) HeldGuest(ctx context.Context, scope, digest string, size int64)
 		file, err = scanGuestFile(t.QueryRowContext(ctx, `SELECT `+guestFileColumns+` FROM guest_files WHERE scope = ? AND direction = 'in' `+
 			`AND sha256 = ? AND complete = 1`, scope, digest))
 		if errors.Is(err, sql.ErrNoRows) {
-			return refuse(causeNoFile, "A file of the reply did not reach this icebath before the reply was asked for.")
+			return refuse(causeNoFile, "One of the reply's files did not arrive at this icebath before the reply was requested.")
 		}
 		if err != nil {
 			return err
@@ -300,7 +300,7 @@ type Shared struct {
 	Data []byte
 }
 
-// Keeps the files a run of the seat shared for the room to pull, in the order given; the files kept for the run before when it kept
+// Keeps the files a run of the seat shared for the room to pull, in the order given. The files kept for the run before when it kept
 // them already, so the run is staged once
 func (s *Store) StageGuest(ctx context.Context, scope, run string, shared []Shared) ([]GuestFile, error) {
 	var out []GuestFile
@@ -352,7 +352,7 @@ func (s *Store) StageGuest(ctx context.Context, scope, run string, shared []Shar
 	return out, err
 }
 
-// One chunk of a file a run of the seat shared, from the offset given; ErrNoFile for one the seat holds no such file of
+// One chunk of a file a run of the seat shared, from the offset given. ErrNoFile for one the seat holds no such file of
 func (s *Store) ReadGuest(ctx context.Context, scope, id string, offset int64) (GuestFile, []byte, error) {
 	path, err := s.guestPath(id)
 	if err != nil {
@@ -364,7 +364,7 @@ func (s *Store) ReadGuest(ctx context.Context, scope, id string, offset int64) (
 		file, err = scanGuestFile(q.QueryRowContext(ctx, `SELECT `+guestFileColumns+` FROM guest_files WHERE id = ? AND scope = ? AND `+
 			`direction = 'out' AND complete = 1`, id, scope))
 		if errors.Is(err, sql.ErrNoRows) {
-			return refuse(causeNoFile, "This icebath holds no such file.")
+			return refuse(causeNoFile, "This icebath does not have that file.")
 		}
 		return err
 	})
@@ -386,7 +386,7 @@ func (s *Store) ReadGuest(ctx context.Context, scope, id string, offset int64) (
 	return file, chunk, nil
 }
 
-// Removes the files held for seats past their time with their bytes, and bytes no file of a seat names any more; how many files went
+// Removes the files held for seats past their time with their bytes, and bytes no file of a seat names any more. How many files went
 func (s *Store) SweepGuests(ctx context.Context) (int, error) {
 	var gone []string
 	err := s.write(ctx, func(t *tx) error {

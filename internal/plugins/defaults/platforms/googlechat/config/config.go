@@ -31,7 +31,7 @@ const (
 )
 
 // What the message that stands for the sign of writing says unless the profile set other words
-const ThinkingWords = "icebath is thinking…"
+const ThinkingWords = "icebath is thinking..."
 
 // Google's own addresses, which the profile's may stand in for, and the service account Google signs its posts as
 const (

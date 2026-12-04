@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Other processes of this computer holding the database, or a journal of it, open, by pid; none when the scan finds none or can't look
+// Other processes of this computer holding the database, or a journal of it, open, by pid. None when the scan finds none or can't look
 func Holders(path string) []int {
 	family := map[string]bool{}
 	resolved := fsx.Resolved(path)

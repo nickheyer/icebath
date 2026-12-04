@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The one libatomic install this process tries, and what to tell the person when it could not
+// The one libatomic install this process tries, and what to tell the user when it could not
 type attempt struct {
 	tried  bool
 	remedy string
@@ -65,8 +65,8 @@ func repairLibatomic(ctx context.Context, h *Packages, r Reporter, entry, target
 	return retried, ""
 }
 
-// Runs the distribution's libatomic install as root: as it is for icebath running as root, else through sudo as Sudoing named, which
-// asks the sudo password of whoever sits at a window where sudo needs one; returning whether it ran and the command for the person to
+// Runs the distribution's libatomic install as root: as it is for icebath running as root, otherwise through sudo as Sudoing named, which
+// asks the sudo password of whoever sits at a window where sudo needs one. Returning whether it ran and the command for the user to
 // run. The package manager is a program of this machine run for no profile, found on its search path and given its variables alone with
 // the proxy it downloads through
 func installLibatomic(ctx context.Context, h *Packages, r Reporter) (bool, string) {
@@ -80,18 +80,18 @@ func installLibatomic(ctx context.Context, h *Packages, r Reporter) (bool, strin
 		}
 	}
 	if install == nil {
-		return false, "Node needs libatomic.so.1. Install the package of your Linux distribution that provides it, then try again."
+		return false, "Node needs libatomic.so.1. Install your Linux distribution's package for it, then try again."
 	}
 	argv, stdin, shown := slices.Clone(install), "", strs.Quote(install...)
 	if os.Geteuid() == 0 {
-		r.Line(fmt.Sprintf("Node needs libatomic.so.1, so icebath runs %s…", shown), ToneDim)
+		r.Line(fmt.Sprintf("Node needs libatomic.so.1, so icebath runs %s...", shown), ToneDim)
 	} else {
 		sudo := Which("sudo", path)
 		if sudo == "" {
 			return false, fmt.Sprintf("Install the missing library as root with `%s`, then try again.", shown)
 		}
 		shown = strs.Quote(append([]string{"sudo"}, install...)...)
-		r.Line(fmt.Sprintf("Node needs libatomic.so.1, so icebath runs %s, asking for the sudo password at your windows if sudo needs it…",
+		r.Line(fmt.Sprintf("Node needs libatomic.so.1, so icebath runs %s, asking for the sudo password at your windows if sudo needs it...",
 			shown), ToneDim)
 		var err error
 		if argv, stdin, err = h.sudo(ctx, append([]string{"sudo"}, install...)); err != nil {
@@ -159,7 +159,8 @@ func packageManagers() []string {
 	return []string{"dnf", "yum", "apt-get", "zypper", "pacman", "apk"}
 }
 
-// Runs npm in a folder for at most fifteen minutes: nil when it worked, else what went wrong with all it said kept in a log of the folder
+// Runs npm in a folder for at most fifteen minutes: nil when it worked, otherwise what went wrong with all it said kept in a log of the
+// folder
 func npmRun(ctx context.Context, runner *Runner, npm, dir, logs, verb string, args ...string) *InstallError {
 	ctx, cancel := context.WithTimeout(ctx, 900*time.Second)
 	defer cancel()
@@ -204,7 +205,7 @@ func (h *Packages) trees(cfg *config.Config) []string {
 }
 
 // Records a folder holding a package.json whose Node dependencies a feature of the profile installed with the package manager's npm, so an
-// update of everything in the profile refreshes them; under the record's lock, by every process of the machine
+// update of everything in the profile refreshes them. Under the record's lock, by every process of the machine
 func (h *Packages) RecordTree(cfg *config.Config, dir string) error {
 	abs, err := filepath.Abs(dir)
 	if err != nil {

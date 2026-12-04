@@ -176,7 +176,7 @@ func (a *applier) set(report *SourceReport, spec Spec, override bool, name, valu
 	}
 	if owner, taken := a.claimed[name]; taken {
 		report.Claimed = append(report.Claimed, name)
-		a.report.Conflicts = append(a.report.Conflicts, fmt.Sprintf("%s and %s both hold %s, and %s comes first, so its value is used. Remove the "+
+		a.report.Conflicts = append(a.report.Conflicts, fmt.Sprintf("%s and %s both have %s, and %s comes first, so its value is used. Remove the "+
 			"variable from one store, or put the other first in Order in /secrets.", a.label(owner), spec.Label, name, a.label(owner)))
 		return false
 	}

@@ -67,7 +67,7 @@ func exifFromMeta(r io.Reader, meta []byte, pos int64) []byte {
 	switch method {
 	case 0:
 		if int64(off) < pos {
-			return nil // Exif precedes the meta box; not reachable by forward streaming.
+			return nil // Exif precedes the meta box and is not reachable by forward streaming.
 		}
 		if _, err := io.CopyN(io.Discard, r, int64(off)-pos); err != nil {
 			return nil

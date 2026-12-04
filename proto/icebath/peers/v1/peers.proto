@@ -32,7 +32,7 @@ message Peer {
   // A key is kept for it, and the variable of the profile's .env it is kept in
   bool keyed = 5;
   string variable = 6;
-  // What of icebath counts on it, each in words a person reads, such as a room shared with it
+  // What of icebath counts on it, each in words a user reads, such as a room shared with it
   repeated string needs = 7;
 }
 

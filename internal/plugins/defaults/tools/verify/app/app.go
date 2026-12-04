@@ -68,7 +68,7 @@ type page struct {
 	kit     *tui.Kit
 	service verifyv1connect.VerifyServiceClient
 	profile string
-	// Session of the window the page was opened beside, which its runs are evidence for; empty for none
+	// Session of the window the page was opened beside, which its runs are evidence for. Empty for none
 	session string
 	folder  string
 	hub     *cards.Hub
@@ -142,8 +142,8 @@ func (p *page) order() []row {
 		{title: "Steps", value: p.stepsValue(), about: "The steps a run takes", group: "Options", verb: "choose", use: p.chooseSteps},
 		{title: "Port", value: p.portValue(), about: "Where the started app is asked whether it answers", group: "Options", verb: "change",
 			use: p.changePort},
-		{title: "Limit", value: strs.Span(p.limit), about: "Longest one command of a step may take", group: "Options", verb: "change",
-			use: func() tea.Cmd { return p.changeTime("Limit", "Longest one command of a step may take.", &p.limit) }},
+		{title: "Limit", value: strs.Span(p.limit), about: "Time limit per step command", group: "Options", verb: "change",
+			use: func() tea.Cmd { return p.changeTime("Limit", "Time limit per step command.", &p.limit) }},
 		{title: "Wait", value: strs.Span(p.wait), about: "Longest wait for the started app to answer", group: "Options", verb: "change",
 			use: func() tea.Cmd { return p.changeTime("Wait", "Longest wait for the started app to answer.", &p.wait) }},
 		{title: "Save", value: strs.OnOff(p.save), about: "Keep the recipe in .icebath/environment.json, so you can edit it", group: "Options",
@@ -259,7 +259,7 @@ func length(text string) (time.Duration, bool) {
 	return d, ok && d > 0
 }
 
-// Length of time as a person types it, which length reads back: 10m, 1m30s, 1h, its zero minutes and seconds left off
+// Length of time as a user types it, which length reads back: 10m, 1m30s, 1h, its zero minutes and seconds left off
 func typed(d time.Duration) string {
 	spelled := d.String()
 	for _, zero := range []string{"0s", "0m"} {

@@ -8,10 +8,10 @@ import (
 // order, then the terminals beside them, then tmux, which runs inside another
 var Terminals = []Terminal{
 	{ID: "vscode", Name: "VS Code", Known: "TERM_PROGRAM is vscode, or VSCODE_GIT_IPC_HANDLE is set"},
-	{ID: "cursor", Name: "Cursor", Known: "CURSOR_TRACE_ID is set, or the askpass helper VS Code names is Cursor's"},
-	{ID: "windsurf", Name: "Windsurf", Known: "the askpass helper VS Code names is Windsurf's"},
-	{ID: "insiders", Name: "VS Code Insiders", Known: "as VS Code, the askpass helper it names being of Insiders"},
-	{ID: "vscodium", Name: "VSCodium", Known: "as VS Code, the askpass helper it names being VSCodium's"},
+	{ID: "cursor", Name: "Cursor", Known: "CURSOR_TRACE_ID is set, or VSCODE_GIT_ASKPASS_MAIN points into Cursor"},
+	{ID: "windsurf", Name: "Windsurf", Known: "VSCODE_GIT_ASKPASS_MAIN points into Windsurf"},
+	{ID: "insiders", Name: "VS Code Insiders", Known: "like VS Code, with VSCODE_GIT_ASKPASS_MAIN pointing into Insiders"},
+	{ID: "vscodium", Name: "VSCodium", Known: "like VS Code, with VSCODE_GIT_ASKPASS_MAIN pointing into VSCodium"},
 	{ID: "alacritty", Name: "Alacritty", Known: "ALACRITTY_WINDOW_ID or ALACRITTY_SOCKET is set, or TERM is alacritty"},
 	{ID: "kitty", Name: "kitty", Known: "KITTY_WINDOW_ID is set, or TERM is xterm-kitty"},
 	{ID: "wezterm", Name: "WezTerm", Known: "TERM_PROGRAM is WezTerm, or WEZTERM_PANE is set"},
@@ -78,7 +78,7 @@ func outer(env func(string) string) string {
 	return ""
 }
 
-// The terminals the app runs in: the one it shows in, then tmux where it runs inside tmux; none where the environment says of neither
+// The terminals the app runs in: the one it shows in, then tmux where it runs inside tmux. None where the environment says of neither
 func Detect(sys System) []Terminal {
 	var found []Terminal
 	if id := outer(sys.Env); id != "" {
@@ -92,7 +92,7 @@ func Detect(sys System) []Terminal {
 	return found
 }
 
-// Whether the app runs over SSH, so a terminal's settings are on the computer the person connects from
+// Whether the app runs over SSH, so a terminal's settings are on the computer the user connects from
 func Remote(sys System) bool {
 	for _, name := range []string{"SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"} {
 		if sys.Env(name) != "" {
@@ -102,7 +102,7 @@ func Remote(sys System) bool {
 	return false
 }
 
-// What the setup of a terminal changes, from what it reads; refused over SSH for every terminal but tmux, whose settings are on the other
+// What the setup of a terminal changes, from what it reads. Refused over SSH for every terminal but tmux, whose settings are on the other
 // computer, and for one of macOS elsewhere
 func Setup(t Terminal, sys System) Plan {
 	if refused, ok := elsewhere(t, sys); ok {
@@ -129,7 +129,7 @@ func Setup(t Terminal, sys System) Plan {
 	return Unknown()
 }
 
-// What undoing the setup of a terminal changes: what the setup added taken out, the rest as the person has it
+// What undoing the setup of a terminal changes: what the setup added taken out, the rest as the user has it
 func Undo(t Terminal, sys System) Plan {
 	if refused, ok := elsewhere(t, sys); ok {
 		return refused
@@ -148,7 +148,7 @@ func Undo(t Terminal, sys System) Plan {
 	return Unknown()
 }
 
-// The refusal of a setup whose terminal's settings are not on this computer: over SSH, every one but tmux; one of macOS on another system
+// The refusal of a setup whose terminal's settings are not on this computer: over SSH, every one but tmux. One of macOS on another system
 func elsewhere(t Terminal, sys System) (Plan, bool) {
 	switch {
 	case Remote(sys) && t.ID != "tmux":
@@ -163,5 +163,5 @@ func elsewhere(t Terminal, sys System) (Plan, bool) {
 // What is said of a terminal the setup does not know
 func Unknown() Plan {
 	return Plan{Refused: "icebath does not know how to set up this terminal. If shift+enter sends the message, ctrl+j or alt+enter breaks a " +
-		"line; if alt shortcuts type characters, turn on the option of the terminal that makes Option or Alt send Meta."}
+		"line. If alt shortcuts type characters, turn on the terminal's option that makes Option or Alt send Meta."}
 }

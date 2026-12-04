@@ -14,7 +14,7 @@ import (
 )
 
 // Whether others can change the administrator's settings, which stand over every profile's, or read the keys its .env holds: a folder a
-// system such as NixOS writes the same as one a person keeps
+// system such as NixOS writes the same as one a user keeps
 func managed(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	dir := config.ManagedDir()
 	if dir == "" {
@@ -34,15 +34,15 @@ func managed(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		if err != nil {
 			return nil, err
 		}
-		what := "the folder of the settings " + by + " sets for every profile"
+		what := "the folder for settings that " + by + " applies to every profile"
 		if name != "" {
 			what = name + " of the settings " + by + " sets for every profile"
 		}
 		if reach.Write {
 			finding := security.Finding{Key: "change:" + filepath.Base(path), Severity: security.High,
 				Title: "Others can change the settings " + by + " sets",
-				About: fmt.Sprintf("%s may change %s, %s. What it pins wins over every profile's settings, so they could turn the questions "+
-					"before risky commands off or point icebath at a service of theirs.", reach.Subject(), path, what),
+				About: fmt.Sprintf("%s may change %s, %s. Its pinned values override every profile's settings, so they could turn off approval "+
+					"prompts or point icebath at their own service.", reach.Subject(), path, what),
 				Fix: "Let only the owner of " + path + " change it."}
 			if security.Owned(path) {
 				finding.Repairs = "Takes the right to change " + path + " away from everyone but its owner."

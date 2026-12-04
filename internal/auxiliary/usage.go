@@ -22,7 +22,7 @@ type Spent struct {
 	// USD of the calls whose price is known, and how many answered on a route with no known price
 	USD      float64
 	Unpriced int
-	// Tier the last call that answered was served at, by its name in the answer, such as flex; empty where the answer named none
+	// Tier the last call that answered was served at, by its name in the answer, such as flex. Empty where the answer named none
 	Served string
 }
 
@@ -77,7 +77,7 @@ func (t *tally) add(other *tally) {
 	t.usage = t.usage.Add(other.usage)
 }
 
-// Counts a call of the task that answered for the host the registry is part of; nothing for tasks of no host
+// Counts a call of the task that answered for the host the registry is part of. Nothing for tasks of no host
 func (r *Registry) spend(ctx context.Context, cfg *config.Config, task, of string, route provider.Route, usage *provider.Usage) {
 	if r == nil || r.host == nil || cfg == nil {
 		return
@@ -136,7 +136,7 @@ func (a *Auxiliary) Delete(profile string) error {
 	return nil
 }
 
-// Moves the tallies of a profile to its new name once it was renamed; it says nothing of what it moved
+// Moves the tallies of a profile to its new name once it was renamed. It says nothing of what it moved
 func (a *Auxiliary) Move(old, renamed string) ([]string, error) {
 	a.spent.mu.Lock()
 	defer a.spent.mu.Unlock()

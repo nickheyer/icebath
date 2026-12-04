@@ -18,8 +18,8 @@ import (
 // Keymap file /keys export writes where it is given no other, in the folder the window works in
 const keymapFile = "icebath-keys.yaml"
 
-// /keys edit: the keymap as a file in the person's editor, every action under where it works with its keys and what it does, in a terminal
-// window beside what the person works in, so the keys in force stay to be read while the file is edited; once the editor closes, the keys
+// /keys edit: the keymap as a file in the user's editor, every action under where it works with its keys and what it does, in a terminal
+// window beside what the user works in, so the keys in force stay to be read while the file is edited. Once the editor closes, the keys
 // the file gives are taken all at once and saved, or none of them, with each thing that can't be taken said
 func editKeys(kit *tui.Kit, settings configv1connect.ConfigServiceClient) tea.Cmd {
 	return kit.EditBeside("keys.yaml", string(kit.Env.Keys.File(false)), func(edited string, err error) tea.Cmd {

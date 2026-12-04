@@ -50,8 +50,8 @@ func (s *store) elsewhere(id, key string) error {
 	return &sessions.Elsewhere{Session: id, Owner: process}
 }
 
-// Owner check of a write to the session, run inside its transaction. Another live process's session is refused with *Elsewhere; a dead
-// owner is let go of, its turns cut short marked lost; and a write only the process running the session makes is refused with ErrNotOwned
+// Owner check of a write to the session, run inside its transaction. Another live process's session is refused with *Elsewhere. A dead
+// owner is let go of, its turns cut short marked lost. And a write only the process running the session makes is refused with ErrNotOwned
 // when this process does not run it
 func (s *store) check(ctx context.Context, tx *sql.Tx, id string, mine bool) error {
 	var owner string
@@ -85,7 +85,7 @@ func (s *store) check(ctx context.Context, tx *sql.Tx, id string, mine bool) err
 }
 
 // Owner check of a change of every session of the profile, run inside its transaction: refused with *Elsewhere while another live process
-// owns one of them; the sessions of dead owners are let go of. Sessions this process owns stay its own, as it stopped them itself
+// owns one of them. The sessions of dead owners are let go of. Sessions this process owns stay its own, as it stopped them itself
 func (s *store) checkProfile(ctx context.Context, tx *sql.Tx, profile string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id, owner FROM sessions WHERE profile = ? AND owner <> ''`, profile)
 	if err != nil {
@@ -306,7 +306,7 @@ func (s *store) Begin(ctx context.Context, id string) error {
 
 func (s *store) Settle(ctx context.Context, id string) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		// An admission is settled by the process it belongs to, or by any process once that one is gone; one a live process took over with
+		// An admission is settled by the process it belongs to, or by any process once that one is gone. One a live process took over with
 		// its session, after this one let the session go, stays that process's
 		var owner, session string
 		err := tx.QueryRowContext(ctx, `SELECT owner, session_id FROM session_admissions WHERE admission_id = ?`, id).Scan(&owner, &session)

@@ -40,12 +40,12 @@ func (checks) Checks(*config.Config) []doctor.Check {
 func backend(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	name, err := cfg.Backend()
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The variable naming where settings are kept names nothing icebath knows",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The settings backend variable has an unknown value",
 			Detail: doctor.Said(err), Fix: "Set " + config.BackendEnv + " to file or remote, or take it out of the environment.", Key: "variable"}}, nil
 	}
 	if err := cfg.Usable(cfg.Profile()); err != nil && name == "remote" {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "Remote Config can't serve the settings of this profile", Detail: doctor.Said(err),
-			Fix: "Check the address and the credentials of Remote Config in the environment, and that the service answers.", Key: "remote"}}, nil
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Remote Config can't serve this profile's settings", Detail: doctor.Said(err),
+			Fix: "Check the Remote Config address and credentials in the environment, and that the service responds.", Key: "remote"}}, nil
 	}
 	if name == "remote" {
 		return []doctor.Finding{{Status: doctor.Good, Text: "The settings come from Remote Config", Detail: cfg.RemoteState()}}, nil
@@ -70,7 +70,7 @@ func scopes(cfg *config.Config) []scope {
 	return out
 }
 
-// Whether each config file reads and parses; one that does not is repaired with the newest copy of it that did, the broken one kept
+// Whether each config file reads and parses. One that does not is repaired with the newest copy of it that did, the broken one kept
 func files(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, file := range scopes(cfg) {
@@ -112,7 +112,7 @@ func goodCopy(path string) string {
 	return ""
 }
 
-// Puts the good copy in place of the broken file, keeping a copy of the broken one for the person to compare
+// Puts the good copy in place of the broken file, keeping a copy of the broken one for the user to compare
 func restore(path, good string) (string, error) {
 	data, err := os.ReadFile(good)
 	if err != nil {
@@ -140,7 +140,7 @@ func keys(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 		})
 	}
 	if len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Every key of the config files is a setting that takes its value"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Every config file key is a valid setting with a valid value"})
 	}
 	return out, nil
 }
@@ -186,7 +186,7 @@ func judged(cfg *config.Config, file scope, key string, value any) []doctor.Find
 				return "Took " + key + " out of " + file.path, cfg.Drop(file.global, key)
 			}}}
 	case cfg.Global(key) != file.global:
-		where := "the config.yaml of each profile"
+		where := "each profile's config.yaml"
 		if cfg.Global(key) {
 			where = "the config.yaml every profile shares"
 		}
@@ -223,7 +223,7 @@ func env(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, nil
 	case err != nil:
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The keys file of the profile can't be read", Detail: doctor.Said(err),
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The profile's keys file can't be read", Detail: doctor.Said(err),
 			Fix: "Give the user icebath runs as the right to read and write " + path + ".", Key: "unreadable"}}, nil
 	}
 	var out []doctor.Finding
@@ -241,7 +241,7 @@ func env(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The keys file of the profile does not read to its end",
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The profile's keys file has a syntax error",
 			Detail: doctor.Said(err), Fix: "Split the long line of " + path + ", or take it out.", Key: "long"})
 	}
 	return out, nil
@@ -273,7 +273,7 @@ func pins(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	return out, nil
 }
 
-// What a person does about a value a system declares: the change, where it is declared, and the command that puts it in place
+// What a user does about a value a system declares: the change, where it is declared, and the command that puts it in place
 func declared(declarer config.Declarer, change string) string {
 	words := change
 	if declarer.Settings != "" {

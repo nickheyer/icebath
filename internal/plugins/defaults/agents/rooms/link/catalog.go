@@ -146,9 +146,9 @@ func (c Catalog) Check() error {
 	case c.Version != Version:
 		return refused(room.ErrInvalid, "The other icebath seats members another way than this one. Update both to the same icebath.")
 	case !identifier(c.Installation) || c.Policy.Profile == "" || !digest(c.Policy.Digest) || c.Policy.sum() != c.Policy.Digest:
-		return refused(room.ErrInvalid, "The other icebath told of its profile in a way that does not follow.")
+		return refused(room.ErrInvalid, "The other icebath sent an invalid profile description.")
 	case c.sum() != c.Digest:
-		return refused(room.ErrInvalid, "The catalog of the other icebath does not match its digest.")
+		return refused(room.ErrInvalid, "The other icebath's catalog does not match its digest.")
 	}
 	if c.URL != "" {
 		if _, security, err := Address(c.URL); err != nil || security != c.Security {
@@ -158,14 +158,14 @@ func (c Catalog) Check() error {
 	return nil
 }
 
-// Why a catalog offers no address, in words a person reads
+// Why a catalog offers no address, in words a user reads
 func (c Catalog) Unreachable() string {
 	switch c.Reason {
 	case NoApprovals:
-		return "The profile " + c.Policy.Profile + " there runs commands without asking, so it takes no seat in rooms of other icebaths. " +
+		return "The profile " + c.Policy.Profile + " there runs commands without asking, so it can't be seated in rooms on other icebaths. " +
 			"Its approvals have to be on there."
 	case BadAddress:
-		return "The public address of that icebath can't be used by other icebaths. It has to be set to https, or to http on its own computer."
+		return "That icebath's public address can't be used by other icebaths. It must be https, or http on its own computer."
 	}
 	return "That icebath has no public address set, so other icebaths can't reach its profiles. Set Public address in /settings server there."
 }
@@ -177,7 +177,7 @@ func Address(raw string) (string, string, error) {
 	parsed, err := url.Parse(trimmed)
 	switch {
 	case err != nil || parsed.Host == "" || parsed.User != nil:
-		return "", "", fmt.Errorf("%s is no address of a server.", raw)
+		return "", "", fmt.Errorf("%s is not a server address.", raw)
 	case parsed.RawQuery != "" || parsed.Fragment != "":
 		return "", "", fmt.Errorf("The address %s ends at its host and path, with no ? or # part.", raw)
 	case parsed.Scheme == "https":
@@ -187,5 +187,5 @@ func Address(raw string) (string, string, error) {
 	case parsed.Scheme == "http":
 		return "", "", fmt.Errorf("The address %s is plain http to another computer, and rooms reach other icebaths over https.", raw)
 	}
-	return "", "", fmt.Errorf("%s is no http or https address.", raw)
+	return "", "", fmt.Errorf("%s is not an http or https address.", raw)
 }

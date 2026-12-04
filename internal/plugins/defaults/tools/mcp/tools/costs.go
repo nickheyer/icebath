@@ -256,12 +256,12 @@ func (c *charge) spendSentence(already float64) string {
 	unit, limit := c.policy.unit, c.policy.limit
 	if already > 0 {
 		if limit > 0 {
-			return fmt.Sprintf("This session has used about %s on %s, of a limit of %s.", qty(already, unit), c.server, amount(limit))
+			return fmt.Sprintf("This session has used about %s on %s. The limit is %s.", qty(already, unit), c.server, amount(limit))
 		}
 		return fmt.Sprintf("This session has used about %s on %s.", qty(already, unit), c.server)
 	}
 	if limit > 0 {
-		return fmt.Sprintf("The spending limit of this session on %s is %s.", c.server, qty(limit, unit))
+		return fmt.Sprintf("This session's spending limit on %s is %s.", c.server, qty(limit, unit))
 	}
 	return ""
 }
@@ -275,6 +275,6 @@ func (c *charge) lines(already float64) []string {
 func (c *charge) refusal(already float64) string {
 	unit := c.policy.unit
 	return fmt.Sprintf("MCP tool '%s' on server '%s' was NOT run: this session has used about %s on '%s' and its spend limit is %s. "+
-		"This call (about %s) needed an explicit approval and did not get one. Do not retry. Tell the user the spend limit was reached.",
+		"This call (about %s) needed an explicit approval and did not get one. Do not retry. Report the reached spend limit to the user.",
 		c.tool, c.server, qty(already, unit), c.server, qty(c.policy.limit, unit), qty(c.cost.high, unit))
 }

@@ -14,7 +14,7 @@ import (
 
 // Where a chat app of a profile lets in whoever writes, with no list naming them, no approval and no pairing code
 type Opening struct {
-	// Name of the app, empty for what opens every app of the profile, and what a person calls it
+	// Name of the app, empty for what opens every app of the profile, and what a user calls it
 	App, Title string
 	// Where whoever writes is let in, as words that follow "let in": "on every chat app", "in direct chats", "in the chat 12345"
 	Where string
@@ -73,10 +73,10 @@ func (a *Access) Open(cfg *config.Config) []Opening {
 			continue
 		}
 		if p.choice(accessconfig.GroupPolicy, accessconfig.Allowlist) == accessconfig.Open {
-			out = append(out, opening("in every chat of several people on "+app.Title, false, accessconfig.GroupPolicy, accessconfig.Allowlist))
+			out = append(out, opening("in every group chat on "+app.Title, false, accessconfig.GroupPolicy, accessconfig.Allowlist))
 		}
 		if from := p.list(accessconfig.GroupAllowFrom); slices.Contains(from, "*") {
-			out = append(out, opening("in every chat of several people on "+app.Title, false, accessconfig.GroupAllowFrom, without(from, "*")))
+			out = append(out, opening("in every group chat on "+app.Title, false, accessconfig.GroupAllowFrom, without(from, "*")))
 		}
 		if chats := p.list(accessconfig.OpenChats); len(chats) > 0 {
 			out = append(out, opening("in the chats "+strings.Join(chats, ", ")+" on "+app.Title, false, accessconfig.OpenChats, []string{}))
@@ -89,7 +89,7 @@ func (a *Access) Open(cfg *config.Config) []Opening {
 			}
 			where := "in the chat " + chat + " on " + app.Title
 			if strings.TrimSpace(chat) == "*" {
-				where = "in every chat of several people on " + app.Title + ", by the rule of every chat"
+				where = "in every group chat on " + app.Title + ", by the rule for all chats"
 			}
 			opened := opening(where, false, accessconfig.ChatRules, nil)
 			opened.Key, opened.Closed = accessconfig.Of(section, accessconfig.ChatRules)+"."+chat+"."+accessconfig.RulePolicy, accessconfig.Allowlist

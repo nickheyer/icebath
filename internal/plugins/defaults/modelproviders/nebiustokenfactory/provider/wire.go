@@ -12,7 +12,7 @@ var (
 	efforts   = []string{"low", "medium", "high"}
 )
 
-// Effort at the top for the reasoning families, medium unasked, clamped onto low, medium and high; nothing when thinking is off
+// Effort at the top for the reasoning families, medium unasked, clamped onto low, medium and high. Nothing when thinking is off
 func shape(call *provider.Call) (map[string]any, map[string]any) {
 	model := strings.TrimSpace(call.Model)
 	name := strings.ToLower(model[strings.LastIndex(model, "/")+1:])

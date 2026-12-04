@@ -76,7 +76,7 @@ func (h *host) Setting(ctx context.Context, key string, def any) (any, error) {
 	}
 	value, err := typed(held, def)
 	if err != nil {
-		return def, fmt.Errorf("setting %s is no %T: %w", key, def, err)
+		return def, fmt.Errorf("setting %s is not a %T: %w", key, def, err)
 	}
 	return value, nil
 }

@@ -187,7 +187,7 @@ func resetUsage(ctx context.Context, cfg *config.Config, route provider.Route, f
 	return "OpenAI gave an answer icebath doesn't know: " + string(raw)
 }
 
-// What a failed request to the Codex backend means for the person
+// What a failed request to the Codex backend means for the user
 func failure(err error) string {
 	switch status := models.Status(err); {
 	case status == 401 || status == 403:
@@ -199,7 +199,7 @@ func failure(err error) string {
 	return "icebath could not reach OpenAI: " + strs.Sentence(err.Error())
 }
 
-// Answer of a call to the Codex backend, made once more with the sign-in renewed when the backend refused it; the route it ended with
+// Answer of a call to the Codex backend, made once more with the sign-in renewed when the backend refused it. The route it ended with
 func renewed(ctx context.Context, route provider.Route, call func(route provider.Route) (map[string]any, error)) (provider.Route, map[string]any, error) {
 	payload, err := call(route)
 	if status := models.Status(err); status != 401 || route.Keeper == nil {

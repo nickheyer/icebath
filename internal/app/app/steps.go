@@ -10,7 +10,7 @@ import (
 )
 
 // The step of the first run of the terminal the window runs in: whether it gives the app every key it acts on, which /terminal-setup sets
-// it up to, shown as a plan before anything is written. A terminal icebath knows nothing of, or one on the computer a person connects from,
+// it up to, shown as a plan before anything is written. A terminal icebath knows nothing of, or one on the computer a user connects from,
 // has no step here
 func (screens) Steps(kit *tui.Kit) []firstrun.Step {
 	step := firstrun.Step{ID: "terminal-keys", Title: "Your terminal's keys", Order: 100, Here: true, Slash: "/terminal-setup",
@@ -22,7 +22,7 @@ func (screens) Steps(kit *tui.Kit) []firstrun.Step {
 		step.Found.Absent = true
 		return []firstrun.Step{step}
 	}
-	// Terminals the setup can give the keys they miss, and what the setup refuses to change, which the person changes themselves as each
+	// Terminals the setup can give the keys they miss, and what the setup refuses to change, which the user changes themselves as each
 	// refusal says
 	var missing, names, kept []string
 	for _, t := range terminals {
@@ -48,7 +48,7 @@ func (screens) Steps(kit *tui.Kit) []firstrun.Step {
 	return []firstrun.Step{step}
 }
 
-// Names of the terminals, as a person knows them
+// Names of the terminals, as a user knows them
 func terminalNames(terminals []termsetup.Terminal) []string {
 	names := make([]string, len(terminals))
 	for i, t := range terminals {

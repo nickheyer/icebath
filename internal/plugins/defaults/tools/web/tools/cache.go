@@ -135,7 +135,7 @@ func (r *registrant) loadIndex(dir string) map[string]entry {
 const indexWait = 5 * time.Second
 
 // Holds the index of the profile's page cache for a change, against this process and every other one on the profile, so no change is lost
-// to another written at the same time; false when it could not be had in time, and the change is then skipped, as the cache only saves work
+// to another written at the same time. false when it could not be had in time, and the change is then skipped, as the cache only saves work
 func (r *registrant) lockIndex(dir string) (func(), bool) {
 	r.index.Lock()
 	release, err := fsx.Lock(context.Background(), filepath.Join(dir, indexFile+".lock"), indexWait)
@@ -206,7 +206,7 @@ func (r *registrant) cached(cfg *config.Config, raw, format, backend string) *we
 	return &web.Page{URL: raw, Title: page.Title, Content: content}
 }
 
-// Keeps a page the backend read for reuse while it is fresh; true when this call wrote it
+// Keeps a page the backend read for reuse while it is fresh. true when this call wrote it
 func (r *registrant) store(cfg *config.Config, raw, content, title, format, backend string) bool {
 	if content == "" || !cacheable(cfg, raw) || len([]rune(content)) > maxStored {
 		return false

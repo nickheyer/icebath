@@ -8,7 +8,7 @@ import (
 
 // Tells the session a finding of the scanner was made in of it, as a notice among its messages: a file the prompt was to carry, a project's
 // words. The finding in a tool result is kept on the result itself, which the session shows beside it and exports carry, so it is told no
-// second time; a session this server does not hold hears nothing
+// second time. A session this server does not hold hears nothing
 func (a *Agent) Heard(_ context.Context, found prompt.Found) {
 	if found.Source == prompt.SourceTool || found.Session == "" {
 		return

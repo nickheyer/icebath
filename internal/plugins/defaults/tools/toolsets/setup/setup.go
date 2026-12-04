@@ -47,5 +47,5 @@ func (b blank) Blank(cfg *config.Config) []setup.Blank {
 		return nil
 	}
 	return []setup.Blank{{Key: toolsconfig.Disabled, To: slices.Sorted(maps.Keys(off)), Title: "Tools",
-		Said: "off but those of files, the terminal, vision and skills"}}
+		Said: "off except files, the terminal, vision and skills"}}
 }

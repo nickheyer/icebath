@@ -76,14 +76,14 @@ type restoring struct {
 	service backupv1connect.BackupServiceClient
 	// Words the job page and its questions name the backup by
 	title string
-	// Request as the person settled it so far
+	// Request as the user settled it so far
 	request *backupv1.RestoreRequest
 	// Runs once a restore ended, such as to read a list again
 	ended func() tea.Cmd
 }
 
 // Runs the restore on a job page: what it says as it goes, then how it ended. A backup another installation signed, or none signed, and
-// windows working on its profiles each ask the person once, the restore running again with their word
+// windows working on its profiles each ask the user once, the restore running again with their word
 func (r *restoring) run() tea.Cmd {
 	var done *backupv1.Done
 	return r.kit.Job(r.hub, "Restore "+r.title, func(out tui.Output) tui.Outcome {

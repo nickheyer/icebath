@@ -19,8 +19,8 @@ func Register(registry *status.Registry, traced *traces.Traces) {
 	registry.Register(report{traces: traced})
 }
 
-// Where the traces of the profile go: whether they are sent and to where at every depth; the keys, what the traces carry and how sending
-// went since icebath started in the full report; whether Langfuse takes the keys in the deep one
+// Where the traces of the profile go: whether they are sent and to where at every depth. The keys, what the traces carry and how sending
+// went since icebath started in the full report. Whether Langfuse takes the keys in the deep one
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	standing := r.traces.Standing(ask.Config)
 	if !standing.Enabled && standing.Public == "" && standing.Secret == "" {

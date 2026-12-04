@@ -22,7 +22,7 @@ type choices func(values *config.Config) func() []config.Option
 type instances func(values *config.Config) []provider.Kept
 
 // Registers the settings of the agent. Those whose choices are things of the profile, its providers, its personalities and its chat apps,
-// are made for the profile whose settings are read, so the choices and the checks behind them are that profile's; so is the mixture made
+// are made for the profile whose settings are read, so the choices and the checks behind them are that profile's. So is the mixture made
 // of its models. How session windows show, what they do while the agent works and how a session run from the command line prints
 // are the same for every profile: fixed sections at the top, each under a key of its own, as a key under the agent's follows the profile
 func Register(cfg *config.Config, providers, personalities choices, own instances, chats choices) {
@@ -43,7 +43,7 @@ func (s sections) Sections(values *config.Config) []config.Section {
 	return []config.Section{s.agent(values), s.mixtures(values), prompt(s.personalities(values), s.apps(values)), loops()}
 }
 
-// Apps icebath runs sessions in, by the name a session's app has, with what a person calls each: those of icebath itself, then the
+// Apps icebath runs sessions in, by the name a session's app has, with what a user calls each: those of icebath itself, then the
 // chat apps of the profile
 func (s sections) apps(values *config.Config) func() []config.Option {
 	var chats func() []config.Option
@@ -73,11 +73,9 @@ func (s sections) agent(values *config.Config) config.Section {
 		Group: config.GroupModels,
 		Order: 20,
 		Settings: []config.Setting{
-			{Key: Provider, Title: "Provider", About: "Default provider for new sessions.", Default: "", Picks: providerconfig.PickProvider, Custom: true,
-				Apply: config.NewSessions, Options: func() []config.Option {
-					return append([]config.Option{{Title: "First connected", About: "First provider with available credentials"}},
-						providers()...)
-				}},
+			{Key: Provider, Title: "Provider", About: "Default provider for new sessions.",
+				Help: "Leave empty to use the first provider with available credentials.", Default: "", Empty: true,
+				Picks: providerconfig.PickProvider, Custom: true, Apply: config.NewSessions, Options: providers},
 			{Key: Model, Title: "Model", About: "Default model for new sessions.", Help: "Leave empty to use the provider's default model.",
 				Default: "", Empty: true, Picks: providerconfig.PickModel, Custom: true, Apply: config.NewSessions},
 			{Key: ChatModel, Title: "Chat model", About: "Model selected by the chat app's rules.", Default: "",
@@ -116,7 +114,7 @@ func (s sections) agent(values *config.Config) config.Section {
 			{Key: FailedEdits, Title: "Report failed edits", About: "List failed file edits below the final answer.",
 				Help: "Visible to you and in chat apps. Excludes files later edited successfully or changed since the failure. Not sent to the model.", Default: false, Apply: config.NextMessage, Advanced: true},
 			{Key: ExplainEndings, Title: "Explain incomplete replies", About: "Explain why a reply ended without an answer and how to continue.",
-				Help:    "Visible to you and in chat apps; not sent to the model.",
+				Help:    "Visible to you and in chat apps, but not sent to the model.",
 				Default: false, Apply: config.NextMessage, Advanced: true},
 			{Key: MaxTurns, Title: "Max steps", About: "Maximum model calls per reply.", Default: Steps, Empty: true,
 				Counts: "calls", Least: config.Num(1), Apply: config.NextMessage},
@@ -150,7 +148,7 @@ func (s sections) agent(values *config.Config) config.Section {
 				}}},
 			{Key: ImageInput, Title: "Image input", About: "How to send attached images to the model.", Default: auxiliary.ImagesAuto, Advanced: true,
 				Options: config.Options(
-					config.Option{Value: auxiliary.ImagesAuto, Title: "Automatic", About: "Send images directly when supported; otherwise send descriptions"},
+					config.Option{Value: auxiliary.ImagesAuto, Title: "Automatic", About: "Send images directly when supported, descriptions otherwise"},
 					config.Option{Value: auxiliary.ImagesNative, Title: "Original"},
 					config.Option{Value: auxiliary.ImagesText, Title: "Describe", About: "Described in words by the image analysis model"},
 				)},
@@ -217,15 +215,15 @@ func loops() config.Section {
 				Empty: true, Counts: "searches", Least: config.Num(1), Apply: config.NextMessage},
 			{Key: LoopMaxSubagents, Title: "Subagents per reply", About: "Maximum subagents per reply.", Default: 50,
 				Empty: true, Counts: "subagents", Least: config.Num(1), Apply: config.NextMessage},
-			{Key: LoopWarnExactFailure, Title: "Warn after same failure", About: "Repeated failures of the same call before warning the agent.",
+			{Key: LoopWarnExactFailure, Title: "Warn after same failure", About: "Identical failed calls before warning the agent.",
 				Default: 2, Counts: "times", Least: config.Num(1), Apply: config.NextMessage, Advanced: true},
-			{Key: LoopWarnSameToolFailure, Title: "Warn after tool failures", About: "Failures of one tool before warning the agent.",
+			{Key: LoopWarnSameToolFailure, Title: "Warn after tool failures", About: "Failed calls to one tool before warning the agent.",
 				Default: 3, Counts: "times", Least: config.Num(1), Apply: config.NextMessage, Advanced: true},
 			{Key: LoopWarnNoProgress, Title: "Warn after no progress", About: "Read-only calls without new information before warning the agent.",
 				Default: 2, Counts: "times", Least: config.Num(1), Apply: config.NextMessage, Advanced: true},
-			{Key: LoopStopExactFailure, Title: "Stop after same failure", About: "Repeated failures of the same call before stopping the reply.",
+			{Key: LoopStopExactFailure, Title: "Stop after same failure", About: "Identical failed calls before stopping the reply.",
 				Default: 5, Counts: "times", Least: config.Num(1), Apply: config.NextMessage, Advanced: true},
-			{Key: LoopStopSameToolFailure, Title: "Stop after tool failures", About: "Failures of one tool before stopping the reply.",
+			{Key: LoopStopSameToolFailure, Title: "Stop after tool failures", About: "Failed calls to one tool before stopping the reply.",
 				Default: 8, Counts: "times", Least: config.Num(1), Apply: config.NextMessage, Advanced: true},
 			{Key: LoopStopNoProgress, Title: "Stop after no progress", About: "Read-only calls without new information before stopping the reply.",
 				Default: 5, Counts: "times", Least: config.Num(1), Apply: config.NextMessage, Advanced: true},
@@ -253,7 +251,7 @@ func prompt(personalities, apps func() []config.Option) config.Section {
 				Custom: true, Entry: &config.Entry{Noun: "personality", Name: "Personality name", Fields: []config.Setting{
 					{Key: "description", Title: "Description", About: "Short description shown in the personality picker.", Default: ""},
 					{Key: "system_prompt", Title: "Instructions", About: "Instructions defining the agent's role and behavior.", Default: ""},
-					{Key: "tone", Title: "Tone", About: "Tone of voice.", Default: ""},
+					{Key: "tone", Title: "Tone", About: "The agent's tone.", Default: ""},
 					{Key: "style", Title: "Style", About: "Reply style.", Default: ""},
 				}}},
 			{Key: SystemPrompt, Title: "Custom instructions", About: "Instructions added to every session.",
@@ -305,7 +303,7 @@ func prompt(personalities, apps func() []config.Option) config.Section {
 	}
 }
 
-// Apps of icebath itself that sessions run in, by the name a session's app has, with what a person calls each: those the agent gets
+// Apps of icebath itself that sessions run in, by the name a session's app has, with what a user calls each: those the agent gets
 // formatting advice for, which the chat apps of the profile follow in Advice by app
 func Apps() []config.Option {
 	return []config.Option{
@@ -327,7 +325,7 @@ func BusyChoices() []config.Option {
 	}
 }
 
-// Title of a choice of Enter while busy, every page, note and command saying it so; the default's for a value no choice has
+// Title of a choice of Enter while busy, every page, note and command saying it so. The default's for a value no choice has
 func BusyTitle(mode string) string {
 	choices := BusyChoices()
 	for _, choice := range choices {
@@ -344,11 +342,11 @@ func MixtureNames(values *config.Config) []string {
 	return slices.Sorted(maps.Keys(presets))
 }
 
-// Choices of a setting that names a mixture: those given first, then each mixture that is on, by name; one turned off is offered only
-// while the setting of the key names it, so what it holds stays a choice
-func mixtureChoices(values *config.Config, key string, first ...config.Option) func() []config.Option {
+// Choices of a setting that names a mixture: each mixture that is on, by name. One turned off is offered only while the setting of the
+// key names it, so what it holds stays a choice
+func mixtureChoices(values *config.Config, key string) func() []config.Option {
 	return func() []config.Option {
-		options := slices.Clone(first)
+		var options []config.Option
 		presets, _ := values.Get(MixturePresets).(map[string]any)
 		for _, name := range MixtureNames(values) {
 			entry, _ := presets[name].(map[string]any)
@@ -364,7 +362,7 @@ func mixtureChoices(values *config.Config, key string, first ...config.Option) f
 }
 
 // The mixture a profile has before any is written, made of the models of its own providers: the model of the first acts and those of the
-// others advise, each the model its provider uses when no other is picked; none while fewer than two have a model
+// others advise, each the model its provider uses when no other is picked. None while fewer than two have a model
 func ownMixtures(own []provider.Kept) map[string]any {
 	acting := map[string]any{}
 	var advisers []any
@@ -403,8 +401,9 @@ func (s sections) mixtures(values *config.Config) config.Section {
 			{Key: MixtureActive, Title: "Mixture", About: "Default mixture for replies.",
 				Help: "Override in This session, or use /moa for a single message.", Default: "",
 				Empty: true, Apply: config.NewSessions, Options: mixtureChoices(values, MixtureActive)},
-			{Key: MixtureDefault, Title: "Default", About: "Default mixture for /moa.", Default: DefaultMixture,
-				Options: mixtureChoices(values, MixtureDefault, config.Option{Title: "First", About: "First mixture alphabetically"})},
+			{Key: MixtureDefault, Title: "Default", About: "Default mixture for /moa.",
+				Help: "Leave empty to use the first mixture that is on and has an acting model.", Default: "", Empty: true,
+				Options: mixtureChoices(values, MixtureDefault)},
 			{Key: MixturePresets, Title: "Mixtures", About: "Adviser models and an acting model.",
 				Help:    "Advisers review the session and suggest actions. The acting model uses their advice to do the work.",
 				Default: ownMixtures(own), Entry: &config.Entry{Noun: "mixture", Name: "Name", Fields: []config.Setting{
@@ -421,21 +420,21 @@ func (s sections) mixtures(values *config.Config) config.Section {
 					{Key: MixAdviceEffort, Title: "Advice effort", About: "Reasoning effort for adviser models.", Help: "Leave empty to use each model's default.", Default: "", Empty: true,
 						Options: provider.EffortChoices, Advanced: true},
 					{Key: MixCadence, Title: "Advice frequency", About: "When to consult the advisers.", Default: CadenceMessage, Options: config.Options(
-						config.Option{Value: CadenceMessage, Title: "Each message", About: "Once for each message you send"},
-						config.Option{Value: CadenceStep, Title: "Each step", About: "Before every model call of a reply"},
-						config.Option{Value: CadenceEvery, Title: "Every few steps", About: "At the configured step interval"},
+						config.Option{Value: CadenceMessage, Title: "Message", About: "Once for each message you send"},
+						config.Option{Value: CadenceStep, Title: "Step", About: "Before every model call in a reply"},
+						config.Option{Value: CadenceEvery, Title: "Interval", About: "At the configured step interval"},
 					), Advanced: true},
 					{Key: MixEvery, Title: "Step interval", About: "Model calls between adviser consultations.", Default: 2,
 						Counts: "calls", Least: config.Num(2), Advanced: true},
 					{Key: MixMissing, Title: "Missing advice", About: "Tell the acting model which advisers failed to respond.",
 						Default: MissingLoud, Options: config.Options(
-							config.Option{Value: MissingLoud, Title: "Report", About: "Name the advisers that failed"},
+							config.Option{Value: MissingLoud, Title: "Report", About: "List the advisers that failed"},
 							config.Option{Value: MissingSilent, Title: "Ignore", About: "Use available advice without reporting failures"},
 						), Advanced: true},
-					{Key: MixAdviceTemp, Title: "Advice temperature", About: "Randomness of adviser responses.", Help: "Leave empty to use each model's default.", Default: 0.0,
+					{Key: MixAdviceTemp, Title: "Advice temperature", About: "Sampling temperature for adviser responses.", Help: "Leave empty to use each model's default.", Default: 0.0,
 						Empty: true,
 						Least: config.Num(0.01), Most: config.Num(2), Advanced: true},
-					{Key: MixActingTemp, Title: "Acting temperature", About: "Randomness of the acting model's responses.", Help: "Leave empty to use the model's default.", Default: 0.0,
+					{Key: MixActingTemp, Title: "Acting temperature", About: "Sampling temperature for the acting model's responses.", Help: "Leave empty to use the model's default.", Default: 0.0,
 						Empty: true,
 						Least: config.Num(0.01), Most: config.Num(2), Advanced: true},
 					{Key: MixAdviceTime, Title: "Advice time limit", About: "Timeout per adviser.", Default: time.Duration(0),

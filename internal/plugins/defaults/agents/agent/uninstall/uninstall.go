@@ -15,7 +15,7 @@ func Register(registry *uninstall.Registry) {
 	registry.Register(left{})
 }
 
-// The folder of the images chats attached that no file of the person's held, images pasted from the clipboard and pages rendered from
+// The folder of the images chats attached that no file of the user's held, images pasted from the clipboard and pages rendered from
 // PDFs, under the cache every icebath of this user shares: it goes with the program
 func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	dir := agentconfig.Attached()

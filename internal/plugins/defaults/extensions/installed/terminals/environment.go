@@ -54,7 +54,7 @@ type runner struct {
 	places *places
 	site   site
 	cfg    *config.Config
-	// The place's registration, and what the terminal host made the environment for; both nil for the process that readies a place
+	// The place's registration, and what the terminal host made the environment for. Both nil for the process that readies a place
 	spec  *protocolv1.TerminalBackend
 	asked *terminal.Spec
 	shell *terminal.Shell
@@ -66,7 +66,7 @@ type runner struct {
 	// What the extension made, nil once cleaned up, and the copies of the profile's files it keeps
 	made  *protocolv1.TerminalCreated
 	files *terminal.FileSync
-	// The environment is being made anew, so a command of that making that finds it unknown again fails rather than make it once more
+	// The environment is being made again, so a command of that making that finds it unknown again fails rather than make it once more
 	remaking bool
 	// Variables of the profile the argv of the place runs with, as its extension last gave them
 	argv map[string]string
@@ -147,7 +147,7 @@ func (r *runner) syncer() *terminal.FileSync {
 	return r.files
 }
 
-// Makes the environment anew under its key, as the extension no longer knows the one it made, such as after it started again: the next
+// Makes the environment again under its key, as the extension no longer knows the one it made, such as after it started again: the next
 // result says the sandbox was made again, the shell takes its snapshot again and the profile's files go in again
 func (r *runner) again(ctx context.Context) error {
 	r.mu.Lock()
@@ -189,7 +189,7 @@ func (r *runner) forwarded() []string {
 }
 
 // Starts bash with the script in the environment, the variables of the command handed over and those it must not see unset first; an
-// environment the extension no longer knows, as after it started again, is made anew under its key first
+// environment the extension no longer knows, as after it started again, is made again under its key first
 func (r *runner) Run(ctx context.Context, script string, login bool, timeout time.Duration, stdin *string) (terminal.Proc, error) {
 	values, unset := r.forward()
 	asked := &protocolv1.TerminalRun{Script: terminal.Unset(script, unset), Login: login, Timeout: durationpb.New(timeout), Env: values}
@@ -248,7 +248,7 @@ func (r *runner) TempDir() string {
 	return cmp.Or(strings.TrimRight(r.current().GetTemp(), "/"), "/tmp")
 }
 
-// Readies the environment before each command where the place wakes its sandboxes, such as one stopped behind its back, made anew when
+// Readies the environment before each command where the place wakes its sandboxes, such as one stopped behind its back, made again when
 // the extension lost it, then brings the copies of the profile's files up to date
 func (r *runner) Prepare(ctx context.Context) error {
 	made := r.current()
@@ -313,7 +313,7 @@ func (r *runner) release(request func(environment string) proto.Message) error {
 	return nil
 }
 
-// Stops a sandbox kept between sessions that went idle, where the place stops its sandboxes rather than removing them; one that does not
+// Stops a sandbox kept between sessions that went idle, where the place stops its sandboxes rather than removing them. One that does not
 // is cleaned up as any environment goes
 func (e *environment) StopIdle() error {
 	if !e.runner.spec.GetIdles() {
@@ -350,7 +350,7 @@ func (e *environment) RecoverGone(ctx context.Context, output string) bool {
 	return true
 }
 
-// Argv of this computer that runs the rest inside the environment, where the place's extension, a program, names one; none otherwise
+// Argv of this computer that runs the rest inside the environment, where the place's extension, a program, names one. None otherwise
 func (e *environment) ExecPrefix(user string, interactive bool) ([]string, error) {
 	r := e.runner
 	made := r.current()
@@ -371,7 +371,7 @@ func (e *environment) ExecPrefix(user string, interactive bool) ([]string, error
 }
 
 // Variables the argv of the place runs with on this computer: those a command of the profile gets, with those the extension named for
-// it; none for a place without one
+// it. None for a place without one
 func (e *environment) ExecEnv() map[string]string {
 	r := e.runner
 	if !r.spec.GetStreams() || !r.site.program {
@@ -425,7 +425,7 @@ func (r *runner) syncing() {
 	files.Sync(true)
 }
 
-// Runs a script of icebath's own in the environment, such as one that makes folders, answering what it wrote; one that ends with another
+// Runs a script of icebath's own in the environment, such as one that makes folders, answering what it wrote. One that ends with another
 // code than 0 fails with the end of what it wrote
 func (r *runner) command(ctx context.Context, script string) (string, error) {
 	id, err := r.start(ctx, &protocolv1.TerminalRun{Script: script, Timeout: durationpb.New(pieceLimit)})

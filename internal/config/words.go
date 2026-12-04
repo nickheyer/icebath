@@ -270,7 +270,7 @@ func (s Setting) Zeroed() any {
 }
 
 // What an input of the setting may be, in a few words, as a refused input is told: "1 to 10", "at least 1", "0 to 1", "30s, 5m or 2h",
-// "30s to 2h", "http:// or https://", "a folder that exists"; empty for a value that may be anything of its kind
+// "30s to 2h", "http:// or https://", "a folder that exists". Empty for a value that may be anything of its kind
 func (s Setting) Takes() string {
 	var least, most string
 	switch s.Kind() {
@@ -348,9 +348,20 @@ func shortLength(length time.Duration) string {
 	return strconv.FormatInt(int64(length/time.Millisecond), 10) + "ms"
 }
 
+// Blank reports whether the setting is text or a choice whose default is empty and that an entry can do without.
+// An empty input of such a setting puts its default back, as the default is that same emptiness.
+func (s Setting) Blank() bool {
+	if kind := s.Kind(); s.Need || kind != Text && kind != Choice {
+		return false
+	}
+	def, isText := s.Default.(string)
+	return isText && strings.TrimSpace(def) == ""
+}
+
 // Value an input of the settings screen stores for the setting, the input sent as YAML: empty text stores the zero value of an Empty
-// setting and is refused for any other, but a choice that has an empty option; a 0 typed for an Empty number or length of time is refused
-// with what it takes, as only an empty input writes that value. Null, the reset, and any other value are left to Check
+// setting, puts the default of a Blank one back, and is refused for any other, but a choice that has an empty option. A 0 typed for an
+// Empty number or length of time is refused with what it takes, as only an empty input writes that value. Null, the reset, and any other
+// value are left to Check
 func (s Setting) Input(value any) (any, error) {
 	text, isText := value.(string)
 	// A toggle typed as a word is the toggle that a file or a variable reads from the same word
@@ -387,6 +398,9 @@ func (s Setting) Input(value any) (any, error) {
 		return s.Zeroed(), nil
 	case isText && strings.TrimSpace(text) == "" && s.Nullable:
 		// An empty input stores no value, which a typed 0 does not
+		return nil, nil
+	case isText && strings.TrimSpace(text) == "" && s.Blank():
+		// An empty input of a text whose default is empty puts that default back
 		return nil, nil
 	case isText && strings.TrimSpace(text) == "" && !(s.Kind() == Choice && s.option("")):
 		if takes := s.Takes(); takes != "" {

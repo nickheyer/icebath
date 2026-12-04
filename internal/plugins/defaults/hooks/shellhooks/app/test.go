@@ -58,7 +58,7 @@ func (p *page) linesPage(title, key string, lines []string) *cards.Page {
 	return cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: key, Lines: func(int) []string { return lines }})
 }
 
-// Runs a hook once on a sample of its event and shows what it printed on a page; a hook of an event about a tool asks first which tool the
+// Runs a hook once on a sample of its event and shows what it printed on a page. A hook of an event about a tool asks first which tool the
 // sample call is for
 func (p *page) test(hook *hooksv1.Hook) tea.Cmd {
 	if hook == nil {
@@ -89,7 +89,7 @@ func (p *page) test(hook *hooksv1.Hook) tea.Cmd {
 	if len(choices) == 0 {
 		return run(sampleTool)
 	}
-	// In hand: the first tool its pattern names, else the one a sample call names when none is given
+	// In hand: the first tool its pattern names, otherwise the one a sample call names when none is given
 	current := choices[0].ID
 	if hook.GetMatcher() == "" && slices.ContainsFunc(choices, func(choice tui.Choice) bool { return choice.ID == sampleTool }) {
 		current = sampleTool
@@ -99,8 +99,9 @@ func (p *page) test(hook *hooksv1.Hook) tea.Cmd {
 	})
 }
 
-// Runs every hook of an event on a sample of it, in steps: the event, then for an event about a tool the tool the sample call is for, then
-// fields to lay over the sample, typed or left empty. What each hook printed is the last step, so going back runs it again with other data
+// Runs every hook of an event on a sample of it, in steps: the event, then fields to lay over the sample, typed or left empty, with the
+// tool the sample call is for when the event is about a tool. What each hook printed is the last step, so going back runs it again with
+// other data
 func (p *page) testEvent() tea.Cmd {
 	f := p.kit.Flow(p.hub, "Test an event")
 	held := ""
@@ -110,20 +111,18 @@ func (p *page) testEvent() tea.Cmd {
 	}
 	return f.Pick("The event to run the hooks of.", p.eventChoices(p.listing.GetEvents()), held, func(choice tui.Choice) tea.Cmd {
 		event := choice.ID
-		data := func(tool string) tea.Cmd {
-			payload := cards.Field{ID: "payload", Label: "Your data", Check: object,
-				Help: "Fields laid over the sample, as JSON."}
-			return f.Ask("", []cards.Field{payload}, "Test", func(values map[string]string) tea.Cmd {
-				return p.runEvent(f, event, tool, strings.TrimSpace(values["payload"]))
-			})
+		fields := []cards.Field{{ID: "payload", Label: "Your data", Check: object, Help: "Fields laid over the sample, as JSON."}}
+		// An event about a tool takes the tool the sample call is for, left empty to run every hook of the event
+		if point, _ := hooks.PointOf(event); point.Tool {
+			tool := cards.Field{ID: "tool", Label: "Tool", Kind: cards.FieldChoice, Unset: true,
+				Help: "Only the hooks for this tool run. Leave empty to run every hook of the event."}
+			for _, each := range p.tools.choices("") {
+				tool.Choices = append(tool.Choices, cards.Choice{Value: each.ID, Label: each.Title, Meaning: each.Detail})
+			}
+			fields = append([]cards.Field{tool}, fields...)
 		}
-		if point, _ := hooks.PointOf(event); !point.Tool {
-			return data("")
-		}
-		choices := append([]tui.Choice{{ID: "", Title: "Any tool", Detail: "Every hook of the event runs, whatever tools it names"}},
-			p.tools.choices("")...)
-		return f.Pick("The tool the sample call is for. Only the hooks for that tool run.", choices, "", func(tool tui.Choice) tea.Cmd {
-			return data(tool.ID)
+		return f.Ask("", fields, "Test", func(values map[string]string) tea.Cmd {
+			return p.runEvent(f, event, values["tool"], strings.TrimSpace(values["payload"]))
 		})
 	})
 }

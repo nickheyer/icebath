@@ -76,8 +76,8 @@ func betas(route provider.Route, where string, drop1M bool) []string {
 	return out
 }
 
-// Address and body of a Messages request on the platform: the API's /v1/messages; Bedrock's InvokeModel of the model, the version and
-// betas in the body; Vertex's rawPredict of the model under the project and region its address names
+// Address and body of a Messages request on the platform: the API's /v1/messages. Bedrock's InvokeModel of the model, the version and
+// betas in the body. Vertex's rawPredict of the model under the project and region its address names
 func (p *prepared) target(stream bool) (string, []byte, error) {
 	body := maps.Clone(p.body)
 	switch p.where {
@@ -168,7 +168,7 @@ func vertexTarget(base string) (string, string, string, error) {
 	return origin, project, region, nil
 }
 
-// Next Messages event of a Bedrock stream, the Anthropic event inside each chunk frame as a frame of its own; an exception frame as the
+// Next Messages event of a Bedrock stream, the Anthropic event inside each chunk frame as a frame of its own. An exception frame as the
 // provider's error
 func bedrockEvents(body io.Reader, header http.Header) func() (*transport.Frame, error) {
 	stream := transport.NewEventStream(body)

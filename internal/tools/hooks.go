@@ -36,7 +36,7 @@ func (v verifying) Continue(ctx context.Context, env *Env, ending Ending) string
 }
 
 // Runs the call's tool between the hooks set on tool calls: pre_tool_call may block it, lay arguments over its own or hold it for the user's
-// approval; post_tool_call hears what came of it, and transform_tool_result may replace the result before anything else reads it
+// approval. post_tool_call hears what came of it, and transform_tool_result may replace the result before anything else reads it
 func (r *Registry) hooked(ctx context.Context, def Def, call *Call, handle func(ctx context.Context) string) string {
 	h, cfg := r.hooking(), call.Env.Config
 	turn := hooks.TurnOf(ctx)

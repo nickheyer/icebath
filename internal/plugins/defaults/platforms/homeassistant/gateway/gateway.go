@@ -35,15 +35,15 @@ const (
 // Title of every notification an answer arrives as
 const title = "icebath"
 
-const hint = "You are told of changes in the user's home by Home Assistant, and nobody may be reading along as you answer: each " +
-	"message is a thing whose state changed. Your answer arrives as a notification, so keep it to a few plain sentences, and stay " +
-	"silent with [SILENT] when a change needs no word from you. Markdown renders in Home Assistant's own notifications."
+const hint = "Home Assistant sends you state changes from the user's home, and nobody may be reading along as you answer: each " +
+	"message is an entity state change. Your answer arrives as a notification, so keep it to a few plain sentences, and stay " +
+	"silent with [SILENT] when a change needs no response. Markdown renders in Home Assistant's own notifications."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:      hassconfig.Name,
 		Title:     "Home Assistant",
-		About:     "The changes of the things in your home",
+		About:     "State changes in your home",
 		Limit:     messageLimit,
 		Hint:      hint,
 		Soundless: true,
@@ -55,7 +55,7 @@ func Register(registry *gateway.Registry) {
 	})
 }
 
-// A profile's connection to the person's Home Assistant
+// A profile's connection to the user's Home Assistant
 type home struct {
 	link        *gateway.Link
 	base, token string
@@ -109,7 +109,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	cfg := link.Config
 	if len(cfg.GetStringSlice(hassconfig.WatchDomains)) == 0 && len(cfg.GetStringSlice(hassconfig.WatchEntities)) == 0 &&
 		!cfg.GetBool(hassconfig.WatchAll) {
-		link.Tell("Home Assistant tells the agent of no change until Watched kinds, Watched things or Watch everything is set in " +
+		link.Tell("Home Assistant does not send changes to the agent until Watched kinds, Watched things or Watch everything is set in " +
 			"/settings home assistant.")
 	}
 	running, stop := context.WithCancel(link.Context())
@@ -125,7 +125,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 			}
 			return h.open(ctx)
 		}, h.listen, func(err error, wait time.Duration) {
-			link.Log().Debug().Err(err).Msgf("The socket of Home Assistant fell again: %s", strs.Span(wait))
+			link.Log().Debug().Err(err).Msgf("The Home Assistant socket dropped again: %s", strs.Span(wait))
 		})
 		if err != nil {
 			link.Lost(err)
@@ -174,8 +174,8 @@ func (h *home) open(ctx context.Context) (*websocket.Conn, error) {
 		return fail(err)
 	}
 	if got, err := expect("result"); err != nil || got.Success == nil || !*got.Success {
-		return fail(fmt.Errorf("Home Assistant would not tell of changes: %w", errors.Join(err, errors.New(strs.Filled(got.Message,
-			"it gave no reason")))))
+		return fail(fmt.Errorf("Home Assistant refused the change subscription: %w", errors.Join(err, errors.New(strs.Filled(got.Message,
+			"it did not give a reason")))))
 	}
 	return conn, nil
 }
@@ -220,8 +220,8 @@ func (h *home) listen(ctx context.Context, conn *websocket.Conn) error {
 	}
 }
 
-// Whether the profile watches the entity: never one it ignores, then one of a kind or a name it watches, else every one when it watches
-// everything
+// Whether the profile watches the entity: never one it ignores, then one of a kind or a name it watches, otherwise every one when it
+// watches everything
 func (h *home) watched(entity string) bool {
 	cfg := h.link.Config
 	domain, _, _ := strings.Cut(entity, ".")
@@ -337,7 +337,7 @@ func (h *home) Send(ctx context.Context, _ gateway.Chat, out gateway.Outgoing) (
 	service := strings.TrimSpace(h.link.Config.GetString(hassconfig.NotifyService))
 	domain, name, ok := strings.Cut(service, ".")
 	if !ok || domain == "" || name == "" {
-		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("%q is no service of Home Assistant. Name one as notify.mobile_app_my_phone in "+
+		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("%q is not a Home Assistant service. Use a form such as notify.mobile_app_my_phone in "+
 			"/settings home assistant.", service))
 	}
 	ctx, cancel := context.WithTimeout(ctx, callLimit)

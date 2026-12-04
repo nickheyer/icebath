@@ -34,7 +34,7 @@ var shippedWith = map[[3]string]string{
 // What one model of the catalog is on this computer
 type Fit struct {
 	Entry catalog.Entry
-	// The build that fits, else the smallest
+	// The build that fits, otherwise the smallest
 	Variant catalog.Variant
 	Fits    bool
 	// Its weights spill to the computer's memory, the window it starts at, and the tokens a second it is expected to write
@@ -48,7 +48,7 @@ type Fit struct {
 	Reason      string
 	// The model id of the build on disk, empty while none is downloaded
 	Downloaded string
-	// The engine build it needs, when the one in use is older; empty when it runs
+	// The engine build it needs, when the one in use is older. Empty when it runs
 	Needs string
 }
 
@@ -92,7 +92,8 @@ func known(b Budget) string {
 	return ""
 }
 
-// Tokens a second a build is expected to write here: measured on known hardware, else the memory's bandwidth over the bytes each token reads
+// Tokens a second a build is expected to write here: measured on known hardware, otherwise the memory's bandwidth over the bytes each token
+// reads
 func speed(entry catalog.Entry, v catalog.Variant, b Budget, spilled bool, backend string) float64 {
 	if b.Shared && entry.MTP && !spilled {
 		if s, ok := measured[[6]string{runtime.GOOS, backend, known(b), entry.ID, v.Quant, fmt.Sprint(entry.Depth())}]; ok {
@@ -109,8 +110,8 @@ func speed(entry catalog.Entry, v catalog.Variant, b Budget, spilled bool, backe
 	return bandwidth * 1e9 / math.Max(1, float64(v.Size())*entry.Decode())
 }
 
-// Every model of the catalog priced for this computer, the pick for it marked: the one known hardware ships with, else the best that runs
-// wholly on its graphics at a pleasant speed
+// Every model of the catalog priced for this computer, the pick for it marked: the one known hardware ships with, otherwise the best that
+// runs wholly on its graphics at a pleasant speed
 func (e *Engine) Fits() []Fit {
 	b := e.Budget(true)
 	backend, _ := e.serving()
@@ -201,7 +202,8 @@ func recommend(fits []Fit, b Budget, backend string) (string, string) {
 	return best.Entry.ID, "The best model that runs wholly on the graphics of this computer."
 }
 
-// Build number of the engine in use, else of the one a start would take, else of the first of the ladder as it is pinned; 0 for none
+// Build number of the engine in use, otherwise of the one a start would take, otherwise of the first of the ladder as it is pinned; 0 for
+// none
 func (e *Engine) build() int {
 	if r, ok := e.Running(); ok {
 		return buildOf(r.Version)

@@ -23,12 +23,12 @@ func Register(host *doctor.Doctor) {
 
 func (checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "app.keys", Title: "Shortcuts", Area: doctor.AreaSettings, Order: 70, Run: shortcuts},
-		{Name: "app.notify", Title: "Notifications of the terminal", Area: doctor.AreaSystem, Order: 70, Run: notifications},
+		{Name: "app.notify", Title: "Terminal notifications", Area: doctor.AreaSystem, Order: 70, Run: notifications},
 		// What images the terminals draw and why (graphics.go)
 		{Name: "app.graphics", Title: "Images of the terminal", Area: doctor.AreaSystem, Order: 71, Run: graphics}}
 }
 
-// Whether every saved shortcut of the app can be used, the leader key above all: unbound, every key after it is out of reach; a saved
+// Whether every saved shortcut of the app can be used, the leader key above all: unbound, every key after it is out of reach. A saved
 // shortcut the keys refuse is left out by the app, which says so in its log alone
 func shortcuts(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	bound, refused, _, err := app.Shortcuts(cfg)

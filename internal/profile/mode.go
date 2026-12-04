@@ -41,7 +41,7 @@ func Settled(cfg *config.Config) home.Home {
 }
 
 // The folders of the settings folder whose mode and owner the home decides: the settings folder, the folder of the profiles, each
-// profile's folder, and the folders right below each, as alpha made a home and its standard folders; never what a link names
+// profile's folder, and the folders right below each, as alpha made a home and its standard folders. Never what a link names
 func folders(root string) []string {
 	out := []string{root}
 	var profiles []string
@@ -68,7 +68,7 @@ func folders(root string) []string {
 }
 
 // Puts the home's mode on the folder and, for a process running as root, gives it to the home's owner: never through a link, nothing for
-// what is no folder; true when it changed anything
+// what is no folder. true when it changed anything
 func secure(h home.Home, dir string) (bool, error) {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
@@ -139,7 +139,7 @@ func Settle(cfg *config.Config) (int, []string) {
 		case err != nil:
 			problems = append(problems, "What is in "+cfg.Dir()+" was not given to the owner "+h.By+" names: "+err.Error())
 		case left != "":
-			problems = append(problems, "Of "+cfg.Dir()+", "+left)
+			problems = append(problems, "In "+cfg.Dir()+", "+left)
 		}
 		changed += given
 	}
@@ -166,7 +166,7 @@ func (p *Profiles) settle() {
 		log.Warn().Msg(problem)
 	}
 	if changed > 0 {
-		log.Info().Int("entries", changed).Str("mode", home.Octal(h.Mode)).Msg("The folders of icebath took the mode and the owner its home asks")
+		log.Info().Int("entries", changed).Str("mode", home.Octal(h.Mode)).Msg("The icebath folders were set to the configured mode and owner")
 	}
 }
 
@@ -184,10 +184,10 @@ func (p *Profiles) secureProfile(name string) {
 	}
 	for _, path := range paths {
 		if _, err := secure(h, path); err != nil {
-			log.Warn().Err(err).Str("folder", path).Msg("A folder of a profile did not take the mode or the owner its home asks")
+			log.Warn().Err(err).Str("folder", path).Msg("A profile folder could not be set to the configured mode or owner")
 		}
 		if err := fsx.Give(path); err != nil {
-			log.Warn().Err(err).Str("folder", path).Msg("A folder of a profile made by a run as administrator was not given back to the user")
+			log.Warn().Err(err).Str("folder", path).Msg("A profile folder created by an administrator run was not given back to the user")
 		}
 	}
 	if h.Owned() && os.Geteuid() == 0 {

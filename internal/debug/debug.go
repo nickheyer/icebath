@@ -1,4 +1,4 @@
-// The debug report a person shares when asking for help: the setup summary of the install and the ends of its logs, shown to the person
+// The debug report a user shares when asking for help: the setup summary of the install and the ends of its logs, shown to the user
 // exactly as it will leave, uploaded to a paste service with every secret masked, and deleted again once its time is up. Where it goes is
 // brought by the paste services registered
 package debug
@@ -20,7 +20,7 @@ import (
 
 // A paste service a debug report is shared through, such as paste.rs
 type Service struct {
-	// Name debug.services orders it by, what a person calls it, and the site its pastes are on
+	// Name debug.services orders it by, what a user calls it, and the site its pastes are on
 	Name, Title, Site string
 	// Most bytes one paste holds there, any for zero: a longer text goes to the next service
 	Most int
@@ -28,7 +28,7 @@ type Service struct {
 	Expiry func(keep time.Duration) time.Duration
 	// Uploads the text, asked to stay for the time given where the service takes that, and gives the address of the paste
 	Upload func(ctx context.Context, client *http.Client, text string, keep time.Duration) (string, error)
-	// Deletes the paste at the address; nil for a service whose pastes can't be deleted, which stay as long as it keeps them
+	// Deletes the paste at the address. nil for a service whose pastes can't be deleted, which stay as long as it keeps them
 	Delete func(ctx context.Context, client *http.Client, address string) error
 	// Whether the address is of a paste of the service
 	Owns func(address string) bool
@@ -97,7 +97,7 @@ func (d *Debug) Tend(ctx context.Context) error {
 	})
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (d *Debug) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = d
@@ -151,7 +151,7 @@ func (d *Debug) Fate(service Service) string {
 	return service.Title + " keeps a paste for good and can't delete it."
 }
 
-// What a person is told before a report leaves this computer: where it goes, what it may hold that no masking takes out, who can read it,
+// What a user is told before a report leaves this computer: where it goes, what it may hold that no masking takes out, who can read it,
 // and what becomes of it on each service it may go to
 func (d *Debug) Notice() string {
 	var fates []string
@@ -165,6 +165,6 @@ func (d *Debug) Notice() string {
 		first = services[0].Title + ","
 	}
 	return "This uploads the report below to " + first + " where anyone with the link can read it. Keys, tokens and passwords are " +
-		"masked before it leaves, but what you and the agent wrote in recent sessions, your names and ids on chat apps, and the paths of " +
-		"this computer may be in the logs it holds. " + strings.Join(fates, " ")
+		"masked first, but the logs may still contain recent session text, your chat app names and ids, and file paths from " +
+		"this computer. " + strings.Join(fates, " ")
 }

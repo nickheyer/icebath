@@ -135,7 +135,7 @@ func from(p person) gateway.Person {
 	return out
 }
 
-// Hands one event to the host: a message as what the person wrote and sent, a pressed choice as a press. Whatever else Google tells of,
+// Hands one event to the host: a message as what the user wrote and sent, a pressed choice as a press. Whatever else Google tells of,
 // such as the app being added to a space, is nothing to answer
 func (a *app) event(data []byte) {
 	var e event
@@ -187,7 +187,7 @@ func (a *app) event(data []byte) {
 	}
 	out := gateway.Message{ID: message.Name, Chat: chat, From: from(sender), Mentioned: chat.Kind == gateway.Direct}
 	out.Time, _ = time.Parse(time.RFC3339Nano, message.Created)
-	// Google hands over the text without the name that calls the app, which is no part of what the person asks
+	// Google hands over the text without the name that calls the app, which is no part of what the user asks
 	out.Text = strings.TrimSpace(strs.Filled(message.Argument, message.Text))
 	for _, annotation := range message.Annotations {
 		if annotation.Type == "USER_MENTION" && annotation.Mention.User.Type == "BOT" {
@@ -222,7 +222,7 @@ func (a *app) event(data []byte) {
 		out.Files = append(out.Files, file)
 	}
 	if len(left) > 0 {
-		out.Text = strings.TrimSpace(out.Text + "\n\n[The person shared " + strings.Join(left, ", ") +
+		out.Text = strings.TrimSpace(out.Text + "\n\n[The user shared " + strings.Join(left, ", ") +
 			" from Google Drive, which this app can't read. Ask them to upload the file itself.]")
 	}
 	if out.Text == "" && len(out.Files) == 0 {
@@ -246,7 +246,7 @@ func googles(address string) bool {
 	return false
 }
 
-// Reads the bytes of a file a person sent, which Google hands out for the app's token
+// Reads the bytes of a file a user sent, which Google hands out for the app's token
 func (a *app) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	kind, rest, _ := strings.Cut(file.ID, ":")
 	address := rest
@@ -258,7 +258,7 @@ func (a *app) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 			return nil, errors.New("The file is kept somewhere the app's token may not be sent.")
 		}
 	default:
-		return nil, errors.New("Google Chat gave no way to read the file.")
+		return nil, errors.New("Google Chat did not provide a way to read the file.")
 	}
 	token, err := a.token.Get(ctx)
 	if err != nil {

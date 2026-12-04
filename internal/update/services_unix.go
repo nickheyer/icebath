@@ -12,8 +12,8 @@ import (
 )
 
 // Starts a server again through the supervisor that runs it, which stops the old program and starts the new one: systemd without waiting
-// for the restart, so a server restarting itself is stopped after it asked, the system's own through sudo as it runs here; launchd by kicking
-// the job, which ends the running one first
+// for the restart, so a server restarting itself is stopped after it asked, the system's own through sudo as it runs here. Launchd by
+// kicking the job, which ends the running one first
 func restart(ctx context.Context, sup install.Supervisor, self bool, sudo func(ctx context.Context, argv []string) ([]string, string,
 	error)) error {
 	switch sup.Kind {
@@ -35,7 +35,7 @@ func restart(ctx context.Context, sup install.Supervisor, self bool, sudo func(c
 		if sup.Name == "" {
 			break
 		}
-		// A server ending itself is started again by runsv, as a service it wants up; another is restarted and waited for
+		// A server ending itself is started again by runsv, as a service it wants up. Another is restarted and waited for
 		if self {
 			return system(ctx, "sv", "term", filepath.Join(sup.Scope, sup.Name))
 		}

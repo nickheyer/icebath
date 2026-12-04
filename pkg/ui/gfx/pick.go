@@ -16,7 +16,7 @@ const (
 	ModeOff    = "off"
 )
 
-// The way pictures are drawn as a setting asks and the terminal draws, and why, in a sentence a person reads
+// The way pictures are drawn as a setting asks and the terminal draws, and why, in a sentence a user reads
 type Pick struct {
 	// Protocol of the pixels, None for blocks of text or for nothing at all
 	Protocol Protocol
@@ -36,7 +36,7 @@ func (p Pick) Way() string {
 	return p.Protocol.String()
 }
 
-// The protocol as a person reads it in a sentence
+// The protocol as a user reads it in a sentence
 func (p Protocol) Words() string {
 	switch p {
 	case KittyCells:
@@ -51,7 +51,7 @@ func (p Protocol) Words() string {
 	return "text blocks"
 }
 
-// The way a pick names, as Way gives it, as a person reads it: a protocol in words, text blocks, or off
+// The way a pick names, as Way gives it, as a user reads it: a protocol in words, text blocks, or off
 func WayWords(way string) string {
 	for _, p := range []Protocol{KittyCells, KittyPlaced, Sixel, ITerm} {
 		if p.String() == way {
@@ -75,9 +75,9 @@ func Mode(value string) string {
 	return ModeAuto
 }
 
-// Way pictures are drawn as the mode asks and the terminal was found to draw: automatic takes the best protocol it answered; kitty takes
-// cells, else placed; sixel takes it once the terminal listed it and measured its cells; iTerm2 takes it where the terminal is iTerm2 or
-// may be, as alpha draws the pet; a protocol the terminal does not draw falls to text blocks, and the reason says why
+// Way pictures are drawn as the mode asks and the terminal was found to draw: automatic takes the best protocol it answered. Kitty takes
+// cells, otherwise placed. Sixel takes it once the terminal listed it and measured its cells. iTerm2 takes it where the terminal is iTerm2
+// or may be, as alpha draws the pet. A protocol the terminal does not draw falls to text blocks, and the reason says why
 func (t *Terminal) Pick(mode string) Pick {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -116,7 +116,7 @@ func (t *Terminal) pickLocked(mode string) Pick {
 	return Pick{Why: tty.Opening(name) + " " + t.lacksLocked(None) + ", so images are drawn in text blocks."}
 }
 
-// Why the terminal does not draw the protocol, the words after its name; for None why it draws no protocol at all
+// Why the terminal does not draw the protocol, the words after its name. For None why it draws no protocol at all
 func (t *Terminal) lacksLocked(p Protocol) string {
 	switch {
 	case t.screen:
@@ -144,10 +144,10 @@ func (t *Terminal) lacksLocked(p Protocol) string {
 	case ITerm:
 		return "does not support iTerm2 images"
 	}
-	return "answered no way of drawing images"
+	return "did not report an image protocol"
 }
 
-// Best protocol worth trying when the person forces images, with the lock held
+// Best protocol worth trying when the user forces images, with the lock held
 func (t *Terminal) guessLocked() Protocol {
 	if p := t.protocolLocked(); p != None {
 		return p

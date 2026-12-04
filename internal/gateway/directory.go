@@ -21,7 +21,7 @@ import (
 const (
 	listLimit  = 5 * time.Second
 	listedFor  = time.Minute
-	mirrorHead = "[You posted this in this chat from another session of yours. It is for you to know, in case it is answered here.]"
+	mirrorHead = "[You posted this in this chat from one of your other sessions. It is background, in case someone answers it here.]"
 )
 
 // What the host asks of the runs of sessions: where the answer of the run going on in a session is delivered once it ends, and a note
@@ -33,7 +33,7 @@ type runs interface {
 
 // A place a message can be sent to on an app of the profile, as a tool that sends messages lists and names them
 type Place struct {
-	// Name of the app and what a person calls it
+	// Name of the app and what a user calls it
 	App, AppTitle string
 	Chat          Chat
 	// The chat is the one results go to when a delivery names the app alone
@@ -129,7 +129,7 @@ func (g *Gateway) reachable(ctx context.Context, cfg *config.Config, link *Link)
 	return out
 }
 
-// The chats the connection lists, as far as the app tells, asked for anew once the ones known are a minute old, so a run of messages
+// The chats the connection lists, as far as the app tells, asked for again once the ones known are a minute old, so a run of messages
 // asks the app once
 func (l *Link) chats(ctx context.Context) []Chat {
 	conn, err := l.connection()
@@ -151,7 +151,7 @@ func (l *Link) chats(ctx context.Context) []Chat {
 	chats, err := lister.Chats(listing)
 	if err != nil {
 		// What was listed before still stands for a tool, and the app is asked again the next time
-		l.Log().Debug().Err(err).Msg("The chats of an app could not be listed for a tool")
+		l.Log().Debug().Err(err).Msg("An app's chats could not be listed for a tool")
 		return known
 	}
 	l.mu.Lock()
@@ -247,14 +247,14 @@ func (g *Gateway) aimed(ctx context.Context, cfg *config.Config, aim string) (*L
 		for i, place := range called {
 			targets[i] = place.Target
 		}
-		return Chat{}, false, fmt.Errorf("%s has %d chats called %q: %s. Name the one meant by its id.", platform.Title, len(called), wanted,
+		return Chat{}, false, fmt.Errorf("%s has %d chats called %q: %s. Use the chat's id instead.", platform.Title, len(called), wanted,
 			strs.And(targets))
 	}
 	chat, found, err := find(rest)
 	if err != nil {
 		return nil, Chat{}, false, err
 	}
-	// A thread may follow the name of a chat as it follows an id; a name begins with its mark, so it is cut at the colon on an app that
+	// A thread may follow the name of a chat as it follows an id. A name begins with its mark, so it is cut at the colon on an app that
 	// reads its addresses its own way too
 	if !found && (platform.Address == nil || strings.HasPrefix(rest, "#")) {
 		if head, thread, cut := strings.Cut(rest, ":"); cut {
@@ -268,7 +268,7 @@ func (g *Gateway) aimed(ctx context.Context, cfg *config.Config, aim string) (*L
 		return link, chat, false, nil
 	}
 	if strings.HasPrefix(rest, "#") {
-		return nil, Chat{}, false, fmt.Errorf("%s knows no chat called %q. List the places that can be sent to and name one of them.", platform.Title,
+		return nil, Chat{}, false, fmt.Errorf("%s has no known chat called %q. List the available targets and use one.", platform.Title,
 			rest)
 	}
 	chat, err = g.address(cfg, platform, rest)
@@ -303,7 +303,7 @@ func (g *Gateway) promised(cfg *config.Config, session string, platform Platform
 	return false
 }
 
-// Lets the sessions of a chat know what was posted there from another session, so what a person answers it with is understood: a chat
+// Lets the sessions of a chat know what was posted there from another session, so what a user answers it with is understood: a chat
 // of several people keeps it with what else was said there, and the session of any other chat has it noted in its transcript
 func (g *Gateway) mirrored(ctx context.Context, link *Link, chat Chat, session string, sent []string, text string) bool {
 	if strings.TrimSpace(text) == "" {
@@ -332,7 +332,7 @@ func (g *Gateway) mirrored(ctx context.Context, link *Link, chat Chat, session s
 			continue
 		}
 		if err := g.runs.Note(ctx, in, mirrorHead+"\n\n"+text); err != nil {
-			link.Log().Debug().Str("session", in).Err(err).Msg("A session was not told what was posted in its chat from elsewhere")
+			link.Log().Debug().Str("session", in).Err(err).Msg("A session was not notified about a post to its chat from elsewhere")
 			continue
 		}
 		told = true
@@ -415,7 +415,7 @@ func (g *Gateway) Mark(ctx context.Context, profile, aim, message, emoji string,
 			r.mu.Unlock()
 		}
 		if message == "" {
-			return place, "", fmt.Errorf("Name the message to mark by its id: none that a person wrote in that chat of %s is known here.", platform.Title)
+			return place, "", fmt.Errorf("Give the message id to mark. No user message from that %s chat is known here.", platform.Title)
 		}
 	}
 	if off {

@@ -25,7 +25,7 @@ type Block struct {
 	Message string
 }
 
-// Rule of the blocklist: the site it matches, where it comes from, and the rule as a person is told it, which is the entry of the settings
+// Rule of the blocklist: the site it matches, where it comes from, and the rule as a user is told it, which is the entry of the settings
 // as they write it, ${NAME} and all, where that names a variable
 type rule struct {
 	pattern, source, shown string

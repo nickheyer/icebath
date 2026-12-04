@@ -138,7 +138,7 @@ func Held(err error) bool {
 // Whether the path is a regular file, which Windows runs whatever its bits
 func Executable(path string) bool { return IsFile(path) }
 
-// Bytes this user may still store on the volume of the path and the size of the volume; false when the volume tells nothing
+// Bytes this user may still store on the volume of the path and the size of the volume. false when the volume tells nothing
 func Disk(path string) (free, total int64, ok bool) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {

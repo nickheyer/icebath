@@ -29,8 +29,8 @@ type madeOf[T any] struct {
 	value   T
 }
 
-// What read makes of the file at the path: what it made before while the file is as it was then and a minute has not passed, else made now
-// and kept once the file is settled
+// What read makes of the file at the path: what it made before while the file is as it was then and a minute has not passed, otherwise made
+// now and kept once the file is settled
 func (f *Files[T]) Read(path string, read func() T) T {
 	version, settled := fsx.Settled(path)
 	f.mu.Lock()

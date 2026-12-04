@@ -77,10 +77,10 @@ func shownURL(env Env) string {
 	return DisplayURL(baseURL(env))
 }
 
-// Address of the plane once it passes the transport policy; Remote Config has no default plane
+// Address of the plane once it passes the transport policy. Remote Config has no default plane
 func planeURL(env Env) (string, error) {
 	if baseURL(env) == "" {
-		return "", destinationError(URLEnv + " is not set. Set it to the https:// address of the server that keeps your remote settings.")
+		return "", destinationError(URLEnv + " is not set. Set it to your remote settings server's https:// address.")
 	}
 	return checkedURL(baseURL(env), URLEnv)
 }
@@ -122,7 +122,7 @@ func (p *phase) reason(err error) string {
 	return err.Error()
 }
 
-// Mapping of a JSON answer, empty for one that is not strict UTF-8 or not an object; whole numbers decode as integers, as the values of a
+// Mapping of a JSON answer, empty for one that is not strict UTF-8 or not an object. Whole numbers decode as integers, as the values of a
 // config.yaml do
 func decodeBody(raw []byte) map[string]any {
 	if len(raw) == 0 || !utf8.Valid(raw) {
@@ -141,7 +141,7 @@ func decodeBody(raw []byte) map[string]any {
 	return body
 }
 
-// Value with its JSON numbers as integers when whole, else as floats
+// Value with its JSON numbers as integers when whole, otherwise as floats
 func numbers(value any) any {
 	switch v := value.(type) {
 	case map[string]any:

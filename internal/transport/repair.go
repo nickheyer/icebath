@@ -59,7 +59,7 @@ func RepairArguments(raw, tool string) string {
 			Msgf("Repaired control-char-laced tool_call arguments for %s: %s → %s", tool, strs.Head(stripped, 80), strs.Head(escaped, 80))
 		return escaped
 	}
-	log.Warn().Msgf("Unrepairable tool_call arguments for %s — replaced with empty object (was: %s)", tool, strs.Head(stripped, 100_000))
+	log.Warn().Msgf("Unrepairable tool_call arguments for %s, replaced with empty object (was: %s)", tool, strs.Head(stripped, 100_000))
 	return "{}"
 }
 

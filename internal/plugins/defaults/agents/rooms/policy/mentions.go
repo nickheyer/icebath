@@ -64,7 +64,7 @@ func addressed(texts []string, members []room.Member, all bool) []room.Member {
 	return out
 }
 
-// Members a reply of the discussion addressed that have posted nothing since, in the order the room seats them; a member addressing
+// Members a reply of the discussion addressed that have posted nothing since, in the order the room seats them. A member addressing
 // itself is not counted
 func unaddressed(replies []room.Event, members []room.Member) []room.Member {
 	cited, posted := map[string]int64{}, map[string]int64{}
@@ -89,7 +89,7 @@ func unaddressed(replies []room.Event, members []room.Member) []room.Member {
 	return out
 }
 
-// Whether the person addressed the member directly in the message the discussion answers, by its handle or every member with @all or
+// Whether the user addressed the member directly in the message the discussion answers, by its handle or every member with @all or
 // @everyone, which makes its reply in the first round one it may not pass on
 func direct(found room.Room, asked room.Message, member room.Member, round int) bool {
 	if round != 0 {

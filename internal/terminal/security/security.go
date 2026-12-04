@@ -80,9 +80,9 @@ func passthrough(_ context.Context, cfg *config.Config) ([]security.Finding, err
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.Medium, Title: "The agent's commands see " + strings.Join(secret, ", "),
-		About: "Passthrough in the settings of the terminal hands these variables to every command the agent runs, so a command it was " +
-			"tricked into can read the keys and send them anywhere.",
-		Fix:     "Take them out of Passthrough, and hand a key to the one command that needs it when it needs it.",
+		About: "Passthrough in the terminal settings gives these variables to every command the agent runs, so a command injected by a " +
+			"malicious prompt can read the keys and send them anywhere.",
+		Fix:     "Remove them from Passthrough, and pass a key only to the command that needs it.",
 		Repairs: "Removes " + strings.Join(secret, ", ") + " out of Passthrough.",
 		Repair: func(context.Context) (string, error) {
 			kept := slices.DeleteFunc(slices.Clone(listed), func(name string) bool { return slices.Contains(secret, strings.TrimSpace(name)) })
@@ -109,8 +109,8 @@ func files(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if len(keys) == 0 {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Low, Title: "Files of keys are copied into remote sandboxes",
-		About: "Files of the terminal settings hold " + strings.Join(keys, ", ") + ", which are copied into the sandboxes of cloud services, " +
-			"so those machines and the people who run them hold your keys while the sandbox lasts.",
-		Fix: "Keep in Files only what the commands of the sandbox need, and give them keys made for that sandbox alone."}}, nil
+	return []security.Finding{{Severity: security.Low, Title: "Key files are copied into remote sandboxes",
+		About: "Files in the terminal settings include " + strings.Join(keys, ", ") + ", which are copied into cloud service sandboxes, " +
+			"so those machines and their operators have your keys for the sandbox's lifetime.",
+		Fix: "Only list files in Files that the sandbox commands need, and use keys created just for that sandbox."}}, nil
 }

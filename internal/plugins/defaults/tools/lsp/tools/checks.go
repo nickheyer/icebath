@@ -34,7 +34,7 @@ type carried struct {
 	before *string
 }
 
-// Verdict of one check; without a verdict none came in the budget
+// Verdict of one check. Without a verdict none came in the budget
 type result struct {
 	diags   []diagnostic
 	verdict bool

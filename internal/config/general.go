@@ -35,8 +35,9 @@ func (c *Config) general() {
 		Order:  25,
 		Into:   GeneralKey,
 		Settings: []Setting{
-			{Key: BackendKey, Title: "Settings kept in", Help: "Remote Config is a settings server your administrator runs.", Default: "file",
-				Options: Options(Option{Value: "file", Title: "This computer"}, Option{Value: "remote", Title: "Remote Config"}),
+			{Key: BackendKey, Title: "Backend", About: "Where every profile's settings come from.", Default: "file",
+				Options: Options(Option{Value: "file", Title: "File", About: "Each profile's config.yaml on this computer"},
+					Option{Value: "remote", Title: "Remote Config", About: "A settings server your administrator runs"}),
 				Env:     []string{BackendEnv}, Apply: Restart, Advanced: true},
 		},
 	}})
@@ -63,7 +64,7 @@ func (c *Config) general() {
 	}})
 }
 
-// Zone the profile's dates, times and schedules are in, nil for this computer's own; an error, with nil, when Timezone names a zone the
+// Zone the profile's dates, times and schedules are in, nil for this computer's own. An error, with nil, when Timezone names a zone the
 // time zone database does not have, such as one ICEBATH_TIMEZONE or a hand edit of the settings file gave
 func (c *Config) Zone() (*time.Location, error) {
 	name := strings.TrimSpace(c.GetString(Timezone))
@@ -72,7 +73,7 @@ func (c *Config) Zone() (*time.Location, error) {
 	}
 	zone, err := time.LoadLocation(name)
 	if err != nil {
-		return nil, fmt.Errorf("%q, the Time zone of General, is not a time zone this computer knows.", name)
+		return nil, fmt.Errorf("%q, set as Time zone in General, is not a time zone on this computer.", name)
 	}
 	return zone, nil
 }
@@ -86,8 +87,8 @@ func zoneFolders() []string {
 	return folders
 }
 
-// Zones this computer knows, by name, each with the offset from UTC it has now: those its time zone database lists, else every zone file
-// in its folder; UTC always
+// Zones this computer knows, by name, each with the offset from UTC it has now: those its time zone database lists, otherwise every zone
+// file in its folder. UTC always
 func zones() []Option {
 	var names []string
 	for _, folder := range zoneFolders() {

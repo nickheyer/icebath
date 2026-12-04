@@ -88,7 +88,7 @@ type ShellOptions struct {
 	// Longest the login shell snapshot may take, 30 seconds when zero
 	SnapshotTimeout time.Duration
 	// Names of the variables the backend hands each command itself, kept out of the snapshot and over its sourcing so the value a command
-	// gets is always the one handed to it; nil for none
+	// gets is always the one handed to it. nil for none
 	Forwarded func() []string
 }
 
@@ -114,7 +114,7 @@ type Shell struct {
 	cwdFile    string
 	cwdMarker  string
 	pipeMarker string
-	// Session the environment was made for, whose exports the environment's own snapshot keeps; empty for one every session shares
+	// Session the environment was made for, whose exports the environment's own snapshot keeps. Empty for one every session shares
 	session string
 }
 
@@ -253,7 +253,7 @@ func (s *Shell) Seed(ctx context.Context, session, parent string) {
 	}
 	p, err := s.runner.Run(ctx, "cp -f "+s.quotePath(from)+" "+s.quotePath(to)+" 2>/dev/null || true", false, s.opts.SnapshotTimeout, nil)
 	if err != nil {
-		log.Debug().Err(err).Msg("A session's snapshot could not be started from its parent's")
+		log.Debug().Err(err).Msg("A session's snapshot could not be copied from its parent session")
 		return
 	}
 	s.wait(ctx, p, wait{timeout: s.opts.SnapshotTimeout})
@@ -363,7 +363,7 @@ func (s *Shell) probeNonlogin(ctx context.Context, detail string) (bool, string)
 	timeout := min(s.opts.SnapshotTimeout, 15*time.Second)
 	p, err := s.runner.Run(ctx, "true", false, timeout, nil)
 	if err != nil {
-		return false, detail + "; non-login probe: " + err.Error()
+		return false, detail + ", non-login probe: " + err.Error()
 	}
 	result := s.wait(ctx, p, wait{timeout: timeout})
 	if result.Code != 0 {
@@ -592,7 +592,7 @@ func (s *Shell) await(ctx context.Context, p Proc, w wait) *Result {
 func handoff(h func(Proc, string) *Result, p Proc, soFar string) (handed *Result) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Warn().Str("panic", fmt.Sprint(r)).Msg("yield-to-background handoff failed, so the wait goes on")
+			log.Warn().Str("panic", fmt.Sprint(r)).Msg("yield-to-background handoff failed, so the wait continues")
 			handed = nil
 		}
 	}()

@@ -36,7 +36,7 @@ type Target struct {
 	Deliver func(ctx context.Context, cfg *config.Config, rest string, delivery Delivery) error
 	// Says what is wrong with the rest of an address, nil for any
 	Check func(cfg *config.Config, rest string) error
-	// The rest may be filled in from the event that started a run, such as the pull request a webhook's event is about; the kind never is
+	// The rest may be filled in from the event that started a run, such as the pull request a webhook's event is about. The kind never is
 	FromEvent bool
 	// The place takes the id of a delivery and refuses a result of an id it took already, such as a Bot Session by the id of its message: a
 	// result icebath ended in the middle of sending goes again, which the place takes once. One of a place that does not is never sent
@@ -58,11 +58,11 @@ type Delivery struct {
 	Session string `json:"session,omitempty"`
 	// The text tells why the run failed
 	Failure bool `json:"failure,omitempty"`
-	// The text goes as it is, with no heading naming what it is of; a failure keeps its heading
+	// The text goes as it is, with no heading naming what it is of. A failure keeps its heading
 	Bare bool `json:"bare,omitempty"`
 }
 
-// Heading of a delivery as a person reads it: what it is of, and that it did not finish when it failed; empty for a bare result
+// Heading of a delivery as a user reads it: what it is of, and that it did not finish when it failed. Empty for a bare result
 func (d Delivery) Heading() string {
 	what := d.Title
 	if what == "" {
@@ -82,7 +82,7 @@ type Origin struct {
 	Session string `json:"session,omitempty"`
 }
 
-// Address of the origin, its session; empty for an origin of none
+// Address of the origin, its session. Empty for an origin of none
 func (r *Runner) Address(origin Origin) string {
 	if origin.Session != "" {
 		return "session:" + origin.Session
@@ -90,7 +90,7 @@ func (r *Runner) Address(origin Origin) string {
 	return ""
 }
 
-// The addresses, a comma list, with origin in place of the origin's own address; the addresses as they are when it has none
+// The addresses, a comma list, with origin in place of the origin's own address. The addresses as they are when it has none
 func (r *Runner) Resolve(addresses string, origin Origin) (string, error) {
 	var out []string
 	for _, address := range Split(addresses) {
@@ -129,7 +129,7 @@ func (r *Runner) target(cfg *config.Config, kind string) *Target {
 	return nil
 }
 
-// Says what is wrong with the addresses, a comma list, nil when each names a place there is; origin and local are always fine
+// Says what is wrong with the addresses, a comma list, nil when each names a place there is. Origin and local are always fine
 func (r *Runner) Check(cfg *config.Config, addresses string) error {
 	for _, address := range Split(addresses) {
 		if address == Local || address == FromOrigin {
@@ -181,7 +181,7 @@ func (r *Runner) keyed(cfg *config.Config, address string) bool {
 }
 
 // Why results for the place of the address wait without being tried: the service the place is reached through, such as the chat apps,
-// was taken down by a person; empty when it was not
+// was taken down by a person. Empty when it was not
 func (r *Runner) downed(cfg *config.Config, address string) string {
 	kind, _, _ := strings.Cut(address, ":")
 	for _, registrant := range r.all() {
@@ -258,7 +258,7 @@ type Sending struct {
 	// Whether it reached the place is not known: icebath ended while it was being sent, and it was not sent again, so it never arrives
 	// twice
 	Unknown bool `json:"unknown,omitempty"`
-	// Why it waits without being tried, such as icebath being paused or the service it goes through taken down; empty when it does not
+	// Why it waits without being tried, such as icebath being paused or the service it goes through taken down. Empty when it does not
 	Held string `json:"held,omitempty"`
 	// It tells why the run failed
 	Failure bool `json:"failure,omitempty"`
@@ -296,9 +296,9 @@ type batch struct {
 
 // Delivers the result to every address of the comma list, recorded on the run when one made it: each place kept on disk before it is tried,
 // so a stop of icebath, or its death, never loses it. A place that failed waits on disk and is tried again by the keeper of whichever
-// icebath runs the profile's schedules, on the ladder of the settings, until it went or is given up; while icebath is paused, or the service
-// the place goes through is taken down, it waits without being tried. settled is told what is left undelivered, empty when everything went,
-// once no try is to come, by this icebath alone: an icebath that takes the rest up tells every Follower
+// icebath runs the profile's schedules, on the ladder of the settings, until it went or is given up. While icebath is paused, or the
+// service the place goes through is taken down, it waits without being tried. settled is told what is left undelivered, empty when
+// everything went, once no try is to come, by this icebath alone: an icebath that takes the rest up tells every Follower
 func (r *Runner) Deliver(run *Run, cfg *config.Config, addresses string, delivery Delivery, settled func(problems string)) {
 	call := &batch{id: strs.Random(12), profile: cfg.Profile(), run: run, settled: settled}
 	held, now := r.Held(call.profile), time.Now()
@@ -332,7 +332,7 @@ func (r *Runner) Deliver(run *Run, cfg *config.Config, addresses string, deliver
 	}
 	r.mu.Unlock()
 	if err := r.enqueue(cfg, call); err != nil {
-		log.Warn().Str("profile", call.profile).Err(err).Msg("The deliveries of a result could not be kept on disk, so this icebath alone tries them")
+		log.Warn().Str("profile", call.profile).Err(err).Msg("A result's deliveries could not be saved to disk, so only this icebath retries them")
 		r.loose(cfg, call)
 		return
 	}
@@ -349,8 +349,8 @@ func (r *Runner) Deliver(run *Run, cfg *config.Config, addresses string, deliver
 	r.nudge()
 }
 
-// Records how a try of the place went, in the queue, in the ledger and on the run of this icebath it is of: delivered; waiting for its next
-// try on the ladder; or given up, for a refusal no try mends, for its tries run out, or past the time the settings give from its first
+// Records how a try of the place went, in the queue, in the ledger and on the run of this icebath it is of: delivered. Waiting for its next
+// try on the ladder. Or given up, for a refusal no try mends, for its tries run out, or past the time the settings give from its first
 // try, which the profile's windows are told. Every Follower is told of a place settled
 func (r *Runner) tried(cfg *config.Config, p *parcel, err error) Sending {
 	now := time.Now()
@@ -366,7 +366,7 @@ func (r *Runner) tried(cfg *config.Config, p *parcel, err error) Sending {
 		case sending.Tries >= cfg.GetInt(runnerconfig.DeliveryTries):
 			sending.Err += " It was given up after " + strs.Count(sending.Tries, "try") + "."
 		case giveUp > 0 && now.Add(wait).Sub(p.created) > giveUp:
-			sending.Err += " It was given up, as it was not delivered within " + strs.Span(giveUp) + " of its first try."
+			sending.Err += " It was abandoned because it was not delivered within " + strs.Span(giveUp) + " from its first try."
 		default:
 			state, outcome, sending.Next = DeliveryWaiting, "waiting", now.Add(wait)
 		}
@@ -396,7 +396,7 @@ func (r *Runner) tried(cfg *config.Config, p *parcel, err error) Sending {
 	return sending
 }
 
-// Tells what the batch's call was handed once each of its places settled, the run of it kept as it stands; a batch with places left is
+// Tells what the batch's call was handed once each of its places settled, the run of it kept as it stands. A batch with places left is
 // kept for the keeper of this icebath to tell once they settle
 func (r *Runner) settleBatch(call *batch) {
 	r.mu.Lock()
@@ -427,7 +427,7 @@ const (
 	askedSlack     = 2 * time.Second
 )
 
-// Wait before the try that follows so many tries: as long as the place asked when it asked, up to fifteen minutes; else the profile's
+// Wait before the try that follows so many tries: as long as the place asked when it asked, up to fifteen minutes. Otherwise the profile's
 // backoff after the first, each next four times the one before, never past an hour
 func backoff(cfg *config.Config, tries int, err error) time.Duration {
 	if asked, ok := laterOf(err); ok {
@@ -453,7 +453,7 @@ func (r *Runner) undelivered(sendings []*Sending) string {
 	return strings.Join(out, " ")
 }
 
-// What went wrong delivering to the address, as a sentence a person reads
+// What went wrong delivering to the address, as a sentence a user reads
 func Problem(address, why string) string {
 	return "Not delivered to " + address + ". " + strs.Full(why)
 }
@@ -509,7 +509,7 @@ func (r *Runner) loose(cfg *config.Config, call *batch) {
 	})
 }
 
-// Records a try of a place delivered with this icebath alone, on the ladder as tried does, with nothing kept on disk; a result given up is
+// Records a try of a place delivered with this icebath alone, on the ladder as tried does, with nothing kept on disk. A result given up is
 // told to the profile's windows, as tried tells it
 func (r *Runner) looseTry(cfg *config.Config, p *parcel, err error) Sending {
 	r.mu.Lock()

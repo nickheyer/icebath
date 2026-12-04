@@ -50,9 +50,9 @@ func conditions(idle string) []cards.Field {
 		{ID: "branch", Label: "Branch", More: true, Help: "Only sessions whose git branch holds these words."},
 		{ID: "ended", Label: "Ended", Kind: cards.FieldChoice, Choices: endings, Unset: true, More: true,
 			Help: "Only sessions that ended this way."},
-		{ID: "user", Label: "User", More: true, Help: "Only sessions of this user id on a chat platform."},
-		{ID: "chat", Label: "Chat", More: true, Help: "Only sessions of this chat or channel id on a chat platform."},
-		{ID: "kind", Label: "Kind", More: true, Help: "Only sessions of this kind of chat."},
+		{ID: "user", Label: "User", More: true, Help: "Only sessions for this user id on a chat platform."},
+		{ID: "chat", Label: "Chat", More: true, Help: "Only sessions for this chat or channel id on a chat platform."},
+		{ID: "kind", Label: "Kind", More: true, Help: "Only sessions with this chat kind."},
 		{ID: "messages", Label: "Messages", More: true, Check: whole, Help: "Only sessions with this many messages, or a range of them."},
 		{ID: "tokens", Label: "Tokens", More: true, Check: whole, Help: "Only sessions with this many tokens in and out, or a range of them."},
 		{ID: "calls", Label: "Calls", More: true, Check: whole, Help: "Only sessions with this many tool calls, or a range of them."},
@@ -60,7 +60,7 @@ func conditions(idle string) []cards.Field {
 	}
 }
 
-// The filter the condition fields name, and whether it names any condition besides how long sessions sat idle; an error says which value
+// The filter the condition fields name, and whether it names any condition besides how long sessions sat idle. An error says which value
 // names no time, or which times can match no session
 func (s *storage) filtered(values map[string]string) (*sessionsv1.Filter, bool, error) {
 	text := func(id string) string { return strings.TrimSpace(values[id]) }
@@ -109,8 +109,8 @@ func (s *storage) filtered(values map[string]string) (*sessionsv1.Filter, bool, 
 	return filter, narrowed, nil
 }
 
-// Bounds a range names: 10-200 between two numbers, 10+ or 10- at least one, -200 at most one, a number alone exactly it; nil for a bound it
-// leaves open, false for text that names no range
+// Bounds a range names: 10-200 between two numbers, 10+ or 10- at least one, -200 at most one, a number alone exactly it. nil for a bound
+// it leaves open, false for text that names no range
 func span(text string) (*float64, *float64, bool) {
 	text = strings.ReplaceAll(strings.TrimSpace(text), " ", "")
 	if text == "" {
@@ -174,7 +174,7 @@ func wholeOf(bound *float64) *int64 {
 	return &n
 }
 
-// Full path of what the person typed: ~ for the home folder, and a path that is not full inside the folder the window works in; a folder
+// Full path of what the user typed: ~ for the home folder, and a path that is not full inside the folder the window works in. A folder
 // typed with its separator after it keeps it
 func (s *storage) path(text string) string {
 	text = strings.TrimSpace(text)

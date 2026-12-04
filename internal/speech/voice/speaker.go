@@ -61,7 +61,7 @@ type speaker struct {
 	reinit int
 }
 
-// Speech of a reply in the voice of the profile, cut into sentences of at least least characters; live asks a streaming voice for PCM as it
+// Speech of a reply in the voice of the profile, cut into sentences of at least least characters. Live asks a streaming voice for PCM as it
 // is made
 func newSpeaker(m *Mode, ctx context.Context, profile string, least int, live bool) *speaker {
 	ctx, cancel := context.WithCancel(ctx)
@@ -219,7 +219,7 @@ func (s *speaker) fetch(next *sentence, text string, prev, fetched chan struct{}
 	switch {
 	case s.stopped():
 		if s.live && next.heard.Load() {
-			log.Info().Msg("TTS cut: the prefetch was cancelled as a stop came mid-sentence, so only part of the audio plays")
+			log.Info().Msg("TTS cut: the prefetch was cancelled by a stop mid-sentence, so only part of the audio plays")
 		}
 	case err == nil:
 	case !s.live:
@@ -260,7 +260,7 @@ func (s *speaker) play() {
 	}
 }
 
-// Whether PCM may stream to the speakers: never on macOS, else once PortAudio opens
+// Whether PCM may stream to the speakers: never on macOS, otherwise once PortAudio opens
 func usable() bool {
 	if !deviceOutput() {
 		return false
@@ -341,7 +341,7 @@ func openOutput(rate int) (*portaudio.Stream, error) {
 	return stream, nil
 }
 
-// Opens the output stream at the rate, reopening it when the rate changes; false once it can't, the rest then going through files
+// Opens the output stream at the rate, reopening it when the rate changes. false once it can't, the rest then going through files
 func (s *speaker) ensure(rate int) bool {
 	if s.stream != nil && s.rate == rate {
 		return true

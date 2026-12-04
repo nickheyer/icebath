@@ -15,9 +15,9 @@ var StateActions = map[string]string{
 		"right-facing run)",
 	"waving":  "a friendly greeting: raising a paw/hand/limb to wave, clear up-and-down gesture",
 	"jumping": "a happy celebration jump: anticipation, lift off the ground, peak, and land",
-	"failed":  "a sad or deflated reaction: slumped, dejected, small frown — readable but not noisy",
+	"failed":  "a sad or deflated reaction: slumped, dejected, small frown, readable but not noisy",
 	"waiting": "an expectant 'waiting on you' pose: looking up/out as if asking for input " +
-		"or approval — distinct from idle and review",
+		"or approval, distinct from idle and review",
 	"running": "focused active work, staying IN PLACE (NOT walking or foot-running): " +
 		"leaning in, concentrating, busy 'thinking / processing / typing' energy",
 	"review": "careful inspection: a focused lean, head tilt, studying something intently",
@@ -32,11 +32,11 @@ var Styles = []string{"auto", "pixel", "plush", "clay", "sticker", "flat-vector"
 
 // Words each style adds to a prompt
 var styleHints = map[string]string{
-	"auto": " Style: crisp 16-bit PIXEL-ART game sprite — visible square pixels, a small " +
+	"auto": " Style: crisp 16-bit PIXEL-ART game sprite with visible square pixels, a small " +
 		"limited palette, clean dark outline, flat cel shading, chunky chibi " +
 		"proportions, like a classic SNES/JRPG party member or a petdex.dev mascot. " +
 		"Absolutely NOT 3D-rendered, NOT a smooth painted or vector illustration, " +
-		"NOT photorealistic — no soft gradients, no realistic lighting, no figurine look.",
+		"NOT photorealistic. No soft gradients, no realistic lighting, no figurine look.",
 	"pixel":       " Render in clean 16-bit pixel-art style with visible square pixels and a limited palette.",
 	"plush":       " Render as a soft plush toy.",
 	"clay":        " Render as a claymation / soft 3D clay figure.",
@@ -48,11 +48,11 @@ var styleHints = map[string]string{
 
 // The background every prompt asks for: one flat chroma key color that keys out cleanly
 const promptBackground = "Center the character on a SINGLE flat, uniform, high-contrast chroma-key " +
-	"background — pure hot magenta #FF00FF (only if magenta appears on the " +
+	"background: pure hot magenta #FF00FF (only if magenta appears on the " +
 	"character, use pure green #00FF00 instead). The background is ONE continuous " +
 	"even color that completely surrounds the character with NO gradient, " +
 	"vignette, texture, pattern, scenery, shadow, ground line, frame, border, " +
-	"panel, comic cell, gutter line, grid, or divider of any kind, so it keys out " +
+	"panel, comic cell, gutter line, grid, or any other divider, so it keys out " +
 	"cleanly. The background color must not appear anywhere on the character. " +
 	"No text, no labels, no speech bubbles, no UI."
 
@@ -121,12 +121,12 @@ func BuildRowPrompt(state string, frameCount int, style string) string {
 	fmt.Fprintf(&b, "LAYOUT: arrange %d poses in ONE horizontal row at equal spacing, ", frameCount)
 	b.WriteString("each pose centered in its own imaginary equal region. Draw NO panel borders, " +
 		"NO comic cells, NO boxes, NO vertical divider/gutter lines, NO grid, NO frame " +
-		"outlines between poses — the backdrop is one unbroken flat field behind all of them. " +
+		"outlines between poses. The backdrop is one unbroken flat field behind all of them. " +
 		"Fill the WHOLE strip with the SAME single flat chroma-key color as the attached " +
 		"reference image's background (identical hue in every frame, no per-pose color shifts). ")
 	fmt.Fprintf(&b, "SPACING (critical): draw each pose at a consistent, healthy, clearly "+
 		"visible size (roughly %dpx wide on a %dpx "+
-		"strip) — do NOT shrink it tiny — but keep its ENTIRE silhouette "+
+		"strip). Do NOT shrink it tiny, but keep its ENTIRE silhouette "+
 		"(wings, tail, halo, horns, cape, every appendage) fully INSIDE its own "+
 		"cell. Leave at least %dpx of empty chroma-key background between "+
 		"neighboring silhouettes at their closest point (wingtip to wingtip), and "+
@@ -138,9 +138,9 @@ func BuildRowPrompt(state string, frameCount int, style string) string {
 	b.WriteString("REGISTRATION (critical): the character is the SAME height and SAME width " +
 		"in every frame, drawn at the SAME scale, centered over the SAME point, " +
 		"with all feet aligned to the SAME invisible horizontal baseline across the " +
-		"whole strip — this baseline is conceptual ONLY: draw NO ground line, floor, " +
+		"whole strip. This baseline is conceptual ONLY: draw NO ground line, floor, " +
 		"platform, horizon, or contact shadow beneath the feet. Keep the body's center, size, and stance fixed frame to " +
-		"frame — ONLY the limbs/features the action needs may move. Capes, cloaks, " +
+		"frame. ONLY the limbs/features the action needs may move. Capes, cloaks, " +
 		"bags, and scarves stay in the SAME place and shape every frame (no " +
 		"swinging, flowing, or drifting) unless the action itself requires it. No " +
 		"pose is cropped at the strip edges. ")

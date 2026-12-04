@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Writes the completion scripts of icebath for the shells the person uses, with the marked lines that load them where a shell loads none
+// Writes the completion scripts of icebath for the shells the user uses, with the marked lines that load them where a shell loads none
 // by itself, and records them in the stamp of the install when it has one this user may write: the shells they were written for. Nothing
 // when the settings turn completions off
 func (s *ShellPath) complete(ctx context.Context, in install.Install) ([]string, error) {
@@ -32,7 +32,7 @@ func (s *ShellPath) writeCompletions(ctx context.Context, in install.Install, ma
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, errors.New("This computer names no home folder for this user, so no completions were written.")
+		return nil, errors.New("This computer has no home folder for this user, so completions were not written.")
 	}
 	login := install.LoginShell()
 	var shells, files, rcs []string
@@ -73,7 +73,7 @@ func (s *ShellPath) writeCompletions(ctx context.Context, in install.Install, ma
 	return shells, errors.Join(errs...)
 }
 
-// Whether the completions of the family are written: the person uses the shell, and on Windows a profile of PowerShell is there that
+// Whether the completions of the family are written: the user uses the shell, and on Windows a profile of PowerShell is there that
 // loads them
 func completes(c install.Completion, home, login string) bool {
 	if c.Shell == install.Pwsh && runtime.GOOS == "windows" {
@@ -103,6 +103,6 @@ func record(in install.Install, change func(stamp *install.Stamp)) {
 	}
 	change(&stamp)
 	if err := install.WriteStamp(in.Tree, stamp); err != nil {
-		log.Debug().Err(err).Str("tree", in.Tree).Msg("The stamp of the install could not be written, so an uninstall finds what was added by looking")
+		log.Debug().Err(err).Str("tree", in.Tree).Msg("The install stamp could not be written, so an uninstall has to search for the added files")
 	}
 }

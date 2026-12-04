@@ -156,7 +156,7 @@ func (c *client) tier(ctx context.Context, request *provider.Request, fn provide
 }
 
 // One request without streaming after a server error broke the stream before it delivered anything, once a minute per session: its
-// answer when it gives one, its own refusal when that names the cause; done false leaves the stream's error standing
+// answer when it gives one, its own refusal when that names the cause. Done false leaves the stream's error standing
 func (c *client) unmask(ctx context.Context, p *prepared, fn provider.StreamFunc, failure *provider.APIError, cause error) (*provider.Response,
 	bool, error) {
 	if failure == nil || failure.StatusCode < 500 {
@@ -219,7 +219,7 @@ func unsupportedStreaming(failure *provider.APIError) bool {
 	return strings.Contains(text, "stream") && strings.Contains(text, "not supported")
 }
 
-// One streamed attempt: the reply, whether any of it reached the person, and the error that ended it
+// One streamed attempt: the reply, whether any of it reached the user, and the error that ended it
 func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, bool, error) {
 	body := maps.Clone(p.body)
 	body["stream"] = true
@@ -296,7 +296,7 @@ func failed(ctx context.Context, p *prepared, sent func(error) error, err error)
 	return p.refused.Transport(ctx, sent(err))
 }
 
-// Answer to a streamed request that came back whole: its error, else the reply, with streaming off for the route from then on
+// Answer to a streamed request that came back whole: its error, otherwise the reply, with streaming off for the route from then on
 func (c *client) final(ctx context.Context, p *prepared, fn provider.StreamFunc, reader io.Reader, response *http.Response) (*provider.Response,
 	bool, error) {
 	data, err := io.ReadAll(reader)

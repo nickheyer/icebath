@@ -30,7 +30,7 @@ const processesContext = "tui.processes"
 var processKeys = []keys.Action{
 	{ID: "tui.processes.read", Context: processesContext, Label: "read", Doc: "Read the output of the background process", Default: []string{"enter"}},
 	{ID: "tui.processes.kill", Context: processesContext, Label: "kill", Doc: "Kill the background process", Default: []string{"x"}},
-	{ID: "tui.processes.kill.all", Context: processesContext, Label: "kill all", Doc: "Kill the running background processes of the selected session",
+	{ID: "tui.processes.kill.all", Context: processesContext, Label: "kill all", Doc: "Kill the selected session's running background processes",
 		Default: []string{"X"}},
 }
 
@@ -161,7 +161,7 @@ type roster struct {
 	polling bool
 	// Count of the reads asked, and the newest one shown, so a read that answers after a later one is dropped
 	asked, heard int
-	// Count of the notes of work in flight the roster put under the list, so a read again on the person's word clears its own note alone
+	// Count of the notes of work in flight the roster put under the list, so a read again on the user's word clears its own note alone
 	noted int
 }
 
@@ -188,7 +188,7 @@ func (r *roster) open(then func() tea.Cmd) tea.Cmd {
 		Banner: r.banner,
 		Free:   map[string]bool{"hub.refresh": true},
 		Hints:  r.hints,
-		// Back in view, such as once the output page over it closed, the list reads the processes again; the first read is the one the
+		// Back in view, such as once the output page over it closed, the list reads the processes again. The first read is the one the
 		// list opened with
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !r.loaded {
@@ -208,7 +208,7 @@ func (r *roster) open(then func() tea.Cmd) tea.Cmd {
 	return tea.Batch(r.kit.WM.ShowOverlay(r.hub), r.load(then))
 }
 
-// Opens the list, then runs act with the process the id names, or the one whose id starts with it, in hand; says so when no process has
+// Opens the list, then runs act with the process the id names, or the one whose id starts with it, in hand. Says so when no process has
 // the id
 func (r *roster) with(id string, act func(p *terminalv1.Process) tea.Cmd) tea.Cmd {
 	return r.open(func() tea.Cmd {
@@ -237,8 +237,8 @@ func (r *roster) busy(text string) {
 	r.hub.Busy(text)
 }
 
-// Reads the processes again on the person's word, saying so under the list until they come unless other work in flight says something
-// there already; why they could not be read shows above the rows
+// Reads the processes again on the user's word, saying so under the list until they come unless other work in flight says something
+// there already. Why they could not be read shows above the rows
 func (r *roster) reread() tea.Cmd {
 	if r.hub.Waiting() {
 		return r.load(nil)
@@ -290,7 +290,7 @@ func (r *roster) empty() string {
 	if r.err != nil {
 		return "Could not read the background processes. " + strs.Full(tui.Reason(r.err)) + " " + r.kit.Env.Keys.Display("hub.refresh") + " tries again."
 	}
-	return tui.Waiting(r.loaded, nil, "No background processes. Commands the agent leaves running show here.")
+	return tui.Waiting(r.loaded, nil, "No background processes.")
 }
 
 // Line above the rows while the processes could not be read again and the rows are those the list held before, whose times count on from
@@ -431,7 +431,7 @@ func (r *roster) tick() tea.Cmd {
 	})
 }
 
-// Reads the processes and the titles of the sessions they name whose titles are not known yet, then runs then; the process in hand stays
+// Reads the processes and the titles of the sessions they name whose titles are not known yet, then runs then. The process in hand stays
 // in hand. A read that answers after one asked later is dropped, as the later one shows them as they are now
 func (r *roster) load(then func() tea.Cmd) tea.Cmd {
 	r.asked++
@@ -514,8 +514,8 @@ func (r *roster) take(processes []*terminalv1.Process, read time.Time) {
 	}
 }
 
-// Processes in the order a person looks for them: those of the session of the window in hand first, then each other session's in the order
-// of its first process; within a session, running ones first, the longest running first, then those that ended, the latest first
+// Processes in the order a user looks for them: those of the session of the window in hand first, then each other session's in the order
+// of its first process. Within a session, running ones first, the longest running first, then those that ended, the latest first
 func (r *roster) order(processes []*terminalv1.Process) []*terminalv1.Process {
 	rows := slices.Clone(processes)
 	slices.SortStableFunc(rows, func(a, b *terminalv1.Process) int {
@@ -559,7 +559,7 @@ type outputShot struct {
 	lines         []string
 }
 
-// Page of the output of the process over the list, read again while it shows so the output of one that runs follows; x kills it from there.
+// Page of the output of the process over the list, read again while it shows so the output of one that runs follows. x kills it from there.
 // Its lines are wrapped again only once the output, the width or the look changed
 func (r *roster) page(id string) tea.Cmd {
 	var drawn outputShot
@@ -597,7 +597,7 @@ func (r *roster) page(id string) tea.Cmd {
 	return tea.Batch(r.hub.Push(page), r.poll())
 }
 
-// Lines of the page of a process's output at the width: its command, then what it printed last, each wrapped to the width; that it is no
+// Lines of the page of a process's output at the width: its command, then what it printed last, each wrapped to the width. That it is no
 // longer listed for none
 func outputLines(p *terminalv1.Process, w int, t theme.Theme) []string {
 	if p == nil {
@@ -616,7 +616,7 @@ func outputLines(p *terminalv1.Process, w int, t theme.Theme) []string {
 	return lines
 }
 
-// Says how something ended under the list while it shows, else in a toast
+// Says how something ended under the list while it shows, otherwise in a toast
 func (r *roster) tell(text string, level wm.Level) tea.Cmd {
 	if r.hub != nil && r.hub.Shown() {
 		switch level {
@@ -630,7 +630,7 @@ func (r *roster) tell(text string, level wm.Level) tea.Cmd {
 	return wm.Notify(text, level)
 }
 
-// Asks before it kills the process, which cannot be undone; one that ended already is only said to have
+// Asks before it kills the process, which cannot be undone. One that ended already is only said to have
 func (r *roster) ask(p *terminalv1.Process, confirm func(cards.Question, func() tea.Cmd)) tea.Cmd {
 	if status(p) != running {
 		return r.tell(p.GetId()+" had already ended.", wm.Info)

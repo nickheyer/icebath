@@ -15,7 +15,7 @@ const (
 	streamClosed
 )
 
-// Open PortAudio stream whose calls take turns so none runs on a freed stream; only Pa_AbortStream, of Abort and Close, runs beside a
+// Open PortAudio stream whose calls take turns so none runs on a freed stream. Only Pa_AbortStream, of Abort and Close, runs beside a
 // blocking Read or Write, since aborting is how a host API gives up a wait for frames that may never come
 type Stream struct {
 	id       uintptr
@@ -135,7 +135,7 @@ func (s *Stream) Abort() error {
 	return check(code, "abort stream")
 }
 
-// Closes the stream once no call is inside PortAudio, aborting a Read or Write in progress first; every call from then on returns
+// Closes the stream once no call is inside PortAudio, aborting a Read or Write in progress first. Every call from then on returns
 // ErrClosed. Never from the stream's own callback, which PortAudio waits for while closing
 func (s *Stream) Close() error {
 	s.mu.Lock()
@@ -173,7 +173,7 @@ func (s *Stream) Close() error {
 	return check(code, "close stream")
 }
 
-// Blocks until the frames are captured, an input overflow reported as true; ErrClosed when Close cut the read short
+// Blocks until the frames are captured, an input overflow reported as true. ErrClosed when Close cut the read short
 func (s *Stream) Read(frames int) ([]int16, bool, error) {
 	if frames < 0 {
 		return nil, false, fmt.Errorf("read stream: negative frame count %d", frames)
@@ -215,7 +215,7 @@ func (s *Stream) ReadAvailable() (int, error) {
 	return int(code), nil
 }
 
-// Blocks until the interleaved frames are queued, an output underflow reported as true; ErrClosed when Close cut the write short
+// Blocks until the interleaved frames are queued, an output underflow reported as true. ErrClosed when Close cut the write short
 func (s *Stream) Write(data []int16) (bool, error) {
 	if len(data)%s.channels != 0 {
 		return false, fmt.Errorf("write stream: %w: %d samples for %d channels", ErrChannelMismatch, len(data), s.channels)

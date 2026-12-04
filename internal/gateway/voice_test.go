@@ -64,7 +64,7 @@ func (v *voices) Speak(_ context.Context, _ *config.Config, platform, text strin
 }
 
 // A voice message of another kind is made of a recording by writing the kind and what the recording holds into a file beside it, as the
-// tests know no sound; a recording that holds the word broken is one nothing can be made of
+// tests know no sound. A recording that holds the word broken is one nothing can be made of
 func (v *voices) Voiced(_ context.Context, _ *config.Config, path, format string) (string, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil || strings.Contains(string(data), "broken") {
@@ -117,7 +117,7 @@ func speaking(t *testing.T, conn Connection) (*Gateway, *Link, *echo, *voices, *
 	return g, link, agent, speech, cfg
 }
 
-// A voice message a person sent, whose recording says the text
+// A voice message a user sent, whose recording says the text
 func (v *voices) note(t *testing.T, chat Chat, user, name, says string) Message {
 	t.Helper()
 	path := filepath.Join(v.dir, name)
@@ -152,7 +152,7 @@ func TestVoiceMessagesAreHeardAndAnswered(t *testing.T) {
 	got := answer(first)
 	// The recording is kept among the sound of the profile's media caches, where the agent's commands find it
 	recording := agent.said().Files[0]
-	want := "[The person sent a voice message of 7 seconds, kept at " + recording.Path + ", which says:] \"what is the weather\""
+	want := "[The user sent a voice message of 7 seconds, kept at " + recording.Path + ", which says:] \"what is the weather\""
 	if got != want || recording.Kind != Voice || filepath.Dir(recording.Path) != filepath.Join(cfg.ProfileDir("default"), "cache", "audio") ||
 		!strings.HasSuffix(recording.Path, ".ogg") {
 		t.Fatalf("sent %q with %+v", got, recording)
@@ -177,7 +177,7 @@ func TestVoiceMessagesAreHeardAndAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	plain := speech.note(t, direct, "u1", "four.ogg", "never read")
-	if got := answer(plain); got != "[The person sent a voice message of 7 seconds, kept at "+agent.said().Files[0].Path+"]" {
+	if got := answer(plain); got != "[The user sent a voice message of 7 seconds, kept at "+agent.said().Files[0].Path+"]" {
 		t.Fatalf("sent %q", got)
 	}
 	if err := cfg.Set(speechconfig.STTEnabled, true); err != nil {
@@ -368,7 +368,7 @@ func TestRoomsPeopleTalkIn(t *testing.T) {
 	command("u1", "/voice leave", "The bot is in no room here.")
 	command("u1", "/voice join", "Joined the room **Lounge**.")
 	command("u1", "/voice status", "Voice replies are on for every reply.\n\nThe bot is in the room Lounge with 2 people.\n- Ann, speaking now\n- Bo")
-	// What is said in the room arrives as a recording, is written into the chat and answered as that person's message
+	// What is said in the room arrives as a recording, is written into the chat and answered as that user's message
 	said := speech.note(t, group, "u1", "said.wav", "what time is it")
 	said.Spoken, said.Mentioned = true, true
 	heard, ok := g.overheard(g.ctx, link, said)
@@ -463,7 +463,7 @@ func TestRoomsPeopleTalkIn(t *testing.T) {
 	if err := g.converse(g.ctx, link, wrote(elsewhere, "u1", "/voice status"), true, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(conn.last(), "What is said there is written in #general.") {
+	if !strings.HasSuffix(conn.last(), "Speech from the room is transcribed in #general.") {
 		t.Fatalf("status elsewhere said %q", conn.last())
 	}
 	// A room that closed by itself, and one the bot is told to leave, put the chat back to text alone, which the session is told

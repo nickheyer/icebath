@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// alpha names every process icebath; here the name says what the process is, within the fifteen bytes Linux keeps, and never holds what
-// a person wrote, a key or a path: a profile is named only while it has a profile's shape
+// alpha names every process icebath. Here the name says what the process is, within the fifteen bytes Linux keeps, and never holds what
+// a user wrote, a key or a path: a profile is named only while it has a profile's shape
 func TestTheTitleOfAProcess(t *testing.T) {
 	for _, c := range []struct {
 		title Title

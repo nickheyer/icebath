@@ -22,7 +22,7 @@ func Register(registry *packages.Registry) {
 	registry.Register(packages.Declared{Tools: []packages.Package{bws(packages.Pins(lock)[Bws])}})
 }
 
-// Bitwarden's static musl build serving every Linux userland, the universal build every Mac; no Android build
+// Bitwarden's static musl build serving every Linux userland, the universal build every Mac. No Android build
 func bws(pin packages.Pin) packages.Package {
 	return packages.Package{
 		Name: Bws, About: "Reads API keys from Bitwarden", Feature: "Secret stores", Ecosystem: "crates.io", Pin: pin, Optional: true,

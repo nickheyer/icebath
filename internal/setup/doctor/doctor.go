@@ -24,7 +24,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "setup.steps", Title: "First run", Area: doctor.AreaSettings, Order: 5, Run: c.steps}}
 }
 
-// Each step icebath needs that is not set up, with what its feature found and how to set it up; then a first run that started and was left
+// Each step icebath needs that is not set up, with what its feature found and how to set it up. Then a first run that started and was left
 // before its end
 func (c checks) steps(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	plan := c.setup.Plan(ctx, cfg)
@@ -37,7 +37,7 @@ func (c checks) steps(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 	progress, err := c.setup.Progress(cfg)
 	switch {
 	case err != nil:
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The progress of the first run does not read", Detail: doctor.Said(err),
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The setup progress file is unreadable", Detail: doctor.Said(err),
 			Key: "progress", Fix: "Type /setup again in icebath to start the first run over.",
 			Repair: func(ctx context.Context) (string, error) {
 				if _, _, err := c.setup.Mark(ctx, cfg, setup.MarkAgain, ""); err != nil {
@@ -51,7 +51,7 @@ func (c checks) steps(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 			left = append(left, row.Step.Title)
 		}
 		out = append(out, doctor.Finding{Status: doctor.Note, Text: "The first run was left before its end", Detail: strings.Join(left, ", "),
-			Key: "unfinished", Fix: "Type /setup in icebath to go on where you were, or /setup finish to end it."})
+			Key: "unfinished", Fix: "Type /setup in icebath to continue where you stopped, or /setup finish to end it."})
 	}
 	if len(out) == 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Everything icebath needs is set up"})
@@ -59,7 +59,7 @@ func (c checks) steps(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 	return out, nil
 }
 
-// Where the page of a step is, as a person finds it
+// Where the page of a step is, as a user finds it
 func where(step firstrun.Step) string {
 	switch {
 	case step.Slash != "":

@@ -36,7 +36,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		memory.Notes = append(memory.Notes, "Memory watch is off, so nothing acts as the memory nears what icebath may use.")
 	case heap >= levels.High:
 		memory.Mark = status.Warn
-		memory.Notes = append(memory.Notes, "Above 70% of it, where the memory watch lets caches go and writes a dump.")
+		memory.Notes = append(memory.Notes, "Above 70%, the memory watch clears caches and writes a dump.")
 	default:
 		memory.Mark = status.Good
 	}

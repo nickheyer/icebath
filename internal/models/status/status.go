@@ -45,10 +45,10 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		training.Notes = []string{"Models whose providers may train on your data can run without approval."}
 	case modelsconfig.TrainingAsk:
 		if cfg.GetBool(modelsconfig.GuardTrainingUnattended) {
-			training.Value += "; unattended runs allow these models without approval"
+			training.Value += ", unattended runs allow these models without approval"
 			training.Mark = status.Warn
 		} else {
-			training.Value += "; unattended runs stop before using these models"
+			training.Value += ", unattended runs stop before using these models"
 		}
 	}
 	switched := status.Row{Label: "Model switch warnings", Value: "Disabled", Mark: status.Off}

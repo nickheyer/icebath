@@ -11,7 +11,7 @@ import (
 )
 
 // Memory of this computer as /proc/meminfo tells it, the bound of each control group this process runs in lowering both where one is
-// set; false where it can't be read
+// set. false where it can't be read
 func ReadMemory() (Memory, bool) {
 	return measured("/proc/meminfo", cgroups("/proc/self/cgroup", "/sys/fs/cgroup"))
 }
@@ -63,7 +63,7 @@ type cgroup struct {
 	folder, limit, used, cache string
 }
 
-// Bytes of file cache a control group lets go of as soon as memory runs short, as its memory.stat counts them; zero where it can't be read
+// Bytes of file cache a control group lets go of as soon as memory runs short, as its memory.stat counts them. Zero where it can't be read
 func reclaimable(g cgroup) int64 {
 	data, err := os.ReadFile(filepath.Join(g.folder, "memory.stat"))
 	if err != nil {

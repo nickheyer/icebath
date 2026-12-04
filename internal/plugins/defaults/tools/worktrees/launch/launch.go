@@ -47,7 +47,7 @@ func (t *Trees) Made(tree *worktreesv1.Tree) {
 	t.created = append(t.created, tree)
 }
 
-// Tree the terminal works in: the newest /worktree new made, else the launch's own; nil for none
+// Tree the terminal works in: the newest /worktree new made, otherwise the launch's own. nil for none
 func (t *Trees) Active() *worktreesv1.Tree {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -68,7 +68,7 @@ func Register(registry *launch.Registry, trees *Trees) {
 }
 
 func (l *launcher) Flags() []launch.Flag {
-	return []launch.Flag{{Names: []string{"-w", "--worktree"}, Help: "Run the session in a git worktree of its own"}}
+	return []launch.Flag{{Names: []string{"-w", "--worktree"}, Help: "Run the session in its own git worktree"}}
 }
 
 // Whether the profile in use starts every launch in a tree of its own, as the setting is read for use: a toggle written as ${NAME} is the
@@ -99,7 +99,7 @@ func (l *launcher) Around(ctx context.Context, conn *connect.Client, given launc
 	}
 	if id := sessions.Resumed(ctx); id != "" && !want {
 		if recreated, err := service.Recreate(ctx, &worktreesv1.RecreateRequest{SessionId: id}); err == nil && recreated.GetPath() != "" {
-			fmt.Println("Made the worktree of this session again at " + recreated.GetPath() + ".")
+			fmt.Println("Recreated this session's worktree at " + recreated.GetPath() + ".")
 			ctx = launch.WithFolder(ctx, recreated.GetPath())
 		}
 	}
@@ -176,7 +176,7 @@ func ask(ctx context.Context, service worktreesv1connect.WorktreeServiceClient, 
 	}
 	c.Blank()
 	c.Say(question)
-	c.Say("  1  Keep the worktree as it is")
+	c.Say("  1  Keep the worktree")
 	c.Say("  2  Archive it and remove it. /worktree brings it back.")
 	c.Say("  3  Remove it and throw away its changes")
 	answer, _ := c.Answer("Type a number from 1 to 3, or press enter to keep it: ")

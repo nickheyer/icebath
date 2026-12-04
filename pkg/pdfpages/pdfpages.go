@@ -36,10 +36,10 @@ const (
 	keptFor = 7 * 24 * time.Hour
 )
 
-// One page or a range of them, as a person writes it after the PDF
+// One page or a range of them, as a user writes it after the PDF
 var rangeSpec = regexp.MustCompile(`^(\d+)(?:\s*-\s*(\d+))?$`)
 
-// First and last page of a PDF of the pages given that the words ask for, the first 25 for none; refused in words for a range that is
+// First and last page of a PDF of the pages given that the words ask for, the first 25 for none. Refused in words for a range that is
 // none, one outside the PDF or one of more than 25 pages
 func Range(spec string, total int) (int, int, error) {
 	if total < 1 {
@@ -51,7 +51,7 @@ func Range(spec string, total int) (int, int, error) {
 	}
 	m := rangeSpec.FindStringSubmatch(spec)
 	if m == nil {
-		return 0, 0, fmt.Errorf("“%s” names no page and no range of pages, such as 3 or 2-5.", spec)
+		return 0, 0, fmt.Errorf("“%s” is not a page or a page range such as 3 or 2-5.", spec)
 	}
 	first, _ := strconv.Atoi(m[1])
 	last := first
@@ -60,9 +60,9 @@ func Range(spec string, total int) (int, int, error) {
 	}
 	switch {
 	case first < 1 || last < first || last > total:
-		return 0, 0, fmt.Errorf("Pages %s fall outside the %s of the PDF.", spec, strs.Count(total, "page"))
+		return 0, 0, fmt.Errorf("Pages %s are outside the PDF's %s.", spec, strs.Count(total, "page"))
 	case last-first+1 > MaxPages:
-		return 0, 0, fmt.Errorf("One attach takes at most %d pages of a PDF. Name a range of %d pages or fewer, such as %d-%d.", MaxPages,
+		return 0, 0, fmt.Errorf("One attachment can include at most %d PDF pages. Give a range with %d pages or fewer, such as %d-%d.", MaxPages,
 			MaxPages, first, first+MaxPages-1)
 	}
 	return first, last, nil
@@ -74,7 +74,7 @@ type Output struct {
 	Code           int
 }
 
-// Runs a program to its end within its limit, with nothing on its input, and gives what it printed; an error for one that could not start
+// Runs a program to its end within its limit, with nothing on its input, and gives what it printed. An error for one that could not start
 // or ran past its limit, exec.ErrNotFound under it for one that is not installed
 type Runner func(ctx context.Context, argv []string, limit time.Duration) (Output, error)
 
@@ -109,10 +109,10 @@ type Missing struct {
 }
 
 func (m *Missing) Error() string {
-	return "Showing the pages of a PDF as images needs " + strs.And(m.Programs) + ", of poppler."
+	return "Showing PDF pages as images needs " + strs.And(m.Programs) + " from poppler."
 }
 
-// What installs it here: the command of the package manager of this system, else the package to install
+// What installs it here: the command of the package manager of this system, otherwise the package to install
 func (m *Missing) Remedy() string {
 	if installer, ok := proc.Installs(m.Packages); ok {
 		return "Install it with `" + installer.Command() + "`."
@@ -120,7 +120,7 @@ func (m *Missing) Remedy() string {
 	return "Install poppler, which some systems call poppler-utils."
 }
 
-// The programs of poppler that are missing, nil when both are there; has says whether a program is installed
+// The programs of poppler that are missing, nil when both are there. Has says whether a program is installed
 func Lacks(has func(program string) bool) *Missing {
 	var missing []string
 	for _, program := range []string{"pdfinfo", "pdftoppm"} {
@@ -156,7 +156,7 @@ func Failure(name, stderr string) error {
 	case strings.Contains(lower, "incorrect password"), strings.Contains(lower, "encrypted"):
 		return fmt.Errorf("%s is locked with a password, so its pages can't be read. Save a copy without the password and attach that.", name)
 	case strings.Contains(lower, "may not be a pdf"), strings.Contains(lower, "couldn't find trailer"), strings.Contains(lower, "couldn't read xref"):
-		return fmt.Errorf("%s is damaged or is no PDF, so its pages can't be read.", name)
+		return fmt.Errorf("%s is damaged or is not a PDF, so its pages can't be read.", name)
 	}
 	said := strs.Last(stderr)
 	if said == "" {
@@ -165,7 +165,7 @@ func Failure(name, stderr string) error {
 	return fmt.Errorf("Poppler could not read %s: %s", name, strs.Sentence(said))
 }
 
-// How many pages the PDF at the path holds, read by pdfinfo; refused in words for a file that is no PDF, one locked with a password and
+// How many pages the PDF at the path holds, read by pdfinfo. Refused in words for a file that is no PDF, one locked with a password and
 // one poppler can't read
 func Info(ctx context.Context, run Runner, path string) (int, error) {
 	name := filepath.Base(path)
@@ -177,7 +177,7 @@ func Info(ctx context.Context, run Runner, path string) (int, error) {
 	n, _ := f.Read(head)
 	f.Close()
 	if !Header(head[:n]) {
-		return 0, fmt.Errorf("%s is no PDF, so it has no pages to attach.", name)
+		return 0, fmt.Errorf("%s is not a PDF, so it has no pages to attach.", name)
 	}
 	out, err := run(ctx, []string{"pdfinfo", path}, Limit)
 	if err != nil {
@@ -193,7 +193,7 @@ func Info(ctx context.Context, run Runner, path string) (int, error) {
 	return pages, nil
 }
 
-// A new folder for the pages of the PDF under the folder given, named for the PDF; the folders kept there longer than a week removed first
+// A new folder for the pages of the PDF under the folder given, named for the PDF. The folders kept there longer than a week removed first
 func Folder(base, pdf string) (string, error) {
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		return "", err
@@ -218,7 +218,7 @@ func tooLarge(file string) bool {
 }
 
 // Renders the pages from first to last of the PDF into the folder at 150 dpi with pdftoppm, one at a time so each is told to done as it
-// is ready, a page too large for a message rendered again at 4096 pixels on its long side; the files in page order
+// is ready, a page too large for a message rendered again at 4096 pixels on its long side. The files in page order
 func Render(ctx context.Context, run Runner, pdf string, first, last int, dir string, done func(page int)) ([]string, error) {
 	var files []string
 	for page := first; page <= last; page++ {

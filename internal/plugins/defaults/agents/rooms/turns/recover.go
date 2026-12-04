@@ -27,7 +27,7 @@ func (r *Runtime) live(profile, origin string) bool {
 	return false
 }
 
-// The newest run of the try of the origin that ended, as its profile keeps it; false when it keeps none
+// The newest run of the try of the origin that ended, as its profile keeps it. false when it keeps none
 func (r *Runtime) record(profile, origin string) (runner.Record, bool) {
 	if profile == "" {
 		return runner.Record{}, false
@@ -45,7 +45,7 @@ func (r *Runtime) record(profile, origin string) (runner.Record, bool) {
 func (w *worker) tidy(ctx context.Context, found room.Room, member room.Member, task room.Task, session string) {
 	r := w.runtime
 	if err := files.Clear(r.config, task); err != nil {
-		log.Warn().Str("room", found.ID).Str("task", task.Task).Err(err).Msg("The files handed to a reply that ended stay behind")
+		log.Warn().Str("room", found.ID).Str("task", task.Task).Err(err).Msg("A finished reply's input files were not cleaned up")
 	}
 	if session == "" || member.ID == "" {
 		return
@@ -67,7 +67,7 @@ func (w *worker) stops(ctx context.Context, found room.Room) bool {
 	stopping, err := r.store.Tasks(ctx, found.ID, room.Stopping)
 	if err != nil {
 		if !w.fenced(err) {
-			r.troubled(ctx, err, "The replies of a room that are being stopped could not be listed")
+			r.troubled(ctx, err, "A room's stopping replies could not be listed")
 		}
 		return false
 	}
@@ -100,13 +100,13 @@ func (w *worker) stops(ctx context.Context, found room.Room) bool {
 			_, err := r.store.CompleteStop(ctx, task.Identity, task.Cancel, task.Cancels)
 			return err
 		}
-		// A run that ended by itself, done or failed, came to its end before the stop reached it; one the icebath running it left cut off
+		// A run that ended by itself, done or failed, came to its end before the stop reached it. One the icebath running it left cut off
 		// did not
 		if kept && record.State != runner.Stopped && record.State != runner.Interrupted {
 			ruled, err := r.judge(ctx, found, member, task, record.Reply, record.Session)
 			if err != nil {
 				if !w.fenced(err) {
-					r.troubled(ctx, err, "What came of a reply that ended as it was being stopped could not be worked out")
+					r.troubled(ctx, err, "The outcome for a reply that ended while stopping could not be determined")
 				}
 				w.blocked = true
 				continue
@@ -130,14 +130,14 @@ func (w *worker) stops(ctx context.Context, found room.Room) bool {
 }
 
 // Looks for the replies of the room that were lost, each by the run of its try: one that still goes on somewhere leaves the room
-// blocked; one that ended is ended by what its run says, back in the queue when it was cut off; and one no run is found of is put
+// blocked. One that ended is ended by what its run says, back in the queue when it was cut off. And one no run is found of is put
 // off once the grace for a record of it to show is over. Whether a reply was moved
 func (w *worker) finds(ctx context.Context, found room.Room) bool {
 	r := w.runtime
 	lost, err := r.store.Tasks(ctx, found.ID, room.Indeterminate)
 	if err != nil {
 		if !w.fenced(err) {
-			r.troubled(ctx, err, "The replies of a room that were lost could not be listed")
+			r.troubled(ctx, err, "A room's lost replies could not be listed")
 		}
 		return false
 	}
@@ -169,7 +169,7 @@ func (w *worker) finds(ctx context.Context, found room.Room) bool {
 			ruled, err := r.judge(ctx, found, member, task, record.Reply, record.Session)
 			if err != nil {
 				if !w.fenced(err) {
-					r.troubled(ctx, err, "What came of a reply that was lost could not be worked out")
+					r.troubled(ctx, err, "A lost reply's outcome could not be determined")
 				}
 				w.blocked = true
 				continue
@@ -190,14 +190,14 @@ func (w *worker) finds(ctx context.Context, found room.Room) bool {
 
 // Ends the replies that stand as running under this very lease while no worker follows a run of them: a reply whose end could not be
 // written before its worker went on, which no later holder would find, as the lease it ran under still holds. One whose run still
-// goes on leaves the room blocked; one whose run ended is ended by what the run says; any other goes back to the queue. Whether a
+// goes on leaves the room blocked. One whose run ended is ended by what the run says. Any other goes back to the queue. Whether a
 // reply was moved
 func (w *worker) strays(ctx context.Context, found room.Room) bool {
 	r := w.runtime
 	running, err := r.store.Tasks(ctx, found.ID, room.Running)
 	if err != nil {
 		if !w.fenced(err) {
-			r.troubled(ctx, err, "The replies of a room that run could not be listed")
+			r.troubled(ctx, err, "A room's running replies could not be listed")
 		}
 		return false
 	}
@@ -232,7 +232,7 @@ func (w *worker) strays(ctx context.Context, found room.Room) bool {
 			ruled, err := r.judge(ctx, found, member, task, record.Reply, record.Session)
 			if err != nil {
 				if !w.fenced(err) {
-					r.troubled(ctx, err, "What came of a reply whose end was not written could not be worked out")
+					r.troubled(ctx, err, "The outcome for a reply with an unwritten end could not be determined")
 				}
 				w.blocked = true
 				continue
@@ -289,18 +289,18 @@ func (w *worker) ruling(ctx context.Context, task room.Task, record runner.Recor
 	}
 }
 
-// Makes the move of a reply this worker did not run, once; false when it did not land, a reply moved by another hand first left as
+// Makes the move of a reply this worker did not run, once. false when it did not land, a reply moved by another hand first left as
 // it is and any other failure leaving the room blocked for the next look
 func (w *worker) moves(ctx context.Context, found room.Room, task room.Task, how string, move func() error) bool {
 	err := move()
 	switch {
 	case err == nil:
 		log.Info().Str("room", found.ID).Str("member", task.Work.Member).Str("task", task.Task).Int64("try", task.Generation).
-			Str("came", how).Msg("A reply of a room that did not end where it ran was ended")
+			Str("came", how).Msg("A room reply that was left running by its runner was ended")
 		return true
 	case w.fenced(err) || moved(err):
 	default:
-		w.runtime.troubled(ctx, err, "A reply of a room that did not end where it ran could not be ended")
+		w.runtime.troubled(ctx, err, "A room reply that was left running by its runner could not be ended")
 		w.blocked = true
 	}
 	return false

@@ -33,7 +33,7 @@ func flag(on bool) float64 {
 func (m measures) Metrics() []monitoring.Metric {
 	profiled := monitoring.Label{Name: "profile", Opaque: true}
 	return []monitoring.Metric{
-		{Name: "icebath.desktop.running", About: "Whether the agent desktop of each profile that may run one runs", Unit: "1",
+		{Name: "icebath.desktop.running", About: "Whether each profile's agent desktop is running", Unit: "1",
 			Kind: monitoring.Gauge, Labels: []monitoring.Label{profiled}, Read: func(ctx context.Context) []monitoring.Point {
 				names, err := profile.Names(m.config)
 				if err != nil {

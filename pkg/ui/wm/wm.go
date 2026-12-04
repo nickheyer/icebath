@@ -149,7 +149,7 @@ type Model struct {
 	row  screen
 	// Lines of a view being drawn again by its rows
 	lines []string
-	// The frame is drawn right to left while the window's language is written so, unless the app keeps it left to right; the regions of
+	// The frame is drawn right to left while the window's language is written so, unless the app keeps it left to right. The regions of
 	// cards that keep their order, and the rows as last turned, by row
 	mirror  bool
 	keepers []Box
@@ -258,7 +258,7 @@ func (m *Model) Init() tea.Cmd { return m.wake() }
 
 // Routes frames to the animation, keys to the focused card, and the mouse to the card under it
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	// Any message may change what shows, unless the handling of it below finds it changed nothing; one that did leaves the screen owed
+	// Any message may change what shows, unless the handling of it below finds it changed nothing. One that did leaves the screen owed
 	// a drawing until it is drawn
 	m.unmoved = false
 	defer m.owe()
@@ -445,7 +445,7 @@ func (m *Model) flow() flowLook {
 			out.live = true
 		}
 	}
-	// A session that works turns its spinner, and one that waits on the person beats
+	// A session that works turns its spinner, and one that waits on the user beats
 	for _, s := range m.sessions {
 		switch s.signal {
 		case Working:
@@ -1091,8 +1091,8 @@ func (m *Model) SetTheme(t theme.Theme) {
 	if !t.Plain && len(t.Ring) > 0 && t.Ring[0] != nil {
 		m.stillRing = []color.Color{t.Ring[0]}
 	}
-	// Every card is drawn again and tinted anew, since the surface and text colors of the theme are laid into its content even where its
-	// own view reads the same; the palettes and tab groups the manager made paint with the theme themselves
+	// Every card is drawn again and tinted again, since the surface and text colors of the theme are laid into its content even where its
+	// own view reads the same. The palettes and tab groups the manager made paint with the theme themselves
 	m.each(func(e *entry) {
 		e.dirty, e.dim = true, -1
 		switch c := e.card.(type) {
@@ -1355,7 +1355,7 @@ func (m *Model) closeEntry(e *entry) tea.Cmd {
 	return tea.Batch(append(cmds, m.wake())...)
 }
 
-// Entry that takes focus when gone closes, the top float, else the nearest tile below before above
+// Entry that takes focus when gone closes, the top float, otherwise the nearest tile below before above
 func (m *Model) nextFocus(ws *Workspace, gone *entry) *entry {
 	for i := len(ws.floats) - 1; i >= 0; i-- {
 		if e := ws.floats[i]; e != gone && !e.closing {
@@ -1649,7 +1649,7 @@ func (m *Model) NewWorkspace() tea.Cmd {
 	return m.nudge()
 }
 
-// Closes the workspace on the stage through the app's workspace.close command, else directly
+// Closes the workspace on the stage through the app's workspace.close command, otherwise directly
 func (m *Model) CloseWorkspace() tea.Cmd {
 	if c, ok := m.command("workspace.close"); ok {
 		if !c.Ready() {

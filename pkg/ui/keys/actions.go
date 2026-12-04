@@ -43,7 +43,7 @@ var ContextDocs = map[string]string{
 	Terminal: "terminals",
 	Text:     "text fields",
 	Leader:   "after the leader key",
-	Stash:    "messages put aside",
+	Stash:    "stashed messages",
 }
 
 // Actions of the window as a whole that cards ask the window for by their id: quitting icebath, and suspending it to the shell, which the
@@ -71,8 +71,8 @@ var registry = func() []Action {
 		overlay(act(SuspendID, Global, "suspend", "Suspend icebath to the shell, where fg brings it back")),
 		act("tabs.join", Global, "merge into tab", "Merge the focused window into the next window as a tab"),
 		act("tabs.split", Global, "split tab out", "Move the current tab into its own window"),
-		act("tabs.cycle", Global, "next tab", "Show the next tab of the focused window"),
-		act("tabs.cycle.back", Global, "previous tab", "Show the previous tab of the focused window"),
+		act("tabs.cycle", Global, "next tab", "Show the focused window's next tab"),
+		act("tabs.cycle.back", Global, "previous tab", "Show the focused window's previous tab"),
 		act("workspace.new", Global, "new space", "Open a new space"),
 		act("workspace.close", Global, "close space", "Close this space and keep its sessions running"),
 		// Window keys follow the leader, as a macOS terminal types a character for an alt chord.
@@ -118,7 +118,7 @@ var registry = func() []Action {
 		quiet(act("composer.history.prev", Session, "previous message", "Show the previous sent message", "ctrl+p")),
 		quiet(act("composer.history.next", Session, "next message", "Show the next sent message", "ctrl+n")),
 		act("composer.history.search", Session, "search history", "Search sent messages", "ctrl+r"),
-		act("composer.stash", Session, "put aside", "Save or restore a draft", "ctrl+s"),
+		act("composer.stash", Session, "stash", "Save or restore a draft", "ctrl+s"),
 		act("composer.fold", Session, "pasted text", "Unfold the pasted text at the cursor, or fold it back into its chip"),
 		quiet(act("complete.start", Session, "complete", "Complete the path at the cursor", "tab")),
 		quiet(act("session.scroll.up", Session, "page up", "Scroll up a page", "pgup")),
@@ -162,11 +162,11 @@ var registry = func() []Action {
 		quiet(act("complete.accept", Complete, "accept", "Insert the selected suggestion", "tab")),
 		quiet(act("complete.close", Complete, "close", "Close the suggestions", "esc")),
 
-		quiet(act("stash.up", Stash, "up", "Highlight the newer message put aside", "up")),
-		quiet(act("stash.down", Stash, "down", "Highlight the older message put aside", "down")),
+		quiet(act("stash.up", Stash, "up", "Highlight the newer stashed message", "up")),
+		quiet(act("stash.down", Stash, "down", "Highlight the older stashed message", "down")),
 		act("stash.restore", Stash, "restore", "Put the highlighted message back in the prompt", "enter"),
-		act("stash.delete", Stash, "delete", "Delete the highlighted message put aside", "ctrl+d", "delete"),
-		act("stash.close", Stash, "close", "Close the messages put aside", "esc"),
+		act("stash.delete", Stash, "delete", "Delete the highlighted stashed message", "ctrl+d", "delete"),
+		act("stash.close", Stash, "close", "Close the stash", "esc"),
 
 		act("search.accept", Search, "done", "Close the search bar and keep the filter", "enter"),
 		act("search.close", Search, "clear", "Clear the search and close the search bar", "esc"),

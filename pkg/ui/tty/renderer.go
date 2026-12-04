@@ -49,7 +49,7 @@ type Renderer struct {
 	frame  Frame
 	tgt    []want
 	prev   []want
-	// Rows whose target was built whole from the frame row as it is, every width known and none written blind; every row is built again
+	// Rows whose target was built whole from the frame row as it is, every width known and none written blind. Every row is built again
 	// once a width is learned or forgotten. Synced holds while the terminal shows every row as its target wants it after the last paint
 	settled  []bool
 	retarget bool
@@ -211,7 +211,7 @@ func (r *Renderer) Hold() {
 	r.mu.Unlock()
 }
 
-// Lets frames flow again, the session entered anew at the next write
+// Lets frames flow again, the session entered again at the next write
 func (r *Renderer) Unhold() {
 	r.mu.Lock()
 	r.held = false
@@ -252,7 +252,7 @@ func (r *Renderer) Reply(msg tea.Msg) bool {
 	return false
 }
 
-// Notes that the terminal answers, a silent one measured from then on and painted anew
+// Notes that the terminal answers, a silent one measured from then on and painted again
 func (r *Renderer) heard() {
 	r.answered = true
 	if r.silent {

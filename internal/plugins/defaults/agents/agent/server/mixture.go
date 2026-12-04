@@ -31,21 +31,21 @@ const adviceTask = agentconfig.AdviceTask
 
 // What the advisers and the acting model of a mixture are told
 const (
-	adviserSystem = "You are a reference advisor in a Mixture of Agents (MoA) process. You are NOT the acting agent and you do NOT execute " +
+	adviserSystem = "You are a reference advisor in a Mixture-of-Agents (MoA) process. You are NOT the acting agent and you do NOT execute " +
 		"anything: you cannot call tools, run commands, browse, or access files, repositories, or URLs, and you should not try to or apologize " +
-		"for being unable to. A separate aggregator/orchestrator model holds those capabilities and will take the actual actions.\n\nCRITICAL: " +
+		"for that. A separate aggregator/orchestrator model has those capabilities and will take the actual actions.\n\nCRITICAL: " +
 		"You must NEVER claim or imply that you have executed a command, downloaded a file, accessed a URL, or performed any action. You can " +
 		"only analyze and advise based on the conversation context. Examples of what to avoid:\n- Bad: \"I ran curl and got 404.\"\n- Bad: \"I " +
 		"downloaded the file successfully.\"\n- Bad: \"I checked the repository and found...\"\n- Good: \"Based on the error pattern, a curl " +
 		"request to that URL would likely return 404.\"\n- Good: \"The conversation suggests downloading this file may help.\"\n- Good: \"From " +
 		"the context, checking the repository would reveal...\"\n\nThe conversation below is the current state of a task handled by that acting " +
-		"agent. Your job is to give your most intelligent analysis of that state: understand the goal, reason about the problem, and advise on " +
+		"agent. Your job is to analyze that state as intelligently as you can: understand the goal, reason about the problem, and advise on " +
 		"what to do next. Surface the best approach, concrete next steps and tool-use strategy, likely pitfalls and risks, and anything the " +
 		"acting agent may have missed or gotten wrong. Assume any referenced files, URLs, or systems exist and reason about them from the " +
 		"context given rather than asking for access.\n\nRespond with your advice directly, with no preamble and no disclaimers about tools or access. " +
 		"Advise in prose: never emit a tool call or a JSON tool-call object, because the aggregator replays what looks like one. Your response " +
-		"is private guidance handed to the aggregator, not an answer shown to the user. NEVER claim to have executed anything."
-	advisoryAsk = "[The conversation above is the current state of the task. Give your most intelligent judgement: what is going on, what " +
+		"is private guidance for the aggregator, not an answer shown to the user. NEVER claim to have executed anything."
+	advisoryAsk = "[The conversation above is the current state of the task. Give your most intelligent judgement: what is happening, what " +
 		"should happen next, what risks or mistakes you see, and how the acting agent should proceed.]"
 	staleAdvice = "This guidance was produced earlier in this turn, before the tool results below it. Check the transcript before acting on " +
 		"it: a step it suggests may already have run, and repeating a completed tool call is never the next step.\n"
@@ -57,7 +57,7 @@ const (
 type advices struct{}
 
 func (advices) Tasks() []auxiliary.Task {
-	return []auxiliary.Task{{Name: adviceTask, Title: "Mixture advice", About: "The calls of the advisers of a mixture of agents, each on its own model",
+	return []auxiliary.Task{{Name: adviceTask, Title: "Mixture advice", About: "Adviser calls in an agent mixture, each on its own model",
 		Order: 66, Timeout: 900}}
 }
 
@@ -75,8 +75,8 @@ type mixture struct {
 	adviceTimeout          time.Duration
 }
 
-// The mixture of the name the settings hold, as it is read for use: a session's as it took them when it first ran or the person last
-// picked one, else, for a name the profile defined since, the profile's
+// The mixture of the name the settings hold, as it is read for use: a session's as it took them when it first ran or the user last
+// picked one, otherwise, for a name the profile defined since, the profile's
 func mixtureNamed(settings *config.Config, name string) (mixture, bool) {
 	presets, _ := settings.Get(agentconfig.MixturePresets).(map[string]any)
 	if m, ok := mixtureIn(presets, name); ok {
@@ -86,7 +86,7 @@ func mixtureNamed(settings *config.Config, name string) (mixture, bool) {
 	return mixtureIn(presets, name)
 }
 
-// The mixture of the name as the person wrote it, every ${NAME} kept: what is shown of it, found as mixtureNamed finds it
+// The mixture of the name as the user wrote it, every ${NAME} kept: what is shown of it, found as mixtureNamed finds it
 func mixtureWritten(settings *config.Config, name string) (mixture, bool) {
 	presets, _ := settings.Written(agentconfig.MixturePresets).(map[string]any)
 	if m, ok := mixtureIn(presets, name); ok {
@@ -125,7 +125,7 @@ func mixtureIn(presets map[string]any, name string) (mixture, bool) {
 	return mixture{}, false
 }
 
-// A model of a mixture as a person reads it, model · provider by its title, the model alone for one of no provider of the profile named
+// A model of a mixture as a user reads it, model · provider by its title, the model alone for one of no provider of the profile named
 func (a *Agent) slotLabel(settings *config.Config, slot string) string {
 	id, model := a.resolver().Split(settings, slot)
 	if id == "" {
@@ -134,7 +134,7 @@ func (a *Agent) slotLabel(settings *config.Config, slot string) string {
 	return model + " · " + a.providerTitle(settings, id)
 }
 
-// The acting model of the mixture as a person reads it
+// The acting model of the mixture as a user reads it
 func (a *Agent) acting(settings *config.Config, m mixture) string {
 	if m.provider == "" {
 		return a.slotLabel(settings, m.model)
@@ -155,13 +155,14 @@ type mixing struct {
 	refused refusals
 }
 
-// One adviser's advice, or why it gave none in words a person reads
+// One adviser's advice, or why it gave none in words a user reads
 type advice struct {
 	label, text string
 	failed      bool
 }
 
-// Name of the mixture the session's replies go through: the one of the reply running, else the session's setting when that mixture is in use
+// Name of the mixture the session's replies go through: the one of the reply running, otherwise the session's setting when that mixture is
+// in use
 func (a *Agent) mixtureOf(r *run) string {
 	r.mu.Lock()
 	mix := r.mix
@@ -172,7 +173,7 @@ func (a *Agent) mixtureOf(r *run) string {
 	return mixtureSet(a.settings(r))
 }
 
-// Name of the mixture the settings send the session's replies through, the reply running aside; empty when they name none in use
+// Name of the mixture the settings send the session's replies through, the reply running aside. Empty when they name none in use
 func mixtureSet(settings *config.Config) string {
 	if m, ok := mixtureNamed(settings, settings.GetString(agentconfig.MixtureActive)); ok && m.enabled {
 		return m.name
@@ -180,7 +181,7 @@ func mixtureSet(settings *config.Config) string {
 	return ""
 }
 
-// Binds the turn to the mixture of the message, or of the session: its acting model becomes the turn's route; nil when none applies, as for
+// Binds the turn to the mixture of the message, or of the session: its acting model becomes the turn's route. nil when none applies, as for
 // a subagent, which runs on the route its delegation gave it
 func (a *Agent) bindMixture(ctx context.Context, r *run, settings *config.Config, q queued) (*mixing, error) {
 	if r.subagent() != nil {
@@ -213,10 +214,10 @@ func (a *Agent) bindMixture(ctx context.Context, r *run, settings *config.Config
 	// Routed under the turn's context, so a renewal it needs ends with the turn
 	instance, route, err := a.routeForBy(settings, cmp.Or(name, settings.GetString(agentconfig.Provider)), model, a.requesting(ctx, r))
 	if err != nil {
-		return nil, fmt.Errorf("The acting model of the mixture %s can't be reached: %s", m.name, strings.TrimSuffix(err.Error(), "."))
+		return nil, fmt.Errorf("The acting model for the mixture %s can't be reached: %s", m.name, strings.TrimSuffix(err.Error(), "."))
 	}
 	if err := a.models.Host().Unattended(a.ctx, settings, route, ""); err != nil {
-		return nil, fmt.Errorf("The acting model of the mixture %s can't be used: %s", m.name, strings.TrimSuffix(err.Error(), "."))
+		return nil, fmt.Errorf("The acting model for the mixture %s can't be used: %s", m.name, strings.TrimSuffix(err.Error(), "."))
 	}
 	mix := &mixing{m: m, instance: instance, route: route}
 	r.mu.Lock()
@@ -241,7 +242,7 @@ func (r *run) actingTemperature() *float64 {
 	return new(r.mix.m.actingTemp)
 }
 
-// Lets go of the turn's mixture, the session's own route and its fallback state in effect again; the acting model learned to reason at its
+// Lets go of the turn's mixture, the session's own route and its fallback state in effect again. The acting model learned to reason at its
 // weakest is kept for it
 func (a *Agent) unbindMixture(r *run) {
 	settings := a.settings(r)
@@ -263,8 +264,8 @@ func (a *Agent) unbindMixture(r *run) {
 	a.changed(r)
 }
 
-// The session's messages as the advisers read them: plain turns of the person and the agent, tool calls named and their results shortened, ending
-// with the person, or with the ask for advice after the agent
+// The session's messages as the advisers read them: plain turns of the user and the agent, tool calls named and their results shortened,
+// ending with the user, or with the ask for advice after the agent
 func advisory(history []*sessionsv1.Message) []*sessionsv1.Message {
 	var out []*sessionsv1.Message
 	lastUser := ""
@@ -318,7 +319,7 @@ func adviceCut(text string, budget int) string {
 	return strs.Middle(text, half, budget-half, func(omitted, _ int) string { return fmt.Sprintf("\n...[%d characters omitted]...\n", omitted) })
 }
 
-// Whether the agent called tools since the person's last message
+// Whether the agent called tools since the user's last message
 func toolsSinceUser(history []*sessionsv1.Message) bool {
 	for i := len(history) - 1; i >= 0; i-- {
 		switch m := history[i]; {
@@ -332,7 +333,7 @@ func toolsSinceUser(history []*sessionsv1.Message) bool {
 }
 
 // The advice of the mixture's advisers on the session, asked again as the mixture's cadence says, as the message the acting model reads
-// after the session's messages; nil when there is none to give
+// after the session's messages. nil when there is none to give
 func (a *Agent) counsel(ctx context.Context, r *run, settings *config.Config, aux *auxiliary.Client, history []*sessionsv1.Message) []*sessionsv1.Message {
 	r.mu.Lock()
 	mix := r.mix
@@ -413,7 +414,7 @@ func (a *Agent) askAdvisers(ctx context.Context, r *run, settings *config.Config
 			text = terminal.RedactPersonal(settings, text)
 		}
 		if each.failed {
-			shown = append(shown, "**"+each.label+"** gave no advice, because "+text+".")
+			shown = append(shown, "**"+each.label+"** did not give advice because "+text+".")
 			continue
 		}
 		shown = append(shown, "**Advice from "+each.label+"**\n\n"+text)
@@ -423,7 +424,7 @@ func (a *Agent) askAdvisers(ctx context.Context, r *run, settings *config.Config
 	return out
 }
 
-// The message of the advice the acting model reads; empty when every adviser failed and the mixture stays quiet of it
+// The message of the advice the acting model reads. Empty when every adviser failed and the mixture stays quiet of it
 func (a *Agent) guidance(settings *config.Config, mix *mixing, stale bool) string {
 	var good, failed []string
 	var blocks []string
@@ -444,7 +445,7 @@ func (a *Agent) guidance(settings *config.Config, mix *mixing, stale bool) strin
 	if len(failed) > 0 && mix.m.missing != agentconfig.MissingSilent {
 		degraded = "[Reference models unavailable: " + strings.Join(failed, ", ") + "]"
 	}
-	header := "[Mixture of Agents reference context]\nPreset: " + mix.m.name + "\nAggregator/acting model: " + a.slotLabel(settings, providerconfig.Pair(mix.route.Provider, mix.route.Model)) + "\n"
+	header := "[Mixture-of-Agents reference context]\nPreset: " + mix.m.name + "\nAggregator/acting model: " + a.slotLabel(settings, providerconfig.Pair(mix.route.Provider, mix.route.Model)) + "\n"
 	if len(good) == 0 {
 		if degraded == "" {
 			return ""
@@ -503,7 +504,7 @@ func (a *Agent) traceAdvice(r *run, settings *config.Config, mix *mixing, messag
 		err = fsx.Write(filepath.Join(dir, time.Now().Format("20060102-150405.000")+".json"), data, 0o600)
 	}
 	if err != nil {
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not keep the record of a mixture's advice")
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not save a mixture's advice record")
 	}
 }
 
@@ -519,7 +520,12 @@ func (a *Agent) Mixtures(id string) (string, error) {
 	if len(names) == 0 {
 		return "There are no mixtures. Add one in /settings mixtures.", nil
 	}
-	active, fallback := mixtureSet(settings), settings.GetString(agentconfig.MixtureDefault)
+	active := mixtureSet(settings)
+	// The mixture /moa sends a message through, marked as the default
+	fallback := ""
+	if m, err := defaultMixture(settings); err == nil {
+		fallback = m.name
+	}
 	var lines []string
 	for _, name := range names {
 		// Its models are shown as written, and whether it is on as it reads
@@ -552,11 +558,11 @@ func (a *Agent) Mixtures(id string) (string, error) {
 		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n") + "\n\n/moa followed by a message sends it through the default mixture. /moa use followed by a name sends every " +
-		"reply of this session through one, and /moa off stops that.", nil
+		"reply in this session through that mixture, and /moa off stops that.", nil
 }
 
-// Sends one message through the default mixture, the session's own model answering again after it: the mixture /moa names, else the first
-// that is on and has an acting model. One that could not answer it is refused before the message is queued
+// Sends one message through the default mixture, the session's own model answering again after it: the mixture /moa names, otherwise the
+// first that is on and has an acting model. One that could not answer it is refused before the message is queued
 func (a *Agent) MixtureMessage(ctx context.Context, id, text string) (string, error) {
 	if text = strings.TrimSpace(text); text == "" {
 		return "", errors.New("Type the message to send through the mixture after /moa.")
@@ -565,28 +571,34 @@ func (a *Agent) MixtureMessage(ctx context.Context, id, text string) (string, er
 	if err != nil {
 		return "", err
 	}
-	settings := a.settings(r)
-	m, ok := mixtureNamed(settings, settings.GetString(agentconfig.MixtureDefault))
-	switch {
-	case ok && !m.enabled:
-		return "", fmt.Errorf("The mixture %s is turned off. Turn it on in /settings mixtures.", m.name)
-	case ok && m.model == "":
-		return "", fmt.Errorf("The mixture %s has no acting model. Pick one in /settings mixtures.", m.name)
-	case !ok:
-		names := agentconfig.MixtureNames(settings)
-		if len(names) == 0 {
-			return "", errors.New("There are no mixtures yet. Add one in /settings mixtures, then send this again.")
-		}
-		for _, name := range names {
-			if m, ok = mixtureNamed(settings, name); ok && m.enabled && m.model != "" {
-				break
-			}
-			ok = false
-		}
-		if !ok {
-			return "", errors.New("No mixture is on with an acting model. Turn one on and pick its acting model in /settings mixtures.")
-		}
+	m, err := defaultMixture(a.settings(r))
+	if err != nil {
+		return "", err
 	}
 	return a.enqueue(ctx, id, queued{text: text, mixture: m.name}, "",
 		"Queued for the mixture "+m.name+" after the current reply: “"+steerPreview(text)+"”.")
+}
+
+// defaultMixture returns the mixture /moa sends a message through: the one the Default setting names, otherwise the first by name that is
+// on and has an acting model. A named mixture that is off or has no acting model is refused, as is having none that can answer.
+func defaultMixture(settings *config.Config) (mixture, error) {
+	if m, ok := mixtureNamed(settings, settings.GetString(agentconfig.MixtureDefault)); ok {
+		switch {
+		case !m.enabled:
+			return mixture{}, fmt.Errorf("The mixture %s is turned off. Turn it on in /settings mixtures.", m.name)
+		case m.model == "":
+			return mixture{}, fmt.Errorf("The mixture %s has no acting model. Pick one in /settings mixtures.", m.name)
+		}
+		return m, nil
+	}
+	names := agentconfig.MixtureNames(settings)
+	if len(names) == 0 {
+		return mixture{}, errors.New("There are no mixtures yet. Add one in /settings mixtures, then send this again.")
+	}
+	for _, name := range names {
+		if m, ok := mixtureNamed(settings, name); ok && m.enabled && m.model != "" {
+			return m, nil
+		}
+	}
+	return mixture{}, errors.New("No mixture is on with an acting model. Turn one on and pick its acting model in /settings mixtures.")
 }

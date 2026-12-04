@@ -31,8 +31,8 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "providers",
 		GroupID: cli.GroupModels,
 		Short:   "List your providers and whether each is connected",
-		Long: "A provider is a company or server that runs models, such as Anthropic or OpenRouter. providers lists the providers of this " +
-			"profile with their kind, account and API key, and where each key comes from.",
+		Long: "A provider is a company or server that runs models, such as Anthropic or OpenRouter. providers lists this profile's " +
+			"providers with their kind, account and API key, and the source for each key.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			response, err := service.List(cmd.Context(), &providerv1.ListRequest{})
@@ -67,9 +67,9 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	var name, title string
 	add := &cobra.Command{
 		Use:   "add <kind>",
-		Short: "Add a provider of this kind to the profile",
-		Long: "Adds a provider of the kind, as providers kinds lists it, to this profile and prints the name the commands know it by. " +
-			"--title gives it the name it is shown by, which that name follows, and --name sets that name itself.",
+		Short: "Add a provider to the profile",
+		Long: "Adds a provider with a kind from providers kinds to this profile and prints its command name. " +
+			"--title sets its display name, and --name sets its command name, which otherwise follows the title.",
 		Example: "  icebath providers add anthropic\n  icebath providers add openai --name work-openai --title \"Work OpenAI\"",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -82,13 +82,13 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			return err
 		},
 	}
-	add.Flags().StringVar(&name, "name", "", "Name the commands know the provider by, instead of one made from its title or kind")
-	add.Flags().StringVar(&title, "title", "", "Name the provider is shown by")
+	add.Flags().StringVar(&name, "name", "", "Command name for the provider (default: derived from its title or kind)")
+	add.Flags().StringVar(&title, "title", "", "Display name for the provider")
 	providers.AddCommand(
 		&cobra.Command{
 			Use:   "kinds",
 			Short: "List the kinds of provider you can add",
-			Long: "Lists every kind of provider icebath can add, whether it found an API key for it and which of your providers are of " +
+			Long: "Lists every provider kind that icebath can add, whether an API key was found for it, and your providers with " +
 				"that kind.",
 			Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
@@ -124,8 +124,8 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 		&cobra.Command{
 			Use:   "rename <name> <title>",
 			Short: "Rename a provider",
-			Long: "Gives the provider the name it is shown by, which the name the commands know it by follows, as every setting and session " +
-				"that named it does. An empty title gives it the name of its kind again.",
+			Long: "Sets the provider's display name. Its command name follows the title, and every setting and session is updated " +
+				"to match. An empty title resets it to the kind's name.",
 			Example: "  icebath providers rename custom \"My server\"",
 			Args:    cobra.ExactArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
@@ -144,7 +144,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	models := &cobra.Command{
 		Use:     "models <provider>",
 		GroupID: cli.GroupModels,
-		Short:   "List the models of a provider",
+		Short:   "List a provider's models",
 		Long: "Lists the models that the provider offers. With --details, models also shows each model's context window, output limit, " +
 			"prices and abilities.",
 		Example: "  icebath models anthropic --details",
@@ -180,13 +180,13 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	usage := &cobra.Command{
 		Use:     "usage",
 		GroupID: cli.GroupModels,
-		Short:   "Show the usage limits of your account",
+		Short:   "Show your account's usage limits",
 		Long:    "Shows how much of your account's usage limits you have used and when they reset, as /usage does, without starting a session.",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			response, err := service.Usage(cmd.Context(), &providerv1.UsageRequest{Provider: usageProvider})
 			if err == nil && response.GetUsage() == nil {
-				err = fmt.Errorf("icebath can't say how much of the limits of %s you have used. It may have no account, no way to report usage, or "+
+				err = fmt.Errorf("icebath can't get your usage for %s. It may have no account, no way to report usage, or "+
 					"it did not answer.", cmp.Or(usageProvider, "your providers"))
 			}
 			if err != nil {

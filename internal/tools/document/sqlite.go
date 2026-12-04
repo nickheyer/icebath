@@ -195,10 +195,10 @@ func sqliteCell(v any) string {
 		text = fmt.Sprint(x)
 	}
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "|", `\|`), "\n", " ")
-	return strs.Fit(text, sqliteCellChars, "…")
+	return strs.Fit(text, sqliteCellChars, "...")
 }
 
-// Shortest text of a REAL that reads back the same: positional with a decimal point from 1e-4 up to 1e16, else scientific with two
+// Shortest text of a REAL that reads back the same: positional with a decimal point from 1e-4 up to 1e16, otherwise scientific with two
 // exponent digits at least
 func formatReal(f float64) string {
 	switch {

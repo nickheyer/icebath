@@ -14,14 +14,14 @@ import (
 
 type checks struct{}
 
-// Whether others can change the scripts that scheduled jobs and webhooks run, which then run their code as the person with nobody watching
+// Whether others can change the scripts that scheduled jobs and webhooks run, which then run their code as the user with nobody watching
 func Register(host *security.Security) {
 	host.Register(checks{})
 }
 
 func (checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "runner.scripts", Title: "Scripts of automations", Run: scripts},
-		{Name: "runner.ledger", Title: "Ledger of runs", Run: ledger}}
+	return []security.Check{{Name: "runner.scripts", Title: "Automation scripts", Run: scripts},
+		{Name: "runner.ledger", Title: "Run ledger", Run: ledger}}
 }
 
 // Whether others can read the ledger of the profile's runs, which holds the results waiting to be delivered and what each attempt was of
@@ -34,9 +34,9 @@ func ledger(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if err != nil || !reach.Open() {
 		return nil, err
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "Others can read the ledger of runs",
-		About: reach.Subject() + " may read " + path + ", which holds the results of runs waiting to be delivered and what each run was of.",
-		Fix:   "Let only you read " + path + ".", Repairs: "Makes " + path + " yours alone.",
+	return []security.Finding{{Severity: security.Medium, Title: "Others can read the run ledger",
+		About: reach.Subject() + " may read " + path + ", which contains undelivered run results and each run's prompt.",
+		Fix:   "Restrict " + path + " to your user.", Repairs: "Makes " + path + " readable only by you.",
 		Repair: func(context.Context) (string, error) {
 			if err := security.Private(path); err != nil {
 				return "", err
@@ -46,7 +46,7 @@ func ledger(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 }
 
 // The scripts folder of the profile and every file in it that others can change: a scheduled job or a webhook runs what such a file holds
-// next time, as the person. Where a folder above shuts others out, as it does on Linux and macOS, it is told as hygiene alone
+// next time, as the user. Where a folder above shuts others out, as it does on Linux and macOS, it is told as hygiene alone
 func scripts(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	dir := runner.Scripts(cfg)
 	if !fsx.IsDir(dir) {
@@ -85,7 +85,7 @@ func scripts(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		}
 		if closed {
 			finding.Severity = security.Low
-			finding.About += " The folders above shut them out as they stand."
+			finding.About += " The parent folders currently block them."
 		}
 		finding.Repair = func(context.Context) (string, error) {
 			if err := security.Unwritable(path); err != nil {

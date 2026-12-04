@@ -68,7 +68,7 @@ func TestEditors(t *testing.T) {
 			t.Fatalf("shift+enter sends %q", got[0]["args"])
 		}
 	})
-	t.Run("the person's file keeps its comments and entries, a backup first, nothing on cmd on macOS", func(t *testing.T) {
+	t.Run("the user's file keeps its comments and entries, a backup first, nothing on cmd on macOS", func(t *testing.T) {
 		file := "/home/u/Library/Application Support/Code/User/keybindings.json"
 		mine := "// my keys\n[\n  {\"key\": \"ctrl+k\", \"command\": \"workbench.action.terminal.clear\"},\n]\n"
 		plan := Setup(vscode, system("darwin", nil, map[string]string{file: mine}, nil))
@@ -86,7 +86,7 @@ func TestEditors(t *testing.T) {
 			t.Fatalf("undo wrote\n%s", undone.Changes[0].After)
 		}
 	})
-	t.Run("a binding of the person's own on a key is never written over", func(t *testing.T) {
+	t.Run("a binding of the user's own on a key is never written over", func(t *testing.T) {
 		file := "/home/u/.config/Cursor/User/keybindings.json"
 		mine := `[{"key": "shift+enter", "command": "something.else", "when": "terminalFocus"}]`
 		cursor, _ := Find("cursor")
@@ -126,7 +126,7 @@ func TestOtherTerminals(t *testing.T) {
 		term, _ := Find(id)
 		return term
 	}
-	t.Run("tmux: its block at the end of its file, read again where it runs, refused where the person set one off", func(t *testing.T) {
+	t.Run("tmux: its block at the end of its file, read again where it runs, refused where the user set one off", func(t *testing.T) {
 		plan := Setup(find("tmux"), system("linux", map[string]string{"TMUX": "/tmp/tmux-1/default,1,0", "SSH_TTY": "/dev/pts/1"},
 			map[string]string{"/home/u/.tmux.conf": "set -g mouse on\n"}, nil))
 		if len(plan.Changes) != 2 || plan.Changes[0].Path != "/home/u/.tmux.conf" ||
@@ -149,7 +149,7 @@ func TestOtherTerminals(t *testing.T) {
 			t.Fatalf("plan %+v", off)
 		}
 	})
-	t.Run("Alacritty: two bindings appended, the person's own and the old YAML left alone", func(t *testing.T) {
+	t.Run("Alacritty: two bindings appended, the user's own and the old YAML left alone", func(t *testing.T) {
 		plan := Setup(find("alacritty"), system("linux", nil, map[string]string{"/home/u/.config/alacritty/alacritty.toml": "[font]\nsize = 12\n"}, nil))
 		if len(plan.Changes) != 1 || !strings.Contains(string(plan.Changes[0].After), "[font]\nsize = 12\n\n# "+beginMark+"\n[[keyboard.bindings]]\n"+
 			"key = \"Return\"\nmods = \"Shift\"\nchars = \"\\u001B[13;2u\"\n") {
@@ -163,7 +163,7 @@ func TestOtherTerminals(t *testing.T) {
 			t.Fatalf("plan %+v", old)
 		}
 	})
-	t.Run("WezTerm: its keyboard protocol on before the settings are handed back, the person's off kept", func(t *testing.T) {
+	t.Run("WezTerm: its keyboard protocol on before the settings are handed back, the user's off kept", func(t *testing.T) {
 		file := "/home/u/.wezterm.lua"
 		mine := "local wezterm = require 'wezterm'\nlocal c = wezterm.config_builder()\nc.font_size = 13\nreturn c\n"
 		plan := Setup(find("wezterm"), system("linux", nil, map[string]string{file: mine}, nil))

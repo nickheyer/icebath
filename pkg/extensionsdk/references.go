@@ -11,9 +11,9 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Prefix a person writes after an @ in a message, such as @jira:PROJ-12, which attaches what Expand gives for the value written after it.
-// icebath reads the references of every message the person writes, sends the model what each attaches after the message and tells the
-// person of each that attached nothing and why; in the composer, it completes a value typed after the prefix with Complete and offers the
+// Prefix a user writes after an @ in a message, such as @jira:PROJ-12, which attaches what Expand gives for the value written after it.
+// icebath reads the references of every message the user writes, sends the model what each attaches after the message and tells the
+// person of each that attached nothing and why. In the composer, it completes a value typed after the prefix with Complete and offers the
 // references a word typed after an @ alone matches with Match. A whole extension:
 //
 //	func init() {
@@ -55,7 +55,7 @@ type Reference struct {
 	Prefix string
 	// What a reference with it attaches, a short phrase completion shows beside it
 	About string
-	// The prefix as a person types it, such as @jira:PROJ-12; @prefix: when empty
+	// The prefix as a user types it, such as @jira:PROJ-12; @prefix: when empty
 	Example string
 	// Written alone, with no value after a colon
 	Bare bool
@@ -63,31 +63,31 @@ type Reference struct {
 	Lines bool
 	// Variables it needs set before its references attach anything
 	Needs []string
-	// What the block it attaches holds, which marks it as icebath's own are: file, folder, git or page; any other for none of those
+	// What the block it attaches holds, which marks it as icebath's own are: file, folder, git or page. Any other for none of those
 	Sign string
-	// The text the reference attaches for the model, empty for nothing; an error says why it attaches nothing, which the person is told. A
+	// The text the reference attaches for the model, empty for nothing. An error says why it attaches nothing, which the user is told. A
 	// text longer than the Budget it is asked with is cut to it
 	Expand func(ctx context.Context, asked Referenced) (string, error)
-	// Values that complete what is typed after the prefix, at most the limit; nil for a prefix that completes none. Answered within three
+	// Values that complete what is typed after the prefix, at most the limit. nil for a prefix that completes none. Answered within three
 	// seconds, as the composer waits on it
 	Complete func(ctx context.Context, asked Completing) ([]Completion, error)
 	// References a word typed after an @ with no prefix matches, such as the issues whose titles hold it, each by the value written after
-	// the prefix; nil for none
+	// the prefix. nil for none
 	Match func(ctx context.Context, asked Completing) ([]Completion, error)
 }
 
 // A reference as icebath asks for what it attaches
 type Referenced struct {
-	// What follows the prefix, its quotes taken off; empty for a bare prefix
+	// What follows the prefix, its quotes taken off. Empty for a bare prefix
 	Value     string
 	SessionID string
-	// Folder the session works in, and the surface the person wrote on, such as tui or telegram
+	// Folder the session works in, and the surface the user wrote on, such as tui or telegram
 	Cwd, Surface string
-	// The reference as the person wrote it
+	// The reference as the user wrote it
 	Raw string
 	// First and last line of the range it names, 0 for none, of a prefix with Lines
 	Start, End int
-	// A person wrote it in a chat app, so what it attaches is to be held to what that person may reach
+	// A user wrote it in a chat app, so what it attaches is to be held to what that person may reach
 	Chat bool
 	// Tokens the session's model takes in at once, and the most the reference may attach
 	Window, Budget int
@@ -99,7 +99,7 @@ type Completing struct {
 	SessionID string
 	// Folder the session works in
 	Cwd string
-	// The person types in a chat app
+	// The user types in a chat app
 	Chat  bool
 	Limit int
 }
@@ -134,7 +134,7 @@ func (r Reference) bind() (*binding, error) {
 		return nil, fmt.Errorf("reference prefix %s has no expand function", prefix)
 	}
 	if r.Bare && (r.Lines || r.Complete != nil || r.Match != nil) {
-		return nil, fmt.Errorf("reference prefix %s is written alone, so it takes no value to complete, match or take lines after", prefix)
+		return nil, fmt.Errorf("reference prefix %s is bare, so it can't have Complete, Match or Lines", prefix)
 	}
 	spec := &protocolv1.Reference{Prefix: prefix, About: r.About, Example: r.Example, Bare: r.Bare, Complete: r.Complete != nil, Lines: r.Lines,
 		Matches: r.Match != nil, Needs: variables(r.Needs), Sign: strings.ToLower(strings.TrimSpace(r.Sign))}

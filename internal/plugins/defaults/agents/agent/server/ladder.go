@@ -38,7 +38,7 @@ const (
 	OutcomeRecovered = "recovered"
 	// icebath stopped waiting: its waits were spent, or what it may wait in all, or the provider takes requests again too late
 	OutcomeGaveUp = "gave_up"
-	// The person stopped the reply, steered it, sent another message or closed the session, or icebath stopped
+	// The user stopped the reply, steered it, sent another message or closed the session, or icebath stopped
 	OutcomeStopped = "stopped"
 )
 
@@ -49,7 +49,7 @@ var failureNames = map[ladder.Failure]string{ladder.Overloaded: FailureOverloade
 // A session that waits for its failing provider to take requests again
 type Outage struct {
 	Session, Profile string
-	// What failed, as a person reads it: "OpenRouter is overloaded"
+	// What failed, as a user reads it: "OpenRouter is overloaded"
 	Failure string
 	// Wait it is in, counted from 1, and the waits it may take
 	Wait, Waits int
@@ -119,7 +119,7 @@ type unwatched struct {
 
 type unwatchedKey struct{}
 
-// The context of a run's messages, carrying what the run allows their turns when nobody watches it; the context as it is for a run a person
+// The context of a run's messages, carrying what the run allows their turns when nobody watches it. The context as it is for a run a person
 // follows
 func unwatching(ctx context.Context, job *runs.Run) context.Context {
 	if !job.Unattended {
@@ -144,7 +144,7 @@ func (a *Agent) rerunLater(ctx context.Context, r *run, failure ladder.Failure) 
 	return r.spent.calls == r.turnCalls
 }
 
-// What the run nobody watches whose message the context is of allows its turn, nil for one a person follows
+// What the run nobody watches whose message the context is of allows its turn, nil for one a user follows
 func unwatchedOf(ctx context.Context) *unwatched {
 	u, _ := ctx.Value(unwatchedKey{}).(*unwatched)
 	return u
@@ -170,24 +170,24 @@ const (
 // The waits of one request for its failing provider
 type climb struct {
 	steps *ladder.Ladder
-	// Whose time limit bounds the waits, as the give-up names it; empty for none
+	// Whose time limit bounds the waits, as the give-up names it. Empty for none
 	limit string
 	// The request runs for work nobody watches, whose own wait in all bounds it
 	unwatched bool
 	// Last failure waited out
 	failure ladder.Failure
-	// Number the queue had given its last message as the waiting began, so a message the person sends after it ends the waiting
+	// Number the queue had given its last message as the waiting began, so a message the user sends after it ends the waiting
 	since int
 	began time.Time
 }
 
 // Asks the model as ask does, and when that fails in a way waiting can mend once every retry, every account and every fallback model was
 // spent, waits and asks again, on the ladder of waits the settings allow: an overload, an outage, a rate limit, with or without the time it
-// lifts, and a failed connection are waited out; a refused key, a refusal of what was asked, a bad request, a model the provider lacks, a
-// request too long, credit run out and an empty reply never are. Each try after a wait walks the session's models anew, its main model
+// lifts, and a failed connection are waited out. A refused key, a refusal of what was asked, a bad request, a model the provider lacks, a
+// request too long, credit run out and an empty reply never are. Each try after a wait walks the session's models again, its main model
 // first once its own wait after a rate limit is over. Each wait is told once in the session's notices, with what failed, when the request
-// is tried again and how the person stops it, and counts down in the line shown while the reply waits. The waiting ends early when the
-// reply is stopped, when guidance comes while the turn can take it (the step is taken again with it, errSteered), when the person sends
+// is tried again and how the user stops it, and counts down in the line shown while the reply waits. The waiting ends early when the
+// reply is stopped, when guidance comes while the turn can take it (the step is taken again with it, errSteered), when the user sends
 // another message, which goes next, when the session is closed and when icebath stops. Gives the reply and the route that gave it
 func (a *Agent) outlast(ctx context.Context, r *run, settings *config.Config, instance provider.Instance, route provider.Route,
 	deadline time.Time, steerable bool, build func(provider.Instance, provider.Route) *provider.Request) (*provider.Response, provider.Route, error) {
@@ -225,7 +225,7 @@ func (a *Agent) outlast(ctx context.Context, r *run, settings *config.Config, in
 		}
 		c.failure = failure
 		last := err
-		// A stop, guidance or a closing comes back as the error; another message of the person as why the waiting ended
+		// A stop, guidance or a closing comes back as the error. Another message of the user as why the waiting ended
 		cut, err := a.waitOut(ctx, r, c, failure, reset, wait, label, steerable)
 		switch {
 		case err != nil:
@@ -245,7 +245,7 @@ func (a *Agent) outlast(ctx context.Context, r *run, settings *config.Config, in
 }
 
 // Bounds of the waits of a request of the session, nil when it takes none: as many as Recovery tries says, Recovery wait in all, the
-// reply's time limit; for work nobody watches, a subagent or a run such as a scheduled job's, Unattended recovery wait in all when that is
+// reply's time limit. For work nobody watches, a subagent or a run such as a scheduled job's, Unattended recovery wait in all when that is
 // shorter, none at all when it is zero, and the run's time limit or the subagent's idle limit
 func (a *Agent) climbing(ctx context.Context, r *run, settings *config.Config, deadline time.Time) *climb {
 	tries := settings.GetInt(agentconfig.RecoveryTries)
@@ -284,7 +284,7 @@ func (a *Agent) climbing(ctx context.Context, r *run, settings *config.Config, d
 	return c
 }
 
-// Why the ladder stopped, as a sentence the give-up says after how long icebath waited; empty where the failure says it all
+// Why the ladder stopped, as a sentence the give-up says after how long icebath waited. Empty where the failure says it all
 func (c *climb) why(stop ladder.Stop) string {
 	setting := "Recovery"
 	if c.unwatched {
@@ -313,10 +313,10 @@ func (c *child) idleUntil() time.Time {
 	return c.fingerprint().last.Add(window - heartbeatEvery)
 }
 
-// Waits one wait of the ladder: says once in the session's notices what failed, when the request is tried again and how the person stops
+// Waits one wait of the ladder: says once in the session's notices what failed, when the request is tried again and how the user stops
 // the waiting, and counts down in the line shown while the reply waits, the session listed among those waiting meanwhile. The waiting ends
 // early with the context's error when the reply is stopped or icebath stops, errSteered when guidance comes while the turn can take it, an
-// error saying so once the session is closed, and the sentence that says so once the person sent another message, which goes next
+// error saying so once the session is closed, and the sentence that says so once the user sent another message, which goes next
 func (a *Agent) waitOut(ctx context.Context, r *run, c *climb, failure ladder.Failure, reset, wait time.Duration, label string,
 	steerable bool) (string, error) {
 	what := strs.Capital(failedWords(failure, label, reset))
@@ -329,7 +329,7 @@ func (a *Agent) waitOut(ctx context.Context, r *run, c *climb, failure ladder.Fa
 	a.tell(r, fmt.Sprintf("⏳ %s. icebath tries again in %s, at %s, wait %d of %d.%s", what, strs.Span(wait.Round(time.Second)),
 		next.Local().Format("15:04:05"), n, most, stopHint(surface, c.unwatched)))
 	log.Warn().Str("session", r.sessionID()).Str("failure", failureNames[failure]).Int("wait", n).Int("waits", most).
-		Msgf("Every retry and fallback failed; waiting %s before trying again", strs.Span(wait.Round(time.Second)))
+		Msgf("Every retry and fallback failed, waiting %s before trying again", strs.Span(wait.Round(time.Second)))
 	a.outages.set(Outage{Session: r.sessionID(), Profile: r.profileName(), Failure: what, Wait: n, Waits: most, Since: c.began, Next: next})
 	defer func() {
 		a.outages.drop(r.sessionID())
@@ -344,7 +344,7 @@ func (a *Agent) waitOut(ctx context.Context, r *run, c *climb, failure ladder.Fa
 		case steerable && r.guided():
 			stopped = errSteered
 		case r.newer(c.since):
-			cut = fmt.Sprintf("Your next message came while icebath waited for %s, so it goes on with that one.", label)
+			cut = fmt.Sprintf("Your next message arrived while icebath waited for %s, so it continues with that message.", label)
 		default:
 			r.waiting(fmt.Sprintf("⏳ %s. Trying again in %s, wait %d of %d.", what, strs.Span(left.Round(time.Second)), n, most))
 			return true
@@ -357,14 +357,14 @@ func (a *Agent) waitOut(ctx context.Context, r *run, c *climb, failure ladder.Fa
 	return cut, stopped
 }
 
-// Whether the person sent a message after the one the queue numbered since that waits in the queue now
+// Whether the user sent a message after the one the queue numbered since that waits in the queue now
 func (r *run) newer(since int) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.ContainsFunc(r.queue, func(q queued) bool { return q.mine() && q.seq > since })
 }
 
-// What failed, as a person reads it, lower case at its start: "OpenRouter is overloaded"
+// What failed, as a user reads it, lower case at its start: "OpenRouter is overloaded"
 func failedWords(failure ladder.Failure, label string, reset time.Duration) string {
 	switch failure {
 	case ladder.Overloaded:
@@ -380,7 +380,7 @@ func failedWords(failure ladder.Failure, label string, reset time.Duration) stri
 	return "icebath can't reach " + label
 }
 
-// How the person stops the waiting where the session is shown, as a sentence after the notice; none for work nobody watches
+// How the user stops the waiting where the session is shown, as a sentence after the notice. None for work nobody watches
 func stopHint(surface string, unwatched bool) string {
 	switch {
 	case unwatched, surface == "cron":
@@ -415,7 +415,7 @@ func failureOf(err error) (ladder.Failure, time.Duration) {
 	return ladder.Never, 0
 }
 
-// Wait the provider gave before it takes requests again, in its reply or in the words of its refusal; zero when it named none
+// Wait the provider gave before it takes requests again, in its reply or in the words of its refusal. Zero when it named none
 func resetOf(failure *provider.APIError) time.Duration {
 	if failure.RetryAfter > 0 {
 		return failure.RetryAfter
@@ -435,8 +435,8 @@ func overloaded(failure *provider.APIError) bool {
 	return strings.Contains(words, "overloaded") || strings.Contains(words, "over capacity")
 }
 
-// Has the session walk its models anew after a wait: back on its main model once its own wait after a rate limit is over, else on the
-// fallback it runs on and the chain from its first entry after it; the stalled streams counted against its requests forgotten
+// Has the session walk its models again after a wait: back on its main model once its own wait after a rate limit is over, otherwise on the
+// fallback it runs on and the chain from its first entry after it. The stalled streams counted against its requests forgotten
 func (a *Agent) rested(r *run) {
 	a.restore(r)
 	r.mu.Lock()
@@ -468,7 +468,7 @@ type outwaited struct {
 	waits int
 	// Time the waits took in all, as they were set out
 	waited time.Duration
-	// Why the waiting ended, a whole sentence; empty when the failure says it all
+	// Why the waiting ended, a whole sentence. Empty when the failure says it all
 	why string
 }
 

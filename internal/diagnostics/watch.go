@@ -34,20 +34,20 @@ const (
 
 // Live heap sizes the watch acts at, in bytes, with the bounds they come from
 type Levels struct {
-	// Fast growth is warned of from Warn up, when the heap grew by Step or more since the look before; caches go and a dump is written at
+	// Fast growth is warned of from Warn up, when the heap grew by Step or more since the look before. Caches go and a dump is written at
 	// High, and the process ends at Last
 	Warn, Step, High, Last int64
-	// What the live heap may come to, and what says so, as a person reads it
+	// What the live heap may come to, and what says so, as a user reads it
 	Budget int64
 	From   string
-	// The memory limit of the Go runtime, and the memory of this computer or of the control group it runs in; zero for none known
+	// The memory limit of the Go runtime, and the memory of this computer or of the control group it runs in. Zero for none known
 	GoLimit, Memory int64
 	// How far the heap grows past what is live before the collector runs, in percent, -1 with the collector off
 	Percent int64
 }
 
 // The levels of this process now: the budget is the memory limit of the Go runtime where one is set within what the computer has, as the
-// collector then holds the whole process under it, else the memory of the computer or of its control group divided by the growth the
+// collector then holds the whole process under it, otherwise the memory of the computer or of its control group divided by the growth the
 // collector allows between two collections, as that bounds what the process holds rather than what is live
 func (d *Diagnostics) Levels() Levels {
 	l := Levels{Percent: 100}
@@ -65,12 +65,12 @@ func (d *Diagnostics) Levels() Levels {
 			l.Percent = int64(gogc[0].Value.Uint64())
 		}
 	}
-	hard, from := l.Memory, "the memory of this computer"
+	hard, from := l.Memory, "this computer's memory"
 	if hard <= 0 {
-		hard, from = assumed, "an assumed 8 GB, as the system says nothing of its memory"
+		hard, from = assumed, "an assumed 8 GB because the system does not report its memory"
 	}
 	if l.GoLimit > 0 && l.GoLimit <= hard {
-		l.Budget, l.From = l.GoLimit, "the memory limit of Go, GOMEMLIMIT"
+		l.Budget, l.From = l.GoLimit, "the Go memory limit, GOMEMLIMIT"
 	} else {
 		growth := 1.0
 		if l.Percent >= 0 {
@@ -191,8 +191,8 @@ func collections(ctx context.Context) <-chan struct{} {
 	return cycles
 }
 
-// One look: fast growth under the high level is warned of once, until the heap went under the level of the warning; at the high level
-// caches go, memory goes back to the system and a dump is written, at most once in each Pause between dumps; at the last level all caches
+// One look: fast growth under the high level is warned of once, until the heap went under the level of the warning. At the high level
+// caches go, memory goes back to the system and a dump is written, at most once in each Pause between dumps. At the last level all caches
 // go, a dump is written and the process ends as a stop signal ends it. Each level acts once until the heap went under the high level.
 // Growth is counted per lookEvery, measured over lookEvery at least, as collections come at any pace
 func (d *Diagnostics) look(w *watching, now time.Time, inUse bool) {
@@ -247,15 +247,15 @@ func (d *Diagnostics) look(w *watching, now time.Time, inUse bool) {
 		return
 	}
 	log.Warn().Int64("heap", s.heap).Int64("budget", l.Budget).Str("dump", dump.Main()).
-		Msg("The memory of icebath reached the high level of the memory watch, so caches were let go of and a dump written")
-	d.say("The memory of icebath reached " + strs.Size(float64(s.heap)) + " of live heap, 70% of what it may use, so caches were let go " +
-		"of. " + dumped(dump))
+		Msg("Memory use reached the memory watch's high level, so caches were cleared and a dump was written")
+	d.say("Memory use reached " + strs.Size(float64(s.heap)) + " of live heap, 70% of the limit, so caches were cleared. " +
+		dumped(dump))
 }
 
-// Warns that the heap grows fast, in the log and to the person
+// Warns that the heap grows fast, in the log and to the user
 func (d *Diagnostics) growing(s snapshot) {
-	log.Warn().Int64("heap", s.heap).Int64("resident", s.resident).Msg("The memory of icebath grows fast")
-	d.say("The memory of icebath grows fast: " + strs.Size(float64(s.heap)) + " of live heap now. /heapdump writes a dump of what holds it.")
+	log.Warn().Int64("heap", s.heap).Int64("resident", s.resident).Msg("Memory use is growing fast")
+	d.say("Memory use is growing fast: " + strs.Size(float64(s.heap)) + " of live heap now. /heapdump writes a memory dump.")
 }
 
 // Has every feature let go of its caches, all of them at the last level and the half that is least used at the high one
@@ -268,12 +268,12 @@ func (d *Diagnostics) shed(all bool) {
 	}
 }
 
-// Ends the process at the last level: said in the log and to the person, kept for Close to say, and the process ended as a stop signal
+// Ends the process at the last level: said in the log and to the user, kept for Close to say, and the process ended as a stop signal
 // ends it, its stores closed, rather than have the system kill it
 func (d *Diagnostics) quit(s snapshot, l Levels, dump Dump) {
 	ended := &Ended{Heap: s.heap, Resident: s.resident, Dump: dump.Main()}
 	log.Error().Int64("heap", s.heap).Int64("resident", s.resident).Int64("budget", l.Budget).Str("dump", dump.Main()).
-		Msg("icebath ends itself, as its memory neared what it may use")
+		Msg("icebath is exiting because it neared its memory limit")
 	d.say(ended.Error())
 	d.mu.Lock()
 	d.ended = ended

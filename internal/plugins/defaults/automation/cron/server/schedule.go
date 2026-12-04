@@ -126,7 +126,7 @@ func naturalCron(rest string) (string, bool) {
 	return fmt.Sprintf("%d %d * * %s", minute, hour, dow), true
 }
 
-// What the person may type as a schedule, for the help of a field and the refusal of one not understood
+// What the user may type as a schedule, for the help of a field and the refusal of one not understood
 const ScheduleHelp = "Write it every so often, such as every 30m or every 2h. Or on days at a time, such as weekdays at 9am or monday " +
 	"17:30. Or as a cron expression, such as 0 9 * * *, 0 9 15W * * for the weekday nearest the 15th, 0 9 * * fri#2 for the second " +
 	"Friday, H 9 * * * for a minute of 9 o'clock that stays with the job, or with seconds and a year after the five fields. Or once after " +
@@ -144,7 +144,7 @@ func every(text string) (time.Duration, error) {
 	return length.Truncate(time.Minute), nil
 }
 
-// The schedule a person typed, read in the zone of now for times without one
+// The schedule a user typed, read in the zone of now for times without one
 func ParseSchedule(text string, now time.Time) (Schedule, error) {
 	text = strings.TrimSpace(text)
 	lower := strings.ToLower(text)
@@ -202,7 +202,7 @@ func interval(length time.Duration) Schedule {
 }
 
 // The schedule as text its reader takes back as the same schedule, for what sets a job's schedule back: the moment of one that runs once,
-// the length of an interval, and for a cron expression what the person wrote where that still reads as it, else the expression
+// the length of an interval, and for a cron expression what the user wrote where that still reads as it, otherwise the expression
 func (s Schedule) Typed() string {
 	switch s.Kind {
 	case KindOnce:
@@ -282,8 +282,8 @@ func cadence(s Schedule, zone *time.Location) time.Duration {
 	return 0
 }
 
-// How late a run may still start: what the job says, else what the profile says, else half its cadence held between two minutes and two
-// hours
+// How late a run may still start: what the job says, otherwise what the profile says, otherwise half its cadence held between two minutes
+// and two hours
 func grace(j *Job, setting time.Duration, zone *time.Location) time.Duration {
 	switch {
 	case j.Grace > 0:

@@ -7,7 +7,7 @@ service BrowserService {
   // The endpoint the profile's browser tools attach to, none when they launch their own browser
   rpc Status(StatusRequest) returns (StatusResponse);
   // Reaches, finds or launches a debuggable browser at the address and attaches the profile's browser tools to it, keeping the address in
-  // its settings so every session uses it; each step told as it goes and the outcome last
+  // its settings so every session uses it. Each step told as it goes and the outcome last
   rpc Connect(ConnectRequest) returns (stream ConnectEvent);
   // Detaches the profile's browser tools from the endpoint they were attached to and forgets its address
   rpc Disconnect(DisconnectRequest) returns (DisconnectResponse);
@@ -69,9 +69,9 @@ message Service {
   repeated string keys = 8;
   // Heading it is listed under: this computer, the cloud services, or the browsers that bring tools of their own
   string group = 9;
-  // Address a person watches its browser at, empty when it shows none
+  // Address a user watches its browser at, empty when it shows none
   string watch = 10;
-  // What a person pays for its browsers, whole sentences, empty when it says nothing
+  // What a user pays for its browsers, whole sentences, empty when it says nothing
   string cost = 11;
 }
 
@@ -136,7 +136,7 @@ message DisconnectResponse {
 
 message CloseProfileRequest {
   string profile = 1;
-  // Browser whose profile is closed: chrome, chromium, brave, brave-origin or edge; the default one when empty
+  // Browser whose profile is closed: chrome, chromium, brave, brave-origin or edge. The default one when empty
   string browser = 2;
 }
 

@@ -14,7 +14,7 @@ import (
 // Said of a hook, a hook folder or a webhook set on an event nothing fires
 const neverFired = "Nothing in this icebath fires it, so a hook set on it never runs."
 
-// The event of the name as the server describes it: what a hook of it reads, what its answer may do and what fires it; nil for one the
+// The event of the name as the server describes it: what a hook of it reads, what its answer may do and what fires it. nil for one the
 // listing does not describe
 func (p *page) point(name string) *hooksv1.Point {
 	for _, point := range p.listing.GetDescribed() {
@@ -25,7 +25,7 @@ func (p *page) point(name string) *hooksv1.Point {
 	return nil
 }
 
-// What fires an event here, each place a sentence; the warning that nothing does for one nothing fires
+// What fires an event here, each place a sentence. The warning that nothing does for one nothing fires
 func (p *page) firedLines(event string) []string {
 	t := p.kit.Env.Theme
 	sites := p.point(event).GetSites()

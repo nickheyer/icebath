@@ -18,7 +18,7 @@ func Register(host *slash.Slash, verbs *backupserver.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: backupserver.Command, Usage: "[list|create|contents|verify|restore|import|remove|prune|check|mend …]",
+		{Name: backupserver.Command, Usage: "[list|create|contents|verify|restore|import|remove|prune|check|mend ...]",
 			Help: "Back up every profile into signed archives and restore them", Run: c.run(backupserver.Command)},
 		{Name: backupserver.SnapshotCommand, Aliases: []string{"snap"}, Usage: "[list|create [label]|restore <id>|prune [N]|remove <id>]",
 			Help: "Quick snapshots of settings, sessions and keys", Run: c.run(backupserver.SnapshotCommand)},

@@ -25,7 +25,7 @@ func (p projects) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	row := status.Row{Label: "Project extensions", Value: "Off", Mark: status.Off}
 	if on {
-		row.Value, row.Mark = strs.Count(len(agreements), "extension")+" of projects said of", status.Plain
+		row.Value, row.Mark = strs.Count(len(agreements), "extension")+" in projects with a decision", status.Plain
 	}
 	if ask.Depth == status.Brief {
 		if !on {

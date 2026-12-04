@@ -24,7 +24,7 @@ message Language {
   string english = 3;
   // Written right to left
   bool rtl = 4;
-  // Where its words come from, as a person reads each: the catalogs icebath carries, the profile's own, a pack of an extension
+  // Where its words come from, as a user reads each: the catalogs icebath carries, the profile's own, a pack of an extension
   repeated string sources = 5;
   // Texts it says in its own words, of all those icebath says that the profile knows of
   int32 said = 6;

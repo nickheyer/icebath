@@ -57,7 +57,7 @@ const (
 	lifecycleSplice  = "stop/restart icebath gateway via shell-spliced verb (kills running agents)"
 )
 
-// Longest commands, and longest without a separator, the rules read; and most separators
+// Longest commands, and longest without a separator, the rules read. And most separators
 const (
 	maxCommandChars      = 128000
 	maxUnseparatedChars  = 4096
@@ -187,9 +187,9 @@ var dangerousRules = []rule{
 	{`\b(?:perl|ruby)\b.*(?:^|\s)-[^\s]*i\b.*(?:` + userSensitive + `)[^\s"']*`, "in-place edit of sensitive credential/SSH/shell-rc path (perl/ruby)"},
 	{`\bsed\s+-[^\s]*i.*\s` + systemConfig, "in-place edit of system config"},
 	{`\bsed\s+--in-place\b.*\s` + systemConfig, "in-place edit of system config (long flag)"},
-	{`\bsed\s+-[^\s]*i.*(?:` + icebathConfig + `|` + icebathEnv + `)`, "in-place edit of icebath config/env"},
-	{`\bsed\s+--in-place\b.*(?:` + icebathConfig + `|` + icebathEnv + `)`, "in-place edit of icebath config/env (long flag)"},
-	{`\b(?:perl|ruby)\b.*(?:^|\s)-[^\s]*i\b.*(?:` + icebathConfig + `|` + icebathEnv + `)`, "in-place edit of icebath config/env (perl/ruby)"},
+	{`\bsed\s+-[^\s]*i.*(?:` + icebathConfig + `|` + icebathEnv + `)`, "in-place icebath config/env edit"},
+	{`\bsed\s+--in-place\b.*(?:` + icebathConfig + `|` + icebathEnv + `)`, "in-place icebath config/env edit (long flag)"},
+	{`\b(?:perl|ruby)\b.*(?:^|\s)-[^\s]*i\b.*(?:` + icebathConfig + `|` + icebathEnv + `)`, "in-place icebath config/env edit (perl/ruby)"},
 	{`\b(?:` + shells + `)\s+<<`, "shell execution via heredoc"},
 	{`\bgit\s+reset\s+--h(?:a(?:r(?:d)?)?)?\b`, "git reset --hard (destroys uncommitted changes)"},
 	{`\bgit\s+push\b.*--forc[a-z]*\b`, "git force push (rewrites remote history)"},
@@ -916,7 +916,7 @@ func hasCarrier(command string) bool {
 
 var sudoStdin = regexp.MustCompile("(?i)(?:^|[;&|`\n]|&&|\\|\\||\\$\\()\\s*sudo\\s+-S\\b")
 
-// Why the command is refused outright as sudo password guessing on stdin, empty when it isn't; only when no sudo password is set
+// Why the command is refused outright as sudo password guessing on stdin, empty when it isn't. Only when no sudo password is set
 func (r *reader) sudoGuess(command string, passwordSet bool) string {
 	if !passwordSet && sudoStdin.MatchString(strings.ToLower(r.normalize(command))) {
 		return "sudo password guessing via stdin (sudo -S)"
@@ -924,7 +924,7 @@ func (r *reader) sudoGuess(command string, passwordSet bool) string {
 	return ""
 }
 
-// Hardline rule the command matches, empty when none; these can never be allowed
+// Hardline rule the command matches, empty when none. These can never be allowed
 func (r *reader) hardline(command string) string {
 	if tooLarge(command) {
 		return parserLimit
@@ -954,7 +954,7 @@ func (r *reader) hardline(command string) string {
 	return ""
 }
 
-// Walks every dangerous description the command matches, in order, until each returns false; only the rules named when only is set
+// Walks every dangerous description the command matches, in order, until each returns false. Only the rules named when only is set
 func (r *reader) walkDangerous(command string, only map[string]bool, each func(string) bool) {
 	if tooLarge(command) {
 		if only == nil {

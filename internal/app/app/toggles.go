@@ -66,7 +66,7 @@ func (s *switches) screens() []tui.Screen {
 				appconfig.Indicator: func(kit *tui.Kit, value string) tea.Cmd { return kit.Indicate(scalar(value)) },
 			},
 		},
-		// What sends a notification of the desktop, which the one rule of the kit reads as something deserves the person's attention
+		// What sends a notification of the desktop, which the one rule of the kit reads as something deserves the user's attention
 		{
 			ID: "notifications",
 			Follows: map[string]func(*tui.Kit, string) tea.Cmd{

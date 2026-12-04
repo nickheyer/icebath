@@ -63,7 +63,7 @@ func newest(cfg *config.Config, paths []string) []file {
 func (l landers) open(ctx context.Context, cfg *config.Config, v migrate.Sessions) (sessions.Importer, sessions.Store, *sessions.Held, error) {
 	importer, ok := l.sessions.Registry.Importer(v.Importer)
 	if !ok {
-		return sessions.Importer{}, nil, nil, fmt.Errorf("icebath reads no sessions of %s in this build.", v.Importer)
+		return sessions.Importer{}, nil, nil, fmt.Errorf("This build can't read %s sessions.", v.Importer)
 	}
 	store, err := l.sessions.Registry.Of(cfg)
 	if err != nil {
@@ -104,7 +104,7 @@ func (l landers) plan(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	fit.State = migrate.Fresh
 	fit.Does = "Brings in " + strs.Count(len(files)-before, "session")
 	if before > 0 {
-		fit.Does += ", " + strs.Number(float64(before)) + " brought in before staying as they are"
+		fit.Does += ", " + strs.Number(float64(before)) + " imported earlier and left unchanged"
 	}
 	if all := len(v.Paths); all > len(files) {
 		fit.Note = fmt.Sprintf("The newest %d of %d come, as Sessions brought in says in /settings migrate.", len(files), all)

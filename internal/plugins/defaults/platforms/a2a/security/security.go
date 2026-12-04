@@ -45,7 +45,7 @@ func reach(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		out = append(out, security.Finding{Key: "any", Severity: security.High, Title: "Every agent that holds the shared token drives yours",
 			About: "Any agent is on, so whoever holds the one token of A2A, every agent it was ever given to among them, has your agent do " +
 				"what it asks, its tools with it.",
-			Fix:     "Turn Any agent off and name the agents you take requests from in Trusted agents, each with a token of its own.",
+			Fix:     "Turn Any agent off and list the allowed agents in Trusted agents, each with its own token.",
 			Repairs: "Turns Any agent off, so only the agents Trusted agents names are taken.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(a2aconfig.AnyPeer, false); err != nil {
@@ -57,7 +57,7 @@ func reach(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if token != "" && len(token) < tokenLength {
 		out = append(out, security.Finding{Key: "token", Severity: security.Medium, Title: "The token of A2A is short enough to guess",
 			About: "It is shorter than 16 characters, so an agent that reaches the port guesses it in little time.",
-			Fix:   "Give Token of A2A 32 random characters or more, and hand the new one to the agents that need it."})
+			Fix:   "Set the A2A Token to 32 or more random characters, and give the new token to the agents that need it."})
 	}
 	return out, nil
 }

@@ -52,7 +52,7 @@ func receive[R streamed](recv func() (R, error), say func(*skillsv1.Line)) (R, e
 }
 
 // Runs a stream of hub lines on a job page, read by run, whose last message says whether everything went through: an update, a scan or a
-// publish. done is the last line when it did; ended runs on the UI loop once the job is over
+// publish. done is the last line when it did. Ended runs on the UI loop once the job is over
 func (s *screen) checkedJob(title, done string, run func(say func(*skillsv1.Line)) (bool, error), ended func() tea.Cmd) tea.Cmd {
 	return s.kit.Job(s.hub, title, func(out tui.Output) tui.Outcome {
 		ok, err := run(said(out))
@@ -66,7 +66,7 @@ func (s *screen) checkedJob(title, done string, run func(say func(*skillsv1.Line
 	}, ended)
 }
 
-// Updates the skills from the hub, or the one named, over the changes the person made when forced; after runs once the update is over,
+// Updates the skills from the hub, or the one named, over the changes the user made when forced. After runs once the update is over,
 // whether or not all of it went through, since what did changes the skills
 func (s *screen) update(name string, force bool, after func() tea.Cmd) tea.Cmd {
 	title, done := "Updating every skill", "Updated your skills from the hub."

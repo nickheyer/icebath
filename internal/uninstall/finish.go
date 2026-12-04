@@ -14,7 +14,7 @@ import (
 type finish struct {
 	// Files and folders removed whole, then folders removed while they are empty, nearest first
 	paths, prune []string
-	// Process of the window that asked, on this computer, waited for besides this one; zero for none
+	// Process of the window that asked, on this computer, waited for besides this one. Zero for none
 	wait int
 	// File what was done is written to
 	log string

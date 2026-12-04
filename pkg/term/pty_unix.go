@@ -104,7 +104,7 @@ func (p *Process) Close() {
 	<-p.done
 }
 
-// Shell named by SHELL, else the plain shell of the system
+// Shell named by SHELL, otherwise the plain shell of the system
 func defaultShell() string {
 	if sh := os.Getenv("SHELL"); sh != "" && fsx.Exists(sh) {
 		return sh

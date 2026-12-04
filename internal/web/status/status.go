@@ -20,7 +20,7 @@ func Register(host *status.Status, w *web.Web) {
 // its keys in the full one
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
-	row := status.Row{Label: "Web", Value: strs.Filled(r.web.InUse(cfg), "Nothing answers searches"), Mark: status.Good}
+	row := status.Row{Label: "Web", Value: strs.Filled(r.web.InUse(cfg), "No search service"), Mark: status.Good}
 	if !r.web.Available(cfg) {
 		row.Mark = status.Off
 	}

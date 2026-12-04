@@ -21,7 +21,7 @@ import (
 // Bits of the key a certificate is made with: Graph takes RSA keys of 2048 to 4096 bits
 const KeyBits = 3072
 
-// How long a certificate made for resource data lasts; Graph never checks it, the app makes a new one well before
+// How long a certificate made for resource data lasts. Graph never checks it, the app makes a new one well before
 const certificateLife = 2 * 365 * 24 * time.Hour
 
 // A certificate whose public key Graph encrypts the resource data of rich notifications with, and the private key that decrypts it
@@ -76,7 +76,7 @@ func (c Certificate) Private() (*rsa.PrivateKey, error) {
 	}
 	key, ok := parsed.(*rsa.PrivateKey)
 	if !ok {
-		return nil, errors.New("the key of the certificate is not an RSA key")
+		return nil, errors.New("the certificate's key is not an RSA key")
 	}
 	return key, nil
 }
@@ -85,7 +85,7 @@ func (c Certificate) Private() (*rsa.PrivateKey, error) {
 var (
 	ErrUnreadable = errors.New("the resource data is not base64")
 	ErrSignature  = errors.New("the resource data does not match its signature, so it was changed on its way")
-	ErrDecrypt    = errors.New("the resource data does not decrypt with the key of its certificate")
+	ErrDecrypt    = errors.New("the resource data does not decrypt with its certificate's key")
 )
 
 // The resource data Graph encrypted, as JSON: its key decrypted with the private key (RSA-OAEP, SHA-1), its signature checked against the

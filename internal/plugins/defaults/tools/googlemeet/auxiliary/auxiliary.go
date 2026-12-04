@@ -7,7 +7,7 @@ import (
 
 type tasks struct{}
 
-// The summary of each call is written by a helper model of its own, which a person points at the model they want in the settings of
+// The summary of each call is written by a helper model of its own, which a user points at the model they want in the settings of
 // helper models
 func Register(registry *auxiliary.Registry) {
 	registry.Register(tasks{})

@@ -75,7 +75,7 @@ func base(job *speech.Job) string {
 	return provider.GeminiBase(job.Text(config.BaseURL, ""))
 }
 
-// Text of the persona file, its variables those of the profile, a relative path under the profile's folder; empty with a warning when it
+// Text of the persona file, its variables those of the profile, a relative path under the profile's folder. Empty with a warning when it
 // can't be read
 func persona(job *speech.Job) string {
 	raw := job.Text(config.PersonaFile, "")
@@ -258,7 +258,7 @@ func audio(data map[string]any) (string, error) {
 	return "", fmt.Errorf("Gemini TTS response contained no audio data")
 }
 
-// PCM of a sentence from streamGenerateContent's server sent events, each inline part decoded as it arrives; the request is made as the
+// PCM of a sentence from streamGenerateContent's server sent events, each inline part decoded as it arrives. The request is made as the
 // audio is first read
 func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, error) {
 	return &speech.PCM{Rate: rate, Chunks: func(yield func([]byte, error) bool) {
@@ -333,7 +333,7 @@ func eventParts(event any) (any, bool) {
 	return parts, ok
 }
 
-// What walking over a JSON value gives: a list's items, a text's characters, an object's keys; refused for any other value
+// What walking over a JSON value gives: a list's items, a text's characters, an object's keys. Refused for any other value
 func elements(value any) ([]any, error) {
 	switch v := value.(type) {
 	case []any:
@@ -388,7 +388,7 @@ func partAudio(part any) ([]byte, error) {
 	return pcm, nil
 }
 
-// Text encoding a reply's Content-Type gives its body: its charset, else Latin-1 for text and UTF-8 for JSON; empty when it gives none
+// Text encoding a reply's Content-Type gives its body: its charset, otherwise Latin-1 for text and UTF-8 for JSON. Empty when it gives none
 func encodingOf(header http.Header) (string, error) {
 	kind := strings.Join(header.Values("Content-Type"), ", ")
 	if kind == "" {
@@ -437,7 +437,7 @@ func decoder(name string) (*encoding.Decoder, error) {
 	return found.NewDecoder(), nil
 }
 
-// Lines of a streamed reply decoded in the encoding its headers give, split at every line boundary of text; a reply that names no encoding
+// Lines of a streamed reply decoded in the encoding its headers give, split at every line boundary of text. A reply that names no encoding
 // fails once it holds a line, which can't be read as text
 func lines(response *http.Response) iter.Seq2[string, error] {
 	return func(yield func(string, error) bool) {

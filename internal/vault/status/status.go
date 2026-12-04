@@ -32,7 +32,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	case key.Storage == "file":
 		row.Value = "Key in " + key.Path
 	default:
-		row.Value, row.Mark = "Empty, no key made yet", status.Off
+		row.Value, row.Mark = "Empty (no key yet)", status.Off
 	}
 	if key.Left != "" {
 		row.Notes = append(row.Notes, "An old key is left in the keychain under "+key.Left+".")

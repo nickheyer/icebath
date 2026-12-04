@@ -26,7 +26,7 @@ func (backends) Backends(*config.Config) []web.Backend {
 		About:    "Free search through a SearXNG server that you run",
 		Settings: []string{searxngconfig.URL},
 		Plans: []web.Plan{{
-			Title:  "Your own server",
+			Title:  "Self-hosted",
 			Badge:  "free · self-hosted",
 			About:  "Private search across many engines, on a server that you run",
 			Key:    searxngconfig.URL,

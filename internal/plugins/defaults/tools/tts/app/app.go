@@ -44,7 +44,7 @@ func line(call toolsapp.Call) string {
 	return text
 }
 
-// Files written and the service that spoke them; a voice search as its count and names
+// Files written and the service that spoke them. A voice search as its count and names
 func result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Success  bool     `json:"success"`

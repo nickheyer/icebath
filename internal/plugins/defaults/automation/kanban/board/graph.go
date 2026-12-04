@@ -19,7 +19,7 @@ type Linked struct {
 	Demoted bool
 }
 
-// Makes the child wait on the parent, a ready child going back to todo while the parent is not done; run is the run of a worker that links
+// Makes the child wait on the parent, a ready child going back to todo while the parent is not done. Run is the run of a worker that links
 // its own running task as the child, which may then block on the parent. A link already there is recorded and followed only once
 func (s *Store) Link(ctx context.Context, parent, child string, run int64, actor string) (Linked, error) {
 	parent, child = strings.TrimSpace(parent), strings.TrimSpace(child)
@@ -48,8 +48,8 @@ func (s *Store) Link(ctx context.Context, parent, child string, run int64, actor
 			return fmt.Errorf("There is no task %s on the board. /kanban list shows its tasks.", strings.Join(missing, " or "))
 		}
 		if below.Status == Running && (run == 0 || below.Run != run) {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s is running, so it can't start waiting on %s now; link them once "+
-				"its worker handed it back", child, parent)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s is running, so it can't start waiting on %s now. Link them after "+
+				"its worker finishes", child, parent)}
 		}
 		var loop int
 		err = t.QueryRow(`WITH RECURSIVE below(id) AS (SELECT ? UNION SELECT l.child_id FROM task_links l JOIN below b ON l.parent_id = b.id) `+
@@ -88,7 +88,7 @@ func (s *Store) Link(ctx context.Context, parent, child string, run int64, actor
 	return linked, err
 }
 
-// Lets the child stop waiting on the parent, moving on the tasks nothing holds back now; whether it waited on it
+// Lets the child stop waiting on the parent, moving on the tasks nothing holds back now. Whether it waited on it
 func (s *Store) Unlink(ctx context.Context, parent, child, actor string) (bool, error) {
 	parent, child = strings.TrimSpace(parent), strings.TrimSpace(child)
 	removed := false
@@ -110,7 +110,7 @@ func (s *Store) Unlink(ctx context.Context, parent, child, actor string) (bool, 
 	return removed, err
 }
 
-// Moves todo tasks whose parents are done, and blocked ones the breaker let go, to ready or review; how many, with the failure limit
+// Moves todo tasks whose parents are done, and blocked ones the breaker let go, to ready or review. How many, with the failure limit
 // of a task that names none
 func (s *Store) Recompute(ctx context.Context, limit int) (int, error) {
 	var promoted int
@@ -151,7 +151,7 @@ func (s *Store) Specified(ctx context.Context, id, title, body, actor string) (L
 			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s moved out of triage while it was written up", id)}
 		}
 		if len(changed) > 0 && strings.TrimSpace(actor) != "" {
-			words := "Specified — updated " + strings.Join(changed, ", ") + "; it moves on once its parents are done."
+			words := "Specified: updated " + strings.Join(changed, ", ") + ". It moves on when its parents are done."
 			if _, err := t.comment(id, actor, words); err != nil {
 				return err
 			}
@@ -187,7 +187,7 @@ type Child struct {
 	Parents               []int
 }
 
-// Makes the children of a triage task, which waits on them in todo, each linked to the project the task is of; their ids
+// Makes the children of a triage task, which waits on them in todo, each linked to the project the task is of. Their ids
 func (s *Store) Decomposed(ctx context.Context, id string, plan Plan, promote bool, actor string) ([]string, error) {
 	children, err := checked(plan.Children)
 	if err != nil {
@@ -313,7 +313,7 @@ func checked(children []Child) ([]Child, error) {
 		var parents []int
 		for _, parent := range child.Parents {
 			if parent < 0 || parent >= len(children) || parent == i {
-				return nil, fmt.Errorf("Task %d of the split waits on task %d, which is not another task of the split.", i+1, parent+1)
+				return nil, fmt.Errorf("Split task %d waits on task %d, which is not another task in the split.", i+1, parent+1)
 			}
 			if !slices.Contains(parents, parent) {
 				parents = append(parents, parent)
@@ -342,13 +342,13 @@ func checked(children []Child) ([]Child, error) {
 		}
 	}
 	if seen != len(children) {
-		return nil, errors.New("The tasks of the split wait on each other in a loop, so none of them could start.")
+		return nil, errors.New("The split's tasks depend on each other in a loop, so none could start.")
 	}
 	return out, nil
 }
 
 // Moves the todo tasks whose parents are done or archived, and the blocked ones the breaker let go once their failures fell below the
-// limit, to where they go back to; how many. A limit of zero or less is the shared setting's
+// limit, to where they go back to. How many. A limit of zero or less is the shared setting's
 func (t *tx) recompute(limit int) (int, error) {
 	if limit <= 0 {
 		limit = t.store.failureLimit()
@@ -444,7 +444,7 @@ var lifecycle = []string{EventBlocked, EventBlockLoop, EventDependency, EventGav
 	EventScheduled, EventReconciled}
 
 // Where a task let go of goes back to: review when the newest event that says so carries review as the status it resumes, retries or came
-// from, else ready
+// from, otherwise ready
 func (t *tx) resume(task string) (string, error) {
 	args := []any{task}
 	for _, kind := range lifecycle {
@@ -468,8 +468,8 @@ func (t *tx) resume(task string) (string, error) {
 	return Ready, nil
 }
 
-// Whether the block of a blocked task waits for a person: the newest event that blocked it is a block a worker or a person asked, or a
-// trip of the breaker for good; a trip the breaker lets go of once the failures fall below the limit is not
+// Whether the block of a blocked task waits for a person: the newest event that blocked it is a block a worker or a user asked, or a
+// trip of the breaker for good. A trip the breaker lets go of once the failures fall below the limit is not
 func (t *tx) sticky(task string) (bool, error) {
 	var kind, text string
 	err := t.QueryRow(`SELECT kind, payload FROM task_events WHERE task_id = ? AND kind IN (?, ?) ORDER BY id DESC LIMIT 1`, task,

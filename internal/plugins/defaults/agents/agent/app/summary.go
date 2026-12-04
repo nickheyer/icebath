@@ -33,8 +33,8 @@ func (d *drawer) summary(i int) {
 	}
 }
 
-// The line closing the turn the entry ends, empty for an entry that ends none: a turn ends at the entry before the next message the person
-// sent that the transcript shows, or at the last entry once no reply runs; it runs from the message of the person that began it
+// The line closing the turn the entry ends, empty for an entry that ends none: a turn ends at the entry before the next message the user
+// sent that the transcript shows, or at the last entry once no reply runs. It runs from the message of the user that began it
 func (t *transcript) closing(i int) string {
 	if i < 0 || i >= len(t.entries) {
 		return ""
@@ -62,7 +62,7 @@ func (t *transcript) closing(i int) string {
 	return turns.Line(messages)
 }
 
-// Whether the message is one the person sent that the transcript shows, which begins a turn
+// Whether the message is one the user sent that the transcript shows, which begins a turn
 func shownPrompt(message *sessionsv1.Message) bool {
 	return message.GetRole() == sessionsv1.Role_ROLE_USER && message.GetDisplay() != "hidden"
 }

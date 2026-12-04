@@ -7,7 +7,7 @@ import "google/protobuf/timestamp.proto";
 // MCP servers of a profile: their settings, their state, the catalog they come from, signing in to them, and the connection cards the agent
 // asks the app to draw
 service McpService {
-  // Servers of the profile with how each stands; nothing connects for it
+  // Servers of the profile with how each stands. Nothing connects for it
   rpc List(ListRequest) returns (ListResponse);
   // Entries of the catalog, with those the profile installed marked and the values each still lacks
   rpc Catalog(CatalogRequest) returns (CatalogResponse);
@@ -38,7 +38,7 @@ service McpService {
   rpc CancelLogin(CancelLoginRequest) returns (CancelLoginResponse);
   // Stops every server of the profile and connects them again
   rpc Reload(ReloadRequest) returns (ReloadResponse);
-  // Connection operations of a session, every session for none, as they change; the profile's servers start connecting
+  // Connection operations of a session, every session for none, as they change. The profile's servers start connecting
   rpc Watch(WatchRequest) returns (stream Operation);
   // Answer of a connection card
   rpc Respond(RespondRequest) returns (RespondResponse);
@@ -81,7 +81,7 @@ message EventSubscription {
   google.protobuf.Timestamp last_delivery = 9;
   int32 deliveries = 10;
   int32 failures = 11;
-  // Why it is paused: person or failures; empty while it runs
+  // Why it is paused: person or failures. Empty while it runs
   string paused = 12;
   // Why its last refresh failed, the refreshes that failed in a row, and when it is tried again
   string problem = 13;
@@ -93,7 +93,7 @@ message EventSubscription {
   bool granted = 17;
 }
 
-// An event of a server a person allowed the agent to subscribe to for good, delivered to a place
+// An event of a server a user allowed the agent to subscribe to for good, delivered to a place
 message EventGrant {
   string server = 1;
   string event = 2;
@@ -155,7 +155,7 @@ message Server {
   repeated string env = 13;
   // Values its settings name that are not set
   repeated string missing = 14;
-  // Tool filter: only the include names when included, else all but the exclude names
+  // Tool filter: only the include names when included, otherwise all but the exclude names
   bool included = 15;
   repeated string include = 16;
   repeated string exclude = 17;

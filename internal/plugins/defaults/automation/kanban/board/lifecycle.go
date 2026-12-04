@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// Brings a done or archived task back, the tasks that build on it with it; it starts over, its failures, blocks and wake time forgotten
+// Brings a done or archived task back, the tasks that build on it with it. It starts over, its failures, blocks and wake time forgotten
 func (s *Store) Reopen(ctx context.Context, id, reason, actor string) (Landed, error) {
 	reason = strings.TrimSpace(reason)
 	var landed Landed
@@ -127,7 +127,7 @@ func (t *tx) invalidate(ancestor Task, actor string) error {
 			"previous_status": task.Status, "resume_status": resume}); err != nil {
 			return err
 		}
-		if _, err := t.comment(task.ID, author, fmt.Sprintf("Invalidated: ancestor %s was reopened; retracted from '%s' to 'todo' (will resume "+
+		if _, err := t.comment(task.ID, author, fmt.Sprintf("Invalidated: ancestor %s was reopened. Retracted from '%s' to 'todo' (will resume "+
 			"via '%s').", ancestor.ID, task.Status, resume)); err != nil {
 			return err
 		}
@@ -135,7 +135,7 @@ func (t *tx) invalidate(ancestor Task, actor string) error {
 	return nil
 }
 
-// Takes the task off the board, stopping the attempt that runs it and removing its workspace when nothing else needs it; it can be reopened
+// Takes the task off the board, stopping the attempt that runs it and removing its workspace when nothing else needs it. It can be reopened
 func (s *Store) Archive(ctx context.Context, id, actor string) (Landed, error) {
 	var landed Landed
 	err := s.write(ctx, func(t *tx) error {
@@ -205,7 +205,7 @@ func (s *Store) Delete(ctx context.Context, id, actor string) error {
 			return moved(now, 0, "be deleted")
 		}
 		t.later(func() {
-			log.Info().Str("board", s.Slug()).Str("task", id).Str("actor", actor).Msg("Deleted an archived task of the board for good")
+			log.Info().Str("board", s.Slug()).Str("task", id).Str("actor", actor).Msg("Permanently deleted an archived board task")
 			s.forget(id)
 		})
 		return nil
@@ -215,12 +215,12 @@ func (s *Store) Delete(ctx context.Context, id, actor string) error {
 // Removes the files a deleted task left: its attachments, its logs and the lock file of its attempts
 func (s *Store) forget(id string) {
 	if err := os.RemoveAll(filepath.Join(s.attachments(), id)); err != nil {
-		log.Debug().Str("task", id).Err(err).Msg("The attachments of a deleted task were not removed")
+		log.Debug().Str("task", id).Err(err).Msg("A deleted task's attachments were not removed")
 	}
 	logs, _ := filepath.Glob(s.LogPath(id) + "*")
 	for _, path := range append(logs, s.lock(id)) {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Debug().Str("task", id).Str("path", path).Err(err).Msg("A file of a deleted task was not removed")
+			log.Debug().Str("task", id).Str("path", path).Err(err).Msg("A deleted task's file was not removed")
 		}
 	}
 }
@@ -282,7 +282,7 @@ func (s *Store) Reclaim(ctx context.Context, id, reason, actor string) (Landed, 
 }
 
 // Puts back running tasks no attempt holds and no run explains in the column their run was claimed from, in todo while a parent is open,
-// every run of them still open closed; how many
+// every run of them still open closed. How many
 func (s *Store) Reconcile(ctx context.Context) (int, error) {
 	var orphans []Task
 	err := s.read(ctx, func(q sqlitex.Querier) error {

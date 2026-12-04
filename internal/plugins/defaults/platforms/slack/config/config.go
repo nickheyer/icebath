@@ -32,7 +32,7 @@ const (
 	Layout = Key + ".reply_layout"
 	// A reply laid out in blocks or as Markdown has buttons under it for a thumb up or down, which reach the agent as that emoji
 	Feedback = Key + ".feedback_buttons"
-	// Prompts Slack offers a person who opens a talk with the app, and the line above them
+	// Prompts Slack offers a user who opens a talk with the app, and the line above them
 	Prompts      = Key + ".suggested_prompts"
 	PromptsTitle = Key + ".suggested_prompts_title"
 )

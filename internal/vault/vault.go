@@ -33,7 +33,7 @@ const OwnTitle = "icebath vault"
 type Backend struct {
 	// Name of its settings, vault.<name>, and of its handles, <name>:
 	Name string
-	// Name a person reads
+	// Name a user reads
 	Title string
 	// Whether its program is there for the profile
 	Installed func(cfg *config.Config) bool
@@ -41,7 +41,7 @@ type Backend struct {
 	Open func(cfg *config.Config) Manager
 }
 
-// What a password manager does for the vault; every call but Unlock carries the session token its Unlock answered, empty while Ready
+// What a password manager does for the vault. Every call but Unlock carries the session token its Unlock answered, empty while Ready
 type Manager interface {
 	// Works now without an unlock, such as 1Password with a service account token
 	Ready() bool
@@ -58,7 +58,7 @@ type Manager interface {
 var ErrLocked = errors.New("The password manager is locked.")
 
 // Account of a password manager from the Login item it keeps: every address saved on it as an origin, the first one its site and its label when
-// it has no title, the web ones the sites it may be filled on; false for an item with no usable address
+// it has no title, the web ones the sites it may be filled on. false for an item with no usable address
 func Site(id, title, created, username string, urls []string) (Item, bool) {
 	var origins []string
 	for _, raw := range urls {
@@ -167,7 +167,7 @@ func New(cfg *config.Config) *Vault {
 	return v
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (v *Vault) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = v
@@ -187,11 +187,11 @@ func (v *Vault) all() []Backend {
 			case !backendName.MatchString(b.Name):
 				panic(fmt.Sprintf("vault: password manager name %q is not a lower case identifier", b.Name))
 			case b.Name == "local" || b.Name == "vault":
-				panic("vault: password manager name " + b.Name + " is the profile's own store's")
+				panic("vault: password manager name " + b.Name + " is reserved for the profile's built-in store")
 			case seen[b.Name]:
 				panic("vault: password manager " + b.Name + " is registered twice")
 			case b.Open == nil:
-				panic("vault: password manager " + b.Name + " opens no manager")
+				panic("vault: password manager " + b.Name + " has no open function")
 			}
 			seen[b.Name] = true
 			v.backends = append(v.backends, b)
@@ -301,7 +301,7 @@ func (v *Vault) logins(cfg *config.Config, standings []standing) []Login {
 	return out
 }
 
-// Source of accounts the handle is of, false when no source the profile reads owns it; of the password managers only the one whose handles
+// Source of accounts the handle is of, false when no source the profile reads owns it. Of the password managers only the one whose handles
 // begin as the handle does is looked for
 func (v *Vault) Login(cfg *config.Config, handle string) (Login, bool) {
 	if own := v.local(cfg); own.Owns(handle) {
@@ -425,7 +425,7 @@ func (l Login) Item(ctx context.Context, handle string) (*Item, error) {
 
 func (l Login) id(handle string) (string, error) {
 	if !l.Owns(handle) {
-		return "", &Error{fmt.Sprintf("%s is not the handle of an item in %s.", handle, l.Title)}
+		return "", &Error{fmt.Sprintf("%s is not an item handle in %s.", handle, l.Title)}
 	}
 	return strings.TrimPrefix(handle, l.Prefix()), nil
 }
@@ -500,7 +500,7 @@ func (v *Vault) Unlock(ctx context.Context, cfg *config.Config, name, master, se
 	return &Error{"There is no password manager named " + name + " to unlock that is on and installed."}
 }
 
-// Locks the password manager of the name for the profile, every one for no name; the manager locked, none for every one. A name of no
+// Locks the password manager of the name for the profile, every one for no name. The manager locked, none for every one. A name of no
 // password manager is refused
 func (v *Vault) Lock(cfg *config.Config, name string) (Backend, error) {
 	var locked Backend
@@ -522,7 +522,7 @@ func (v *Vault) unknown(cfg *config.Config, name string) error {
 	for i, known := range backends {
 		names[i] = known.Name
 	}
-	return &Error{fmt.Sprintf("icebath knows no password manager named %q. It knows %s.", name, strs.And(names))}
+	return &Error{fmt.Sprintf("icebath does not support a password manager named %q. Supported: %s.", name, strs.And(names))}
 }
 
 // Locks what the ended session unlocked
@@ -543,7 +543,7 @@ func (v *Vault) stored(profile string) *Store {
 	return &Store{dir: filepath.Join(v.config.ProfileDir(profile), "vault")}
 }
 
-// Account of the entry the vault of the profile made for its key in the keychain of this computer; empty when its key is a file, it has no
+// Account of the entry the vault of the profile made for its key in the keychain of this computer. Empty when its key is a file, it has no
 // vault, or the entry came with a copy of another profile's vault and is that one's
 func (v *Vault) KeychainEntry(profile string) string {
 	store := v.stored(profile)
@@ -554,7 +554,7 @@ func (v *Vault) KeychainEntry(profile string) string {
 	return ref.Account
 }
 
-// Removes the key the vault of the profile made in the keychain of this computer, for a profile whose vault goes; nothing for a key that
+// Removes the key the vault of the profile made in the keychain of this computer, for a profile whose vault goes. Nothing for a key that
 // is a file or an entry the vault did not make
 func (v *Vault) ForgetKey(profile string) error {
 	store := v.stored(profile)
@@ -563,7 +563,7 @@ func (v *Vault) ForgetKey(profile string) error {
 		return err
 	}
 	if !deleteKey(ref) {
-		return &Error{fmt.Sprintf("The key of the vault of %s could not be removed from the keychain of this computer, where it is %s under %s.",
+		return &Error{fmt.Sprintf("The vault key for %s could not be removed from this computer's keychain, where it is %s under %s.",
 			profile, ref.Account, ref.service())}
 	}
 	return nil
@@ -694,7 +694,7 @@ func sources(standings []standing, logins []Login) []Source {
 	return out
 }
 
-// Takes every write a person asks for of where the vault key is and whether a password manager is used through the functions the page uses:
+// Takes every write a user asks for of where the vault key is and whether a password manager is used through the functions the page uses:
 // the key moves, and a manager turned off is locked
 func (v *Vault) guard(cfg *config.Config) {
 	cfg.Guard(vaultconfig.Key, config.Guard{Write: func(cfg *config.Config, key string, value any) (bool, error) {
@@ -726,7 +726,7 @@ func (v *Vault) guard(cfg *config.Config) {
 }
 
 // Keeps a value written as a reference to a variable as it is written, once what it stands for was acted on, so the reference is never
-// written over by the variable's value; nothing for any other value
+// written over by the variable's value. Nothing for any other value
 func keepWritten(cfg *config.Config, key string, value any) error {
 	if text, ok := value.(string); ok && config.Referencing(text) {
 		return cfg.Set(key, text)
@@ -800,7 +800,7 @@ func (v *Vault) Add(cfg *config.Config, kind, label, origin string, values map[s
 	return v.Store(cfg).Add(kind, label, origin, secret)
 }
 
-// The profile's own vault, a refusal in a person's words for an item kept in a password manager, which is changed there
+// The profile's own vault, a refusal in a user's words for an item kept in a password manager, which is changed there
 func (v *Vault) own(ctx context.Context, cfg *config.Config, handle string) (*Store, error) {
 	login, ok := v.Login(cfg, handle)
 	switch {

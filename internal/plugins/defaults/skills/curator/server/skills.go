@@ -86,7 +86,7 @@ func (c *Curator) Skills(ctx context.Context, cfg *config.Config) ([]Skill, erro
 }
 
 // Who made a skill of the profile's own folder, which the origins give as agent, as its record says: agent for one the agent wrote or the
-// person adopted, learn for one made with /learn, local for another; a skill from anywhere else keeps where it comes from
+// person adopted, learn for one made with /learn, local for another. A skill from anywhere else keeps where it comes from
 func madeBy(provenance string, record *skills.Record) string {
 	switch {
 	case provenance != "agent":
@@ -99,7 +99,7 @@ func madeBy(provenance string, record *skills.Record) string {
 	return "local"
 }
 
-// The message when the change of a skill the person made went through, else why it did not
+// The message when the change of a skill the user made went through, otherwise why it did not
 func changed(message string, err error) (string, error) {
 	if err != nil {
 		return "", errors.New(strs.Sentence(err.Error()))
@@ -107,7 +107,7 @@ func changed(message string, err error) (string, error) {
 	return message, nil
 }
 
-// Folder of the skill of the name the profile has, none for one in its archive; an error saying so when it has none
+// Folder of the skill of the name the profile has, none for one in its archive. An error saying so when it has none
 func found(scope *skills.Scope, name string) (string, error) {
 	for _, entry := range present(scope) {
 		if entry.Name == name {
@@ -120,7 +120,7 @@ func found(scope *skills.Scope, name string) (string, error) {
 	return "", fmt.Errorf("There is no skill named %s.", name)
 }
 
-// The skill of the name that the curator may manage; an error saying why it may not when it is not one
+// The skill of the name that the curator may manage. An error saying why it may not when it is not one
 func manageable(scope *skills.Scope, name string) error {
 	if _, err := found(scope, name); err != nil {
 		return err
@@ -251,7 +251,7 @@ func expired(scope *skills.Scope, age time.Duration) ([]string, error) {
 	return names, nil
 }
 
-// Deletes the archived skills older than the days for good; days 0 takes what the settings say. A dry run only names them
+// Deletes the archived skills older than the days for good. Days 0 takes what the settings say. A dry run only names them
 func (c *Curator) Purge(ctx context.Context, cfg *config.Config, days int, dryRun bool) ([]string, string, error) {
 	if days <= 0 {
 		days = int(cfg.GetDuration(curatorconfig.ArchiveTTL) / (24 * time.Hour))

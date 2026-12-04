@@ -132,8 +132,8 @@ func (r *Registrant) spawn(ctx context.Context, cfg *config.Config, spec Spec, s
 	return r.exec(ctx, cfg, argv, program(spec, argv[0]), folder(ctx, cfg), spec.Timeout, stdin)
 }
 
-// Program of the hook's command as a person is shown it: the first word of the command as the settings write it, every ${NAME} in its
-// place; the program as it runs when the command as written reads as words otherwise
+// Program of the hook's command as a user is shown it: the first word of the command as the settings write it, every ${NAME} in its
+// place. The program as it runs when the command as written reads as words otherwise
 func program(spec Spec, runs string) string {
 	words, err := strs.Shell(spec.Written)
 	if err != nil || len(words) == 0 {
@@ -142,8 +142,8 @@ func program(spec Spec, runs string) string {
 	return words[0]
 }
 
-// Runs the words as a hook's process in the folder with the input on standard input for at most the seconds given; shown is its first word
-// as a person is shown it
+// Runs the words as a hook's process in the folder with the input on standard input for at most the seconds given. Shown is its first word
+// as a user is shown it
 func (r *Registrant) exec(ctx context.Context, cfg *config.Config, argv []string, shown, dir string, timeout int,
 	stdin string) (*Run, error) {
 	run := &Run{}
@@ -155,7 +155,7 @@ func (r *Registrant) exec(ctx context.Context, cfg *config.Config, argv []string
 		run.Error = err.Error()
 		return run, nil
 	}
-	// A failure to start names the program as a person is shown it, the interpreter put before a script by its own name
+	// A failure to start names the program as a user is shown it, the interpreter put before a script by its own name
 	name, runs := shown, argv[0]
 	if len(prefix) > 0 {
 		name, runs = prefix[0], prefix[0]
@@ -235,7 +235,7 @@ func text(data []byte) string {
 	return strings.ReplaceAll(strings.ReplaceAll(out, "\r\n", "\n"), "\r", "\n")
 }
 
-// Why a command could not start, in a few words, its program named as a person is shown it: the path a failure names said only where it is
+// Why a command could not start, in a few words, its program named as a user is shown it: the path a failure names said only where it is
 // not the program as it runs, which may hold what a variable the command names holds
 func startFailure(name, runs string, err error) string {
 	switch {
@@ -326,7 +326,7 @@ func object(text string) bool {
 	return json.Unmarshal([]byte(text), &value) == nil && value != nil
 }
 
-// Message of a block: the first key's text, else the second's, else the default
+// Message of a block: the first key's text, otherwise the second's, otherwise the default
 func blockMessage(primary, secondary any) string {
 	value := primary
 	if !config.Truthy(value) {
@@ -390,7 +390,7 @@ func contextOf(data map[string]any) map[string]any {
 	return nil
 }
 
-// Veto of the turn in either dialect, else the context a pre_llm_call answer gives it
+// Veto of the turn in either dialect, otherwise the context a pre_llm_call answer gives it
 func preLLMCall(data map[string]any) map[string]any {
 	for _, d := range dialects {
 		if data[d[0]] == hooks.Block {
@@ -446,7 +446,7 @@ func replacing(data map[string]any) map[string]any {
 	return nil
 }
 
-// What an answer has the person told as a session closes, nil when it says nothing
+// What an answer has the user told as a session closes, nil when it says nothing
 func telling(data map[string]any) map[string]any {
 	if text, ok := data["message"].(string); ok && strings.TrimSpace(text) != "" {
 		return map[string]any{"message": strings.TrimSpace(text)}
@@ -468,7 +468,7 @@ func preTranscription(data map[string]any) map[string]any {
 	return map[string]any{"set": set}
 }
 
-// Word an answer decides with, under action or under decision, in lower case; empty when it names none
+// Word an answer decides with, under action or under decision, in lower case. Empty when it names none
 func verb(data map[string]any) string {
 	word := data["action"]
 	if !config.Truthy(word) {
@@ -505,7 +505,7 @@ func preDispatch(data map[string]any) map[string]any {
 	return nil
 }
 
-// What a post_gateway_admission answer makes of a message let in: taken over, with what the chat is told in place of a reply; nil for one
+// What a post_gateway_admission answer makes of a message let in: taken over, with what the chat is told in place of a reply. nil for one
 // that leaves the message to its session
 func postAdmission(data map[string]any) map[string]any {
 	if verb(data) != hooks.Handled {
@@ -514,8 +514,8 @@ func postAdmission(data map[string]any) map[string]any {
 	return map[string]any{"action": hooks.Handled, "message": worded(data, "reply", "message")}
 }
 
-// What a pre_command answer decides of the slash command: a block in either dialect, else a decision as hook folders give it, deny, handled
-// or rewrite; nil for one that decides nothing
+// What a pre_command answer decides of the slash command: a block in either dialect, otherwise a decision as hook folders give it, deny,
+// handled or rewrite. nil for one that decides nothing
 func preCommand(data map[string]any) map[string]any {
 	for _, d := range dialects {
 		if data[d[0]] == hooks.Block {

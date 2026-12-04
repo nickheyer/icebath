@@ -46,7 +46,7 @@ func InlineReasoning(text string) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// Hides reasoning blocks from streamed reply text across the deltas they are split over; a block opens only at the start of a line
+// Hides reasoning blocks from streamed reply text across the deltas they are split over. A block opens only at the start of a line
 type Scrubber struct {
 	inBlock bool
 	held    []rune

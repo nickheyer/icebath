@@ -116,7 +116,7 @@ func (r *renderer) exec(n node) error {
 			case *Dict:
 				t.Set(s.attr.name, v)
 			default:
-				return fmt.Errorf("chat: %s is no namespace to set %s on", s.names[0], s.attr.name)
+				return fmt.Errorf("chat: %s is not a namespace, so %s can't be set on it", s.names[0], s.attr.name)
 			}
 			return nil
 		}
@@ -359,7 +359,7 @@ func (r *renderer) invoke(fn any, c *call) (any, error) {
 		return f(c)
 	case *loopValue:
 		if f.again == nil || len(c.args) != 1 {
-			return nil, errors.New("chat: loop is called only in a recursive loop, with what to loop over")
+			return nil, errors.New("chat: loop() is only callable inside a recursive loop, with an iterable argument")
 		}
 		return f.again(c.args[0])
 	case Undefined:
@@ -499,7 +499,7 @@ func (r *renderer) eval(e expr) (any, error) {
 		}
 		return r.eval(x.no)
 	}
-	return nil, fmt.Errorf("chat: an expression of no kind the template language has")
+	return nil, fmt.Errorf("chat: unsupported expression kind")
 }
 
 func boolInt(b bool) int64 {
@@ -655,7 +655,7 @@ func contains(container, item any) (bool, error) {
 	case Undefined, nil:
 		return false, nil
 	}
-	return false, fmt.Errorf("chat: a %s holds nothing to look in", kind(container))
+	return false, fmt.Errorf("chat: a %s does not support membership tests", kind(container))
 }
 
 func (r *renderer) binary(x binary) (any, error) {
@@ -801,7 +801,7 @@ func arithmetic(op string, l, r any) (any, error) {
 		}
 		return math.Pow(a, b), nil
 	}
-	return nil, fmt.Errorf("chat: %s is no operator", op)
+	return nil, fmt.Errorf("chat: %s is not an operator", op)
 }
 
 // Python's printf-style formatting of a string with % and a value or tuple
@@ -1358,7 +1358,7 @@ func dictTable() map[string]func(d *Dict, c *call) (any, error) {
 			if len(c.args) > 1 {
 				return c.args[1], nil
 			}
-			return nil, fmt.Errorf("chat: %s is no key of the dict", repr(c.arg(0, "key", nil)))
+			return nil, fmt.Errorf("chat: %s is not a key in the dict", repr(c.arg(0, "key", nil)))
 		},
 		"setdefault": func(d *Dict, c *call) (any, error) {
 			k := c.arg(0, "key", nil)

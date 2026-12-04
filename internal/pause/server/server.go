@@ -21,7 +21,7 @@ type service struct {
 }
 
 // The emergency stop as a service the windows ask, and as what the health of icebath tells beside whether it is well: a paused icebath is
-// well, as a person paused it on purpose and an orchestrator must not start it again for that
+// well, as a user paused it on purpose and an orchestrator must not start it again for that
 func Register(host *server.Server, cfg *config.Config, ps *pause.Pause) {
 	host.Register(&service{config: cfg, pause: ps})
 }
@@ -146,7 +146,7 @@ func (s *service) Remarks(context.Context) []server.Remark {
 // Who a window that asked is, as a stop says it
 func who(ctx context.Context) string {
 	if server.Remote(ctx) {
-		return "a window of the app on another computer"
+		return "an app window on another computer"
 	}
 	return "you in the app"
 }

@@ -171,7 +171,7 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, _ migrate.
 }
 
 // Rules of the commands Cursor's command-line agent may run without asking, and those it never runs: each Shell(command) a command and
-// that command with any arguments; the reads and writes of files it allows have no rule here
+// that command with any arguments. The reads and writes of files it allows have no rule here
 func permissions(path string, setup *migrate.Setup) []migrate.Thing {
 	file, err := migrate.ReadJSON(path)
 	if err != nil {

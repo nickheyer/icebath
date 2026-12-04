@@ -17,7 +17,7 @@ func killPID(pid int) error {
 	return windows.TerminateProcess(h, 137)
 }
 
-// Live processes of this machine as pid to parent pid, from a toolhelp snapshot; none when it can't be taken. Windows keeps the pid of a
+// Live processes of this machine as pid to parent pid, from a toolhelp snapshot. None when it can't be taken. Windows keeps the pid of a
 // parent that ended and may hand that pid to a later process, so a parent started after its child is no parent of it: such a child has
 // none (zero), as an orphan has init elsewhere
 func Processes() map[int]int {
@@ -47,7 +47,7 @@ func Processes() map[int]int {
 	return table
 }
 
-// Creation time of a process, read once per snapshot; unknown for one this process may not open or that ended
+// Creation time of a process, read once per snapshot. Unknown for one this process may not open or that ended
 func bornAt(born map[int]int64, pid int) (int64, bool) {
 	if at, read := born[pid]; read {
 		return at, at != 0

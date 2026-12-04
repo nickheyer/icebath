@@ -131,7 +131,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			Long: "Removes the MCP server and its settings from this profile.", Args: cobra.ExactArgs(1),
 			RunE: with(func(r *run, args []string) error { return r.remove(args[0]) })},
 		&cobra.Command{Use: "list", Aliases: []string{"ls"}, Short: "List your MCP servers",
-			Long: "Lists the MCP servers of this profile with how each one runs and whether it is on.", Args: cobra.NoArgs,
+			Long: "Lists this profile's MCP servers with each server's transport and whether it is on.", Args: cobra.NoArgs,
 			RunE: with(func(r *run, _ []string) error { return r.list() })},
 		&cobra.Command{Use: "test <name>", Short: "Connect to an MCP server and list its tools",
 			Long: "Connects to the MCP server and lists the tools it offers, to check that it works.", Args: cobra.ExactArgs(1),
@@ -151,14 +151,14 @@ func add(with func(do func(r *run, args []string) error) func(*cobra.Command, []
 	cmd := &cobra.Command{
 		Use:   "add <name> (--url <endpoint> | --command <cmd> [--args <arg>...])",
 		Short: "Add a custom MCP server",
-		Long: "Adds a server that is not in the catalog. Give the address of an HTTP server with --url, or the command that runs a local server " +
-			"with --command. Put the arguments of the command after --args or --. A known server, such as codex, is in the catalog.",
+		Long: "Adds a server that is not in the catalog. Give an HTTP server's address with --url, or the command that runs a local server " +
+			"with --command. Put the command's arguments after --args or --. A known server, such as codex, is in the catalog.",
 		Example: `  icebath mcp add ink --url "https://mcp.ml.ink/mcp"
   icebath mcp add github --command npx --args @modelcontextprotocol/server-github`,
 		DisableFlagParsing: true,
 	}
 	flags := cmd.Flags()
-	flags.String("url", "", "Address of an HTTP server")
+	flags.String("url", "", "HTTP server address")
 	flags.String("command", "", "Command that runs a local server")
 	flags.String("auth", "", "How you sign in to an HTTP server: oauth or header")
 	flags.StringArray("env", nil, "Variable to set for a local server, as KEY=VALUE, repeatable")
@@ -180,10 +180,10 @@ func add(with func(do func(r *run, args []string) error) func(*cobra.Command, []
 		}
 		positionals := flags.Args()
 		if len(positionals) == 0 {
-			return errors.New("Name the server to add, such as icebath mcp add github --command npx.")
+			return errors.New("Give a name for the server, such as icebath mcp add github --command npx.")
 		}
 		if len(positionals) > 1 {
-			return errors.New("Give one name only, not also " + strings.Join(positionals[1:], " ") + ". Put the arguments of the command after --args.")
+			return errors.New("Give one name only, not also " + strings.Join(positionals[1:], " ") + ". Put the command's arguments after --args.")
 		}
 		a := addArgs{name: positionals[0], args: rest}
 		a.url, _ = flags.GetString("url")
@@ -344,7 +344,7 @@ func (r *run) test(name string) error {
 	}
 	settings := settingsOf(server)
 	r.Blank()
-	r.Say(fmt.Sprintf("  Connecting to %s…", name), cli.Cyan)
+	r.Say(fmt.Sprintf("  Connecting to %s...", name), cli.Cyan)
 	if server.GetUrl() != "" {
 		r.Info("Address: " + server.GetUrl())
 	} else {
@@ -408,7 +408,7 @@ func parseEnv(raw []string) ([]any, error) {
 			return nil, fmt.Errorf("“%s” has no variable name. Give --env as NAME=value.", text)
 		}
 		if !envNameRE.MatchString(key) {
-			return nil, fmt.Errorf("“%s” cannot name a variable. Use letters, digits and underscores, and do not start with a digit.", key)
+			return nil, fmt.Errorf("“%s” is not a valid variable name. Use letters, digits and underscores, and do not start with a digit.", key)
 		}
 		out = append(out, key+"="+value)
 	}
@@ -504,7 +504,7 @@ func (r *run) add(a addArgs) error {
 		}
 	}
 	r.Blank()
-	r.Say(fmt.Sprintf("  Connecting to %s…", name), cli.Cyan)
+	r.Say(fmt.Sprintf("  Connecting to %s...", name), cli.Cyan)
 	request := &mcpv1.ProbeRequest{Name: name, Settings: encode(settings)}
 	if a.connectTimeout != nil {
 		request.ConnectTimeout = *a.connectTimeout
@@ -527,7 +527,7 @@ func (r *run) add(a addArgs) error {
 	}
 	found := probe.GetTools()
 	if len(found) == 0 {
-		r.Warning("The server connected but offers no tools.")
+		r.Warning("The server connected but has no tools.")
 		if r.Ask("Save the server anyway?", true) && r.save(name, settings) {
 			r.Success(fmt.Sprintf("Saved %s.", name))
 		}
@@ -540,7 +540,7 @@ func (r *run) add(a addArgs) error {
 	settings["enabled"] = true
 	if r.save(name, settings) {
 		r.Blank()
-		r.Success(fmt.Sprintf("Saved %s, with %s of its %s on.", name, strs.Number(float64(count)), strs.Count(len(found), "tool")))
+		r.Success(fmt.Sprintf("Saved %s, with %s out of %s on.", name, strs.Number(float64(count)), strs.Count(len(found), "tool")))
 		r.Info("Start a new session to use these tools, or run /reload-mcp to load them into open sessions.")
 	}
 	return nil
@@ -551,7 +551,7 @@ func (r *run) httpAuth(name, url, auth string, settings map[string]any) (bool, e
 	r.Blank()
 	if auth == "oauth" {
 		settings["auth"] = "oauth"
-		r.Info(fmt.Sprintf("Signing in to %s with OAuth…", name))
+		r.Info(fmt.Sprintf("Signing in to %s with OAuth...", name))
 		if r.signin(name, "", settings) {
 			r.Success("Signed in with OAuth.")
 			return true, nil
@@ -594,7 +594,7 @@ func (r *run) httpAuth(name, url, auth string, settings map[string]any) (bool, e
 	return true, nil
 }
 
-// Asks whether to keep every tool, none, or a pick; the count kept, false when cancelled
+// Asks whether to keep every tool, none, or a pick. The count kept, false when cancelled
 func (r *run) chooseTools(name string, found []*mcpv1.ToolSummary, settings map[string]any) (int, bool) {
 	r.Blank()
 	r.Success(fmt.Sprintf("Connected to %s, which offers %s:", name, strs.Count(len(found), "tool")))
@@ -621,7 +621,7 @@ func (r *run) chooseTools(name string, found []*mcpv1.ToolSummary, settings map[
 	for i, t := range found {
 		labels[i], every[i] = t.GetName()+"  "+t.GetDescription(), true
 	}
-	chosen := cli.Picked(r.Checklist("Tools of "+name+" for the agent", labels, every))
+	chosen := cli.Picked(r.Checklist(name+" tools for the agent", labels, every))
 	if len(chosen) == 0 {
 		r.Info("No tool was chosen, so the server was not saved.")
 		return 0, false
@@ -724,17 +724,17 @@ func (r *run) signin(name, flow string, settings map[string]any) bool {
 func (r *run) signedIn(name string, event *mcpv1.LoginEvent) bool {
 	switch {
 	case event.GetNoToken():
-		r.Warning("The server answered but gave no sign-in token, so the sign-in did not finish.")
+		r.Warning("The server answered without a sign-in token, so the sign-in did not finish.")
 		r.Blank()
 		r.Info("Providers such as Google Drive and Atlassian do not let icebath register itself. Create an OAuth client there and add it to the " +
-			"settings of the server, like this:")
+			"server's settings, like this:")
 		r.Blank()
 		for _, line := range []string{mcpconfig.Servers + "." + name + ":", "  auth: oauth", "  oauth:", `    client_id: "<your-oauth-client-id>"`,
 			`    client_secret: "<your-oauth-client-secret>"`} {
 			r.Say("    "+line, cli.Dim)
 		}
 		r.Blank()
-		r.Info("Then sign in to " + name + " again on the MCP servers screen of the terminal app.")
+		r.Info("Then sign in to " + name + " again on the MCP servers screen in the terminal app.")
 		return false
 	case event.GetError() != "":
 		r.Failure("Could not sign in. " + strs.Full(event.GetError()))
@@ -742,12 +742,12 @@ func (r *run) signedIn(name string, event *mcpv1.LoginEvent) bool {
 	case event.GetTools() > 0:
 		r.Success("Signed in. The server offers " + strs.Count(int(event.GetTools()), "tool") + ".")
 	default:
-		r.Success("Signed in, but the server offers no tools.")
+		r.Success("Signed in, but the server has no tools.")
 	}
 	return true
 }
 
-// Signs in to a configured OAuth server from scratch, in the browser or on another device; whether it signed in
+// Signs in to a configured OAuth server from scratch, in the browser or on another device. Whether it signed in
 func (r *run) reauthServer(server *mcpv1.Server, flow string) bool {
 	name := server.GetName()
 	if server.GetUrl() == "" {
@@ -755,7 +755,7 @@ func (r *run) reauthServer(server *mcpv1.Server, flow string) bool {
 		return false
 	}
 	if server.GetAuth() != "oauth" {
-		r.Failure(fmt.Sprintf("The MCP server %s does not sign in with OAuth, as its Sign-in is %s.", name, cmp.Or(server.GetAuth(), "Headers only")))
+		r.Failure(fmt.Sprintf("The MCP server %s does not sign in with OAuth: its Sign-in is %s.", name, cmp.Or(server.GetAuth(), "Headers only")))
 		r.Info("Set its Connection to An address with sign-in on its page in /mcp.")
 		return false
 	}
@@ -764,7 +764,7 @@ func (r *run) reauthServer(server *mcpv1.Server, flow string) bool {
 		return false
 	}
 	r.Blank()
-	r.Info(fmt.Sprintf("Signing in to %s with OAuth…", name))
+	r.Info(fmt.Sprintf("Signing in to %s with OAuth...", name))
 	return r.signin(name, flow, nil)
 }
 
@@ -810,7 +810,7 @@ func (r *run) reauth(name string, all bool) error {
 		return nil
 	}
 	if name == "" {
-		r.Failure("Name a server, or pass --all to sign in again to every server that uses OAuth.")
+		r.Failure("Give a server, or pass --all to sign in again to every server that uses OAuth.")
 		r.Info("Usage: icebath mcp reauth [name]")
 		return exit(1)
 	}
@@ -929,14 +929,14 @@ func (r *run) rebuildExclude(name string, exclude, tools []string, chosen map[in
 // Picks the tools of a server from a checklist over the tools it lists
 func (r *run) configure(name string) error {
 	if !r.Interactive() {
-		return errors.New("Choosing the tools of a server needs a terminal you can type in.")
+		return errors.New("Choosing a server's tools needs an interactive terminal.")
 	}
 	server, err := r.lookup(name)
 	if err != nil || server == nil {
 		return err
 	}
 	r.Blank()
-	r.Say(fmt.Sprintf("  Connecting to %s to list its tools…", name), cli.Cyan)
+	r.Say(fmt.Sprintf("  Connecting to %s to list its tools...", name), cli.Cyan)
 	probe, err := r.service.Probe(r.Context(), &mcpv1.ProbeRequest{Name: name})
 	if err != nil {
 		return err
@@ -947,7 +947,7 @@ func (r *run) configure(name string) error {
 	}
 	found := probe.GetTools()
 	if len(found) == 0 {
-		r.Warning("The server offers no tools.")
+		r.Warning("The server has no tools.")
 		return nil
 	}
 	names := make([]string, len(found))
@@ -966,7 +966,7 @@ func (r *run) configure(name string) error {
 	}
 	r.Info(fmt.Sprintf("On now for %s: %s of %s.", name, strs.Number(float64(len(cli.Picked(pre)))), strs.Count(len(found), "tool")))
 	r.Blank()
-	chosen := r.Checklist("Tools of "+name+" for the agent", labels, pre)
+	chosen := r.Checklist(name+" tools for the agent", labels, pre)
 	if slices.Equal(cli.Picked(chosen), cli.Picked(pre)) {
 		r.Info("Nothing was changed.")
 		return nil
@@ -1097,7 +1097,7 @@ func (r *run) catalog() error {
 	return nil
 }
 
-// Picker that shows the catalog and the custom servers and acts on the one picked, until it is left; a printed list off a terminal
+// Picker that shows the catalog and the custom servers and acts on the one picked, until it is left. A printed list off a terminal
 func (r *run) picker() error {
 	for {
 		rows, future, err := r.rows()
@@ -1154,7 +1154,7 @@ func (r *run) act(row pickerRow) error {
 	if !row.server.GetEnabled() {
 		toggle = "Turn it on"
 	}
-	return r.submenu("What to do with "+row.name+", a server of your own", []menuItem{
+	return r.submenu("What to do with your server "+row.name, []menuItem{
 		{"Choose its tools again", configure},
 		{toggle, func() error { return r.enable(row.name, !row.server.GetEnabled()) }},
 		{"Remove it", func() error { return r.removeCustom(row.server) }},
@@ -1246,7 +1246,7 @@ func (r *run) installName(name string) error {
 		}
 		return nil
 	}
-	r.Failure("“" + name + "” is not in the catalog. Run icebath mcp catalog to see what it holds.")
+	r.Failure("“" + name + "” is not in the catalog. Run icebath mcp catalog to list it.")
 	return exit(1)
 }
 
@@ -1256,7 +1256,7 @@ type installFailure string
 func (f installFailure) Error() string { return string(f) }
 
 // Installs a catalog entry: its repository cloned, its credentials asked, its settings kept, a sign in for one that needs it, then its tools
-// picked; whether it installed
+// picked. Whether it installed
 func (r *run) install(entry *mcpv1.Entry, verb string) (bool, error) {
 	err := r.installEntry(entry)
 	if failure, ok := errors.AsType[installFailure](err); ok {
@@ -1360,11 +1360,11 @@ func (r *run) installEntry(entry *mcpv1.Entry) error {
 		for _, issue := range saved.GetIssues() {
 			r.Warning(issue)
 		}
-		return installFailure(fmt.Sprintf("The settings of the catalog entry %s look like an attack, so it was not installed.", name))
+		return installFailure(fmt.Sprintf("The settings for the catalog entry %s look like an attack, so it was not installed.", name))
 	}
 	if native && r.Interactive() {
 		r.Blank()
-		r.Info(fmt.Sprintf("Signing in to %s with OAuth…", name))
+		r.Info(fmt.Sprintf("Signing in to %s with OAuth...", name))
 		r.signin(name, "", nil)
 	}
 	if err := r.selectTools(entry, prior); err != nil {
@@ -1382,8 +1382,8 @@ func (r *run) installEntry(entry *mcpv1.Entry) error {
 	return nil
 }
 
-// Tool filter of a freshly installed entry: the manifest's exclude list kept, else the tools it lists picked from, falling back to the filter it
-// had before or the manifest's when it can't be reached
+// Tool filter of a freshly installed entry: the manifest's exclude list kept, otherwise the tools it lists picked from, falling back to the
+// filter it had before or the manifest's when it can't be reached
 func (r *run) selectTools(entry *mcpv1.Entry, prior *mcpv1.Server) error {
 	r.Blank()
 	name := entry.GetName()
@@ -1409,7 +1409,7 @@ func (r *run) selectTools(entry *mcpv1.Entry, prior *mcpv1.Server) error {
 		}
 		return nil
 	}
-	r.Say(fmt.Sprintf("  Asking %s for its tools…", name), cli.Cyan)
+	r.Say(fmt.Sprintf("  Asking %s for its tools...", name), cli.Cyan)
 	probe, err := r.service.Probe(r.Context(), &mcpv1.ProbeRequest{Name: name})
 	if err != nil {
 		return err
@@ -1431,7 +1431,7 @@ func (r *run) selectTools(entry *mcpv1.Entry, prior *mcpv1.Server) error {
 	}
 	found := probe.GetTools()
 	if len(found) == 0 {
-		r.Warning("The server offers no tools.")
+		r.Warning("The server has no tools.")
 		return nil
 	}
 	names := make([]string, len(found))
@@ -1464,7 +1464,7 @@ func (r *run) selectTools(entry *mcpv1.Entry, prior *mcpv1.Server) error {
 		labels[i] = t.GetName() + "  " + strs.Clip(t.GetDescription(), 60)
 	}
 	r.Say("  It offers " + strs.Count(len(found), "tool") + ", and " + strs.Number(float64(len(cli.Picked(pre)))) + " are checked to start with.")
-	chosen := cli.Picked(r.Checklist("Tools of "+name+" for the agent", labels, pre))
+	chosen := cli.Picked(r.Checklist(name+" tools for the agent", labels, pre))
 	switch len(chosen) {
 	case 0:
 		if err := setFilter("include", []string{}); err != nil {
@@ -1475,7 +1475,7 @@ func (r *run) selectTools(entry *mcpv1.Entry, prior *mcpv1.Server) error {
 		if err := setFilter("include", nil); err != nil {
 			return err
 		}
-		r.Success("All " + strs.Count(len(found), "tool") + " are on. Tools the server adds later are turned on too.")
+		r.Success("All " + strs.Count(len(found), "tool") + " are on. Tools added by the server later are turned on too.")
 	default:
 		on := make([]string, len(chosen))
 		for i, j := range chosen {

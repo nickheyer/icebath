@@ -25,7 +25,7 @@ const (
 	tableColumns = 6
 )
 
-// Rows of a structured value as a person reads it, for a result whose shape icebath does not know, such as the structured content of an
+// Rows of a structured value as a user reads it, for a result whose shape icebath does not know, such as the structured content of an
 // MCP tool: each field of an object a row of its name and value, a list of objects that share plain fields a table, a short list of plain
 // values on one row, nested values indented under their name
 func Outline(value any, width int, look theme.Theme) []string {
@@ -37,7 +37,7 @@ func Outline(value any, width int, look theme.Theme) []string {
 	return o.rows
 }
 
-// Rows of the arguments a call was given as a person reads them, unfolded under its title: each argument a row of its name and value, a
+// Rows of the arguments a call was given as a user reads them, unfolded under its title: each argument a row of its name and value, a
 // long text under its name as its lines. They are laid out once for each width and look, a window drawing the call again reading them from
 // memory
 func Arguments(raw string, width int, look theme.Theme) []string {
@@ -103,7 +103,7 @@ func (o *outliner) object(object map[string]any, depth int) {
 	}
 }
 
-// Row of a field: its name and its value on one row when the value is plain and short, else the name with the value under it
+// Row of a field: its name and its value on one row when the value is plain and short, otherwise the name with the value under it
 func (o *outliner) field(name string, value any, depth int) {
 	head := render.Dim(name, o.look)
 	if text, ok := scalar(value); ok {
@@ -155,7 +155,7 @@ func (o *outliner) list(items []any, depth int) {
 	}
 }
 
-// A list of plain values joined on one row when it fits the width, as a person lists them
+// A list of plain values joined on one row when it fits the width, as a user lists them
 func (o *outliner) inline(items []any, width int) (string, bool) {
 	texts := make([]string, len(items))
 	for i, item := range items {
@@ -169,7 +169,7 @@ func (o *outliner) inline(items []any, width int) (string, bool) {
 	return line, len(items) > 0 && ansi.StringWidth(line) <= width
 }
 
-// A list of objects that share their fields, every value of them plain, laid out as a table; false for any other list
+// A list of objects that share their fields, every value of them plain, laid out as a table. false for any other list
 func (o *outliner) table(items []any, depth int) bool {
 	if len(items) < 2 {
 		return false
@@ -249,7 +249,7 @@ func about(value any) string {
 	return text
 }
 
-// Name of a field as a person reads it: its words apart and the first a capital, such as Created at for created_at or createdAt
+// Name of a field as a user reads it: its words apart and the first a capital, such as Created at for created_at or createdAt
 func label(key string) string {
 	key = ansi.Strip(key)
 	var words []string

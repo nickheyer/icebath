@@ -10,13 +10,13 @@ import (
 // Files a feature downloaded once into icebath's folder and keeps for every profile, such as the tokenizer of a model: listed with the
 // programs, checked and removed with them, and downloaded again by the feature when it needs them
 type Keeping struct {
-	// Name the package manager knows it by, such as tokenizer:Qwen/Qwen3-8B, and what a person calls it
+	// Name the package manager knows it by, such as tokenizer:Qwen/Qwen3-8B, and what a user calls it
 	Name, Title string
 	// What it is, a sentence, and the feature that keeps it
 	About, Feature string
 	// Bytes of its files
 	Size int64
-	// What is wrong with its files, each a sentence; none when they are the ones downloaded
+	// What is wrong with its files, each a sentence. None when they are the ones downloaded
 	Check func() []string
 	// Removes its files
 	Remove func() error
@@ -78,7 +78,7 @@ func keepingPrograms(keepings []Keeping) []Program {
 	return out
 }
 
-// Removes keepings, each told as it goes; whether every one was removed
+// Removes keepings, each told as it goes. Whether every one was removed
 func removeKeepings(keepings []Keeping, r Reporter) bool {
 	ok := true
 	for _, k := range keepings {
@@ -95,7 +95,7 @@ func removeKeepings(keepings []Keeping, r Reporter) bool {
 	return ok
 }
 
-// Checks keepings, each told as it goes; whether every one is whole
+// Checks keepings, each told as it goes. Whether every one is whole
 func checkKeepings(keepings []Keeping, r Reporter) bool {
 	ok := true
 	for _, k := range keepings {
@@ -104,7 +104,7 @@ func checkKeepings(keepings []Keeping, r Reporter) bool {
 			problems = k.Check()
 		}
 		if len(problems) == 0 {
-			r.Line(k.Title+" is whole.", ToneGood)
+			r.Line(k.Title+" is intact.", ToneGood)
 			continue
 		}
 		ok = false

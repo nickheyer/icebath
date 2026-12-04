@@ -27,9 +27,9 @@ func Register(host *security.Security, graph *msgraph.Graph) {
 
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "msgraph.files", Title: "Secrets of Microsoft Graph", Run: c.files},
+		{Name: "msgraph.files", Title: "Microsoft Graph secrets", Run: c.files},
 		{Name: "msgraph.secret", Title: "Notification secret", Run: secret},
-		{Name: "msgraph.data", Title: "Resource data of Microsoft Graph", Run: c.data},
+		{Name: "msgraph.data", Title: "Microsoft Graph resource data", Run: c.data},
 	}
 }
 
@@ -53,10 +53,10 @@ func (c checks) files(_ context.Context, cfg *config.Config) ([]security.Finding
 			continue
 		}
 		out = append(out, security.Finding{Key: path, Severity: security.High,
-			Title: "Others may " + reach.Said() + " the secrets of Microsoft Graph in " + path,
-			About: reach.Subject() + " may " + reach.Said() + " it. It holds the secret of each subscription, with which anyone can post " +
-				"notifications as Microsoft and start the work of the features that take them, and the keys that decrypt resource data.",
-			Fix: "Make it readable by your user alone.", Repairs: "Makes " + path + " readable and changeable by its owner alone.",
+			Title: "Others may " + reach.Said() + " the Microsoft Graph secrets in " + path,
+			About: reach.Subject() + " may " + reach.Said() + " it. It has each subscription's secret, which lets anyone post " +
+				"notifications as Microsoft and trigger the features that receive them, and the keys that decrypt resource data.",
+			Fix: "Make it readable only by your user.", Repairs: "Makes " + path + " readable and writable only by its owner.",
 			Repair: func(context.Context) (string, error) {
 				if err := security.Private(path); err != nil {
 					return "", err
@@ -73,15 +73,15 @@ func secret(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if value == "" || len(value) >= shortest {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "The Notification secret of Microsoft Graph is short",
-		About:   "Every subscription carries it, and whoever guesses it can post notifications as Microsoft to the receiver.",
-		Fix:     "Clear Notification secret under Microsoft Graph, so each subscription gets a long secret of its own.",
-		Repairs: "Clears Notification secret, so subscriptions made from now on carry a secret of their own.",
+	return []security.Finding{{Severity: security.Medium, Title: "The Microsoft Graph Notification secret is short",
+		About:   "Every subscription uses it, and anyone who guesses it can post notifications as Microsoft to the receiver.",
+		Fix:     "Clear Notification secret under Microsoft Graph, so each subscription gets its own long secret.",
+		Repairs: "Clears Notification secret, so new subscriptions get their own secret.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(msgraphconfig.ClientState, ""); err != nil {
 				return "", err
 			}
-			return "Each subscription made from now on carries a long secret of its own.", nil
+			return "Each new subscription gets its own long secret.", nil
 		}}}, nil
 }
 
@@ -97,7 +97,7 @@ func (c checks) data(_ context.Context, cfg *config.Config) ([]security.Finding,
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.Low, Title: "Microsoft Graph sends what changes to this computer",
-		About: "The subscriptions of " + strings.Join(titles, ", ") + " carry the changed resource itself, decrypted here and handed to " +
-			"the agent, so what it holds reaches the model of the profile.",
-		Fix: "Turn Resource data off on those that need only to be told something changed."}}, nil
+		About: "The subscriptions for " + strings.Join(titles, ", ") + " include the changed resource itself, which is decrypted here and " +
+			"given to the agent, so its contents reach the profile's model.",
+		Fix: "Turn Resource data off for subscriptions that only need a change notice."}}, nil
 }

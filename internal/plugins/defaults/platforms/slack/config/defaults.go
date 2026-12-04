@@ -10,7 +10,7 @@ import (
 
 // What of access Slack has: channels with threads, names people call the bot by, and other bots
 var Shape = access.Shape{Env: "SLACK", Groups: true, Mentions: true, Bots: true,
-	ID: "a member ID or email address; use Copy member ID in a profile to get the ID"}
+	ID: "a member ID or email address (use Copy member ID in a profile to get the ID)"}
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{

@@ -55,7 +55,7 @@ func compact(name string) string {
 	return b.String()
 }
 
-// Text that leaves this computer, such as a report a person pastes or uploads: every secret the caller knows by its value wherever it
+// Text that leaves this computer, such as a report a user pastes or uploads: every secret the caller knows by its value wherever it
 // stands, every token the patterns know masked by a marker that keeps nothing of it, the values of secret named assignments, secret flags
 // of command lines and their values, cookies and every header that carries a credential, credential parameters of addresses as written
 // and percent encoded, bearer and basic credentials standing alone, and email addresses and phone numbers
@@ -100,7 +100,7 @@ func Shared(text string, known ...string) string {
 	return Personal(text)
 }
 
-// Text that leaves this computer as a person asked for all of it: every secret the caller knows by its value masked wherever it stands,
+// Text that leaves this computer as a user asked for all of it: every secret the caller knows by its value masked wherever it stands,
 // the first step of Shared, and nothing else changed
 func Known(text string, known ...string) string {
 	if text == "" {

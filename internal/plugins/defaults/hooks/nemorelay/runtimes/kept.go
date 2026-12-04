@@ -14,10 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// The plugins file the runtime of the profile reads in place of the person's: the person's own while nothing is kept off and it is there,
-// else a copy of it written beside it, so what it names relative to its folder reads the same, with every plugin kept off taken out. Relay
-// reads an explicit file in place of discovering the user's, so a plugin kept off never reaches it from either. The report is a reading of
-// the person's file, which names the id and manifest of each dynamic plugin; empty for no copy
+// The plugins file the runtime of the profile reads in place of the user's: the user's own while nothing is kept off and it is there,
+// otherwise a copy of it written beside it, so what it names relative to its folder reads the same, with every plugin kept off taken out.
+// Relay reads an explicit file in place of discovering the user's, so a plugin kept off never reaches it from either. The report is a
+// reading of the user's file, which names the id and manifest of each dynamic plugin. Empty for no copy
 func Copied(file, profile string, off []string, report bridge.Report) (string, error) {
 	if len(off) == 0 && fsx.IsFile(file) {
 		return file, nil

@@ -316,7 +316,7 @@ func (s *Session) request(ctx context.Context, msg *Message, out any) error {
 			return nil
 		}
 		if err := json.Unmarshal(resp.Result, out); err != nil {
-			return fmt.Errorf("The answer of the server to %s cannot be read: %w", msg.Method, err)
+			return fmt.Errorf("The server's response to %s cannot be read: %w", msg.Method, err)
 		}
 		return nil
 	case <-ctx.Done():
@@ -484,7 +484,7 @@ const (
 )
 
 // Negotiates the protocol era under the connect timeout: auto tries the handshake first and discover only when the server says it is
-// stateless; stateless the other way round; legacy only the handshake
+// stateless. Stateless the other way round. Legacy only the handshake
 func (s *Session) Negotiate(ctx context.Context, mode string, connectTimeout time.Duration) (*InitializeResult, error) {
 	call := func(step func(context.Context) (*InitializeResult, error)) (*InitializeResult, error) {
 		c, cancel := context.WithTimeout(ctx, connectTimeout)
@@ -604,7 +604,7 @@ func (s *Session) GetPrompt(ctx context.Context, name string, args map[string]st
 // Receives the progress of a running call
 type ProgressFunc func(progress float64, total *float64, message string)
 
-// Calls a tool, asking for progress when given a sink; a browser step the user refused or left unfinished comes back as a tool error
+// Calls a tool, asking for progress when given a sink. A browser step the user refused or left unfinished comes back as a tool error
 func (s *Session) CallTool(ctx context.Context, name string, args map[string]any, progress ProgressFunc) (*CallToolResult, error) {
 	if args == nil {
 		args = map[string]any{}

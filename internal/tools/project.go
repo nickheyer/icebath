@@ -46,7 +46,7 @@ type Project struct {
 	ContextFiles []string
 }
 
-// Nearest folder at or a few above the folder holding a project marker, never the home or the shared temporary folder; empty when none
+// Nearest folder at or a few above the folder holding a project marker, never the home or the shared temporary folder. Empty when none
 // does
 func MarkerRoot(dir string) string {
 	var skipped []string
@@ -72,7 +72,7 @@ func MarkerRoot(dir string) string {
 	return ""
 }
 
-// Root of the project the folder is in, and its git checkout alone: the checkout's top, else the nearest folder with a project marker;
+// Root of the project the folder is in, and its git checkout alone: the checkout's top, otherwise the nearest folder with a project marker;
 // empty outside a project
 func ProjectRoot(dir string) (root, git string) {
 	if git = Worktree(fsx.Resolved(dir)); git != "" {
@@ -153,7 +153,7 @@ func ProjectAt(root string) Project {
 	return out
 }
 
-// What the project the folder is in holds; false outside a project
+// What the project the folder is in holds. false outside a project
 func ProjectOf(dir string) (Project, bool) {
 	root, _ := ProjectRoot(dir)
 	if root == "" {

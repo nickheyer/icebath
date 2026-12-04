@@ -29,7 +29,7 @@ func (r *run) charge(row *sessionsv1.Usage) {
 	if row.GetCostStatus() != "" {
 		r.owing.CostStatus, r.owing.CostSource, r.owing.PricingVersion = row.GetCostStatus(), row.GetCostSource(), row.GetPricingVersion()
 	}
-	// The fastest tier any of the calls ran at, a slow call never taking the place of one at the usual tier or a faster one
+	// The fastest tier any of the calls ran at, a slow call never replacing one at the usual tier or a faster one
 	if first || agentsummary.Rank(row.GetTier()) > agentsummary.Rank(r.owing.Tier) {
 		r.owing.Tier = row.GetTier()
 	}
@@ -44,8 +44,8 @@ func (r *run) charged(message *sessionsv1.Message) {
 	message.Spent, r.owing = r.owing, nil
 }
 
-// The line closing the reply that just ended in the session, for a chat app that shows it: read from the transcript, from the person's
-// message the reply answers on; empty when it gets none or the transcript can't be read
+// The line closing the reply that just ended in the session, for a chat app that shows it: read from the transcript, from the user's
+// message the reply answers on. Empty when it gets none or the transcript can't be read
 func (a *Agent) closingLine(ctx context.Context, session string) string {
 	store, err := a.store()
 	if err != nil {

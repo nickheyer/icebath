@@ -49,8 +49,8 @@ func named(emoji string) (string, bool) {
 	return "", false
 }
 
-// The emoji Mattermost names so: one named here, else the one GitHub gives the name, which the names of Mattermost mostly are, else the
-// name between colons, as Mattermost writes an emoji of the server's own
+// The emoji Mattermost names so: one named here, otherwise the one GitHub gives the name, which the names of Mattermost mostly are,
+// otherwise the name between colons, as Mattermost writes an emoji of the server's own
 func emojiOf(name string) string {
 	if emoji, ok := emojiByName()[name]; ok {
 		return emoji

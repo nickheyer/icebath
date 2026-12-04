@@ -16,7 +16,7 @@ var processSchema = tools.Schema(
 	"Poll, wait on, send input to, or kill terminal(background=true) processes. Completed results remain retrievable by session_id when "+
 		"resuming their owning conversation (up to 7 days, newest 64 results per profile, rolling output tail). poll: status + new output. "+
 		"log: full output, paged. wait: block until exit or timeout (partial output on timeout). write vs submit: submit appends Enter, so use "+
-		"it to answer prompts, while write sends raw bytes and no newline. close: EOF stdin. kill: terminate. list: every process of this conversation. "+
+		"it to answer prompts, while write sends raw bytes and no newline. close: EOF stdin. kill: terminate. list: every process in this conversation. "+
 		"handoff (subagents only): transfer a running process you started to your parent agent, which then receives its completion; `data` = "+
 		"one sentence on its purpose. Subagent-owned processes are otherwise killed when the subagent finishes and their notifications never "+
 		"reach the parent.",

@@ -38,7 +38,7 @@ const (
 // The packs in the order they are listed
 var Names = []string{EGM, Hallmark, Impeccable}
 
-// One pack as a person reads of it
+// One pack as a user reads of it
 type Pack struct {
 	Name  string
 	Title string
@@ -168,7 +168,7 @@ const (
 	HallmarkLint   = "hallmark_lint"
 )
 
-// What a person calls each check, and each way it went
+// What a user calls each check, and each way it went
 var (
 	CheckTitles = map[string]string{ImpeccableEdit: "Impeccable on writes", ImpeccableStop: "Impeccable before replies end",
 		HallmarkLint: "Hallmark lint"}
@@ -249,7 +249,7 @@ func (p *Packs) resolver(cfg *config.Config, scripts string) *engine.Resolver {
 const downloads = "engines.txt"
 
 // Impeccable's engine for the profile, downloaded and checked when none is here and install is asked, a download recorded for the
-// uninstall; what the search passed over, and why none can run
+// uninstall. What the search passed over, and why none can run
 func (p *Packs) Engine(ctx context.Context, cfg *config.Config, install bool) (*engine.Resolver, engine.Engine, []string, error) {
 	resolver, err := p.Resolver(cfg)
 	if err != nil {
@@ -296,7 +296,7 @@ func Downloads(cfg *config.Config) []string {
 }
 
 // One of Hallmark's scripts run on icebath's Node with the arguments, Node installed when it is not there and the profile allows it, or
-// a person asked, which explicit says
+// a user asked, which explicit says
 func (p *Packs) Hallmark(ctx context.Context, cfg *config.Config, explicit bool, script string, args ...string) (*exec.Cmd, error) {
 	rel, err := payload.HallmarkScript(script)
 	if err != nil {
@@ -331,8 +331,8 @@ func (p *Packs) Node() (string, bool) {
 // Folders of skills a project keeps, where Impeccable's own installer puts the skill
 var projectSkills = []string{filepath.Join(".icebath", "skills"), filepath.Join(".agents", "skills")}
 
-// The launcher of Impeccable the checks of a file in the folder run: that of the nearest project above it the profile trusts, else that of
-// the profile's own skills, else the tree's, which runs the engine as icebath finds it
+// The launcher of Impeccable the checks of a file in the folder run: that of the nearest project above it the profile trusts, otherwise
+// that of the profile's own skills, otherwise the tree's, which runs the engine as icebath finds it
 func (p *Packs) Launcher(cfg *config.Config, start string) (string, bool) {
 	rel := filepath.Join("impeccable", "scripts", payload.Launcher())
 	scope := p.skills.Scope(cfg, "")

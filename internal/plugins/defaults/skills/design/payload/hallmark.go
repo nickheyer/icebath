@@ -18,7 +18,7 @@ const (
 var HallmarkScripts = []string{"capture", "imagegen", "install", "install-hook", "lint-hook", "picture", "refcheck", "sloplint",
 	"sloplint-render", "theme"}
 
-// Path below the projects of one of Hallmark's scripts; an error for a script it does not ship
+// Path below the projects of one of Hallmark's scripts. An error for a script it does not ship
 func HallmarkScript(name string) (string, error) {
 	if !slices.Contains(HallmarkScripts, name) {
 		return "", fmt.Errorf("Hallmark ships no script %s.", name)

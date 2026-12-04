@@ -77,7 +77,7 @@ func (v Variant) String() string {
 }
 
 // What is asked of AWS's hosts, and where each ask was read: a variable, the key of an AWS profile, or the switch of the caller's own
-// setting; empty where nothing asked
+// setting. Empty where nothing asked
 type Choice struct {
 	Variant
 	FIPSFrom, DualStackFrom string
@@ -86,9 +86,9 @@ type Choice struct {
 // A service of AWS icebath calls, with the hosts AWS publishes for it
 type Service struct {
 	// Identifier of its configured endpoints, after AWS_ENDPOINT_URL_ in upper case and as the key under a services section of the AWS
-	// config, such as bedrock_runtime; empty for a service whose address nothing configures
+	// config, such as bedrock_runtime. Empty for a service whose address nothing configures
 	ID string
-	// Name a person reads, such as Bedrock Runtime
+	// Name a user reads, such as Bedrock Runtime
 	Title string
 	// First labels of its ordinary hosts and of its FIPS hosts, such as bedrock-runtime and bedrock-runtime-fips
 	Prefix, FIPSPrefix string
@@ -100,7 +100,7 @@ type Service struct {
 	Hosts map[string]map[Variant]string
 }
 
-// Variable that configures the address of the service, such as AWS_ENDPOINT_URL_BEDROCK_RUNTIME; empty for a service of none
+// Variable that configures the address of the service, such as AWS_ENDPOINT_URL_BEDROCK_RUNTIME. Empty for a service of none
 func (s Service) Variable() string {
 	if s.ID == "" {
 		return ""
@@ -141,7 +141,7 @@ func (s Service) host(region string, v Variant) string {
 }
 
 // Region and variant of an address that is a host AWS publishes of the service, a host of a region that differs from the pattern read
-// first, so GovCloud's STS host, its ordinary and its FIPS one, reads as FIPS; false for any other address, one a person configured among
+// first, so GovCloud's STS host, its ordinary and its FIPS one, reads as FIPS. false for any other address, one a user configured among
 // them
 func (s Service) Owns(address string) (string, Variant, bool) {
 	host := strings.ToLower(hostOf(address))
@@ -191,7 +191,7 @@ type Endpoint struct {
 	URL string
 	// Kind of host AWS publishes it as, zero for a configured address
 	Variant Variant
-	// Where a configured address came from, such as AWS_ENDPOINT_URL_BEDROCK_RUNTIME; empty for a host AWS publishes
+	// Where a configured address came from, such as AWS_ENDPOINT_URL_BEDROCK_RUNTIME. Empty for a host AWS publishes
 	Configured string
 }
 
@@ -218,7 +218,7 @@ func (e *EndpointError) Error() string {
 			"the FIPS host %s%s.", s.Title, e.Region, spaced(askedBy(asked, Variant{DualStack: true})), s.host(e.Region, Variant{FIPS: true}),
 			e.ways())
 	}
-	// The kind that is missing: FIPS where the region has no FIPS host at all, else what was asked
+	// The kind that is missing: FIPS where the region has no FIPS host at all, otherwise what was asked
 	v := asked.Variant
 	if v.FIPS && !s.Publishes(e.Region, Variant{FIPS: true}) {
 		v.DualStack = false
@@ -266,7 +266,7 @@ func (s Service) publishing(v Variant) []string {
 	return out
 }
 
-// The way out of a refusal beside the switches: the variable that sends the service to an address of the person's choosing
+// The way out of a refusal beside the switches: the variable that sends the service to an address of the user's choosing
 func (e *EndpointError) ways() string {
 	if variable := e.Service.Variable(); variable != "" {
 		return ", or set " + variable + " to the address to use"
@@ -274,7 +274,7 @@ func (e *EndpointError) ways() string {
 	return ""
 }
 
-// Where each part of the variant was asked, as a sentence; empty when the asks name nowhere
+// Where each part of the variant was asked, as a sentence. Empty when the asks name nowhere
 func askedBy(asked Choice, v Variant) string {
 	var from []string
 	if v.FIPS && asked.FIPSFrom != "" {
@@ -298,7 +298,7 @@ func spaced(sentence string) string {
 	return sentence + " "
 }
 
-// The switches of the variant as a person turns them, such as FIPS hosts
+// The switches of the variant as a user turns them, such as FIPS hosts
 func words(v Variant) string {
 	switch {
 	case v.FIPS && v.DualStack:
@@ -313,13 +313,13 @@ func words(v Variant) string {
 var regionName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
 
 // Address of the service in the region: the configured address when one is given, since AWS's configured endpoints win over FIPS and
-// dual-stack, else the host AWS publishes of the variant asked; an *EndpointError where it publishes none, never another host
+// dual-stack, otherwise the host AWS publishes of the variant asked; an *EndpointError where it publishes none, never another host
 func Resolve(service Service, region string, asked Choice, configured, from string) (Endpoint, error) {
 	region = strings.TrimSpace(region)
 	if configured = strings.TrimRight(strings.TrimSpace(configured), "/"); configured != "" {
 		parsed, err := url.Parse(configured)
 		if err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Host == "" {
-			return Endpoint{}, fmt.Errorf("%s is %s, which is no address with a scheme and a host, such as https://host. Correct it, or remove it "+
+			return Endpoint{}, fmt.Errorf("%s is %s, which is not a URL with a scheme and a host, such as https://host. Correct it, or remove it "+
 				"so icebath uses the host AWS publishes.", from, configured)
 		}
 		return Endpoint{Service: service, Region: region, URL: configured, Configured: from}, nil
@@ -328,7 +328,7 @@ func Resolve(service Service, region string, asked Choice, configured, from stri
 		return Endpoint{}, errors.New("No AWS region is set for " + service.Title + ". Pick one in the provider's settings, or set AWS_REGION.")
 	}
 	if !regionName.MatchString(region) {
-		return Endpoint{}, fmt.Errorf("%q is no AWS region, which is written like us-east-1. Correct the region in the provider's settings or in "+
+		return Endpoint{}, fmt.Errorf("%q is not an AWS region such as us-east-1. Correct the region in the provider's settings or in "+
 			"your AWS settings.", region)
 	}
 	if !service.Publishes(region, asked.Variant) {
@@ -337,7 +337,7 @@ func Resolve(service Service, region string, asked Choice, configured, from stri
 	return Endpoint{Service: service, Region: region, URL: "https://" + service.host(region, asked.Variant), Variant: asked.Variant}, nil
 }
 
-// Switch a variable or a key of an AWS profile sets: true or false in any case, as AWS reads them; an error naming where it was read for
+// Switch a variable or a key of an AWS profile sets: true or false in any case, as AWS reads them. An error naming where it was read for
 // any other value, which is never taken as off
 func Flag(where, value string) (bool, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
@@ -359,15 +359,15 @@ var identityRegions = []string{"us-east-1", "us-east-2", "us-west-1", "us-west-2
 	"eu-south-1", "eu-south-2", "eu-west-1", "eu-west-2", "eu-west-3", "il-central-1", "me-central-1", "me-south-1", "mx-central-1",
 	"sa-east-1", "us-gov-east-1", "us-gov-west-1", "cn-north-1", "cn-northwest-1"}
 
-// AWS STS, which signs in with roles and web identities and says whose keys sign; its FIPS host in GovCloud is its ordinary one
+// AWS STS, which signs in with roles and web identities and says whose keys sign. Its FIPS host in GovCloud is its ordinary one
 var STS = Service{ID: "sts", Title: "AWS STS", Prefix: "sts", FIPSPrefix: "sts-fips", FIPS: identityFIPS, DualStack: identityRegions,
 	Both: identityFIPS, Hosts: map[string]map[Variant]string{"us-gov-east-1": {{FIPS: true}: "sts.us-gov-east-1.amazonaws.com"},
 		"us-gov-west-1": {{FIPS: true}: "sts.us-gov-west-1.amazonaws.com"}}}
 
-// The portal of IAM Identity Center, which gives the keys of an AWS SSO sign-in; its FIPS hosts are dual-stack only
+// The portal of IAM Identity Center, which gives the keys of an AWS SSO sign-in. Its FIPS hosts are dual-stack only
 var SSO = Service{ID: "sso", Title: "the IAM Identity Center portal", Prefix: "portal.sso", FIPSPrefix: "portal.sso-fips",
 	DualStack: identityRegions, Both: identityFIPS}
 
-// IAM Identity Center's OIDC service, which renews an AWS SSO sign-in; its FIPS hosts are dual-stack only
+// IAM Identity Center's OIDC service, which renews an AWS SSO sign-in. Its FIPS hosts are dual-stack only
 var SSOOIDC = Service{ID: "sso_oidc", Title: "IAM Identity Center OIDC", Prefix: "oidc", FIPSPrefix: "oidc-fips", DualStack: identityRegions,
 	Both: identityFIPS}

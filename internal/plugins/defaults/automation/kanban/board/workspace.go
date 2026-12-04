@@ -24,7 +24,7 @@ import (
 )
 
 // What the board tells once on this computer, the first time a task works in a scratch folder
-const scratchTip = "scratch workspaces are ephemeral — they're deleted when the task completes. Use /kanban create --workspace worktree " +
+const scratchTip = "scratch workspaces are ephemeral: they're deleted when the task completes. Use /kanban create --workspace worktree " +
 	"(git worktree) or --workspace dir:/abs/path (existing dir) to preserve worker output."
 
 // Readies the workspace of a claimed task, a worktree made where it is one: the workspace, kept on the task
@@ -69,7 +69,7 @@ func (s *Store) Prepare(ctx context.Context, task Task) (Workspace, error) {
 	return workspace, nil
 }
 
-// Folder of a scratch or dir task: a folder of its own under the board's scratch folder for a scratch task that names none, else the
+// Folder of a scratch or dir task: a folder of its own under the board's scratch folder for a scratch task that names none, otherwise the
 // absolute path it names
 func (s *Store) folderOf(task Task, kind string) (Workspace, error) {
 	path := strings.TrimSpace(task.Workspace.Path)
@@ -77,24 +77,25 @@ func (s *Store) folderOf(task Task, kind string) (Workspace, error) {
 	case path == "" && kind == Scratch:
 		return Workspace{Kind: Scratch, Path: filepath.Join(s.workspaces(), task.ID), Branch: task.Workspace.Branch}, nil
 	case path == "":
-		return Workspace{}, fmt.Errorf("The task %s works in a folder of this computer but names none. Point it at one with /kanban "+
+		return Workspace{}, fmt.Errorf("The task %s uses a local folder workspace but has no folder. Point it at one with /kanban "+
 			"workspace %s dir:<absolute path>.", task.ID, task.ID)
 	}
 	expanded := fsx.ExpandHome(path)
 	if !filepath.IsAbs(expanded) {
-		return Workspace{}, fmt.Errorf("The task %s names the folder %s, which is not an absolute path, so where it lies can't be told. "+
-			"Point it at an absolute one with /kanban workspace %s %s:<absolute path>.", task.ID, path, task.ID, kind)
+		return Workspace{}, fmt.Errorf("The task %s has the folder %s, which is not an absolute path, so it can't be located. "+
+			"Point it at an absolute path with /kanban workspace %s %s:<absolute path>.", task.ID, path, task.ID, kind)
 	}
 	return Workspace{Kind: kind, Path: filepath.Clean(expanded), Branch: task.Workspace.Branch}, nil
 }
 
 // Worktree of a worktree task, made when it is not there yet: at the path the task names, or under .worktrees of the repository it names,
-// of the main folder of its project or of the board's default repository; on the task's branch, else one of its project, else wt/<id>
+// of the main folder of its project or of the board's default repository. On the task's branch, otherwise one of its project, otherwise
+// wt/<id>
 func (s *Store) worktree(ctx context.Context, cfg *config.Config, task Task) (Workspace, error) {
 	branch := cmp.Or(strings.TrimSpace(task.Workspace.Branch), "wt/"+task.ID)
 	// git is handed the branch as a word of its own, which it would read as an option when it starts with a dash
 	if strings.HasPrefix(branch, "-") {
-		return Workspace{}, fmt.Errorf("The task %s names the branch %s, and a branch can't start with a dash. Give it another with "+
+		return Workspace{}, fmt.Errorf("The task %s has the branch %s, and a branch can't start with a dash. Set another with "+
 			"/kanban workspace %s worktree --branch <branch>.", task.ID, branch, task.ID)
 	}
 	path := strings.TrimSpace(task.Workspace.Path)
@@ -115,27 +116,27 @@ func (s *Store) worktree(ctx context.Context, cfg *config.Config, task Task) (Wo
 		}
 		workdir := strings.TrimSpace(board.Workdir)
 		if workdir == "" {
-			return Workspace{}, fmt.Errorf("The task %s works in a git worktree but names no repository, and the board %s has no default "+
-				"repository. Set one with /kanban boards workdir %s <path of a git repository>, or point the task at one with /kanban "+
-				"workspace %s worktree:<absolute path of a repository>.", task.ID, s.slug, s.slug, task.ID)
+			return Workspace{}, fmt.Errorf("The task %s uses a git worktree but has no repository, and the board %s has no default "+
+				"repository. Set one with /kanban boards workdir %s <git repository path>, or point the task at one with /kanban "+
+				"workspace %s worktree:<absolute repository path>.", task.ID, s.slug, s.slug, task.ID)
 		}
 		anchor := fsx.ExpandHome(workdir)
 		if !filepath.IsAbs(anchor) {
-			return Workspace{}, fmt.Errorf("The default repository %s of the board %s is not an absolute path. Set an absolute one with "+
-				"/kanban boards workdir %s <path of a git repository>.", workdir, s.slug, s.slug)
+			return Workspace{}, fmt.Errorf("The default repository %s for the board %s is not an absolute path. Set an absolute path with "+
+				"/kanban boards workdir %s <git repository path>.", workdir, s.slug, s.slug)
 		}
 		repo := s.checkoutOf(ctx, cfg, anchor).top
 		if repo == "" {
-			return Workspace{}, fmt.Errorf("The task %s works in a git worktree, but the default repository %s of the board %s is not "+
-				"inside a git repository. Set another with /kanban boards workdir %s <path of a git repository>.", task.ID, workdir, s.slug,
+			return Workspace{}, fmt.Errorf("The task %s uses a git worktree, but the default repository %s for the board %s is not "+
+				"inside a git repository. Set another with /kanban boards workdir %s <git repository path>.", task.ID, workdir, s.slug,
 				s.slug)
 		}
 		return s.anchored(ctx, cfg, repo, task.ID, branch)
 	}
 	requested := filepath.Clean(fsx.ExpandHome(path))
 	if !filepath.IsAbs(requested) {
-		return Workspace{}, fmt.Errorf("The task %s names the worktree path %s, which is not an absolute path. Point it at an absolute "+
-			"one with /kanban workspace %s worktree:<absolute path>.", task.ID, path, task.ID)
+		return Workspace{}, fmt.Errorf("The task %s has the worktree path %s, which is not an absolute path. Point it at an absolute "+
+			"path with /kanban workspace %s worktree:<absolute path>.", task.ID, path, task.ID)
 	}
 	resolved := fsx.Resolved(requested)
 	if fsx.Exists(requested) {
@@ -164,8 +165,8 @@ func (s *Store) worktree(ctx context.Context, cfg *config.Config, task Task) (Wo
 	}
 	repo := s.repoAbove(ctx, cfg, filepath.Dir(requested))
 	if repo == "" {
-		return Workspace{}, fmt.Errorf("The task %s names the worktree path %s, which is neither inside a git repository nor the top of "+
-			"one. Point it at one with /kanban workspace %s worktree:<path of a git repository>.", task.ID, path, task.ID)
+		return Workspace{}, fmt.Errorf("The task %s has the worktree path %s, which is neither inside a git repository nor a repository "+
+			"root. Point it at one with /kanban workspace %s worktree:<git repository path>.", task.ID, path, task.ID)
 	}
 	if err := s.ensureTree(ctx, cfg, repo, requested, branch); err != nil {
 		return Workspace{}, err
@@ -183,7 +184,7 @@ func (s *Store) anchored(ctx context.Context, cfg *config.Config, repo, id, bran
 }
 
 // Makes the target a linked worktree of the repository on the branch, from HEAD on a new branch or on the branch that is there already,
-// what a failed try made swept again; nothing when the target is the top of a linked worktree of the repository already
+// what a failed try made swept again. Nothing when the target is the top of a linked worktree of the repository already
 func (s *Store) ensureTree(ctx context.Context, cfg *config.Config, repo, target, branch string) error {
 	common := s.checkoutOf(ctx, cfg, repo).common
 	if fsx.Exists(target) {
@@ -209,7 +210,7 @@ func (s *Store) ensureTree(ctx context.Context, cfg *config.Config, repo, target
 		if failure, ok := errors.AsType[*os.PathError](err); ok {
 			why = failure.Err.Error()
 		}
-		return fmt.Errorf("The worktree %s could not be made, as the folder %s can't be made there: %s Move what is in its way.", target,
+		return fmt.Errorf("The worktree %s could not be created because the folder %s can't be created there: %s Move the blocking file or folder.", target,
 			filepath.Dir(target), strs.Sentence(why))
 	}
 	// The tree folder of the repository is kept out of its own status, as the worktrees host keeps it for the trees it makes there
@@ -254,7 +255,7 @@ func (s *Store) runGit(ctx context.Context, cfg *config.Config, dir string, limi
 	args ...string) (runner.Ran, error) {
 	host := s.boards.Host()
 	if host == nil {
-		return runner.Ran{Code: -1}, errors.New("Nothing runs programs in this icebath, so git did not run.")
+		return runner.Ran{Code: -1}, errors.New("This icebath can't run programs, so git did not run.")
 	}
 	quiet := map[string]string{"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never", "GIT_PAGER": "cat", "PAGER": "cat",
 		"GIT_EDITOR": "true"}
@@ -269,7 +270,7 @@ func (s *Store) runGit(ctx context.Context, cfg *config.Config, dir string, limi
 func (s *Store) repoGit(ctx context.Context, cfg *config.Config, repo string, limit time.Duration, args ...string) (runner.Ran, error) {
 	env := git.RepoEnv(ctx, nil, repo)
 	if env == nil {
-		return runner.Ran{Code: -1}, errors.New("The filter settings of the repository could not be read with certainty, so git did not " +
+		return runner.Ran{Code: -1}, errors.New("The repository's filter settings could not be read reliably, so git did not " +
 			"change it.")
 	}
 	settings := map[string]string{}
@@ -291,7 +292,7 @@ func (s *Store) gitOut(ctx context.Context, cfg *config.Config, dir string, args
 }
 
 // Where a folder lies in git, each part with its links resolved: the top of its checkout, the git folder of that checkout and the folder
-// of the objects of its repository; empty outside a checkout
+// of the objects of its repository. Empty outside a checkout
 type checkout struct {
 	top, own, common string
 }
@@ -325,14 +326,14 @@ func (s *Store) hasBranch(ctx context.Context, cfg *config.Config, repo, branch 
 	return err == nil
 }
 
-// Whether the repository has no commit yet for a new branch to start from, as git tells it; false while git can't tell
+// Whether the repository has no commit yet for a new branch to start from, as git tells it. false while git can't tell
 func (s *Store) headless(ctx context.Context, cfg *config.Config, repo string) bool {
 	ran, err := s.runGit(ctx, cfg, repo, 30*time.Second, nil, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	return err != nil && ran.Code == 1
 }
 
 // Refusal of a new branch git can't make beside the branches of the repository: a branch there is named by a leading part of it, such as
-// payments beside payments/t_1a2b3c4d, or lies inside its name; nil when neither is so
+// payments beside payments/t_1a2b3c4d, or lies inside its name. nil when neither is so
 func (s *Store) beside(ctx context.Context, cfg *config.Config, repo, target, branch string) error {
 	parts := strings.Split(branch, "/")
 	for i := 1; i < len(parts); i++ {
@@ -352,7 +353,7 @@ func (s *Store) beside(ctx context.Context, cfg *config.Config, repo, target, br
 	return nil
 }
 
-// Top of the repository the nearest folder of the path that is there lies in, looking further up while one is not; empty when none is
+// Top of the repository the nearest folder of the path that is there lies in, looking further up while one is not. Empty when none is
 func (s *Store) repoAbove(ctx context.Context, cfg *config.Config, path string) string {
 	current := fsx.Resolved(nearestExisting(path))
 	for {
@@ -410,7 +411,7 @@ func ignoreWorktrees(repo string) {
 	}
 }
 
-// Tells once on this computer, in the log and on the task, that a scratch workspace goes when its task is done; the icebath that makes
+// Tells once on this computer, in the log and on the task, that a scratch workspace goes when its task is done. The icebath that makes
 // the mark first tells it
 func (s *Store) tip(ctx context.Context, id string) {
 	mark, err := os.OpenFile(filepath.Join(s.boards.root(), "scratch-tip"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
@@ -451,13 +452,13 @@ func (s *Store) cleanup(ctx context.Context, id string) {
 	s.sweepParents(ctx, id)
 }
 
-// Whether the status is one no worker runs in again unless a person reopens the task
+// Whether the status is one no worker runs in again unless a user reopens the task
 func doneOrArchived(status string) bool {
 	return status == Done || status == Archived
 }
 
 // Folder the board removes once the task is done: its scratch folder, the one of its own under the board's scratch folder for a scratch
-// task that keeps none, or its worktree; empty for a folder of this computer the task names, which is never removed
+// task that keeps none, or its worktree. Empty for a folder of this computer the task names, which is never removed
 func (s *Store) removable(task Task) string {
 	path := strings.TrimSpace(task.Workspace.Path)
 	switch kind := cmp.Or(task.Workspace.Kind, Scratch); {
@@ -502,7 +503,7 @@ func (s *Store) sweep(ctx context.Context, task Task, path string) {
 	}
 	if !s.managed(path) {
 		log.Warn().Str("task", task.ID).Str("workspace", path).
-			Msg("A scratch workspace outside the scratch folder of every board was kept rather than removed")
+			Msg("A scratch workspace outside every board's scratch folder was kept rather than removed")
 		return
 	}
 	if s.deferred(ctx, task.ID, path) {
@@ -537,7 +538,7 @@ func (s *Store) sweepParents(ctx context.Context, id string) {
 
 // Removes the linked worktree of a finished task when the workspace is the whole tree and it holds no change, no commit that is not pushed
 // but those on the branch of a task of a project, which the board keeps, and nothing else no branch keeps, as the worktrees host removes a
-// tree its session is done with, then its branch when the board named it for a task of no project; any doubt keeps the tree
+// tree its session is done with, then its branch when the board named it for a task of no project. Any doubt keeps the tree
 func (s *Store) removeTree(ctx context.Context, cfg *config.Config, task Task, path string, at checkout) {
 	tree := fsx.Resolved(path)
 	if filepath.Base(at.common) != ".git" || at.top != tree {
@@ -552,16 +553,16 @@ func (s *Store) removeTree(ctx context.Context, cfg *config.Config, task Task, p
 		s.branchOf(ctx, cfg, tree) == strings.TrimSpace(task.Workspace.Branch)
 	if worktrees.Dirty(tree, repo, 10*time.Second) || !kept && worktrees.Unpushed(tree, 10*time.Second) {
 		log.Info().Str("task", task.ID).Str("workspace", path).
-			Msg("Preserving the worktree of a finished task: it holds changes or commits that are not pushed")
+			Msg("Preserving a finished task's worktree: it has unpushed changes or commits")
 		return
 	}
 	if blocked := worktrees.Blocked(tree); blocked != nil {
-		log.Info().Str("task", task.ID).Str("workspace", path).Msg("Preserving the worktree of a finished task: " + blocked.Reason)
+		log.Info().Str("task", task.ID).Str("workspace", path).Msg("Preserving a finished task's worktree: " + blocked.Reason)
 		return
 	}
 	// icebath never changes its own folder, which every part of it shares: a tree it stands in stays
 	if cwd, err := os.Getwd(); err == nil && fsx.Within(fsx.Resolved(cwd), tree) {
-		log.Warn().Str("task", task.ID).Str("workspace", path).Msg("Preserving the worktree of a finished task: icebath runs inside it")
+		log.Warn().Str("task", task.ID).Str("workspace", path).Msg("Preserving a finished task's worktree: icebath runs inside it")
 		return
 	}
 	s.releaseTree(tree)
@@ -592,7 +593,7 @@ func (s *Store) releaseTree(path string) {
 }
 
 // Whether the workspace of the task must stay for now because another unfinished task of a board of this computer works in it, it can't
-// be told whether one does, or a feature still needs it; recorded on the task when so
+// be told whether one does, or a feature still needs it. Recorded on the task when so
 func (s *Store) deferred(ctx context.Context, id, path string) bool {
 	reason, why := s.sharedBy(ctx, id, path), ""
 	if reason == "" && s.boards.trees != nil {
@@ -621,7 +622,7 @@ func (s *Store) deferred(ctx context.Context, id, path string) bool {
 }
 
 // Why another task may still work in the folder: shared when an unfinished task of this board or another works in it or in a folder inside
-// it, unknown when a board can't be read; empty when none does. A board that has no file yet has no task and is not made for the look
+// it, unknown when a board can't be read. Empty when none does. A board that has no file yet has no task and is not made for the look
 func (s *Store) sharedBy(ctx context.Context, id, path string) string {
 	key := fsx.Resolved(path)
 	uses := func(store *Store, skip string) (bool, error) {
@@ -650,7 +651,7 @@ func (s *Store) sharedBy(ctx context.Context, id, path string) string {
 	}
 	used, err := uses(s, id)
 	if err != nil {
-		log.Warn().Str("task", id).Err(err).Msg("Cannot read the workspaces of the unfinished tasks of the board")
+		log.Warn().Str("task", id).Err(err).Msg("Cannot read the workspaces for the board's unfinished tasks")
 		return "unknown"
 	}
 	if used {
@@ -716,7 +717,7 @@ func (s *Store) preserve(ctx context.Context, task Task, artifacts []string, by 
 		return nil, nil
 	}
 	root := fsx.Resolved(workspace)
-	// Every artifact is read through the workspace opened once, so no link put in the way while it is read leads outside it; a workspace
+	// Every artifact is read through the workspace opened once, so no link put in the way while it is read leads outside it. A workspace
 	// that is gone has none to read
 	folder, err := os.OpenRoot(root)
 	if err == nil {
@@ -813,7 +814,7 @@ func (r *artifactReader) Read(p []byte) (int, error) {
 	n, err := r.reader.Read(p)
 	if r.read += int64(n); r.read > AttachmentLimit {
 		r.over = true
-		return n, errors.New("The artifact grew beyond the most an attachment holds.")
+		return n, errors.New("The artifact grew past the attachment size limit.")
 	}
 	return n, err
 }

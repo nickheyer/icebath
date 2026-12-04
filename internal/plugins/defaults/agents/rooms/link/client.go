@@ -45,7 +45,7 @@ type Seat struct {
 
 // Makes the call with the grant of the seat
 func (s Seat) call(ctx context.Context, call peers.Call, out any) error {
-	call.Auth, call.Env, call.Name = Scheme+" "+s.Grant, s.Env, "The icebath of the member"
+	call.Auth, call.Env, call.Name = Scheme+" "+s.Grant, s.Env, "The member's icebath"
 	return peers.Exchange(ctx, s.URL, call, out)
 }
 
@@ -80,13 +80,13 @@ func Invite(ctx context.Context, target peers.Target, invitation Invitation) (In
 		return Invited{}, err
 	}
 	if invited.Grant == "" {
-		return Invited{}, fmt.Errorf("The peer %s gave no grant of the seat.", target)
+		return Invited{}, fmt.Errorf("The peer %s did not return a seat grant.", target)
 	}
 	if err := invited.Catalog.Check(); err != nil {
 		return Invited{}, err
 	}
 	if invited.Catalog.Policy.Profile != invited.Profile {
-		return Invited{}, fmt.Errorf("The peer %s gave the seat of one profile and told of another.", target)
+		return Invited{}, fmt.Errorf("The peer %s granted the seat for one profile but described another.", target)
 	}
 	return invited, nil
 }
@@ -110,7 +110,7 @@ func (s Seat) Refresh(ctx context.Context) (Invited, error) {
 		return Invited{}, err
 	}
 	if renewed.Grant == "" {
-		return Invited{}, errors.New("The icebath of the member gave no renewed grant.")
+		return Invited{}, errors.New("The member's icebath did not return a renewed grant.")
 	}
 	return renewed, renewed.Catalog.Check()
 }
@@ -128,7 +128,7 @@ type held struct {
 }
 
 // Hands one file of a reply to the icebath of the member before the reply is asked for, in chunks from what it holds already, the whole
-// checked against its digest there; a file whose chunks it lost the place of is offered again a few times
+// checked against its digest there. A file whose chunks it lost the place of is offered again a few times
 func (s Seat) Send(ctx context.Context, file Handed, data []byte) error {
 	var got held
 	for range sendTries {
@@ -136,7 +136,7 @@ func (s Seat) Send(ctx context.Context, file Handed, data []byte) error {
 			return err
 		}
 		if got.ID == "" || got.Received < 0 || got.Received > file.Size {
-			return errors.New("The icebath of the member answered the offer of a file in a way that does not follow.")
+			return errors.New("The member's icebath sent an invalid answer to a file offer.")
 		}
 		lost := false
 		for !got.Complete && !lost {
@@ -155,7 +155,7 @@ func (s Seat) Send(ctx context.Context, file Handed, data []byte) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("The icebath of the member kept losing its place in %s, which was not handed over.", file.Name)
+	return fmt.Errorf("The member's icebath kept losing its position in %s, so the file was not transferred.", file.Name)
 }
 
 // A file a reply shared at the icebath of the member, as its status lists it
@@ -171,7 +171,7 @@ type Shared struct {
 // The bytes of a file a reply shared, pulled in chunks and checked against its digest
 func (s Seat) Pull(ctx context.Context, file Shared) ([]byte, error) {
 	if file.Size <= 0 || file.Size > room.MaxFileBytes || !digest(file.SHA256) {
-		return nil, fmt.Errorf("The icebath of the member listed %s in a way that does not follow.", file.Name)
+		return nil, fmt.Errorf("The member's icebath sent an invalid listing for %s.", file.Name)
 	}
 	data := make([]byte, 0, file.Size)
 	for int64(len(data)) < file.Size {
@@ -184,12 +184,12 @@ func (s Seat) Pull(ctx context.Context, file Shared) ([]byte, error) {
 		}
 		piece, err := base64.StdEncoding.DecodeString(chunk.Data)
 		if err != nil || len(piece) == 0 || int64(len(data)+len(piece)) > file.Size {
-			return nil, fmt.Errorf("The icebath of the member sent %s in pieces that do not follow.", file.Name)
+			return nil, fmt.Errorf("The member's icebath sent %s in out-of-order pieces.", file.Name)
 		}
 		data = append(data, piece...)
 	}
 	if PromptDigest(string(data)) != file.SHA256 {
-		return nil, fmt.Errorf("%s came with another sha256 digest than it was listed with.", file.Name)
+		return nil, fmt.Errorf("%s does not match its listed sha256 digest.", file.Name)
 	}
 	return data, nil
 }
@@ -208,7 +208,7 @@ func (s Seat) Dispatch(ctx context.Context, dispatch Dispatch) (Admitted, error)
 		return Admitted{}, err
 	}
 	if !identifier(admitted.Run) {
-		return Admitted{}, errors.New("The icebath of the member took the reply but named no run of it.")
+		return Admitted{}, errors.New("The member's icebath accepted the reply but did not return a run id.")
 	}
 	return admitted, nil
 }

@@ -21,7 +21,7 @@ type Seat struct {
 // another. A member keeps one session for a room, so each reply finds what the member did for the ones before. ErrInvalid for a session
 // that answers for another member, ErrNoRoom for a room that is gone or disbanded
 func (s *Store) Seat(ctx context.Context, room, member, session string) error {
-	if err := exact(member, "id of a member"); err != nil {
+	if err := exact(member, "member id"); err != nil {
 		return err
 	}
 	if session == "" {
@@ -67,7 +67,7 @@ func (s *Store) Session(ctx context.Context, room, member string) (string, error
 	return session, err
 }
 
-// Room and member the session answers for, which is how a tool or the prompt of a session knows the room it is in; false for a session
+// Room and member the session answers for, which is how a tool or the prompt of a session knows the room it is in. false for a session
 // of no room, or of a room that is gone
 func (s *Store) Seated(ctx context.Context, session string) (room, member string, ok bool, err error) {
 	err = s.read(ctx, func(q sqlitex.Querier) error {

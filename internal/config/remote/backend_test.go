@@ -94,7 +94,7 @@ func TestMoveIsOneChange(t *testing.T) {
 	if !reflect.DeepEqual(servers, map[string]any{"three": moved, "two": map[string]any{"command": "go"}}) {
 		t.Fatalf("renamed, the servers are %v", servers)
 	}
-	// A name another entry has is refused, and an entry that is not there moves nothing; neither sends a change
+	// A name another entry has is refused, and an entry that is not there moves nothing. Neither sends a change
 	if err := profile.Move(ctx, "net.servers.three", "net.servers.two"); err == nil {
 		t.Fatal("renamed over another entry")
 	}

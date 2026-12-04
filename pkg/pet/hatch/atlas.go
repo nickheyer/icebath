@@ -36,7 +36,7 @@ var RowSpecs = []RowSpec{
 	{"failed", 5, 8}, {"waiting", 6, 6}, {"running", 7, 6}, {"review", 8, 6},
 }
 
-// Rows the second layout of petdex adds: the sixteen ways the pet looks, up first and on clockwise, eight to a row; and the cell of the
+// Rows the second layout of petdex adds: the sixteen ways the pet looks, up first and on clockwise, eight to a row. And the cell of the
 // idle row that holds its neutral frame facing front, as pet.Sheet reads them
 var LookSpecs = []RowSpec{{"look-1-8", 9, 8}, {"look-9-16", 10, 8}}
 
@@ -151,8 +151,8 @@ func removeMasked(rgba *image.NRGBA, mask []bool) *image.NRGBA {
 }
 
 // Picture with its flat background keyed out: a picture that has a real transparent background only has the holes in its subject
-// mended; a vivid key, such as the magenta or green the prompts ask for, is cleared wherever it is; any other is cleared from the border
-// inward. The key is the one given, else the color most of the four corners have
+// mended. A vivid key, such as the magenta or green the prompts ask for, is cleared wherever it is. Any other is cleared from the border
+// inward. The key is the one given, otherwise the color most of the four corners have
 func RemoveBackground(img *image.NRGBA, chromaKey *[3]int, threshold float64) *image.NRGBA {
 	rgba := copyImage(img)
 	w, h := size(rgba)
@@ -524,7 +524,7 @@ func mergeRelatedBoxes(boxes []Box) []Box {
 	return boxes
 }
 
-// Frames of a strip as its subjects in reading order, each with room around it; nil when the strip has fewer subjects than frames, or
+// Frames of a strip as its subjects in reading order, each with room around it. nil when the strip has fewer subjects than frames, or
 // when padding is asked for and one lacks room around it. Lines drawn across the strip are cleared for a second try
 func componentCrops(strip *image.NRGBA, frameCount int, requirePadding bool) []*image.NRGBA {
 	attempt := func(source *image.NRGBA) []*image.NRGBA {
@@ -591,7 +591,7 @@ func severExpectedGutters(strip *image.NRGBA, frameCount int) *image.NRGBA {
 // A slot with its subject kept and what spills in from beside it left out
 func cleanSlot(img *image.NRGBA) *image.NRGBA { return dropSideBleed(isolateSlotSubject(img)) }
 
-// Frames of a strip as slots of equal width, each cleaned on its own; nil when padding is asked for and one lacks room around it
+// Frames of a strip as slots of equal width, each cleaned on its own. nil when padding is asked for and one lacks room around it
 func slotCrops(strip *image.NRGBA, frameCount int, requirePadding bool) []*image.NRGBA {
 	w, h := size(strip)
 	frames := make([]*image.NRGBA, frameCount)
@@ -725,7 +725,7 @@ const (
 	Lenient = "auto"
 )
 
-// Frames of a drawn strip of one row: its background keyed out, then its subjects with room around them, else equal slots with room;
+// Frames of a drawn strip of one row: its background keyed out, then its subjects with room around them, otherwise equal slots with room;
 // a strict cut stops there, a lenient one goes on to subjects without room, then to the columns its gaps give. Fitted to cells when fit
 func ExtractStripFrames(data []byte, frameCount int, method string, fit bool) ([]*image.NRGBA, error) {
 	loaded, err := decode(data)
@@ -759,7 +759,8 @@ func ExtractStripFrames(data []byte, frameCount int, method string, fit bool) ([
 	return out, nil
 }
 
-// Frames of a strip by the last means: the columns its gaps give, its expected gaps cut first where they give too few, else equal slots
+// Frames of a strip by the last means: the columns its gaps give, its expected gaps cut first where they give too few, otherwise equal
+// slots
 func salvageFrames(strip *image.NRGBA, frameCount int) []*image.NRGBA {
 	source, ranges := strip, frameXRanges(strip, frameCount)
 	if ranges == nil {
@@ -893,7 +894,7 @@ func NormalizeCells(framesByState []StateFrames, pad int) map[string][]*image.NR
 	return out
 }
 
-// One frame of a picture on its own, its background keyed out: fitted to a cell when fit, else left for NormalizeCells
+// One frame of a picture on its own, its background keyed out: fitted to a cell when fit, otherwise left for NormalizeCells
 func SingleFrame(data []byte, fit bool) (*image.NRGBA, error) {
 	loaded, err := decode(data)
 	if err != nil {
@@ -1027,7 +1028,7 @@ func checkAtlasCells(atlas *image.NRGBA, looking bool) ([]string, []string, []st
 			maxW, maxH = max(maxW, b[2]-b[0]), max(maxH, b[3]-b[1])
 		}
 		if isMultiPoseOutlier(maxW, maxH, medW, medH) {
-			errs = append(errs, fmt.Sprintf("state '%s' has a frame of several poses", sb.state))
+			errs = append(errs, fmt.Sprintf("state '%s' has a frame with several poses", sb.state))
 		}
 		collapsed := medW < max(32, roundHalfEven(float64(globalW)*0.42)) || medH < max(40, roundHalfEven(float64(globalH)*0.50))
 		if globalW != 0 && globalH != 0 && collapsed {

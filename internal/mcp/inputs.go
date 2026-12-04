@@ -131,7 +131,7 @@ func (s *Session) callWithInputs(ctx context.Context, method string, params map[
 		}
 		if len(raw) > 0 {
 			if err := json.Unmarshal(raw, &head); err != nil {
-				return fmt.Errorf("The answer of the server to %s cannot be read: %w", method, err)
+				return fmt.Errorf("The server's response to %s cannot be read: %w", method, err)
 			}
 		}
 		switch head.ResultType {
@@ -140,12 +140,12 @@ func (s *Session) callWithInputs(ctx context.Context, method string, params map[
 				return nil
 			}
 			if err := json.Unmarshal(raw, out); err != nil {
-				return fmt.Errorf("The answer of the server to %s cannot be read: %w", method, err)
+				return fmt.Errorf("The server's response to %s cannot be read: %w", method, err)
 			}
 			return nil
 		case "input_required":
 		default:
-			return fmt.Errorf("The MCP server %s answered %s with a result of the kind “%s”, which icebath does not know.", s.opts.Name, method, head.ResultType)
+			return fmt.Errorf("The MCP server %s answered %s with the unknown result type “%s”.", s.opts.Name, method, head.ResultType)
 		}
 		if round+1 >= inputRounds {
 			return fmt.Errorf("The MCP server %s still asked for more input after %d rounds of %s.", s.opts.Name, inputRounds, method)
@@ -166,7 +166,7 @@ func (s *Session) fulfill(ctx context.Context, method string, raw json.RawMessag
 		State *string `json:"requestState"`
 	}
 	if err := json.Unmarshal(raw, &asked); err != nil {
-		return nil, fmt.Errorf("The request of the server for input to %s cannot be read: %w", method, err)
+		return nil, fmt.Errorf("The server's input request for %s cannot be read: %w", method, err)
 	}
 	if len(asked.Requests) == 0 && asked.State == nil {
 		return nil, fmt.Errorf("The MCP server %s asked for input to %s without saying what it needs.", s.opts.Name, method)

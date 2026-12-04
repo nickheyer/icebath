@@ -24,7 +24,7 @@ func shape(call *provider.Call) (map[string]any, map[string]any) {
 }
 
 // Prompt caching over the Anthropic Messages API, with blocks marked as Anthropic places them, except for MiniMax-M3, which refuses the
-// markers; nothing decided over any other API
+// markers. Nothing decided over any other API
 func caching(model string, mode provider.APIMode) (bool, bool, bool) {
 	if mode != provider.ModeAnthropicMessages {
 		return false, false, false

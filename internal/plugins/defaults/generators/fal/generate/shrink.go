@@ -117,7 +117,7 @@ func opaque(img image.Image) bool {
 	return true
 }
 
-// Copy of the picture fitted into a square of the side, its aspect kept; as large as it is when it fits already
+// Copy of the picture fitted into a square of the side, its aspect kept. As large as it is when it fits already
 func fit(img image.Image, side int) *image.NRGBA {
 	bounds := img.Bounds()
 	w, h := bounds.Dx(), bounds.Dy()

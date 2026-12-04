@@ -22,7 +22,7 @@ func TestARunItsIcebathLeftIsJudgedCut(t *testing.T) {
 		{"cut once its reply began is not known", cutOff, true, 0, false, mail.Ambiguous},
 		{"stopped as icebath stopped before its reply began waits again", runner.Reply{Stopped: true, Halt: runner.HaltShutdown}, false, 0,
 			true, ""},
-		{"stopped by a person is cancelled", runner.Reply{Stopped: true, Halt: runner.HaltAsked, Failure: "Stopped."}, true, 0, false,
+		{"stopped by a user is cancelled", runner.Reply{Stopped: true, Halt: runner.HaltAsked, Failure: "Stopped."}, true, 0, false,
 			mail.Cancelled},
 		{"answered is settled", runner.Reply{Text: "Hello."}, true, 0, false, mail.Settled},
 	} {

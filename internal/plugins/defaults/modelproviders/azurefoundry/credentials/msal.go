@@ -135,7 +135,7 @@ func mergeHeaders(maps ...map[string]string) map[string]string {
 	return out
 }
 
-// Waits what the service asked, else 0.8 seconds doubled for each failure after the first, at most two minutes
+// Waits what the service asked, otherwise 0.8 seconds doubled for each failure after the first, at most two minutes
 func backoff(ctx context.Context, history int, asked time.Duration) error {
 	wait := asked
 	if wait <= 0 && history > 1 {
@@ -240,7 +240,7 @@ func (a *confidential) discover(ctx context.Context) error {
 	return nil
 }
 
-// Token of the client credentials grant: the one kept while it is fresh, else a new one; a token past its refresh_on is kept when its
+// Token of the client credentials grant: the one kept while it is fresh, otherwise a new one. A token past its refresh_on is kept when its
 // renewal fails
 func (a *confidential) token(ctx context.Context, scopes []string) (token, error) {
 	a.mu.Lock()
@@ -262,7 +262,7 @@ func (a *confidential) token(ctx context.Context, scopes []string) (token, error
 	return fresh, err
 }
 
-// Drops the tokens kept, so the next is minted anew
+// Drops the tokens kept, so the next is minted again
 func (a *confidential) forget() {
 	a.mu.Lock()
 	defer a.mu.Unlock()

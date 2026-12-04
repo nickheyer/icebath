@@ -11,7 +11,7 @@ import (
 	"golang.org/x/text/feature/plural"
 )
 
-// Form of the words that follow the count in the language, by its CLDR cardinal rules; other for a text whose words follow no count and
+// Form of the words that follow the count in the language, by its CLDR cardinal rules. Other for a text whose words follow no count and
 // for a count that is no number
 func (l *Language) form(count any, isPlural bool) plural.Form {
 	if !isPlural {

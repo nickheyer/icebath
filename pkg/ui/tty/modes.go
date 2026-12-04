@@ -195,7 +195,7 @@ func modeDelta(b []byte, old *modes, m *modes) []byte {
 }
 
 // Sequences that undo the input and decoration modes and take back the program status reported, which says what the window does and
-// stands for nothing once it is gone or suspended to the shell; the next frame drawn reports it again
+// stands for nothing once it is gone or suspended to the shell. The next frame drawn reports it again
 func modeUndo(b []byte, m *modes) []byte {
 	if m.status != nil {
 		b = append(b, ansi.ClearProgramStatusID(m.status.ID)...)

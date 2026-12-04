@@ -36,8 +36,8 @@ func (c checks) training(ctx context.Context, cfg *config.Config) ([]security.Fi
 				Title: picked.Route.Model + ", picked as " + picked.Where + ", may train on what you send",
 				About: "What is sent to it, your prompts, the files the agent reads and the answers, may be used to train the provider's " +
 					"future models, where others could come to see it. " + w.Text,
-				Fix: "Pick the same model of a tier that does not train in " + picked.Where + " in /settings, or set Data-training tiers to " +
-					"Never use them in Model guards of /settings."}
+				Fix: "Pick the same model on a tier that does not train in " + picked.Where + " in /settings, or set Data-training tiers to " +
+					"Never use them under Model guards in /settings."}
 			if cfg.GetString(modelsconfig.GuardTraining) != modelsconfig.TrainingRefuse {
 				finding.Repairs = "Sets Data-training tiers to Never use them, so such a model is refused wherever it is picked."
 				finding.Repair = func(context.Context) (string, error) {

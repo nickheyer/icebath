@@ -37,7 +37,7 @@ type Call struct {
 	SessionID string
 	Scope     string
 	// Key a router that keeps a conversation on one backend is told for the request: the one the work it is made for names (WithAffinity),
-	// else the scope
+	// otherwise the scope
 	Affinity string
 	// Reasoning the request asks for, the kind's default when it asks none
 	Ask Ask
@@ -45,11 +45,11 @@ type Call struct {
 	Thinking Thinking
 	// The request carries pictures
 	Images bool
-	// First request of a turn the person started
+	// First request of a turn the user started
 	UserTurn bool
-	// Where the session comes from, such as cli, tui, cron or subagent; empty when not known
+	// Where the session comes from, such as cli, tui, cron or subagent. Empty when not known
 	Source string
-	// Whether an Ollama server at the route's address reports thinking for the model; false when it reports none or is no Ollama
+	// Whether an Ollama server at the route's address reports thinking for the model. false when it reports none or is no Ollama
 	OllamaThinks func() bool
 	// Context window to ask an Ollama server for, 0 for the server's own
 	Window func() int
@@ -57,7 +57,7 @@ type Call struct {
 	Kind func(name string) (Spec, bool)
 }
 
-// Version of icebath as a person reads it, such as 1.4.2, or 1.4.3-dev.abcdef1 for a build of a commit no tag names
+// Version of icebath as a user reads it, such as 1.4.2, or 1.4.3-dev.abcdef1 for a build of a commit no tag names
 func Version() string {
 	return install.Running().Shown()
 }
@@ -73,7 +73,7 @@ const IdentityAuthor = "Nicholas W. Heyer"
 // Persona a request that carries no system prompt of its own is sent with where the API wants one
 const Identity = "You are Icebath Agent, built by " + IdentityAuthor + ". Be direct: match the length of your reply to the weight of the ask. A " +
 	"one-line question gets a one-line answer, and finished work gets a short report of what changed, what's verified, and what's left, never " +
-	"a replay of the process. No filler (\"Great question,\" \"I'd be happy to\"), no restating the request back, no re-summarizing what you " +
+	"a play-by-play. No filler (\"Great question,\" \"I'd be happy to\"), no restating the request back, no re-summarizing what you " +
 	"already said, no narrating tool calls the user can see. Plain claims over adjectives. When unsure, say so plainly. Agree because it's " +
 	"right, not because the user said it. Depth is earned: give it when the user asks for detail, teaches, or the stakes demand it, not by " +
 	"default."
@@ -106,7 +106,7 @@ func Vendored(_ Spec, model string) string {
 }
 
 // Temperature a request to the kind's model is sent with: none for models that take only their own or refuse one, the kind's fixed one,
-// else the one asked for
+// otherwise the one asked for
 func (s Spec) Temperature(model string, wanted *float64) *float64 {
 	bare := BareModel(model)
 	switch {

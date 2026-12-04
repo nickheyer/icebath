@@ -14,7 +14,7 @@ type Call struct {
 }
 
 // What the arguments of a tool_call run, in their order: its calls, a JSON text of them, or the single name and arguments of the shape
-// before calls; a blank arguments is an object of none. Else why they can't run, as the model reads it
+// before calls. A blank arguments is an object of none. Else why they can't run, as the model reads it
 func Calls(raw string) ([]Call, string) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &top); err != nil || top == nil {

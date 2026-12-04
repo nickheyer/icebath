@@ -31,15 +31,15 @@ const mostKnown = 2000
 var staleToken = map[int]bool{99991661: true, 99991663: true, 99991668: true, 99991664: true}
 
 const hint = "You are in Feishu, which is called Lark outside China. Markdown is shown: bold, italic, struck text, links, lists, quotes, " +
-	"headings, code and blocks of code; tables are shown as a block of plain text. To send a file, put MEDIA:/absolute/path on a line of " +
-	"its own: images show in the chat, an .opus file with [[audio_as_voice]] is sent as a voice message, an .mp4 as a video, and other " +
-	"files as documents. In the comments of a document your reply is posted as plain text."
+	"headings, code and blocks of code. Tables are shown as a block of plain text. To send a file, put MEDIA:/absolute/path on its " +
+	"own line: images show in the chat, an .opus file with [[audio_as_voice]] is sent as a voice message, an .mp4 as a video, and other " +
+	"files as documents. In document comments your reply is posted as plain text."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:        feishuconfig.Name,
 		Title:       "Feishu",
-		About:       "A bot of yours in Feishu or Lark",
+		About:       "Your Feishu or Lark bot",
 		VoiceFormat: "ogg",
 		Limit:       messageLimit,
 		Render:      func(markdown string) string { return markup.Render(markdown, markup.Tableless) },
@@ -149,7 +149,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		// A post proves whose it is by its encryption or by the word it carries, so one of the two is needed to take any
 		if b.encryptKey == "" && b.verification == "" {
 			stop()
-			return nil, errors.New("Feishu's posts can't be told from anyone else's. Set Encrypt key or Verification token in /settings feishu.")
+			return nil, errors.New("Posts from Feishu can't be verified. Set Encrypt key or Verification token in /settings feishu.")
 		}
 		mux := http.NewServeMux()
 		b.hooked = true
@@ -284,7 +284,7 @@ func (b *bot) remember(id string, chat gateway.Chat, card bool) {
 	}
 }
 
-// What a person is called, asked of the platform once; empty when the app has no leave to read it
+// What a user is called, asked of the platform once. Empty when the app has no leave to read it
 func (b *bot) called(ctx context.Context, openID string) string {
 	if openID == "" {
 		return ""
@@ -331,7 +331,7 @@ func (b *bot) keep(id, name string) {
 	b.mu.Unlock()
 }
 
-// What the platform tells of a chat: its name, and whether it is a chat with one person; a thread of comments on a document as the
+// What the platform tells of a chat: its name, and whether it is a chat with one person. A thread of comments on a document as the
 // document it is on
 func (b *bot) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	if strings.HasPrefix(id, documentPrefix) {

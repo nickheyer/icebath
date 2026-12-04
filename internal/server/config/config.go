@@ -4,14 +4,14 @@ const (
 	Key     = "server"
 	Address = Key + ".address"
 	Token   = Key + ".token"
-	// Address other icebaths reach this server at, such as https://spark.example.com; none when they don't
+	// Address other icebaths reach this server at, such as https://spark.example.com. None when they don't
 	PublicURL = Key + ".public_url"
 	// Longest the processes left once the server stopped get between the signal to end and the kill: every other process of its container
 	// when it is the first, the processes orphaned below it when it runs below the container's init
 	KillGrace = Key + ".kill_grace"
-	// Files the process asks the system to let it hold open at once, as it starts; zero asks for nothing more than it was given
+	// Files the process asks the system to let it hold open at once, as it starts. Zero asks for nothing more than it was given
 	OpenFiles = Key + ".open_files"
-	// Most memory arenas the allocator of the C code in the process makes, as it starts, where that allocator is glibc's; zero leaves it
+	// Most memory arenas the allocator of the C code in the process makes, as it starts, where that allocator is glibc's. Zero leaves it
 	Arenas = Key + ".malloc_arenas"
 )
 

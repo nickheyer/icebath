@@ -20,7 +20,7 @@ type wire struct {
 	name, operation string
 }
 
-// Wires the transports speak over HTTP, each with Relay's codec where nemo_relay has one; Converse has none and its bodies go as they are
+// Wires the transports speak over HTTP, each with Relay's codec where nemo_relay has one. Converse has none and its bodies go as they are
 var wires = map[provider.APIMode]wire{
 	provider.ModeChatCompletions:   {"openai_chat", "openai.chat_completions"},
 	provider.ModeCodexResponses:    {"openai_responses", "openai.responses"},
@@ -47,7 +47,7 @@ type exchange struct {
 	exchange *transport.Exchange
 	send     func(ctx context.Context, call *http.Request, body []byte) (*http.Response, error)
 	encoding string
-	// The provider's answer, its body read whole for a request that is not streamed; why sending it failed
+	// The provider's answer, its body read whole for a request that is not streamed. Why sending it failed
 	response *http.Response
 	body     []byte
 	failure  error
@@ -213,7 +213,7 @@ func (f *flight) sent(asked bridge.ModelSend) (any, error) {
 	return map[string]any{"response": json.RawMessage(trimmed)}, nil
 }
 
-// The body as JSON when it is, else as a JSON string
+// The body as JSON when it is, otherwise as a JSON string
 func jsonOr(data []byte) []byte {
 	if trimmed := bytes.TrimSpace(data); json.Valid(trimmed) && len(trimmed) > 0 {
 		return trimmed
@@ -222,7 +222,7 @@ func jsonOr(data []byte) []byte {
 	return quoted
 }
 
-// The provider's own answer as the client reads it, its body read once already and handed over again; the failure of sending it when it
+// The provider's own answer as the client reads it, its body read once already and handed over again. The failure of sending it when it
 // was never answered
 func (m *exchange) answer() (*http.Response, error) {
 	if m.response == nil {

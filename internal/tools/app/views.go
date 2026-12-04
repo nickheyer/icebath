@@ -21,11 +21,11 @@ import (
 type View struct {
 	// Tool shown this way, by name, or the view the tools of one kind name as theirs, such as those of MCP servers
 	Tool string
-	// Line next to the tool's title in place of its subject argument; empty keeps the subject
+	// Line next to the tool's title in place of its subject argument. Empty keeps the subject
 	Line func(call Call) string
-	// What the result is shown as in place of its text; nil keeps the text
+	// What the result is shown as in place of its text. nil keeps the text
 	Result func(call Call, width int, theme theme.Theme) *Shown
-	// Result shows failed calls too, such as a command's output with how it exited; the failure of a call of any other view reads as the
+	// Result shows failed calls too, such as a command's output with how it exited. The failure of a call of any other view reads as the
 	// sentence Failure makes of it
 	Fails bool
 	// Only the newest call of the tool in a reply shows its result, the others their line alone: for a tool whose every result holds all
@@ -33,7 +33,7 @@ type View struct {
 	Latest bool
 	// Settings the view reads, by key, which a window hands it in Call.Settings as they change
 	Settings []string
-	// How many tasks of its list a call of a tool that keeps one leaves done, and of how many; false for a call that tells none
+	// How many tasks of its list a call of a tool that keeps one leaves done, and of how many. false for a call that tells none
 	Tasks func(call Call) (done, total int, ok bool)
 }
 
@@ -46,7 +46,7 @@ type Call struct {
 	Failed bool
 	// The reply the call is part of has ended
 	Ended bool
-	// What the user is shown of the result in place of its text, such as the change a write made; empty when the text is all there is
+	// What the user is shown of the result in place of its text, such as the change a write made. Empty when the text is all there is
 	Display string
 	// Values of the settings the view reads, by key, as YAML
 	Settings map[string]string
@@ -61,7 +61,7 @@ type Shown struct {
 	// The rows show until the user folds them
 	Open bool
 	// Pictures among the rows, each drawn before the row it names by the window through the kit's picture element, as its terminal draws
-	// pictures and Images asks; none for rows of text alone
+	// pictures and Images asks. None for rows of text alone
 	Pictures []*Picture
 }
 
@@ -85,13 +85,13 @@ type Registrant interface {
 // something
 type Dock struct {
 	// Reads what the dock shows of the session, off the UI loop, for the profile of the window that shows it, which may be another than its
-	// window's; nil shows nothing
+	// window's. nil shows nothing
 	Load func(ctx context.Context, profile, session string) (Docked, error)
 }
 
 // What a dock shows of a session at a moment
 type Docked interface {
-	// Rows at the width, at most limit of what it lists, one line when folded; none when there is nothing to show. Asked on the UI loop on
+	// Rows at the width, at most limit of what it lists, one line when folded. None when there is nothing to show. Asked on the UI loop on
 	// every frame the window is drawn, so it lays out what Load read and reads nothing itself
 	Rows(width, limit int, now time.Time, t theme.Theme, folded bool) []string
 	// Whether something it shows counts by the second, such as a process still running
@@ -159,7 +159,7 @@ const (
 )
 
 // Room a stack of boxes cols wide and height high takes beside a transcript of the width and rows: the columns of a gutter at its right,
-// the stack at its foot, while the transcript keeps 72 columns; else the rows of a band under it while it keeps 24 columns and 4 rows;
+// the stack at its foot, while the transcript keeps 72 columns. Otherwise the rows of a band under it while it keeps 24 columns and 4 rows;
 // none when it fits neither way
 func Room(width, rows, cols, height int) (gutter, band int) {
 	switch {
@@ -187,7 +187,7 @@ var corners = []struct {
 // What a window shows around its transcript besides the docks of its session, such as the ambient widgets of extensions. Only the window in
 // view, the one focused last, shows it
 type Ambient interface {
-	// Rows of the place at the width: a stack of boxes for a corner, a transcript of the rows given under it; whole rows for a dock
+	// Rows of the place at the width: a stack of boxes for a corner, a transcript of the rows given under it. Whole rows for a dock
 	Rows(place string, width, rows int, t theme.Theme) []string
 	// Count that moves each time what it shows changed, so the rows drawn of it are drawn again only then
 	Version() uint64
@@ -307,7 +307,7 @@ func (s *Surround) Band(place string, width int, t theme.Theme) []string {
 }
 
 // Boxes of every ambient beside a transcript of the width and rows, one after the other, each row as wide as the widest, and the room they
-// take as Room says; none when they fit neither way
+// take as Room says. None when they fit neither way
 func (s *Surround) Beside(width, rows int, t theme.Theme) (stack []string, gutter, band int) {
 	if s.Empty() {
 		return nil, 0, 0
@@ -354,7 +354,7 @@ func (s *Surround) Seat(x, y int, shown bool) {
 	}
 }
 
-// Rows of a transcript with the boxes of every corner laid over them, a corner's stack cut to the rows there are; the rows given are
+// Rows of a transcript with the boxes of every corner laid over them, a corner's stack cut to the rows there are. The rows given are
 // left as they are
 func (s *Surround) Corners(body []string, width int, t theme.Theme) []string {
 	if s.Empty() {
@@ -383,10 +383,10 @@ func (r *Registry) Settings() []string {
 
 // View of the tool, false when it is shown as its text. Its Result reads the result as the tool returned it, and is never handed a failure
 // it does not show, which reads as Failure tells it, nor a result saved to a file for being too long, which reads as Saved tells it, unless
-// the tool put something of its own in Display to show in its place, such as a picture or the content an MCP server handed back; where it
+// the tool put something of its own in Display to show in its place, such as a picture or the content an MCP server handed back. Where it
 // shows nothing, the text the tool put in Display shows as Displayed lays it out. The views are made once and kept by tool, made again only
 // after another registrant came, and what a view makes of a call is kept by what the call holds, so a window that draws a call again, as a
-// resize or a reply going on does, draws it from memory; the pictures it shows the window draws as the kit lays them out
+// resize or a reply going on does, draws it from memory. The pictures it shows the window draws as the kit lays them out
 func (r *Registry) View(tool string) (View, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -403,7 +403,7 @@ func (r *Registry) View(tool string) (View, bool) {
 	return view, ok
 }
 
-// The view with its Line and Result handed the result as the tool returned it, and its Result only the results it shows; a view of a line
+// The view with its Line and Result handed the result as the tool returned it, and its Result only the results it shows. A view of a line
 // alone keeps showing the text. What each makes of a call is kept
 func (v View) guarded() View {
 	tool := v.Tool
@@ -436,7 +436,8 @@ func (v View) guarded() View {
 }
 
 // What the view's Result shows of a call, read as the tool returned it: where a result too long for the window went, that it is the same as
-// the one before, the failure of a call the view does not show failed, else what the view shows, else what the tool put in Display
+// the one before, the failure of a call the view does not show failed, otherwise what the view shows, otherwise what the tool put in
+// Display
 func showing(result func(call Call, width int, look theme.Theme) *Shown, fails bool, call Call, width int, look theme.Theme) *Shown {
 	call.Result = tools.Unwrapped(call.Result)
 	if saved := Saved(call, look); saved != nil {

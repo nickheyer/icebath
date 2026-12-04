@@ -219,7 +219,7 @@ func (s *Server) Bytes() (byte, []byte) {
 	select {
 	case data := <-s.binary:
 		if len(data) == 0 {
-			s.t.Fatal("the bot sent a frame of no bytes")
+			s.t.Fatal("the bot sent an empty frame")
 		}
 		return data[0], data[1:]
 	case <-time.After(Patience):
@@ -258,7 +258,7 @@ func (s *Server) sound() {
 		case n > 16 && data[0] == 0x80 && data[1] == 0x78:
 			sound, err := s.aead.Open(nil, nonce(data[n-4:]), data[12:n-4], data[:12])
 			if err != nil {
-				s.t.Errorf("a packet of the bot's sound would not open: %v", err)
+				s.t.Errorf("a packet with the bot's audio could not be decrypted: %v", err)
 				continue
 			}
 			select {

@@ -70,7 +70,7 @@ var (
 	openAIQuality = []string{"auto", "low", "medium", "high"}
 )
 
-// Image API models in picker order; one missing here still goes there when the live catalog lists it
+// Image API models in picker order. One missing here still goes there when the live catalog lists it
 var imageAPIOrder = []string{"google/gemini-3.1-flash-lite-image", "google/gemini-3.1-flash-image", "openai/gpt-image-2", "openai/gpt-image-1-mini",
 	"microsoft/mai-image-2.5", "microsoft/mai-image-2.5-pro", "x-ai/grok-imagine-image-2.0", "krea/krea-2-medium", "krea/krea-2-medium-turbo", "qwen/qwen-image-3-pro"}
 
@@ -129,7 +129,7 @@ func knobsOf(model string) knobs {
 	return unknownKnobs
 }
 
-// Text knob from the call, else its setting, blank counting as unset
+// Text knob from the call, otherwise its setting, blank counting as unset
 func text(cfg *config.Config, key string) string {
 	return strings.TrimSpace(cfg.GetString(key))
 }
@@ -139,7 +139,7 @@ func whole(cfg *config.Config, key string) (int, bool) {
 	return cfg.GetInt(key), cfg.Present(key)
 }
 
-// Exact ratio for the model: a supported one the settings force, else the best of the shape it takes; empty to leave it out, each
+// Exact ratio for the model: a supported one the settings force, otherwise the best of the shape it takes. Empty to leave it out, each
 // downgrade noted
 func ratio(shape string, k knobs, forced string, notes *[]string) string {
 	if forced != "" {
@@ -231,7 +231,7 @@ func imagePayload(cfg *config.Config, model, prompt, shape string, refs []string
 	return payload, notes
 }
 
-// One line of a failed Image API reply: its error message, the issues of a validation error, else the head of the body
+// One line of a failed Image API reply: its error message, the issues of a validation error, otherwise the head of the body
 func imageAPIMessage(status int, body []byte) string {
 	fallback := strings.TrimSpace(fmt.Sprintf("%d %s", status, http.StatusText(status)))
 	var parsed any
@@ -654,7 +654,7 @@ func catalogRows(reply map[string]any, images bool) []generation.Model {
 // Live catalogs the picker merges, the Image API's first
 var livePaths = []string{"/images/models", "/models"}
 
-// Models of both live catalogs merged, the default chain first; the default chain and the curated Image API models when offline. The
+// Models of both live catalogs merged, the default chain first. The default chain and the curated Image API models when offline. The
 // catalogs are read at the same time
 func (s *Services) imageModels(ctx context.Context, cfg *config.Config) []generation.Model {
 	route, ok := s.view(cfg)

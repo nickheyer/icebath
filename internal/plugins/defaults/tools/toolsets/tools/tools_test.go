@@ -60,7 +60,7 @@ func without(names []string, left ...string) []string {
 }
 
 // A tools host in a folder of the test's own with the shelf and the table of toolsets icebath ships, and the settings of its default
-// profile, which every change of a person's toolsets and places is made in, as the tools service hands it
+// profile, which every change of a user's toolsets and places is made in, as the tools service hands it
 func stock(t *testing.T) (*tools.Tools, *config.Config) {
 	t.Helper()
 	dir := t.TempDir()
@@ -172,8 +172,8 @@ func TestEveryCompositeResolves(t *testing.T) {
 	}
 }
 
-// A person's own composites: one of toolsets, composites and tools resolves; one that holds itself through any chain is refused at saving
-// and in words wherever it is read; a member that names nothing is said, not ignored; a name icebath has is refused
+// A user's own composites: one of toolsets, composites and tools resolves. One that holds itself through any chain is refused at saving
+// and in words wherever it is read. A member that names nothing is said, not ignored. A name icebath has is refused
 func TestOwnCompositesAndCycles(t *testing.T) {
 	host, cfg := stock(t)
 	own := toolsconfig.Toolsets + "."
@@ -192,24 +192,24 @@ func TestOwnCompositesAndCycles(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := cfg.Change(own+"research", map[string]any{toolsconfig.SetMembers: []any{"web", "deep"}})
-	if err == nil || !strings.Contains(err.Error(), "research holds itself through deep") {
+	if err == nil || !strings.Contains(err.Error(), "research includes itself through deep") {
 		t.Fatalf("a toolset that holds itself through another was saved: %v", err)
 	}
 	if err := cfg.Change(own+"loop", map[string]any{toolsconfig.SetMembers: []any{"loop"}}); err == nil ||
-		!strings.Contains(err.Error(), "The toolset loop holds itself.") {
+		!strings.Contains(err.Error(), "The toolset loop includes itself.") {
 		t.Fatalf("a toolset that holds itself was saved: %v", err)
 	}
 	if err := cfg.Change(own+"web", map[string]any{toolsconfig.SetMembers: []any{"file"}}); err == nil {
 		t.Fatal("a toolset of the name of one icebath has was saved")
 	}
-	// A cycle that reaches the settings by another way than a write a person asks for is refused wherever it is read
+	// A cycle that reaches the settings by another way than a write a user asks for is refused wherever it is read
 	looped := cfg.With(&config.Layer{Values: map[string]any{toolsconfig.Toolsets: map[string]any{
 		"a": map[string]any{toolsconfig.SetMembers: []any{"web", "b"}}, "b": map[string]any{toolsconfig.SetMembers: []any{"c"}},
 		"c": map[string]any{toolsconfig.SetMembers: []any{"a", "ghost"}}},
 		toolsconfig.Places: map[string]any{"telegram": map[string]any{toolsconfig.PlaceBase: "a"}}}})
 	sets := host.Sets(looped)
 	a, _ := sets.Find("a")
-	if a.Cycle != "The toolset a holds itself through b and c." || len(a.Tools) != 0 {
+	if a.Cycle != "The toolset a includes itself through b and c." || len(a.Tools) != 0 {
 		t.Errorf("a is not refused: %q, %v", a.Cycle, a.Tools)
 	}
 	if c, _ := sets.Find("c"); !slices.Equal(c.Missing, []string{"ghost"}) {
@@ -217,12 +217,12 @@ func TestOwnCompositesAndCycles(t *testing.T) {
 	}
 	sel := host.Select(looped, "telegram")
 	if len(sel.Tools) != len(of("messaging", "x_search", "mcp-github", "google_meet")) ||
-		!slices.Contains(sel.Problems, "The toolset a holds itself through b and c.") {
+		!slices.Contains(sel.Problems, "The toolset a includes itself through b and c.") {
 		t.Errorf("a place starting from a refused toolset gets %v with %v", names(sel), sel.Problems)
 	}
 }
 
-// A person's change of a place, a run that holds its session to toolsets, and a toolset off everywhere turned on by name
+// A user's change of a place, a run that holds its session to toolsets, and a toolset off everywhere turned on by name
 func TestPlacesChangeAndRunsHold(t *testing.T) {
 	host, cfg := stock(t)
 	said, err := host.Arrange(cfg, "webhook", tools.Arrangement{Turn: []string{"terminal"}, On: true})

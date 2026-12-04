@@ -19,13 +19,13 @@ type left struct {
 	sent map[string]string
 }
 
-// Langfuse leaves nothing on this computer outside the folders of the profiles; what it sent stays in the person's Langfuse project, which
+// Langfuse leaves nothing on this computer outside the folders of the profiles. What it sent stays in the user's Langfuse project, which
 // the account of an uninstall says
 func Register(registry *uninstall.Registry, cfg *config.Config) {
 	registry.Register(&left{config: cfg, sent: map[string]string{}})
 }
 
-// Nothing to remove; the profiles that send traces are noted, so the account names them once their settings are gone
+// Nothing to remove. The profiles that send traces are noted, so the account names them once their settings are gone
 func (l *left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(l.config)
 	if err != nil {

@@ -29,14 +29,14 @@ const (
 func (s *servers) values(server *mcpv1.Server) tea.Cmd {
 	name := server.GetName()
 	return s.valueList("Values", Screen+":"+name+":values", "Values and keys that the settings of "+name+" read as ${NAME}.",
-		"The settings of "+name+" read no values now.", false, func() []string { return s.find(name).GetValues() })
+		"The "+name+" settings do not read any values now.", false, func() []string { return s.find(name).GetValues() })
 }
 
 // Every value of the profile: those it keeps, a server reading it or not, and those its servers read, so one no server reads any more can
 // still be removed, and one can be set before a server reads it
 func (s *servers) allValues() tea.Cmd {
 	// Keyed apart from the page of any server, as no server's name is empty
-	return s.valueList("Values", Screen+"::values", "Values and keys that the settings of your servers read as ${NAME}.",
+	return s.valueList("Values", Screen+"::values", "Values and keys that your server settings read as ${NAME}.",
 		"No saved values or references.", true, func() []string { return s.names })
 }
 
@@ -48,7 +48,8 @@ func (s *servers) valueState(value string) int {
 	return valueUnset
 }
 
-// How the value stands in what was read: kept, else given by the environment when every server that reads it finds it, else not set
+// How the value stands in what was read: kept, otherwise given by the environment when every server that reads it finds it, otherwise not
+// set
 func (s *servers) standing(value string) int {
 	if slices.Contains(s.kept, value) {
 		return valueKept
@@ -203,14 +204,14 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 		t := s.kit.Env.Theme
 		var list *cards.List
 		// Rows as last made and the look they were made in, handed back as the very rows until a tick or the look changes, so a server of many
-		// tools costs nothing while nothing changes; a change of the ticks drops them
+		// tools costs nothing while nothing changes. A change of the ticks drops them
 		var rows [][]string
 		var look theme.ID
 		// Ticks as the server last kept them, and whether a save is on its way with the note of the change after it, so one save runs at a
 		// time and the ticks of the last change are kept
 		kept := slices.Clone(on)
 		saving, again := false, ""
-		// Keeps the filter the ticks come to, saying what changed; a change that is not kept is taken back on the list
+		// Keeps the filter the ticks come to, saying what changed. A change that is not kept is taken back on the list
 		var save func(told string) tea.Cmd
 		save = func(told string) tea.Cmd {
 			if saving {
@@ -302,7 +303,7 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 			Pick:    true,
 			Bar:     len(found) > 8,
 			Intro: func() []string {
-				return []string{"Tools of " + server.GetName() + " that the agent may use in new sessions."}
+				return []string{server.GetName() + " tools that the agent can use in new sessions."}
 			},
 			Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
 			Words:   func(i int) string { return found[i].GetDescription() },
@@ -334,7 +335,7 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 				}
 				return lines
 			},
-			Empty: func() string { return server.GetName() + " offers no tools." },
+			Empty: func() string { return server.GetName() + " has no tools." },
 			Hints: func(_ *cards.List, i int) []wm.Hint {
 				if i < 0 || i >= len(found) {
 					return nil

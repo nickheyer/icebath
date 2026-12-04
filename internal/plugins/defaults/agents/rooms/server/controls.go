@@ -82,7 +82,7 @@ func (v *Verbs) Discard(ctx context.Context, from From, id, task string, generat
 }
 
 // Answers the approval the reply of the member waits on with one of the choices it takes, as long as it is still the prompt of the try it
-// was shown for; the approval as answered, which the icebath that runs the reply gives to its session. Of a copy, queued for its home
+// was shown for. The approval as answered, which the icebath that runs the reply gives to its session. Of a copy, queued for its home
 func (v *Verbs) Approve(ctx context.Context, from From, id, member, task string, generation int64, request,
 	choice string) (room.Ask, error) {
 	choice = strings.TrimSpace(choice)

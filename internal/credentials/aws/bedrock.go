@@ -16,11 +16,11 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// Bedrock's runtime, which serves the models; FIPS hosts in the regions AWS lists, no dual-stack host
+// Bedrock's runtime, which serves the models. FIPS hosts in the regions AWS lists, no dual-stack host
 var BedrockRuntime = Service{ID: "bedrock_runtime", Title: "Bedrock Runtime", Prefix: "bedrock-runtime", FIPSPrefix: "bedrock-runtime-fips",
 	FIPS: []string{"us-east-1", "us-east-2", "us-west-2", "ca-central-1", "us-gov-east-1", "us-gov-west-1"}}
 
-// Bedrock's control plane, which lists the models and resolves the inference profiles; FIPS hosts in the regions AWS lists, no dual-stack
+// Bedrock's control plane, which lists the models and resolves the inference profiles. FIPS hosts in the regions AWS lists, no dual-stack
 // host
 var BedrockControl = Service{ID: "bedrock", Title: "the Bedrock control plane", Prefix: "bedrock", FIPSPrefix: "bedrock-fips",
 	FIPS: []string{"us-east-1", "us-east-2", "us-west-1", "us-west-2", "ca-central-1", "ca-west-1", "us-gov-east-1", "us-gov-west-1"}}
@@ -65,7 +65,7 @@ func ModelPath(model, operation string) string {
 	return "/model/" + b.String() + "/" + operation
 }
 
-// Code and message of an AWS JSON error answer: the code from x-amzn-ErrorType, else __type, else code, without its namespace
+// Code and message of an AWS JSON error answer: the code from x-amzn-ErrorType, otherwise __type, otherwise code, without its namespace
 func ErrorOf(header http.Header, status int, body []byte) (string, string) {
 	var payload map[string]any
 	_ = json.Unmarshal(body, &payload)
@@ -90,8 +90,8 @@ func ErrorOf(header http.Header, status int, body []byte) (string, string) {
 	return strings.TrimSpace(code), message
 }
 
-// Calls a JSON operation of an AWS service at the address, the request signed by sign, else carrying the bearer key, the answer decoded
-// into out; an answer that isn't a success as a ServiceError
+// Calls a JSON operation of an AWS service at the address, the request signed by sign, otherwise carrying the bearer key, the answer
+// decoded into out. An answer that isn't a success as a ServiceError
 func Call(ctx context.Context, client *http.Client, operation, method, address string, in any, sign func(*http.Request, []byte) error, bearer string,
 	out any) error {
 	var body []byte
@@ -154,7 +154,7 @@ type Profiles struct {
 }
 
 // Model an application inference profile wraps, looked up with the control plane of its region at the address control gives for it
-// (AWS's ordinary host for nil); the profile itself when the lookup fails, no address of the control plane may be used, or the model isn't
+// (AWS's ordinary host for nil). The profile itself when the lookup fails, no address of the control plane may be used, or the model isn't
 // one
 func (p *Profiles) Resolve(ctx context.Context, client *http.Client, model, region string, control func(region string) (string, error),
 	sign func(*http.Request, []byte) error, bearer string) string {
@@ -206,8 +206,8 @@ func (p *Profiles) Resolve(ctx context.Context, client *http.Client, model, regi
 	return resolved
 }
 
-// Signs each request by SigV4 for the service with the provider's keys, in the region the request's Bedrock address names, else the one
-// given
+// Signs each request by SigV4 for the service with the provider's keys, in the region the request's Bedrock address names, otherwise the
+// one given
 func Signer(keys Provider, service, region string) func(request *http.Request, body []byte) error {
 	return func(request *http.Request, body []byte) error {
 		current, err := keys.Retrieve(request.Context())

@@ -16,7 +16,7 @@ const (
 )
 
 // Candidate shrunk toward the budget: old tool results cleared, overlong summaries cut keeping their skill rule, and the reasoning replay
-// of replies before the person's newest message dropped; nil when there is nothing to shrink
+// of replies before the user's newest message dropped. nil when there is nothing to shrink
 func (c *compressor) Salvage(original, candidate []*sessionsv1.Message, budget int) []*sessionsv1.Message {
 	if len(candidate) == 0 || len(original) == 0 || budget <= 0 {
 		return nil

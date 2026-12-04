@@ -41,7 +41,7 @@ type Retry struct {
 	Expr    string    `json:"expr,omitempty"`
 }
 
-// When a job whose run could not reach its model runs again, the rungs taken so far given: the next rung from now; false once every rung
+// When a job whose run could not reach its model runs again, the rungs taken so far given: the next rung from now. false once every rung
 // was taken, for a job with no next run, and when its next run comes at or before the rung, as that run is its run again then
 func Rung(taken int, next, now time.Time) (time.Time, bool) {
 	if taken < 0 || taken >= len(Rungs) || next.IsZero() {
@@ -69,7 +69,7 @@ func (r *Retry) Fires(fired time.Time, expr string) bool {
 
 // What a run that ended does to the job's ladder: the retry it waits for next, nil for none, and the rungs taken when the ladder ended on
 // this failure, none while it goes on and for any other run. A run that could not reach its model takes the next rung while the ladder
-// may (on, the job recurring and not done) and the rung comes before the job's next run; any other run ends the ladder
+// may (on, the job recurring and not done) and the rung comes before the job's next run. Any other run ends the ladder
 func Plan(current *Retry, failure Failure, may bool, next, now time.Time, expr string) (*Retry, int) {
 	if failure != Unreachable || !may {
 		return nil, 0
@@ -82,13 +82,13 @@ func Plan(current *Retry, failure Failure, may bool, next, now time.Time, expr s
 	return &Retry{Attempt: taken + 1, At: at, Expr: expr}, 0
 }
 
-// The retry as a line a person reads under its job: when it runs, and the try it is of those there are
+// The retry as a line a user reads under its job: when it runs, and the try it is of those there are
 func (r *Retry) Said() string {
 	return "The model could not be reached, so it runs again at " + r.At.Local().Format(time.DateTime) + ", try " + strconv.Itoa(r.Attempt) +
 		" of " + strconv.Itoa(len(Rungs)) + "."
 }
 
-// What the person is told with the failure once the ladder ended after the rungs it took
+// What the user is told with the failure once the ladder ended after the rungs it took
 func Spent(taken int) string {
 	waits := make([]string, 0, min(taken, len(Rungs)))
 	for _, rung := range Rungs[:min(taken, len(Rungs))] {
@@ -110,7 +110,7 @@ type Hold struct {
 	Main     bool      `json:"main,omitempty"`
 }
 
-// The hold as a line a person reads under a job it holds: the provider and when it lifts
+// The hold as a line a user reads under a job it holds: the provider and when it lifts
 func (h *Hold) Said() string {
 	return "Held by the limit of " + h.Provider + " until " + h.Until.Local().Format(time.DateTime) + ", so its runs wait for it."
 }
@@ -125,7 +125,7 @@ type Book struct {
 	Holds []*Hold `json:"holds"`
 }
 
-// The book the file's bytes keep, empty for none or for bytes that are not one; a hold with no provider or no end is dropped
+// The book the file's bytes keep, empty for none or for bytes that are not one. A hold with no provider or no end is dropped
 func Read(data []byte) *Book {
 	b := &Book{}
 	if len(data) > 0 && json.Unmarshal(data, b) != nil {
@@ -174,8 +174,8 @@ func (b *Book) Hold(h Hold, now time.Time) (*Hold, bool) {
 	return &kept, true
 }
 
-// The hold that holds a job now: the hold of the provider it names; for a job that names none and follows the main model, a hold of the
-// main model's provider; nil while none does
+// The hold that holds a job now: the hold of the provider it names. For a job that names none and follows the main model, a hold of the
+// main model's provider. nil while none does
 func (b *Book) Holding(provider string, now time.Time) *Hold {
 	for _, h := range b.Holds {
 		if !now.Before(h.Until) {
@@ -223,8 +223,8 @@ func Recovery(next, end time.Time, cadence time.Duration, catchUp, fired, parked
 	return next.Sub(end) >= cadence/2
 }
 
-// What the person is told with the failure that started a hold, alpha's notice: how long the provider's window stays closed, the moment
-// the job is held through, and the other jobs held with it; for a job that runs once, the other jobs alone
+// What the user is told with the failure that started a hold, alpha's notice: how long the provider's window stays closed, the moment
+// the job is held through, and the other jobs held with it. For a job that runs once, the other jobs alone
 func Notice(resets, until, now time.Time, recurring bool, others int) string {
 	var lines []string
 	if recurring {

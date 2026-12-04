@@ -20,12 +20,12 @@ const (
 	ChoiceAccount = "account"
 )
 
-// Values a hole of one of the agent's commands takes, as a person completes its line, by the kind asked: places subagents run, the models
+// Values a hole of one of the agent's commands takes, as a user completes its line, by the kind asked: places subagents run, the models
 // and the accounts of the provider the session runs on, of the model of new sessions where the line names no session, and the providers of the
 // profile. Read from what is kept, the catalog of models as last fetched
 func (a *Agent) Choices(ctx context.Context, cfg *config.Config, sessionID, kind string) []slash.Value {
 	var out []slash.Value
-	// The provider and model the session runs on, else those of new sessions
+	// The provider and model the session runs on, otherwise those of new sessions
 	route := func() (provider.Instance, provider.Route, error) {
 		if r := a.here(sessionID); r != nil {
 			return a.currentBy(r, a.viewing(r))

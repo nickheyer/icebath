@@ -17,7 +17,7 @@ import (
 
 // One way Open can show a URL, a command line or, with no Args, the operating system's own URL handler
 type Launcher struct {
-	Args       []string // program and arguments, each %s standing for the URL: inside a shell's -c command string a quoted reference to the BROWSER_URL variable set for it, inside PowerShell code the URL as a quoted literal, elsewhere the URL itself within that one argument
+	Args       []string // program and arguments, with %s replaced by the URL: a quoted BROWSER_URL reference inside a shell -c string, a quoted literal inside PowerShell code, and the plain URL elsewhere
 	Terminal   bool     // a text browser running in this terminal: Open waits for it and its exit status decides
 	Background bool     // a BROWSER entry ending in &: started and left running without waiting for an early failure
 }
@@ -36,7 +36,8 @@ const settle = time.Second
 var textBrowsers = map[string]bool{"w3m": true, "lynx": true, "links": true, "links2": true, "elinks": true,
 	"www-browser": true, "browsh": true, "carbonyl": true}
 
-// Shows an absolute http or https URL in the user's browser, trying each BROWSER entry and then the openers of this platform until one takes it; ErrUnsafeURL for anything else
+// Shows an absolute http or https URL in the user's browser, trying each BROWSER entry and then the openers of this platform until one
+// takes it. ErrUnsafeURL for anything else
 func Open(ctx context.Context, target string) error {
 	if !webURL(target) {
 		return fmt.Errorf("%w: %q", ErrUnsafeURL, target)
@@ -78,7 +79,8 @@ func Launchers() []Launcher {
 	return append(out, platformLaunchers()...)
 }
 
-// Launcher of one BROWSER entry: a program path named whole, else the words of a command line of this host (POSIX shell words, Windows command line words on Windows); the URL goes where %s is or last, a trailing & runs it in the background
+// Launcher of one BROWSER entry: a program path named whole, otherwise the words of a command line of this host (POSIX shell words, Windows
+// command line words on Windows). The URL goes where %s is or last, a trailing & runs it in the background
 func parseEntry(entry string) (Launcher, bool) {
 	entry = strings.TrimSpace(entry)
 	if entry == "" {
@@ -133,7 +135,7 @@ func (l Launcher) open(ctx context.Context, target string) error {
 	if interpreterOf(cmd.Path) == cmdShell && strings.ContainsAny(target, cmdSyntax) {
 		return fmt.Errorf("%s: %w", argv[0], errCmdSyntax)
 	}
-	// The browser is the person's own, on their desktop, so it starts with the environment of the terminal icebath was started in, which
+	// The browser is the user's own, on their desktop, so it starts with the environment of the terminal icebath was started in, which
 	// carries no profile's variables
 	cmd.Env = append(os.Environ(), env...)
 	if l.Terminal {

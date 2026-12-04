@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// A prompt waiting in the session, as one put to the person waits
+// A prompt waiting in the session, as one put to the user waits
 func waitingIn(a *Approvals, id, command string) *prompt {
 	p := &prompt{Prompt: Prompt{ID: command, Command: command}, done: make(chan struct{})}
 	a.mu.Lock()

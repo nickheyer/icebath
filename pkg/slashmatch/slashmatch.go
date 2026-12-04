@@ -170,8 +170,8 @@ func Words(argument string) (done []string, typing string) {
 	return fields[:len(fields)-1], fields[len(fields)-1]
 }
 
-// Skills a skill's line loads: the first, then each token after its name that names a skill, as skill finds it; true while every token names
-// a skill not named before and the line may stack one more, MaxStacked counting the first
+// Skills a skill's line loads: the first, then each token after its name that names a skill, as skill finds it. true while every token
+// names a skill not named before and the line may stack one more, MaxStacked counting the first
 func Stack(first string, tokens []string, skill func(token string) (key string, ok bool)) ([]string, bool) {
 	seen := []string{first}
 	for _, token := range tokens {
@@ -202,11 +202,11 @@ var holeWords = map[string]bool{"n": true, "name": true, "title": true, "id": tr
 	"check": true, "terminal": true, "step": true, "filter": true, "level": true, "chars": true, "characters": true, "member": true,
 	"room": true, "symbol": true, "category": true, "device": true, "bot": true, "project": true, "pages": true, "verb": true, "what": true}
 
-// Words that join the plain words of a phrase saying what is typed at a place, such as [words to search] or [area or check…]
+// Words that join the plain words of a phrase saying what is typed at a place, such as [words to search] or [area or check...]
 var joining = map[string]bool{"to": true, "or": true, "for": true, "of": true, "and": true, "with": true, "your": true, "the": true,
 	"a": true, "on": true, "in": true}
 
-// One piece of a usage: a word, a hole, a sequence, a choice of sequences, or an optional part; many when it may repeat
+// One piece of a usage: a word, a hole, a sequence, a choice of sequences, or an optional part. Many when it may repeat
 type node struct {
 	word, hole string
 	seq        []*node
@@ -216,7 +216,7 @@ type node struct {
 }
 
 // Reads a usage the way the tree writes them: words, holes in angle brackets or @profile, optional parts in square brackets, choices split
-// by |, and a piece followed by ... or … that may repeat
+// by |, and a piece followed by ... or U+2026 that may repeat
 func parse(usage string) *node {
 	tokens := lex(usage)
 	at := 0
@@ -235,7 +235,7 @@ func lex(usage string) []string {
 		case strings.ContainsRune("[]|", r):
 			out = append(out, string(r))
 			i++
-		case r == '…':
+		case r == '\u2026':
 			out = append(out, "...")
 			i++
 		case r == '.' && i+2 < len(runes) && runes[i+1] == '.' && runes[i+2] == '.':
@@ -251,7 +251,7 @@ func lex(usage string) []string {
 		default:
 			// Words joined by bars with no space between them, such as enable|disable, are one choice the pieces after them follow
 			end := i
-			for end < len(runes) && !unicode.IsSpace(runes[end]) && !strings.ContainsRune("[]<…", runes[end]) &&
+			for end < len(runes) && !unicode.IsSpace(runes[end]) && !strings.ContainsRune("[]<\u2026", runes[end]) &&
 				!(runes[end] == '|' && (end+1 == len(runes) || !wordStart(runes[end+1]))) &&
 				!(runes[end] == '.' && end+2 < len(runes) && runes[end+1] == '.' && runes[end+2] == '.') {
 				end++

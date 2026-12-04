@@ -101,7 +101,7 @@ type page struct {
 	watching bool
 }
 
-// Row of the page: what it is, how it stands and what it is, the lines under it, and what it does; or an option of the area
+// Row of the page: what it is, how it stands and what it is, the lines under it, and what it does. Or an option of the area
 type row struct {
 	group, title, value, about string
 	detail                     []string
@@ -193,7 +193,7 @@ func (p *page) open() tea.Cmd {
 	return tea.Batch(cmd, p.options.Load(nil), p.load(true), p.watch())
 }
 
-// Reads how the local models stand and the catalog, a spinner showing while the person waits on them and no other work shows one
+// Reads how the local models stand and the catalog, a spinner showing while the user waits on them and no other work shows one
 func (p *page) load(busy bool) tea.Cmd {
 	busy = busy && !p.hub.Waiting()
 	if busy {
@@ -223,7 +223,7 @@ func (p *page) load(busy bool) tea.Cmd {
 	})
 }
 
-// Reads the page again every little while it shows, often while something moves; the page shown again starts it once more
+// Reads the page again every little while it shows, often while something moves. The page shown again starts it once more
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -566,7 +566,7 @@ func progress(j *llamacppv1.Job) string {
 	return line + "."
 }
 
-// Row of a model on disk: its size and the window it gets here, or why it can't be loaded; and what can be done with it
+// Row of a model on disk: its size and the window it gets here, or why it can't be loaded. And what can be done with it
 func (p *page) model(o *llamacppv1.OverviewResponse, m *llamacppv1.Model) row {
 	t := p.kit.Env.Theme
 	id := m.GetId()
@@ -668,7 +668,7 @@ func (p *page) modelActions(o *llamacppv1.OverviewResponse, m *llamacppv1.Model)
 	})
 }
 
-// Row of a model of the catalog: what it downloads, whether it fits this computer and why; and getting it
+// Row of a model of the catalog: what it downloads, whether it fits this computer and why. And getting it
 func (p *page) fit(f *llamacppv1.Fit) row {
 	t := p.kit.Env.Theme
 	title := f.GetName()
@@ -703,7 +703,7 @@ func (p *page) fit(f *llamacppv1.Fit) row {
 	return r
 }
 
-// Getting a model of the catalog: using it, downloaded first where it is missing, or downloading it alone; its licence said before
+// Getting a model of the catalog: using it, downloaded first where it is missing, or downloading it alone. Its licence said before
 func (p *page) fitActions(f *llamacppv1.Fit) tea.Cmd {
 	if !f.GetFits() && f.GetDownloaded() == "" {
 		return p.hub.Fail(strs.Full(f.GetWhy()))
@@ -882,7 +882,7 @@ func (p *page) servers() tea.Cmd {
 	})
 }
 
-// Where another server is, as a person reads it: its port of this computer, or the computer and port OLLAMA_HOST names
+// Where another server is, as a user reads it: its port of this computer, or the computer and port OLLAMA_HOST names
 func where(s *llamacppv1.Other) string {
 	if parsed, err := url.Parse(s.GetAddress()); err == nil && parsed.Hostname() != "127.0.0.1" {
 		return "at " + parsed.Host

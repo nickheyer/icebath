@@ -26,7 +26,7 @@ type invitee struct {
 }
 
 // Seats each member of the spec that names a peer at that peer of the profile that makes the room, for the room hosted here at its first
-// epoch, and checks that its icebath answers at the address it gives; every other member as it is. A member that can't be seated hands
+// epoch, and checks that its icebath answers at the address it gives. Every other member as it is. A member that can't be seated hands
 // back the seats given before it and refuses the room
 func (v *Verbs) invite(ctx context.Context, from From, spec room.Spec) (seating, error) {
 	var out seating
@@ -50,7 +50,7 @@ func (v *Verbs) invite(ctx context.Context, from From, spec room.Spec) (seating,
 			return seating{}, ruled(err)
 		}
 		if v.peers == nil {
-			return fail(refuse(room.ErrInvalid, "This icebath reaches no peers, so %s can't be seated.", wanted))
+			return fail(refuse(room.ErrInvalid, "This icebath has no peer support, so %s can't be seated.", wanted))
 		}
 		target, err := v.peers.Target(cfg, wanted)
 		if err != nil {
@@ -87,7 +87,7 @@ func (v *Verbs) invite(ctx context.Context, from From, spec room.Spec) (seating,
 func (s seating) handBack(ctx context.Context) {
 	for _, each := range s.seats {
 		if err := each.seat.Revoke(context.WithoutCancel(ctx)); err != nil {
-			log.Info().Str("member", each.member).Err(err).Msg("A seat given for a room that was not made could not be handed back, so it runs out")
+			log.Info().Str("member", each.member).Err(err).Msg("A seat granted for a room that was not created could not be returned, so it expires")
 		}
 	}
 }

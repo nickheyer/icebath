@@ -30,28 +30,28 @@ func (checks) Checks(*config.Config) []security.Check {
 const made = 64
 
 // Whether the API of the profile answers programs on other computers: anyone who reaches the server and holds the key of the profile runs
-// the agent, and its commands, as the person
+// the agent, and its commands, as the user
 func reach(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	key := cfg.Getenv(serverconfig.APIKeyVariable)
 	if !cfg.GetBool(apiconfig.Enabled) || len(key) < serverconfig.APIKeyLength || !security.Listening(cfg.GetString(serverconfig.Address)) {
 		return nil, nil
 	}
-	finding := security.Finding{Severity: security.Medium, Title: "Programs on other computers can run the agent of the profile",
-		About: "The HTTP API of the profile " + cfg.Profile() + " answers at the address of the server, which other computers reach, so a " +
-			"program anywhere that holds its key runs the agent and its commands as you.",
-		Fix: "Turn Answer programs off in the API settings if no program of another computer needs it, or keep the server to this " +
+	finding := security.Finding{Severity: security.Medium, Title: "Programs on other computers can run the profile's agent",
+		About: "The HTTP API for the profile " + cfg.Profile() + " listens on the server address, which other computers can reach, so any " +
+			"program with its key can run the agent and its commands as you.",
+		Fix: "Turn Answer programs off in the API settings if no remote program needs it, or restrict the server to this " +
 			"computer in /server.",
-		Repairs: "Turns Answer programs off for the profile, so the API answers no program until you turn it on again.",
+		Repairs: "Turns Answer programs off for the profile, so the API refuses programs until you turn it on again.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(apiconfig.Enabled, false); err != nil {
 				return "", err
 			}
-			return "The API of the profile " + cfg.Profile() + " answers no program now.", nil
+			return "The API for the profile " + cfg.Profile() + " now refuses programs.", nil
 		}}
 	if len(key) < made {
 		finding.Severity = security.High
-		finding.About += " Its key is shorter than the one icebath makes, so it is easier to guess."
-		finding.Fix += " Or take " + serverconfig.APIKeyVariable + " out of the .env of the profile, and icebath makes a long one."
+		finding.About += " Its key is shorter than a generated key, so it is easier to guess."
+		finding.Fix += " Or remove " + serverconfig.APIKeyVariable + " from the profile's .env, and icebath generates a long key."
 	}
 	return []security.Finding{finding}, nil
 }
@@ -62,10 +62,10 @@ func websites(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 	if !cfg.GetBool(apiconfig.Enabled) || !slices.ContainsFunc(origins, func(o string) bool { return strings.TrimSpace(o) == "*" }) {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "Any website may call the API of the profile",
-		About: "Websites of the API holds a star, so the pages of any website open in a browser of this computer may call the agent, and " +
-			"one that learns the key of the profile runs it.",
-		Fix:     "List only the websites that need the API in Websites of the API settings.",
+	return []security.Finding{{Severity: security.Medium, Title: "Any website may call the profile's API",
+		About: "Websites in the API settings contains a star, so any website open in a browser on this computer may call the agent, and " +
+			"a website that learns the profile's key can run it.",
+		Fix:     "List only the websites that need the API under Websites in the API settings.",
 		Repairs: "Takes the star out of Websites, keeping the websites listed by name.",
 		Repair: func(context.Context) (string, error) {
 			kept := slices.DeleteFunc(slices.Clone(origins), func(o string) bool { return strings.TrimSpace(o) == "*" })

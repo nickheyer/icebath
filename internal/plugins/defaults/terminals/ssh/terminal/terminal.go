@@ -69,7 +69,7 @@ type target struct {
 	port       int
 	// Private key file, empty for the SSH agent and default keys
 	key string
-	// Machine, account and port as the settings write them, every ${NAME} kept: what a person is told of the target, never the value of a
+	// Machine, account and port as the settings write them, every ${NAME} kept: what a user is told of the target, never the value of a
 	// variable they name
 	shownHost, shownUser, shownPort string
 }
@@ -102,7 +102,7 @@ func targetOf(cfg *config.Config) (target, error) {
 
 func (t target) login() string { return t.user + "@" + t.host }
 
-// Account and machine as a person is told them, as the settings write them
+// Account and machine as a user is told them, as the settings write them
 func (t target) shown() string { return t.shownUser + "@" + t.shownHost }
 
 // The ssh client of a profile and the environment it runs in, the profile's own, whose agent it signs in with
@@ -125,7 +125,7 @@ func clientOf(env map[string]string) (client, error) {
 	return client{ssh: ssh, env: env}, nil
 }
 
-// How a person installs the OpenSSH client: Termux packages it as openssh
+// How a user installs the OpenSSH client: Termux packages it as openssh
 func installClient() string {
 	if proc.Termux() {
 		return "Install the OpenSSH client with `pkg install openssh`."
@@ -140,7 +140,7 @@ func (r registrant) check(cfg *config.Config) error {
 	return incomplete(targetOf(cfg))
 }
 
-// Why the machine the settings name can't be reached, its port wrong or its host or user not set; nil when every one is set
+// Why the machine the settings name can't be reached, its port wrong or its host or user not set. nil when every one is set
 func incomplete(t target, err error) error {
 	if err != nil {
 		return err
@@ -151,7 +151,7 @@ func incomplete(t target, err error) error {
 	return nil
 }
 
-// The SSH client, the host and user, and a connection made the way commands make it; and why SSH can't run as check says it
+// The SSH client, the host and user, and a connection made the way commands make it. And why SSH can't run as check says it
 func (r registrant) doctor(cfg *config.Config, _ string, recent bool) ([]terminal.Check, error) {
 	c, err := r.client(cfg)
 	if err != nil {
@@ -201,7 +201,7 @@ func (r registrant) prepare(ctx context.Context, cfg *config.Config, _ string, s
 		return err
 	}
 	t, _ := targetOf(cfg)
-	say("Testing the SSH connection to " + t.shownHost + "…")
+	say("Testing the SSH connection to " + t.shownHost + "...")
 	if ok, detail := probe(ctx, c, t); !ok {
 		return fmt.Errorf("Could not connect to %s over SSH: %s. Check Host, User and Key on the SSH page of /sandbox.", t.shownHost,
 			reason(detail))

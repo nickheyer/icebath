@@ -11,7 +11,7 @@ func (j *Job) Environ(extra map[string]string) []string {
 	return proc.Environ(j.Speech.terminal.ChildEnv(j.Config, extra))
 }
 
-// Program of the name on the search path of the profile's environment, the one its programs run with; empty when there is none. A reading
+// Program of the name on the search path of the profile's environment, the one its programs run with. Empty when there is none. A reading
 // looks each name up once, on the search path it read once
 func (j *Job) Which(name string) string {
 	if j.survey != nil {
@@ -71,7 +71,7 @@ func (j *Job) Provisioned(extra string) bool {
 	return look()
 }
 
-// Why a Python set can't run on this computer, empty when it can or no feature declares it; looked up once by a reading
+// Why a Python set can't run on this computer, empty when it can or no feature declares it. Looked up once by a reading
 func (j *Job) Unsupported(extra string) string {
 	look := func() string {
 		reason, _ := j.Speech.packages.ExtraUnsupported(extra)

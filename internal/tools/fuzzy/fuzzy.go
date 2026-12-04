@@ -151,7 +151,7 @@ func find(content, old, new string, all bool) ([]edit, Result, error) {
 
 // Typographic characters and the ASCII each stands for
 var typographic = map[rune]string{
-	'“': `"`, '”': `"`, '‘': "'", '’': "'", '—': "--", '–': "-", '…': "...", ' ': " ", '−': "-",
+	'“': `"`, '”': `"`, '‘': "'", '’': "'", '—': "--", '–': "-", '\u2026': "...", ' ': " ", '−': "-",
 	' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ", ' ': " ",
 	' ': " ", ' ': " ", ' ': " ", ' ': " ", '　': " ",
 }
@@ -469,11 +469,11 @@ func BoundaryNote(used []string, target, where string) string {
 		return ""
 	}
 	return "Non-exact match (strategy: " + strings.Join(named, ", ") + ")" + where + ". The edit span was located approximately, not matched to " +
-		target + " literal boundaries. Review the diff below to confirm the change landed exactly where intended (a shifted boundary can " +
+		"the exact text in " + target + ". Review the diff below to confirm the change landed exactly where intended (a shifted boundary can " +
 		"duplicate or drop a line just outside the edited region)."
 }
 
-// Whether a re sent edit already landed: its new text, of some length, is in the content and its old text is gone; content compared as a
+// Whether a re sent edit already landed: its new text, of some length, is in the content and its old text is gone. Content compared as a
 // reader shows it
 func Applied(content, old, new string) bool {
 	if !utf8.ValidString(content) {

@@ -83,7 +83,7 @@ type Header struct {
 	Recurrent                   map[int]bool
 }
 
-// Reads a model's header, summed across the parts of a split from the first part's metadata; a part past the first that does not read is
+// Reads a model's header, summed across the parts of a split from the first part's metadata. A part past the first that does not read is
 // left out
 func Read(path string) (*Header, error) {
 	parts := Parts(path)
@@ -119,7 +119,7 @@ func Read(path string) (*Header, error) {
 	return out, nil
 }
 
-// Every part on disk of the split the path is a part of, the first first; nil unless the path is a part and another is there
+// Every part on disk of the split the path is a part of, the first first. nil unless the path is a part and another is there
 func Parts(path string) []string {
 	name := filepath.Base(path)
 	m := SplitPart.FindStringSubmatchIndex(name)
@@ -145,7 +145,7 @@ func Parts(path string) []string {
 	return nil
 }
 
-// Every part a split needs, whether on disk or not, the first first; the path alone for a model of one file
+// Every part a split needs, whether on disk or not, the first first. The path alone for a model of one file
 func Wanted(path string) []string {
 	name := filepath.Base(path)
 	m := SplitPart.FindStringSubmatchIndex(name)
@@ -566,7 +566,7 @@ func (h *Header) KVHeads() []int64 {
 	return out
 }
 
-// Size of one key of a head, else the width over the heads; of one value, else the key's
+// Size of one key of a head, otherwise the width over the heads. Of one value, otherwise the key's
 func (h *Header) KeyLength() int64 {
 	if n := whole(h.arch("attention.key_length")); n > 0 {
 		return n
@@ -584,7 +584,7 @@ func (h *Header) ValueLength() int64 {
 	return h.KeyLength()
 }
 
-// Tokens of the vocabulary: its size where the model says it, else the count of its tokens
+// Tokens of the vocabulary: its size where the model says it, otherwise the count of its tokens
 func (h *Header) Vocab() int64 {
 	if n := whole(h.arch("vocab_size")); n > 0 {
 		return n
@@ -685,7 +685,7 @@ func Thinks(template string) bool {
 		strings.Contains(template, "<|channel|>")
 }
 
-// The efforts a chat template that reads reasoning_effort takes, as gpt-oss's does; none for one that reads no effort
+// The efforts a chat template that reads reasoning_effort takes, as gpt-oss's does. None for one that reads no effort
 func Efforts(template string) []string {
 	if !strings.Contains(template, "reasoning_effort") {
 		return nil

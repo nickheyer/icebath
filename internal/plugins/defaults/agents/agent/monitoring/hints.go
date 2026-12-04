@@ -25,14 +25,14 @@ func hinted(registry *monitoring.Registry, given *agenttools.Hints) {
 
 func (hints) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.agent.hints", About: "Instruction files of folders the agent's tools first entered, by what came of them", Unit: "{hint}",
+		{Name: "icebath.agent.hints", About: "Instruction files found when the agent's tools first entered a folder, by outcome", Unit: "{hint}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "outcome", Values: hintOutcomes}}, From: hint},
 	}
 }
 
 func (hints) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
-		{Name: hint, About: "The instruction file of a folder a tool first entered was given to the agent, or held back", Severity: monitoring.Info,
+		{Name: hint, About: "A newly entered folder's instruction file was given to the agent or withheld", Severity: monitoring.Info,
 			Labels: []monitoring.Label{{Name: "outcome", Values: hintOutcomes}}},
 	}
 }

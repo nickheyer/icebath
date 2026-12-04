@@ -46,7 +46,7 @@ func (c Chats) Length(ctx context.Context, session string) (gateway.Length, erro
 }
 
 // Summarizes the older messages of the session in their place beside whatever else the session does, within the limits, and sends what
-// came of it once it ended. It runs in the background, where Close waits for it; no channel once the agent is closing
+// came of it once it ended. It runs in the background, where Close waits for it. No channel once the agent is closing
 func (c Chats) Tidy(_ context.Context, session string, limits gateway.Limits) (<-chan gateway.Tidied, error) {
 	a := c.Agent
 	r, err := a.run(session)
@@ -110,7 +110,7 @@ func (a *Agent) tidy(r *run, limits gateway.Limits) gateway.Tidied {
 }
 
 // The messages a reply of the session is sent, bounded for a session of a chat app as the cleanup of long chats bounds a chat it could
-// not shorten; as they are for any other session
+// not shorten. As they are for any other session
 func (a *Agent) bounded(settings *config.Config, surface string, messages []*sessionsv1.Message) []*sessionsv1.Message {
 	if a.chats == nil {
 		return messages

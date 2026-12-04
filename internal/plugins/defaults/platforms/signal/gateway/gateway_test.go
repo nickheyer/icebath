@@ -123,7 +123,7 @@ func TestReceive(t *testing.T) {
 	if direct := heard.Next(t); direct.Text != "direct" || direct.Chat.ID != "+1777" || direct.Chat.Kind != gateway.Direct || !direct.Mentioned {
 		t.Errorf("the direct message came as %+v", direct)
 	}
-	// A message its writer changed is known by the one it takes the place of, and one taken back by when it was sent
+	// A message its writer changed is known by the one it replaces, and one taken back by when it was sent
 	if changed := heard.Next(t); changed.ID != "1700000003000|+1777" || !changed.Edited || changed.Text != "direct, reworded" || changed.Chat.ID != "+1777" {
 		t.Errorf("the changed message came as %+v", changed)
 	}

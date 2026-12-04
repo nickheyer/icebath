@@ -34,7 +34,7 @@ func Register(host *monitoring.Monitoring, cfg *config.Config, mh *memory.Memory
 }
 
 func (measures) Happenings() []monitoring.Happening {
-	return []monitoring.Happening{{Name: called, About: "A call of the outside memory service at a moment of a session", Severity: monitoring.Info,
+	return []monitoring.Happening{{Name: called, About: "An external memory service call at a session event", Severity: monitoring.Info,
 		Labels: []monitoring.Label{{Name: "call", Values: memory.Calls}, {Name: "outcome", Values: outcomes}}, Values: []string{"duration"}}}
 }
 
@@ -76,15 +76,15 @@ func (m measures) Metrics() []monitoring.Metric {
 	files := []monitoring.Label{profiled, {Name: "file", Values: targets}}
 	moments := []monitoring.Label{{Name: "call", Values: memory.Calls}, {Name: "outcome", Values: outcomes}}
 	return []monitoring.Metric{
-		{Name: "icebath.memory.calls", About: "Calls of the outside memory service by moment and how they went", Unit: "{call}",
+		{Name: "icebath.memory.calls", About: "External memory service calls by event and outcome", Unit: "{call}",
 			Kind: monitoring.Counter, Labels: moments, From: called},
-		{Name: "icebath.memory.call.duration", About: "How long a call of the outside memory service took", Unit: "s", Kind: monitoring.Histogram,
+		{Name: "icebath.memory.call.duration", About: "Duration of external memory service calls", Unit: "s", Kind: monitoring.Histogram,
 			Labels: moments, From: called, Value: "duration"},
-		{Name: "icebath.memory.used", About: "Characters the notes of each profile hold", Unit: "{character}", Kind: monitoring.Gauge,
+		{Name: "icebath.memory.used", About: "Characters used by each profile's notes", Unit: "{character}", Kind: monitoring.Gauge,
 			Labels: files, Read: m.characters(false)},
-		{Name: "icebath.memory.limit", About: "The most characters the notes of each profile may hold", Unit: "{character}",
+		{Name: "icebath.memory.limit", About: "Character limit for each profile's notes", Unit: "{character}",
 			Kind: monitoring.Gauge, Labels: files, Read: m.characters(true)},
-		{Name: "icebath.memory.waiting", About: "Writes to the notes that wait for the person to approve them", Unit: "{write}",
+		{Name: "icebath.memory.waiting", About: "Writes to the notes that wait for the user to approve them", Unit: "{write}",
 			Kind: monitoring.Gauge, Labels: []monitoring.Label{profiled},
 			Read: m.each(func(store *memory.Store, name string) []monitoring.Point {
 				staged, err := store.Pending().List()

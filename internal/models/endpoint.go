@@ -28,7 +28,7 @@ type Row struct {
 	MaxOutput int    `json:"max_completion_tokens,omitempty"`
 	// USD a token as the listing gives it, by prompt, completion, cache_read and cache_write, and USD a request
 	Pricing map[string]string `json:"pricing,omitempty"`
-	// Request fields the listing says the model takes, nil when it says nothing of them; the reasoning efforts it lists, and whether its
+	// Request fields the listing says the model takes, nil when it says nothing of them. The reasoning efforts it lists, and whether its
 	// reasoning can't be turned off
 	Parameters []string `json:"supported_parameters"`
 	Efforts    []string `json:"supported_efforts,omitempty"`
@@ -76,7 +76,7 @@ type endpointRows struct {
 const endpointCache = "endpoint_model_metadata.json"
 
 // Models an OpenAI style endpoint lists with what it says of each, read at the base and its v1 twin and kept five minutes for each address
-// and key; LM Studio's own listing and llama.cpp's loaded windows are read on servers of this machine. Empty when nothing answers. Every
+// and key. LM Studio's own listing and llama.cpp's loaded windows are read on servers of this machine. Empty when nothing answers. Every
 // address it logs is told as the settings it was read from write it, as address puts it back
 func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, base, key string, address provider.Written) map[string]Row {
 	normalized := strings.TrimRight(strings.TrimSpace(base), "/")
@@ -453,7 +453,7 @@ func walk(value any, visit func(map[string]any) bool) bool {
 	return true
 }
 
-// Context window of a model object: its window keys at the top, else its max_tokens
+// Context window of a model object: its window keys at the top, otherwise its max_tokens
 func payloadWindow(payload map[string]any) (int, bool) {
 	for _, key := range contextKeys {
 		if n, ok := plausible(payload[key]); ok {
@@ -549,7 +549,7 @@ func listedPrices(model map[string]any) map[string]string {
 	return result
 }
 
-// Text of a decoded JSON scalar, a number written out in full; empty for anything else
+// Text of a decoded JSON scalar, a number written out in full. Empty for anything else
 func Scalar(v any) string {
 	switch t := v.(type) {
 	case string:

@@ -36,7 +36,7 @@ func (m *Model) newGroup(c Card) *Tabs {
 	return NewTabs(m.theme, lang.T("TABS %d", m.groups), m.theme.Glyphs.Card, c)
 }
 
-// Tile beside a tiled entry, the next one in order, else the one before it
+// Tile beside a tiled entry, the next one in order, otherwise the one before it
 func besideTile(ws *Workspace, e *entry) *entry {
 	i := slices.Index(ws.tiles, e)
 	switch {

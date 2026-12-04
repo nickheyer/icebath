@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
 )
 
-// How a stream of a voice of an extension ended, as monitoring counts it: every piece played, cut by the person or by icebath, stalled
+// How a stream of a voice of an extension ended, as monitoring counts it: every piece played, cut by the user or by icebath, stalled
 // before its end, or failed
 const (
 	streamSpoken  = "spoken"

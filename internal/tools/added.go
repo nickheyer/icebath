@@ -13,7 +13,7 @@ type Adder interface {
 }
 
 // Words every registrant of the host that adds to results gives for the call, those of the registries nested in it among them, in the
-// order they were registered, each after a blank line; empty for none
+// order they were registered, each after a blank line. Empty for none
 func (r *Registry) Added(ctx context.Context, def Def, call *Call, result string) string {
 	var out strings.Builder
 	for _, adder := range r.root().adders(nil) {

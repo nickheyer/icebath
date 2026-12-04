@@ -23,7 +23,7 @@ import (
 // Longest one fetch of a store may take unless its timeout_seconds says otherwise
 const FetchTimeout = 120 * time.Second
 
-// Kind of failure of a fetch, which picks the fix a person is told
+// Kind of failure of a fetch, which picks the fix a user is told
 type Failure string
 
 const (
@@ -63,8 +63,8 @@ type Spec struct {
 	// Name in status lines, and the short one variables are said to come from
 	Label, Short string
 	Shape        string
-	// Scheme of the references it resolves, such as op for op://, owned by one store only, a reference of it a person reads as an example,
-	// and a sentence saying where a person finds one
+	// Scheme of the references it resolves, such as op for op://, owned by one store only, a reference of it a user reads as an example,
+	// and a sentence saying where a user finds one
 	Scheme, Example, Find string
 	// Setting of its section naming the variable that holds its own credential, and that variable unless the setting names another; no
 	// store may overwrite it
@@ -106,7 +106,7 @@ func Failed(text string, kind Failure) Result {
 // Store of secrets a plugin brings
 type Source interface {
 	Spec() Spec
-	// Resolves the store's secrets for the profile; a failure is a Result, never a panic
+	// Resolves the store's secrets for the profile. A failure is a Result, never a panic
 	Fetch(ctx context.Context, fetch Fetch) Result
 }
 
@@ -177,7 +177,7 @@ type Secrets struct {
 	sources []Source
 
 	mu sync.Mutex
-	// The stores are asked, from Serve on, and where the person on a profile is told what they did
+	// The stores are asked, from Serve on, and where the user on a profile is told what they did
 	serving bool
 	teller  Teller
 	// What the stores supplied each profile, by profile
@@ -198,7 +198,7 @@ func New(cfg *config.Config) *Secrets {
 	return h
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (h *Secrets) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = h
@@ -260,7 +260,7 @@ func (h *Secrets) withLive(profile string, fixed []Source) []Source {
 			h.mu.Unlock()
 			if !told {
 				log.Warn().Str("store", spec.Name).Str("profile", profile).
-					Msg("A secret store of an extension was left out, as its name, shape or scheme can't be used")
+					Msg("An extension's secret store was skipped because its name, shape or scheme is invalid")
 			}
 			continue
 		}
@@ -382,7 +382,7 @@ func (h *Secrets) TokenEnv(cfg *config.Config, spec Spec) string {
 	return spec.TokenEnv
 }
 
-// Variable holding the store's own credential for the profile as a person wrote its name, every ${NAME} kept: what a person is shown of it,
+// Variable holding the store's own credential for the profile as a user wrote its name, every ${NAME} kept: what a user is shown of it,
 // where TokenEnv is the variable read
 func (h *Secrets) WrittenTokenEnv(cfg *config.Config, spec Spec) string {
 	if spec.TokenSetting != "" {
@@ -393,8 +393,8 @@ func (h *Secrets) WrittenTokenEnv(cfg *config.Config, spec Spec) string {
 	return spec.TokenEnv
 }
 
-// Text a person gave a setting of a store as the store reads it, each ${NAME} standing for the variable it names among those the profile
-// has without its stores, as a fetch reads its settings; a reference to a variable that is not set stays as it is written
+// Text a user gave a setting of a store as the store reads it, each ${NAME} standing for the variable it names among those the profile
+// has without its stores, as a fetch reads its settings. A reference to a variable that is not set stays as it is written
 func Expand(cfg *config.Config, text string) string {
 	return cast.ToString(cfg.Plain().Expanded(text))
 }

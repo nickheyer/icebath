@@ -60,7 +60,7 @@ func scriptPath(cfg *config.Config, script string) (string, error) {
 }
 
 // Words that run the script of the profile's scripts folder: bash for .sh and .bash, the interpreter given, python3 for .py, each found on
-// the search path of the profile's environment the script runs with, the file itself when it may be run; or why it can't run
+// the search path of the profile's environment the script runs with, the file itself when it may be run. Or why it can't run
 func (r *Runner) Script(cfg *config.Config, script, interpreter string) ([]string, error) {
 	path, err := scriptPath(cfg, script)
 	if err != nil {
@@ -99,14 +99,14 @@ func (r *Runner) Script(cfg *config.Config, script, interpreter string) ([]strin
 	if fsx.Executable(path) {
 		return []string{path}, nil
 	}
-	return nil, errors.New("icebath can't tell how to run the script. Name it .sh or .py, make it executable, or give an interpreter.")
+	return nil, errors.New("icebath can't tell how to run the script. Use a .sh or .py extension, make it executable, or set an interpreter.")
 }
 
 // One run of a program of this computer for an automation, such as a job's script or the gh of a delivery
 type Process struct {
 	// Program and its arguments
 	Argv []string
-	// What a person calls it in a failure, such as the script's name; the program's name when empty
+	// What a user calls it in a failure, such as the script's name. The program's name when empty
 	Name string
 	// Folder it runs in, the profile's own when empty
 	Dir string

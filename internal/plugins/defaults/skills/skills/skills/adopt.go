@@ -34,9 +34,9 @@ type Adopted struct {
 	Outcome Outcome
 	// What the scan found, safe, caution or dangerous, and the decision of the hub's policy in words
 	Verdict, Why string
-	// The scan's findings as a person reads them
+	// The scan's findings as a user reads them
 	Report string
-	// It goes in only when the person takes it all the same, as a skill the scan found risky patterns in
+	// It goes in only when the user takes it all the same, as a skill the scan found risky patterns in
 	Asks bool
 	// Folder it was installed in
 	Dir string
@@ -49,7 +49,7 @@ const (
 )
 
 // Gathers the files of a local skill as a bundle holds them: those of its folder, the folder's links followed at its top alone, with
-// folders of version control and of dependencies left out; refused for a link inside it or a folder too big to be a skill
+// folders of version control and of dependencies left out. Refused for a link inside it or a folder too big to be a skill
 func (l Local) files() ([]File, error) {
 	if l.Folder == "" {
 		var out []File
@@ -106,7 +106,7 @@ func (l Local) files() ([]File, error) {
 
 // Brings a skill of this computer in through the pipeline a download goes through: its files set aside in quarantine, scanned with the guard
 // of the hub as a skill of the community, then placed and recorded in the lock and the audit. A skill the scan finds risky patterns in
-// goes in only when force says the person took it all the same, and one the scan finds dangerous never. With look alone nothing is
+// goes in only when force says the user took it all the same, and one the scan finds dangerous never. With look alone nothing is
 // installed: what the scan says is all it comes to
 func (h *Hub) Adopt(ctx context.Context, scope *skills.Scope, local Local, force, look bool, say Say) (Adopted, error) {
 	r := h.run(scope, say)

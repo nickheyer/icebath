@@ -24,7 +24,7 @@ import (
 )
 
 // Files of a batch in its folder: the trajectories of each batch of rows, every one combined, where the run got to and the statistics, as
-// training tools read them; and what icebath keeps of the batch itself: what it runs and how it stands, each row as it came out, its log
+// training tools read them. And what icebath keeps of the batch itself: what it runs and how it stands, each row as it came out, its log
 // and the lock the icebath that runs it holds
 const (
 	stateFile      = "batch.json"
@@ -149,7 +149,7 @@ type Record struct {
 	Compressed  string `json:"compressed,omitempty"`
 	// Process of this computer that runs it while it does
 	PID int `json:"pid,omitempty"`
-	// It stopped because icebath stopped, not because a person stopped it, so it goes on once icebath runs again
+	// It stopped because icebath stopped, not because a user stopped it, so it goes on once icebath runs again
 	Resume bool `json:"resume,omitempty"`
 	// Folder of its files, not kept in them
 	Folder string `json:"-"`
@@ -178,7 +178,7 @@ type Row struct {
 	Prompt string `json:"prompt,omitempty"`
 }
 
-// Reads the record of the batch in the folder; an error for a folder that holds no batch
+// Reads the record of the batch in the folder. An error for a folder that holds no batch
 func readRecord(dir string) (*Record, error) {
 	data, err := os.ReadFile(filepath.Join(dir, stateFile))
 	if err != nil {
@@ -186,7 +186,7 @@ func readRecord(dir string) (*Record, error) {
 	}
 	var record Record
 	if err := json.Unmarshal(data, &record); err != nil {
-		return nil, fmt.Errorf("The record of the batch in %s does not read: %v. Fix or remove the folder.", dir, err)
+		return nil, fmt.Errorf("The batch record in %s is unreadable: %v. Fix or remove the folder.", dir, err)
 	}
 	record.Folder = dir
 	if record.State == Running && !held(dir) {
@@ -356,7 +356,7 @@ func readCheckpoint(dir, name string) (*checkpoint, []string) {
 		decoded, err = jsonx.Decode(data)
 	}
 	if err != nil {
-		return out, []string{"The checkpoint of the batch does not read, so it starts from what the batch files hold: " + err.Error()}
+		return out, []string{"The batch checkpoint is unreadable, so the batch resumes from its row files: " + err.Error()}
 	}
 	object, ok := decoded.(*jsonx.Object)
 	if !ok || object.Value("run_name") != name {

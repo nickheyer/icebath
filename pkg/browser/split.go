@@ -86,7 +86,7 @@ func (sc *scanner) operator() string {
 	return rest[:n]
 }
 
-// Word at the scan position, a slice of the input when it holds no quote or escape; false when it held nothing, not even empty quotes
+// Word at the scan position, a slice of the input when it holds no quote or escape. false when it held nothing, not even empty quotes
 func (sc *scanner) word() (string, bool, error) {
 	s, start, i := sc.s, sc.i, sc.i
 	b := sc.buf[:0]

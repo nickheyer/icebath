@@ -49,7 +49,7 @@ const (
 // Kinds of thing a setting names that the pages of the models the agent uses offer pickers for, by the name a setting gives in Picks
 const (
 	// How hard the model kept with the setting thinks, picked from the efforts that model has: the model at the same place as the setting,
-	// else the agent's
+	// otherwise the agent's
 	PickEffort = "effort"
 )
 

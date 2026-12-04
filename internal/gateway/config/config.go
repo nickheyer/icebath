@@ -9,7 +9,7 @@ const (
 	ConnectTimeout = Key + ".connect_timeout"
 	// Longest an app gets to end its connection as icebath stops
 	DisconnectTimeout = Key + ".disconnect_timeout"
-	// Largest file taken from a message a person sent, and the most the files of one message may be together
+	// Largest file taken from a message a user sent, and the most the files of one message may be together
 	MaxInbound = Key + ".max_inbound_media_bytes"
 )
 
@@ -33,7 +33,7 @@ func Reactions(name string) string {
 	return Platform(name) + ".reactions"
 }
 
-// Key of the setting that says which messages of the app of the name make a sound on the person's phone
+// Key of the setting that says which messages of the app of the name make a sound on the user's phone
 func Notifications(name string) string {
 	return Platform(name) + ".notifications"
 }
@@ -63,7 +63,7 @@ const (
 	QuoteOff = "off"
 )
 
-// Key of the setting that says who sees the notices of the app of the name in a chat of several people: everyone there, or the person
+// Key of the setting that says who sees the notices of the app of the name in a chat of several people: everyone there, or the user
 // each concerns alone
 func NoticeDelivery(name string) string {
 	return Platform(name) + ".notice_delivery"
@@ -73,7 +73,7 @@ func NoticeDelivery(name string) string {
 const (
 	// Everyone in the chat
 	NoticePublic = "public"
-	// The person it concerns alone
+	// The user it concerns alone
 	NoticePrivate = "private"
 )
 
@@ -122,7 +122,7 @@ const (
 	// The chat is shown the agent writes, and the words an app that shows words then shows (Has.Words)
 	LeafTyping     = "typing_indicator"
 	LeafTypingText = "typing_status_text"
-	// The person's own phrases for the notice that a long reply still runs, in this app over those of every app
+	// The user's own phrases for the notice that a long reply still runs, in this app over those of every app
 	LeafStill = "still_phrases"
 )
 
@@ -249,17 +249,17 @@ const BusyTipped = Key + ".busy_tipped"
 // for good at zero
 const NoticeLife = Key + ".notice_life"
 
-// The phrases of the person's own for the notice that a long reply still runs (LeafStill) are said alone, none of icebath's with them
+// The phrases of the user's own for the notice that a long reply still runs (LeafStill) are said alone, none of icebath's with them
 const StillOnly = Key + ".still_phrases_only"
 
-// A reaction a person puts on a reply of the agent is told to the agent with its next reply
+// A reaction a user puts on a reply of the agent is told to the agent with its next reply
 const ReactionsHeard = Key + ".reactions_heard"
 
 // Which messages make a sound
 const (
 	// Every message
 	NotifyAll = "all"
-	// The answer of a reply and what waits on the person, never what the agent writes on the way
+	// The answer of a reply and what waits on the user, never what the agent writes on the way
 	NotifyImportant = "important"
 )
 
@@ -325,7 +325,7 @@ const (
 	CleanupCooldown = CleanupKey + ".failure_cooldown_seconds"
 )
 
-// Fields of one rule that has chats answered by another profile: the app, the chat, the thread and the person it is for, any of them
+// Fields of one rule that has chats answered by another profile: the app, the chat, the thread and the user it is for, any of them
 // left out standing for every one, and the profile that answers
 const (
 	RouteApp     = "app"
@@ -355,7 +355,7 @@ const (
 
 // How a reply being written is shown
 const (
-	// As a draft where the app has drafts and the chat is one person's, else in a message that is changed
+	// As a draft where the app has drafts and the chat is one user's, otherwise in a message that is changed
 	TransportAuto = "auto"
 	// In a message that is changed as the reply grows
 	TransportEdit = "edit"

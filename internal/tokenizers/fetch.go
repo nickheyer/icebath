@@ -56,7 +56,7 @@ func sourceOf(name string) (Source, error) {
 		repo, revision, _ := strings.Cut(name, "@")
 		return Source{Repo: repo, Revision: revision}, nil
 	}
-	return Source{}, fmt.Errorf("%s is no file of this computer, no tiktoken encoding and no repository of the model hub, which is written "+
+	return Source{}, fmt.Errorf("%s is not a local file, a tiktoken encoding or a model hub repository. A repository is written "+
 		"as its owner and name, such as Qwen/Qwen3-8B.", name)
 }
 
@@ -72,7 +72,7 @@ func (t *Tokenizers) held(s Source) *Model {
 	return t.loaded[s.key()]
 }
 
-// Starts loading the source in the background unless it is loaded, loading, or failed a short while ago; whether a load is under way,
+// Starts loading the source in the background unless it is loaded, loading, or failed a short while ago. Whether a load is under way,
 // so a count waits for the next time rather than trying a later source
 func (t *Tokenizers) start(cfg *config.Config, s Source) bool {
 	key := s.key()
@@ -93,11 +93,12 @@ func (t *Tokenizers) start(cfg *config.Config, s Source) bool {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
-		// Only a source a session agreed to downloads; the rest load from this computer alone, counts estimating meanwhile
+		// Only a source a session agreed to downloads. The rest load from this computer alone, counts estimating meanwhile
 		if agreed {
 			ctx = agreedTo(ctx)
 		}
-		// Files not on this computer wait for the wall as On battery says of downloads, counts estimating meanwhile; those kept load at once
+		// Files not on this computer wait for the wall as On battery says of downloads, counts estimating meanwhile. Those kept load at
+		// once
 		what := "The tokenizer of " + s.Name()
 		held := power.Held(cfg, power.Downloads, what)
 		if _, err := t.finish(ctx, key, done, cfg, s, held); !held || !errors.Is(err, errNotKept) {
@@ -113,7 +114,7 @@ var errNotKept = errors.New("The tokenizer is not on this computer yet.")
 // The source is being loaded by another count, which may be downloading it
 var errLoading = errors.New("The tokenizer is still being loaded.")
 
-// Loads the source, records what came of it, and lets whoever waits on it go; a load that found the files missing and was not to
+// Loads the source, records what came of it, and lets whoever waits on it go. A load that found the files missing and was not to
 // download them leaves no failure behind, so a load that may download tries at once
 func (t *Tokenizers) finish(ctx context.Context, key string, done chan struct{}, cfg *config.Config, s Source, offline bool) (*Model, error) {
 	m, err := t.load(ctx, cfg, s, offline)
@@ -170,7 +171,7 @@ func (t *Tokenizers) wait(ctx context.Context, cfg *config.Config, s Source, off
 }
 
 // Loads a source: an encoding or a hub repository from icebath's folder, fetched first when it is not there and the settings allow
-// unless the load is offline; a snapshot folder or a GGUF file from where it is
+// unless the load is offline. A snapshot folder or a GGUF file from where it is
 func (t *Tokenizers) load(ctx context.Context, cfg *config.Config, s Source, offline bool) (*Model, error) {
 	switch {
 	case s.Encoding != "":
@@ -188,7 +189,7 @@ func (t *Tokenizers) load(ctx context.Context, cfg *config.Config, s Source, off
 	case s.Path != "":
 		return t.path(ctx, cfg, s, offline)
 	}
-	return nil, errors.New("The tokenizer names nothing to load.")
+	return nil, errors.New("The tokenizer has no source to load.")
 }
 
 // A snapshot folder, a GGUF file, or a tokenizer file whose folder is the snapshot
@@ -270,12 +271,12 @@ func toolConstants(encoding string) [6]int {
 // The environment of downloads for the profile of the settings
 func netEnv(cfg *config.Config) httpx.Env { return httpx.Env(cfg.Getenv) }
 
-// Whether the load may download: Offer downloads is on, and a session agreed or a person named the tokenizer
+// Whether the load may download: Offer downloads is on, and a session agreed or a user named the tokenizer
 func fetchAllowed(ctx context.Context, cfg *config.Config) bool {
 	return cfg.GetBool(tokenizersconfig.Fetch) && agreedIn(ctx)
 }
 
-// Why a tokenizer not on this computer is not downloaded: the switch is off, else its download is not agreed yet, which leaves no
+// Why a tokenizer not on this computer is not downloaded: the switch is off, otherwise its download is not agreed yet, which leaves no
 // failure behind so a load after a yes tries at once
 func unfetched(cfg *config.Config, what string) error {
 	if !cfg.GetBool(tokenizersconfig.Fetch) {
@@ -401,12 +402,12 @@ func (t *Tokenizers) fetchHub(ctx context.Context, cfg *config.Config, repo, rev
 	}
 	answer, err := models.GetJSON(ctx, cfg, base+"/api/models/"+repo+"/revision/"+url.PathEscape(revision)+"?blobs=true", 30*time.Second, headers)
 	if err != nil {
-		return "", fmt.Errorf("The model hub did not say what %s holds: %w", repo, err)
+		return "", fmt.Errorf("The model hub did not list the files in %s: %w", repo, err)
 	}
 	data, _ := json.Marshal(answer)
 	var info revisionInfo
 	if err := json.Unmarshal(data, &info); err != nil || info.SHA == "" {
-		return "", fmt.Errorf("The model hub's answer about %s does not read.", repo)
+		return "", fmt.Errorf("The model hub's response for %s is invalid.", repo)
 	}
 	name := cmp.Or(info.ID, repo)
 	if whole && info.SHA == kept.Commit {
@@ -435,7 +436,7 @@ func (t *Tokenizers) fetchHub(ctx context.Context, cfg *config.Config, repo, rev
 		sources = append(sources, s)
 	}
 	if len(sources) == 0 {
-		return "", fmt.Errorf("%s holds none of the tokenizer files icebath reads, which are %s.", name, tokenize.Formats)
+		return "", fmt.Errorf("%s has no supported tokenizer file. Supported files are %s.", name, tokenize.Formats)
 	}
 	if _, err := t.packages.Download(netEnv(cfg), sources).Run(ctx, nil); err != nil {
 		return "", fmt.Errorf("The tokenizer of %s could not be downloaded: %w", name, err)
@@ -456,7 +457,7 @@ func (t *Tokenizers) fetchHub(ctx context.Context, cfg *config.Config, repo, rev
 		}
 		if want, ok := blobs[file]; ok && blobID(data) != want {
 			_ = os.Remove(s.Dest)
-			return "", fmt.Errorf("The file %s of %s is not the one the model hub published, so it was not kept.", file, name)
+			return "", fmt.Errorf("The file %s from %s does not match the model hub's published file, so it was not saved.", file, name)
 		}
 		files[file] = keptFile{SHA256: digest(data), Size: int64(len(data))}
 	}

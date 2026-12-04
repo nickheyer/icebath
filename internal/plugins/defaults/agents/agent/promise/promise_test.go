@@ -32,7 +32,7 @@ func TestAck(t *testing.T) {
 		// A tool already gave a result to the request, so the reply is no acknowledgement before work
 		{reply: codeAck, asked: codeAsked, results: 1, want: false},
 		{reply: reproAck, asked: reproAsked, results: 2, want: false},
-		// A reply that asks the person anything waits for the answer
+		// A reply that asks the user anything waits for the answer
 		{reply: "Let me know if you want me to check the repo?", asked: reproAsked, want: false},
 		{reply: "I'll check the logs. Which environment do you mean?", asked: reproAsked, want: false},
 		{reply: "Let me check the logs (is it the staging server?) and report back.", asked: reproAsked, want: false},
@@ -40,7 +40,7 @@ func TestAck(t *testing.T) {
 		{reply: "Let me check the logs. " + strings.Repeat("Details follow. ", 80), asked: reproAsked, want: false},
 		{reply: "", asked: reproAsked, want: false},
 	}
-	// Announcements of an action that starts now continue when the setting is on for every model; the agent's program is copilot
+	// Announcements of an action that starts now continue when the setting is on for every model. The agent's program is copilot
 	agent := []string{"acme-acp", "copilot"}
 	for _, reply := range []string{
 		"Launching it now.",
@@ -52,7 +52,7 @@ func TestAck(t *testing.T) {
 		"Exited — checking the actual log.",
 		"Relaunching with corrected arguments.",
 		"Relaunching with globals before the agent name.",
-		"Running now (pid 19441, no early exit). Checking the log…",
+		"Running now (pid 19441, no early exit). Checking the log\u2026",
 		"Brief written\nCreating the session now",
 		"Checking whether the service is healthy.",
 		"Launching now — see https://ci.example.com/run?id=5 for progress.",
@@ -189,7 +189,7 @@ func TestFragment(t *testing.T) {
 			t.Errorf("Fragment(%q) = true, want an answer", reply)
 		}
 	}
-	// Terse answers in the script the person wrote in are answers
+	// Terse answers in the script the user wrote in are answers
 	for _, c := range []struct{ asked, reply string }{
 		{"把工作簿建好然后告诉我", "是"}, {"把工作簿建好然后告诉我", "已完成"},
 		{"Собери таблицу и отчитайся", "Готово"}, {"Собери таблицу и отчитайся", "да"},
@@ -221,7 +221,7 @@ func TestTrailing(t *testing.T) {
 		strings.Repeat("Here is the full analysis. ", 30) + "Let me now summarize.",
 		// Plain final answers
 		"The answer is 42.", "All tests pass and the branch is pushed.", "",
-		// Offers made to the person
+		// Offers made to the user
 		"I can help with that tomorrow if you'd like.", "If you want, I will happily review the PR once CI is green. Just say so!",
 		// Plans of reasoning are no trailing announcement
 		"Let me batch the terminal calls and run them in parallel.",
@@ -247,7 +247,7 @@ func TestPlanned(t *testing.T) {
 		"พร้อมแล้ว — จะให้ผมส่ง JANUS...",
 		"ผมจะตรวจโค้ดให้เดี๋ยวนี้เลยครับ",
 		"เข้าใจแล้ว. ต่อไปจะลองรันเทสต์ดูครับ",
-		"คิดอยู่… ขอเริ่มจากไฟล์แรกก่อนนะครับ",
+		"คิดอยู่\u2026 ขอเริ่มจากไฟล์แรกก่อนนะครับ",
 		"บั๊กอยู่ตรงนี้\nจะแก้ให้เลยครับ",
 	} {
 		if !Planned(reasoning) {

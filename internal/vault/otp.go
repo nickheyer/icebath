@@ -66,7 +66,7 @@ func NormalizeOTP(value string) (string, error) {
 			period, okPeriod = whole("period", period)
 		}
 		if !okDigits || !okPeriod {
-			return "", &Error{"The digits and period of an otpauth:// link must be whole numbers."}
+			return "", &Error{"The digits and period in an otpauth:// link must be whole numbers."}
 		}
 		if a, ok := query["algorithm"]; ok {
 			algo = a
@@ -121,18 +121,18 @@ func totp(seed string, at time.Time) (string, error) {
 func NormalizeOrigin(raw string) (string, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
-		return "", &Error{"Give the address of the site, such as https://github.com."}
+		return "", &Error{"Give the site address, such as https://github.com."}
 	}
 	if !strings.Contains(value, "://") {
 		return "", &Error{fmt.Sprintf("%q needs to start with https:// or http://, such as https://github.com.", value)}
 	}
 	parsed, err := url.Parse(value)
 	if err != nil {
-		return "", &Error{fmt.Sprintf("%q is not the address of a site, such as https://github.com.", value)}
+		return "", &Error{fmt.Sprintf("%q is not a site address such as https://github.com.", value)}
 	}
 	scheme, host := strings.ToLower(parsed.Scheme), strings.ToLower(parsed.Hostname())
 	if scheme == "" || host == "" {
-		return "", &Error{fmt.Sprintf("%q is not the address of a site, such as https://github.com.", value)}
+		return "", &Error{fmt.Sprintf("%q is not a site address such as https://github.com.", value)}
 	}
 	if strings.Contains(host, ":") {
 		host = "[" + host + "]"

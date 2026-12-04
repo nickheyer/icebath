@@ -151,7 +151,7 @@ type runs struct {
 	history  *runnerv1.AttemptsResponse
 }
 
-// Results of the run that were given up or may not have arrived, which a person may send again
+// Results of the run that were given up or may not have arrived, which a user may send again
 func again(run *runnerv1.Run) []*runnerv1.Sending {
 	var out []*runnerv1.Sending
 	for _, sent := range run.GetSent() {
@@ -162,7 +162,7 @@ func again(run *runnerv1.Run) []*runnerv1.Sending {
 	return out
 }
 
-// Results of the run waiting to be delivered, which a person may drop
+// Results of the run waiting to be delivered, which a user may drop
 func waiting(run *runnerv1.Run) []*runnerv1.Sending {
 	var out []*runnerv1.Sending
 	for _, sent := range run.GetSent() {
@@ -174,8 +174,8 @@ func waiting(run *runnerv1.Run) []*runnerv1.Sending {
 }
 
 // Rows of a list as last made and what they were made from: the generation of what they show and the look. Rows that tell how long ago
-// something was are made again once a second; rows made again that read as before are handed back as the rows made before, so the list
-// finds nothing changed, until the minute turns, when they go anew so the lines under the list that tell the time are asked for again
+// something was are made again once a second. Rows made again that read as before are handed back as the rows made before, so the list
+// finds nothing changed, until the minute turns, when they go again so the lines under the list that tell the time are asked for again
 type table struct {
 	ok   bool
 	gen  int
@@ -509,7 +509,7 @@ func (r *runs) tick() tea.Cmd {
 	})
 }
 
-// Sends the results again, or drops them, as the person asked, saying what was done
+// Sends the results again, or drops them, as the user asked, saying what was done
 func (r *runs) settle(run *runnerv1.Run, sent []*runnerv1.Sending, resend bool) tea.Cmd {
 	verb := "Dropping"
 	if resend {
@@ -578,10 +578,9 @@ func (p *picker) open() tea.Cmd {
 	}, func(listed *runnerv1.TargetsResponse) tea.Cmd {
 		p.hub.Quiet()
 		p.known.learn(listed.GetTargets())
-		choices := append([]tui.Choice{}, p.ask.First...)
-		choices = append(choices,
-			tui.Choice{ID: runner.FromOrigin, Title: "Origin", Detail: "The session it was set up from"},
-			tui.Choice{ID: runner.Local, Title: "Nowhere", Detail: "Kept with its runs, sent nowhere"})
+		choices := []tui.Choice{
+			{ID: runner.FromOrigin, Title: "Origin", Detail: "The session it was set up from"},
+			{ID: runner.Local, Title: "Nowhere", Detail: "Kept with its runs, sent nowhere"}}
 		targets := map[string]*runnerv1.Target{}
 		for _, target := range listed.GetTargets() {
 			targets[target.GetKind()] = target

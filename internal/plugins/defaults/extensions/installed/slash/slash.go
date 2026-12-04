@@ -18,7 +18,7 @@ var kind = extensions.KindOf(&protocolv1.Command{})
 
 type commands struct {
 	host *extensions.Extensions
-	// What takes the prompt of a command into its session as the person's next message
+	// What takes the prompt of a command into its session as the user's next message
 	sessions *skills.Registry
 }
 
@@ -49,7 +49,8 @@ func (c commands) Commands(cfg *config.Config) []slash.Command {
 	return append(out, merged...)
 }
 
-// Command that sends the agent a prompt the manifest ships, what follows the command put where the prompt says $ARGUMENTS, else after it
+// Command that sends the agent a prompt the manifest ships, what follows the command put where the prompt says $ARGUMENTS, otherwise after
+// it
 func (c commands) prompt(e *extensions.Extension, command extensions.PromptCommand) slash.Command {
 	return slash.Command{Name: command.Name, Usage: "[what to add]", Help: cmp.Or(command.About, "Send the agent a prompt of "+e.Title()),
 		Extra: true, Run: func(ctx context.Context, call *slash.Call) (string, error) {

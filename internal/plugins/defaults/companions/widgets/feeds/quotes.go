@@ -21,7 +21,7 @@ type Source struct {
 	// What it covers and what it asks of a person, as the option of Ticker sources says it
 	About string
 	Terms Terms
-	// Where a person gets a key, for a source that needs one; empty for one that needs none
+	// Where a user gets a key, for a source that needs one. Empty for one that needs none
 	KeyAt  string
 	Budget Budget
 	// The symbol as the source spells it, false for one it does not cover
@@ -31,7 +31,7 @@ type Source struct {
 	Price, Series func(spelled, key string) Ask
 	// Least time the prices of the day are kept before they are asked again, as the source asks
 	SeriesEvery time.Duration
-	// The quote of the symbol, as the person wrote it, read from the answers, series nil where it has none or its fetch failed
+	// The quote of the symbol, as the user wrote it, read from the answers, series nil where it has none or its fetch failed
 	Read func(symbol string, price Answer, series *Answer) (Quote, error)
 }
 
@@ -85,9 +85,9 @@ const (
 	SourceCNBC         = "cnbc"
 )
 
-// The sources in the order they are asked unless Ticker sources says another. Coinbase's market data is public; Twelve Data, Finnhub and
-// Alpha Vantage give it to the holder of a free key for personal use; Yahoo Finance and CNBC forbid programs collecting their data, so they
-// are asked only once the person switched each on
+// The sources in the order they are asked unless Ticker sources says another. Coinbase's market data is public. Twelve Data, Finnhub and
+// Alpha Vantage give it to the holder of a free key for personal use. Yahoo Finance and CNBC forbid programs collecting their data, so they
+// are asked only once the user switched each on
 var Sources = []Source{
 	{Name: SourceCoinbase, Title: "Coinbase", About: "Crypto pairs such as BTC-USD, public market data",
 		Terms: Terms{Allowed: true, Quoted: "Market Data APIs provide market data and are public.",
@@ -180,7 +180,7 @@ func cnbcSpelling(symbol string) (string, bool) {
 }
 
 // What the status of the answer of a source says before its body is read: no prices known of a 404; for a source with a key, a key it does
-// not take of a 401; a refusal or a failure as Turned says; a question it did not take of any other 4xx
+// not take of a 401; a refusal or a failure as Turned says. A question it did not take of any other 4xx
 func gave(source, symbol string, keyed bool, answer Answer) error {
 	switch {
 	case answer.Status == http.StatusNotFound:
@@ -214,7 +214,7 @@ func unreadable(source string, err error) error {
 }
 
 // Yahoo Finance's chart of the day, a price every five minutes, as fetched for AAPL and BTC-USD: chart.result[0].meta holds symbol,
-// currency, regularMarketPrice, chartPreviousClose and previousClose, indicators.quote[0].close the prices, chart.error null; a symbol it
+// currency, regularMarketPrice, chartPreviousClose and previousClose, indicators.quote[0].close the prices, chart.error null. A symbol it
 // does not know answers 404
 func readYahoo(symbol string, price Answer, _ *Answer) (Quote, error) {
 	var chart struct {
@@ -271,7 +271,7 @@ func readYahoo(symbol string, price Answer, _ *Answer) (Quote, error) {
 }
 
 // CNBC's quote, as fetched for AAPL, MSFT and BTC.CM=: FormattedQuoteResult.FormattedQuote[0] with code 0 and last, previous_day_closing
-// and currencyCode as text such as "60,735.14"; a symbol it does not know answers code 1 and nothing more. Its chart of 1D holds a bar a
+// and currencyCode as text such as "60,735.14". A symbol it does not know answers code 1 and nothing more. Its chart of 1D holds a bar a
 // minute over two days, before hours included, barData.priceBars with close as text and tradeTime as 20261201135800: the prices of the
 // day are those of the day of the last bar
 func readCNBC(symbol string, price Answer, series *Answer) (Quote, error) {
@@ -332,7 +332,7 @@ func figure(text string) (float64, error) {
 	return strconv.ParseFloat(strings.NewReplacer(",", "", "+", "", "%", "").Replace(strings.TrimSpace(text)), 64)
 }
 
-// Coinbase's stats of a market, as fetched for BTC-USD: open (the price a day ago), high, low, last and volume as text; a market it does
+// Coinbase's stats of a market, as fetched for BTC-USD: open (the price a day ago), high, low, last and volume as text. A market it does
 // not trade answers 404. Its candles of five minutes, newest first, each [time, low, high, open, close, volume], 300 at most: the prices of
 // the last day are their closes, oldest first
 func readCoinbase(product string, price Answer, series *Answer) (Quote, error) {
@@ -369,7 +369,7 @@ func readCoinbase(product string, price Answer, series *Answer) (Quote, error) {
 }
 
 // Twelve Data's quote and time series of five minutes, as fetched with its demo key for AAPL: the quote's close, previous_close and
-// currency as text; the series' values newest first, each with close as text, status "ok". Its errors, as its documentation lists them,
+// currency as text. The series' values newest first, each with close as text, status "ok". Its errors, as its documentation lists them,
 // carry code and message with status "error": 401 a key it does not take, 404 data it can't find, 429 the allowance spent, 403 a plan the
 // key lacks
 func readTwelve(symbol string, price Answer, series *Answer) (Quote, error) {
@@ -429,7 +429,7 @@ func readTwelve(symbol string, price Answer, series *Answer) (Quote, error) {
 }
 
 // Finnhub's quote, as its documentation gives the example: c the current price, pc the previous close, d and dp the change, h, l and o of
-// the day, t the time. A key it does not take answered 401 when fetched; its documentation says a limit exceeded answers 429. A quote with
+// the day, t the time. A key it does not take answered 401 when fetched. Its documentation says a limit exceeded answers 429. A quote with
 // neither a price nor a time is taken as none, as no symbol has a price of nothing
 func readFinnhub(symbol string, price Answer, _ *Answer) (Quote, error) {
 	if price.Status == http.StatusTooManyRequests {

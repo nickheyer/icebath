@@ -20,7 +20,7 @@ func Register(registry *pause.Registry, agent *server.Agent) {
 }
 
 func (held) Holds(*config.Config) []pause.Hold {
-	return []pause.Hold{{Title: "Replies of the agent", Waiting: -1,
+	return []pause.Hold{{Title: "Agent replies", Waiting: -1,
 		Resume: "No reply starts, and no subagent: a message to the agent is kept, and /retry sends it once the stop is lifted."}}
 }
 

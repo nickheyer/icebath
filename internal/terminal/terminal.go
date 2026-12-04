@@ -261,7 +261,7 @@ func New(cfg *config.Config, hk *hooks.Hooks) *Terminal {
 	t.live.procs = map[Proc]Runner{}
 	t.Jobs = newJobs(t)
 	terminalconfig.Register(cfg, t.Options)
-	// Every write of the place in use a person asks for chooses it as the page of Sandbox does
+	// Every write of the place in use a user asks for chooses it as the page of Sandbox does
 	cfg.Guard(terminalconfig.Backend, config.Guard{Write: func(cfg *config.Config, _ string, value any) (bool, error) {
 		name, ok := value.(string)
 		if !ok || strings.TrimSpace(name) == "" {
@@ -294,13 +294,13 @@ func checkProfileFiles(_ *config.Config, _ string, value any) error {
 			continue
 		}
 		if rel := filepath.Clean(name); filepath.IsAbs(name) || strings.HasPrefix(name, "~") || !filepath.IsLocal(rel) {
-			return fmt.Errorf("%s is not inside the profile's folder. Write the path of the file from there, such as auth.json.", name)
+			return fmt.Errorf("%s is not inside the profile's folder. Give the file's path relative to that folder, such as auth.json.", name)
 		}
 	}
 	return nil
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (t *Terminal) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = t
@@ -543,7 +543,7 @@ func stampHome(env Environment, backend Backend, cwd string) {
 	}
 }
 
-// Lease of the environment of the profile's backend kept for the session working in dir, nil when none is kept; nothing is made
+// Lease of the environment of the profile's backend kept for the session working in dir, nil when none is kept. Nothing is made
 func (t *Terminal) Held(cfg *config.Config, session, dir string) *Lease {
 	backend, err := t.Configured(cfg)
 	if err != nil {
@@ -657,8 +657,8 @@ func visible(p string, backend Backend, env Environment) string {
 	return p
 }
 
-// Folder a command of the call runs in: workdir when given, else where the session's commands last ended, else the default, each made
-// one the sandbox can enter
+// Folder a command of the call runs in: workdir when given, otherwise where the session's commands last ended, otherwise the default, each
+// made one the sandbox can enter
 func (l *Lease) Folder(workdir string) string {
 	backend, env := l.Backend, l.Env
 	if workdir != "" {
@@ -708,13 +708,13 @@ type Moved struct {
 	Folder string
 	// They start in the folder the session moved to, as that place sees it
 	Followed bool
-	// Place they run in, as a person names it, empty while the profile's place can't be read
+	// Place they run in, as a user names it, empty while the profile's place can't be read
 	Place string
 	// Folder the session moved to
 	to string
 }
 
-// What a person is told of where the session's commands and the file tools work now, which read relative paths from the same folder
+// What a user is told of where the session's commands and the file tools work now, which read relative paths from the same folder
 func (m Moved) Line() string {
 	if m.Followed {
 		return "Commands and the file tools now work in " + fsx.Tilde(m.to) + "."
@@ -726,7 +726,7 @@ func (m Moved) Line() string {
 // Has the next commands of the session start in the folder it moved to, dir, wherever the place they run in reaches that folder: on this
 // computer always, in a sandbox when it mounted that folder or one that holds it, in the one a new sandbox would mount for it, and while the
 // profile's place can't be read, in whichever place is chosen next. On another computer, or in a sandbox that can't reach the folder, they
-// keep the folder they had. Nothing is made or started; where they start is answered
+// keep the folder they had. Nothing is made or started. Where they start is answered
 func (t *Terminal) Follow(cfg *config.Config, session, dir string) Moved {
 	moved := Moved{Folder: dir, Followed: true, to: dir}
 	backend, err := t.Configured(cfg)
@@ -796,7 +796,7 @@ func (l *Lease) Evict() {
 	}
 }
 
-// Keeps the shell of the session's client its commands on this machine start from, as the session froze it; nil keeps none
+// Keeps the shell of the session's client its commands on this machine start from, as the session froze it. nil keeps none
 func (t *Terminal) Bind(cfg *config.Config, session string, client *tools.Client) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -1104,7 +1104,7 @@ func (t *Terminal) KillForeground(now bool) int {
 
 const probeCommand = "printf 'os=%s\\nkernel=%s\\n' \"$(uname -s 2>/dev/null || echo unknown)\" \"$(uname -r 2>/dev/null || echo unknown)\""
 
-// What the machine of a remote backend runs, as "  OS: Linux 6.1"; probed in an environment made for it once per profile, backend and
+// What the machine of a remote backend runs, as "  OS: Linux 6.1". Probed in an environment made for it once per profile, backend and
 // working folder, empty when the probe failed
 func (t *Terminal) Probe(ctx context.Context, cfg *config.Config, backend Backend) string {
 	key := cfg.Profile() + "/" + backend.Name + "/" + cfg.GetString(terminalconfig.Cwd)

@@ -31,7 +31,7 @@ func (c checks) Checks(*config.Config) []security.Check {
 }
 
 // Hooks folders, hook folders and the files they run that others can change: whoever may write there drops in a folder or changes a command
-// that runs as the person once it is allowed, or at once while Run without asking is on
+// that runs as the user once it is allowed, or at once while Run without asking is on
 func (c checks) folders(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !cfg.GetBool(shellconfig.Folders) {
 		return nil, nil
@@ -67,7 +67,7 @@ func (c checks) folders(_ context.Context, cfg *config.Config) ([]security.Findi
 }
 
 // Whether every shell hook the settings name runs without being allowed: whatever writes a hook into the settings, a tricked agent's file
-// tool or a settings file copied in among them, runs its command as the person on every event
+// tool or a settings file copied in among them, runs its command as the user on every event
 func accept(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !cfg.GetBool(shellconfig.AutoAccept) {
 		return nil, nil
@@ -91,7 +91,7 @@ func accept(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	return []security.Finding{finding}, nil
 }
 
-// Scripts of the shell hooks of the profile that others can change: the hook runs what such a script holds as the person on every event
+// Scripts of the shell hooks of the profile that others can change: the hook runs what such a script holds as the user on every event
 func (c checks) scripts(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	views, _, err := c.shell.Overview(cfg)
 	if err != nil {

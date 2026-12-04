@@ -30,7 +30,7 @@ var unsigned = map[string]bool{"baggage": true, "connection": true, "expect": tr
 	"proxy-authorization": true, "te": true, "traceparent": true, "tracestate": true, "trailer": true, "transfer-encoding": true, "upgrade": true,
 	"user-agent": true, "x-amzn-trace-id": true}
 
-// One set of AWS keys, with when it expires; zero Expires never does
+// One set of AWS keys, with when it expires. Zero Expires never does
 type Keys struct {
 	AccessKeyID     string
 	SecretAccessKey string

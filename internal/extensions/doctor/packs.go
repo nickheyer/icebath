@@ -15,11 +15,11 @@ type packs struct {
 }
 
 func (p packs) Checks(*config.Config) []doctor.Check {
-	return []doctor.Check{{Name: "extensions.packs", Title: "Packs of extensions", Area: doctor.AreaExtensions, Order: 34, Run: p.run}}
+	return []doctor.Check{{Name: "extensions.packs", Title: "Extension packs", Area: doctor.AreaExtensions, Order: 34, Run: p.run}}
 }
 
 // Each pack the profile installed that lacks a part: what failed as it last installed, or an extension of it the profile no longer has.
-// Installing it again finishes it, which asks the person's word, so the doctor does not
+// Installing it again finishes it, which asks the user's word, so the doctor does not
 func (p packs) run(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	records := p.extensions.Packs(cfg)
 	var out []doctor.Finding

@@ -32,7 +32,7 @@ func (p Plugin) Qualified() string {
 	return p.Namespace + ":" + p.Name
 }
 
-// Folder a namespaced source is served from: its own on disk, else a copy of the binary's under the config folder, written again when
+// Folder a namespaced source is served from: its own on disk, otherwise a copy of the binary's under the config folder, written again when
 // the files differ
 func (s *Scope) served(source Source) (string, error) {
 	if source.Dir != "" {
@@ -123,7 +123,7 @@ func (s *Scope) namespace(name string) []string {
 	return out
 }
 
-// Copies a folder of a tree to dest with each file's executable bit, folders made as needed; keep leaves files already there, and
+// Copies a folder of a tree to dest with each file's executable bit, folders made as needed. Keep leaves files already there, and
 // existing lets dest exist
 func copyTree(files fs.FS, dir, dest string, existing, keep bool) error {
 	if existing {

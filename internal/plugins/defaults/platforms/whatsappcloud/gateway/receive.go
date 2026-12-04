@@ -119,13 +119,13 @@ type incoming struct {
 	} `json:"context"`
 }
 
-// A button or a row of a list a person picked
+// A button or a row of a list a user picked
 type chosen struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 }
 
-// A contact card a person shared
+// A contact card a user shared
 type card struct {
 	Name struct {
 		Formatted string `json:"formatted_name"`
@@ -146,7 +146,7 @@ type card struct {
 // The card as a line the agent reads, with the name, the company and the numbers and addresses the card holds
 func (c card) shared() string {
 	name := strs.Filled(c.Name.Formatted, strings.TrimSpace(c.Name.First+" "+c.Name.Last))
-	shared := "[The person shared the contact " + strs.Filled(name, "without a name")
+	shared := "[The user shared the contact " + strs.Filled(name, "without a name")
 	if company := strings.TrimSpace(c.Org.Company); company != "" {
 		shared += " of " + company
 	}
@@ -163,31 +163,31 @@ func (c card) shared() string {
 	return shared + "]"
 }
 
-// A place a person shared, as a line the agent reads with a link to the map
+// A place a user shared, as a line the agent reads with a link to the map
 func located(name, address string, latitude, longitude float64) string {
 	at := fmt.Sprintf("%g, %g", latitude, longitude)
 	place := strings.Trim(strings.Join([]string{strings.TrimSpace(name), strings.TrimSpace(address)}, ", "), ", ")
-	return fmt.Sprintf("[The person shared %s at %s: https://maps.google.com/?q=%s]", strs.Filled(place, "a place"), at,
+	return fmt.Sprintf("[The user shared %s at %s: https://maps.google.com/?q=%s]", strs.Filled(place, "a place"), at,
 		url.QueryEscape(at))
 }
 
-// A message kept a while by its id, the number's or a person's: what it said and the files it carried, for a reply that answers it. Of
+// A message kept a while by its id, the number's or a user's: what it said and the files it carried, for a reply that answers it. Of
 // one the number posted, also whom it went to, what was posted and where it stood among what the number posted, so one WhatsApp says
-// later it did not deliver can wait for the person to write again
+// later it did not deliver can wait for the user to write again
 type kept struct {
 	text  string
 	files []gateway.File
 	own   bool
-	// The emoji the person set on it last, empty for none, as WhatsApp names none it took off
+	// The emoji the user set on it last, empty for none, as WhatsApp names none it took off
 	mark string
-	// A template that told the person a message waits for them
+	// A template that told the user a message waits for them
 	template bool
 	to       string
 	message  map[string]any
 	order    int64
 }
 
-// Keeps the message by its id, the oldest let go once so many are kept; the lock held
+// Keeps the message by its id, the oldest let go once so many are kept. The lock held
 func (n *number) keep(id string, message *kept) {
 	if id == "" {
 		return
@@ -297,7 +297,7 @@ func (n *number) Posted(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Whether the message is one not seen before, as Meta sends a post again until it is taken; one seen is counted as come again
+// Whether the message is one not seen before, as Meta sends a post again until it is taken. One seen is counted as come again
 func (n *number) fresh(id string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -316,8 +316,8 @@ func (n *number) fresh(id string) bool {
 	return true
 }
 
-// Keeps what is known of the person who wrote: the name they wrote under, and the message, none for a mark they set on a message; the
-// person of a number not known yet takes the place of another once so many are known. The name they are known by, as the post may not
+// Keeps what is known of the user who wrote: the name they wrote under, and the message, none for a mark they set on a message; the
+// person of a number not known yet replaces another once so many are known. The name they are known by, as the post may not
 // tell it
 func (n *number) wrote(person, name, id string) string {
 	n.mu.Lock()
@@ -350,8 +350,8 @@ func (n *number) hand(out gateway.Message) {
 	n.link.Receive(out)
 }
 
-// Hands one message to the host: a picked button or row as a press, anything else as what the person wrote and sent, with the message it
-// answers as far as it is known. Messages that waited for the person to write again go first, as WhatsApp takes them now. A message of
+// Hands one message to the host: a picked button or row as a press, anything else as what the user wrote and sent, with the message it
+// answers as far as it is known. Messages that waited for the user to write again go first, as WhatsApp takes them now. A message of
 // a group is left out, as the number answers direct chats alone
 func (n *number) arrived(m incoming, name string) {
 	if m.Group != "" || len(m.Chat) > 0 && string(m.Chat) != "null" {
@@ -396,7 +396,7 @@ func (n *number) arrived(m incoming, name string) {
 		return
 	}
 	out := gateway.Message{ID: m.ID, Chat: place, From: from, Text: m.Text.Body, Mentioned: true, Time: at}
-	// A quick reply of a template carries no data of icebath's, so it is what the person said
+	// A quick reply of a template carries no data of icebath's, so it is what the user said
 	if m.Button != nil {
 		out.Text = strs.Filled(m.Button.Text, m.Button.Payload)
 	}
@@ -441,7 +441,7 @@ func (n *number) arrived(m incoming, name string) {
 	n.hand(out)
 }
 
-// Hands the host a mark the person set on a message, or took off it: WhatsApp sends one taken off with no emoji, which is the one the
+// Hands the host a mark the user set on a message, or took off it: WhatsApp sends one taken off with no emoji, which is the one the
 // person set on the message last as far as it is known
 func (n *number) reacted(m incoming, place gateway.Chat, from gateway.Person) {
 	if m.Reaction.Message == "" {
@@ -459,7 +459,7 @@ func (n *number) reacted(m incoming, place gateway.Chat, from gateway.Person) {
 
 // The message a reply answers, with its files, as far as it is known: its text where it was kept, and whether the number wrote it, which
 // it did where it posted the message or where WhatsApp names the number's own phone number as the writer. A direct chat holds the
-// person's messages besides, so any other is theirs
+// user's messages besides, so any other is theirs
 func (n *number) quote(id, by string, person gateway.Person) (*gateway.Quote, []gateway.File) {
 	n.mu.Lock()
 	known := n.said[id]
@@ -477,9 +477,9 @@ func (n *number) quote(id, by string, person gateway.Person) (*gateway.Quote, []
 	return quote, slices.Clone(known.files)
 }
 
-// Takes what became of a message the number sent. One WhatsApp did not deliver as more than a day passed since the person last wrote
-// waits for them to write again, a template telling them so; a template WhatsApp did not take is said to the person, as only the
-// settings mend that; any other failure is said in the log with what Meta said of it
+// Takes what became of a message the number sent. One WhatsApp did not deliver as more than a day passed since the user last wrote
+// waits for them to write again, a template telling them so. A template WhatsApp did not take is said to the user, as only the
+// settings mend that. Any other failure is said in the log with what Meta said of it
 func (n *number) delivered(s status) {
 	if s.Status != "failed" {
 		n.link.Log().Debug().Str("message", s.ID).Str("status", s.Status).Msg("WhatsApp told what became of a message")
@@ -510,8 +510,8 @@ func (n *number) delivered(s status) {
 			if err := n.hold(known.to, pending{Message: message, Text: known.text, Files: known.files, Order: known.order,
 				At: time.Now()}); err != nil {
 				n.link.Log().Warn().Str("chat", known.to).Err(err).
-					Msg("A message WhatsApp did not deliver can't wait for the person to write again")
-				// The host took the message for sent, so the person on the profile hears that it was not
+					Msg("A message WhatsApp did not deliver can't wait for the user to write again")
+				// The host took the message for sent, so the user on the profile hears that it was not
 				n.link.Tell("WhatsApp did not deliver a message. " + strs.Full(err.Error()))
 			}
 			return

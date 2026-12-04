@@ -17,8 +17,8 @@ func Register(host *prompt.Prompt, l *languages.Languages) {
 	host.Register(section{languages: l})
 }
 
-// What the agent is told of the person's language: the one the run speaks, as the window, the chat app or the request that started it
-// named it, else the profile's; nothing for English, or while Tell the agent is off. The words of the model are its own
+// What the agent is told of the user's language: the one the run speaks, as the window, the chat app or the request that started it
+// named it, otherwise the profile's. Nothing for English, or while Tell the agent is off. The words of the model are its own
 func (s section) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Section, error) {
 	if env.Config == nil || !env.Config.GetBool(languagesconfig.Agent) {
 		return nil, nil
@@ -30,7 +30,7 @@ func (s section) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Sectio
 	if spoken.ID() == "en" {
 		return nil, nil
 	}
-	text := "The person reads " + spoken.EnglishName() + " (" + spoken.Endonym() + "). Write to them in " + spoken.EnglishName() +
+	text := "The user reads " + spoken.EnglishName() + " (" + spoken.Endonym() + "). Write to them in " + spoken.EnglishName() +
 		" unless they write to you in another language or ask for one."
 	return []prompt.Section{{Tier: prompt.Turn, Name: "language", Text: text}}, nil
 }

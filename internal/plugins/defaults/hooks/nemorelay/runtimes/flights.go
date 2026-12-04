@@ -66,8 +66,8 @@ func (h *Host) flight(id string) *flight {
 	return h.flights[id]
 }
 
-// Marks icebath's side begun, once: nil when it may run, else the refusal of an ask after icebath went on without Relay or of a second ask,
-// as icebath runs the side of a call once
+// Marks icebath's side begun, once: nil when it may run, otherwise the refusal of an ask after icebath went on without Relay or of a second
+// ask, as icebath runs the side of a call once
 func (f *flight) begin() *acp.Error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -168,7 +168,7 @@ func (h *Host) await(ctx context.Context, f *flight, child *bridge.Child, ask fu
 	}
 }
 
-// Kinds of managed call, by the word Monitoring tells them by, with what a person reads of each
+// Kinds of managed call, by the word Monitoring tells them by, with what a user reads of each
 var calls = map[string]string{"tool": "tool call", "model": "model request", "stream": "streamed reply"}
 
 // Says once for the session that a call of the kind went on without Relay, counted and told to Monitoring

@@ -8,7 +8,7 @@ import (
 
 // Words of a command line split as a POSIX shell splits them, honoring quotes and backslashes: a backslash takes the next character as it
 // is, inside double quotes only a $, a backquote, a double quote or another backslash, any other keeping its backslash, and a backslash
-// before the end of a line joins the line to the next; an error, said for a person, when a quote or a backslash at the end is left open
+// before the end of a line joins the line to the next. An error, said for a person, when a quote or a backslash at the end is left open
 func Shell(line string) ([]string, error) {
 	var words []string
 	var cur strings.Builder

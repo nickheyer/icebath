@@ -24,7 +24,7 @@ var leftWords = map[string]string{
 	"invalid_install": "The record of its install points outside your skills folder, so removing it leaves its files alone.",
 }
 
-// What removing the record of an install whose skill is not among the skills asks first, by how it stands; none for one that can't be
+// What removing the record of an install whose skill is not among the skills asks first, by how it stands. None for one that can't be
 // removed
 var forgetWords = map[string]string{
 	"orphaned":        "Its folder is gone already.",
@@ -32,7 +32,7 @@ var forgetWords = map[string]string{
 }
 
 // Opens the skills you installed from the hub, each with how it stands against its source as soon as that is checked, enter opening its
-// page; then the records of installs whose skill is gone, each removed with enter after the question; then updating them all, over your
+// page. Then the records of installs whose skill is gone, each removed with enter after the question. Then updating them all, over your
 // changes or not, and scanning them again
 func (s *screen) updates() tea.Cmd {
 	t := s.kit.Env.Theme

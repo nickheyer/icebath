@@ -21,7 +21,7 @@ type measures struct {
 }
 
 // What the Codex app measures of itself: the app servers running for sessions, the turns of Codex by how they ended and how long each
-// took, and the app servers that ended by themselves; each turn as it ends and each such end is told as an event
+// took, and the app servers that ended by themselves. Each turn as it ends and each such end is told as an event
 func Register(registry *monitoring.Registry, codex *codexapptransport.Codex) {
 	registry.Register(measures{codex: codex})
 	codex.Telling(func(event codexapptransport.Event) {

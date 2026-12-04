@@ -226,7 +226,7 @@ func (r *registrant) Compacted(_ *config.Config, session string) {
 	delete(r.shots, session)
 }
 
-// Whether the frame repeats the session's last one of the same window, within the streak it may be left out for; any other frame kept as
+// Whether the frame repeats the session's last one of the same window, within the streak it may be left out for. Any other frame kept as
 // the last
 func (r *registrant) unchanged(session, digest string, target [2]string) bool {
 	r.mu.Lock()
@@ -242,7 +242,7 @@ func (r *registrant) unchanged(session, digest string, target [2]string) bool {
 // What computer use lacks to run: a computer it can drive, or the program that drives it
 func (r *registrant) lacks(*tools.Env) string {
 	if !cua.Supported() {
-		return "icebath can't drive the screen of this computer."
+		return "icebath can't control this computer's screen."
 	}
 	return "It needs the program that drives the screen, which is not installed."
 }

@@ -20,9 +20,9 @@ import (
 func (m *Migrate) planFile(_ context.Context, cfg *config.Config, thing Thing) Fit {
 	file, _ := thing.Value.(File)
 	if !filepath.IsLocal(filepath.FromSlash(file.Name)) {
-		return Fit{State: Refused, Why: "Its name leads out of the folder of the import."}
+		return Fit{State: Refused, Why: "Its name points outside the import folder."}
 	}
-	return Fit{State: Fresh, Does: "Keeps " + file.Name + " for you to look at", To: fsx.Tilde(filepath.Join(importsFolder(cfg), "…", file.Name))}
+	return Fit{State: Fresh, Does: "Keeps " + file.Name + " for you to look at", To: fsx.Tilde(filepath.Join(importsFolder(cfg), "...", file.Name))}
 }
 
 // Writes a kept file into the folder of the import going on, its secrets masked, the owner alone reading it
@@ -34,7 +34,7 @@ func (m *Migrate) landFile(ctx context.Context, _ *config.Config, thing Thing, _
 	}
 	path := filepath.Join(folder, filepath.FromSlash(file.Name))
 	if !fsx.Inside(path, folder) {
-		return Landed{}, fmt.Errorf("%s leads out of the folder of the import.", file.Name)
+		return Landed{}, fmt.Errorf("%s points outside the import folder.", file.Name)
 	}
 	data := Masked(file.Name, file.Data)
 	if err := fsx.Write(path, data, 0o600); err != nil {
@@ -82,7 +82,7 @@ func SecretKey(name string) bool {
 // What masks a secret in a kept file
 const mask = "[masked]"
 
-// A file as it is kept for the person: JSON with the values of secret named fields and the token shaped values masked, any other text
+// A file as it is kept for the user: JSON with the values of secret named fields and the token shaped values masked, any other text
 // with what reads as a secret masked
 func Masked(name string, data []byte) []byte {
 	if strings.HasSuffix(strings.ToLower(name), ".json") {
@@ -96,7 +96,7 @@ func Masked(name string, data []byte) []byte {
 	return []byte(redact.File(string(data), true))
 }
 
-// A value with what is secret in it masked; secret says the field holding it is named as one
+// A value with what is secret in it masked. Secret says the field holding it is named as one
 func masking(value any, secret bool) any {
 	switch v := value.(type) {
 	case map[string]any:

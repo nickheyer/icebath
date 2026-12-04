@@ -48,11 +48,11 @@ func tlsConfig(env httpx.Env, server string, verify, cert, key any, passphrase s
 		// The bundle alone is trusted, the system's authorities and the profile's left out
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM(bundle) {
-			return nil, fmt.Errorf("The file %s that ssl_verify names for the MCP server %s holds no certificates.", path, server)
+			return nil, fmt.Errorf("The ssl_verify file %s for the MCP server %s has no certificates.", path, server)
 		}
 		config.RootCAs = pool
 	default:
-		return nil, fmt.Errorf("ssl_verify of the MCP server %s must be true, false or the path of a CA certificate file.", server)
+		return nil, fmt.Errorf("ssl_verify for the MCP server %s must be true, false or a CA certificate file path.", server)
 	}
 	certificate, err := clientCertificate(server, cert, key, passphrase)
 	if err != nil {
@@ -64,7 +64,7 @@ func tlsConfig(env httpx.Env, server string, verify, cert, key any, passphrase s
 	return config, nil
 }
 
-// Client certificate of client_cert and client_key: one PEM path holding both, a path for each, or a list of the two paths; the key
+// Client certificate of client_cert and client_key: one PEM path holding both, a path for each, or a list of the two paths. The key
 // decrypted with the passphrase when one protects it. The passphrase is a setting of its own, a secret, and never an item of the list
 func clientCertificate(server string, rawCert, rawKey any, passphrase string) (*tls.Certificate, error) {
 	if rawCert == nil && rawKey == nil {
@@ -73,7 +73,7 @@ func clientCertificate(server string, rawCert, rawKey any, passphrase string) (*
 	file := func(v any, label string) (string, error) {
 		text, ok := v.(string)
 		if !ok || strings.TrimSpace(text) == "" {
-			return "", fmt.Errorf("%s of the MCP server %s must be the path of a file.", label, server)
+			return "", fmt.Errorf("%s for the MCP server %s must be a file path.", label, server)
 		}
 		path := fsx.ExpandHome(strings.TrimSpace(text))
 		if !fsx.IsFile(path) {
@@ -100,7 +100,7 @@ func clientCertificate(server string, rawCert, rawKey any, passphrase string) (*
 	}
 	if len(list) != 2 {
 		return nil,
-			fmt.Errorf("client_cert of the MCP server %s must list 2 items, the certificate and the key, not %d. A passphrase of the key is "+
+			fmt.Errorf("client_cert for the MCP server %s must list 2 items, the certificate and the key, not %d. The key's passphrase is "+
 				"kept under Passphrase, as client_key_passphrase.", server, len(list))
 	}
 	certPath, err := file(list[0], "client_cert[0]")

@@ -20,7 +20,7 @@ type call struct {
 }
 
 // What a review saved, read from the results of its memory and skill_manage calls: a short line of each change, or with verbose the text
-// of each; none when notices are off or nothing was saved
+// of each. None when notices are off or nothing was saved
 func Saved(messages []*sessionsv1.Message, mode string) []string {
 	if mode == memoryconfig.NoticesOff {
 		return nil

@@ -62,7 +62,7 @@ type Supplying interface {
 }
 
 // Variables the environment of the settings holds for their profile now besides its .env and this process's, such as those secret stores
-// supplied, fetching nothing and waiting on no fetch; none when it holds none
+// supplied, fetching nothing and waiting on no fetch. None when it holds none
 func (c *Config) Supplied() map[string]string {
 	supplying, ok := c.layer().(Supplying)
 	if !ok {
@@ -124,7 +124,8 @@ func (c *core) freshened(profile string) {
 	}
 }
 
-// Profile whose settings the file at the path is of: none for a file of the folder every profile shares, else the profile of its folder
+// Profile whose settings the file at the path is of: none for a file of the folder every profile shares, otherwise the profile of its
+// folder
 func (c *core) profileOfFile(path string) string {
 	dir := filepath.Dir(path)
 	if dir == c.dir {
@@ -149,7 +150,7 @@ var programEnv = sync.OnceValue(ProjectEnvPath)
 // in, what Remote Config holds and the settings registered. One look serves every follower of the settings folder as the system tells
 // that one of those files changed (fsx.Watch), each file looked at once in it whatever follows it, and nothing looks while nothing follows.
 // A file is read whole only as its version moves and while it changed too lately for the version to tell a further write in place
-// (fsx.Settled). changed is called from that look, so it returns at once and waits on nothing; it may be called once more as stop returns
+// (fsx.Settled). changed is called from that look, so it returns at once and waits on nothing. It may be called once more as stop returns
 func (c *Config) Follow(changed func()) (stop func()) {
 	f := &follower{config: c, changed: changed, stamp: c.stamp(map[string]string{})}
 	h := &c.follows
@@ -252,7 +253,7 @@ func (c *core) lookOnce() []string {
 			changed = append(changed, f.changed)
 		}
 	}
-	// What was found of files no follower comes from any more is let go; a follower that comes from one again reads it anew
+	// What was found of files no follower comes from any more is let go. A follower that comes from one again reads it again
 	for path := range h.files {
 		if _, ok := looked[path]; !ok && len(followers) > 0 {
 			delete(h.files, path)
@@ -266,7 +267,7 @@ func (c *core) lookOnce() []string {
 }
 
 // Stamp of one file the settings come from: its version and the sum of what it holds. The file is read again only when its version moved
-// or the last look found it changed too lately to tell (fsx.Settled); else the sum the last look read serves, as any write since would
+// or the last look found it changed too lately to tell (fsx.Settled). Otherwise the sum the last look read serves, as any write since would
 // have moved the version
 func (h *follows) look(path string) string {
 	version, settled := fsx.Settled(path)
@@ -285,7 +286,7 @@ func (h *follows) look(path string) string {
 	return held.version + "=" + held.sum
 }
 
-// Sum of what the file at path holds, read after its version was taken; empty for a missing file
+// Sum of what the file at path holds, read after its version was taken. Empty for a missing file
 func heldSum(path, version string) string {
 	if version == "" {
 		return ""

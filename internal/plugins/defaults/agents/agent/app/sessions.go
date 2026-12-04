@@ -39,7 +39,7 @@ var sessionsKeys = []keys.Action{
 	// Typing filters the list, so these keys follow the leader. The list's text keys leave ctrl+t free for clone.
 	{ID: "agent.sessions.beside", Context: sessionsContext, Label: "open beside", Doc: "Open the session in a new window beside this one"},
 	{ID: "agent.sessions.space", Context: sessionsContext, Label: "new space", Doc: "Open the session in a new space"},
-	{ID: "agent.sessions.clone", Context: sessionsContext, Label: "clone", Doc: "Clone the session into a new session of this terminal", Default: []string{"ctrl+t"}},
+	{ID: "agent.sessions.clone", Context: sessionsContext, Label: "clone", Doc: "Clone the session into a new session in this terminal", Default: []string{"ctrl+t"}},
 	{ID: "agent.sessions.pin", Context: sessionsContext, Label: "pin", Doc: "Pin the session, or unpin it"},
 	{ID: "agent.sessions.archive", Context: sessionsContext, Label: "archive", Doc: "Archive the session, or bring it back"},
 	{ID: "agent.sessions.archived", Context: sessionsContext, Label: "show archived", Doc: "Show archived sessions too, or hide them"},
@@ -68,7 +68,7 @@ type listing struct {
 // Screen of every session of a profile: those a process runs and those only stored
 type browser struct {
 	desk *desk
-	// Window the screen was opened from, which a session opened from the list takes the place of
+	// Window the screen was opened from, which a session opened from the list replaces
 	from *chat
 	hub  *cards.Hub
 	list *cards.List
@@ -89,7 +89,7 @@ type browser struct {
 	ctx context.Context
 	// A read of the sessions runs, and another was asked for meanwhile, which follows it once the spacing between reads passed
 	reading, again bool
-	// The note under the list says the sessions are being read again at the person's asking, until that read is in
+	// The note under the list says the sessions are being read again at the user's asking, until that read is in
 	noted bool
 }
 
@@ -100,7 +100,7 @@ type sessionDetail struct {
 	lines              []string
 }
 
-// What a session is called in a note or a question: its title, else "this session"
+// What a session is called in a note or a question: its title, otherwise "this session"
 func (b *browser) name(row listing) string {
 	return cmp.Or(strs.Line(row.session.GetTitle()), "this session")
 }
@@ -154,7 +154,7 @@ func (b *browser) open(filter string) tea.Cmd {
 		Columns: sessionColumns,
 		Yield:   []int{3, 4},
 		// Made again only once the sessions were read again, what the server runs changed, a window opened or closed here, the look changed
-		// or the day turned; the details said of the rows before are forgotten then
+		// or the day turned. The details said of the rows before are forgotten then
 		Rows: func() [][]string {
 			t := kit.Env.Theme
 			key := strconv.Itoa(b.version) + ":" + strconv.FormatUint(b.desk.registry.version, 10) + ":" + strconv.Itoa(b.desk.windows) + dayLook(t)
@@ -259,8 +259,8 @@ func (b *browser) archivedHint() wm.Hint {
 	return wm.Hint{Action: "agent.sessions.archived"}
 }
 
-// Buttons for a session, most used first. A session this terminal may not write is opened, read or cloned only; one a window here shows is
-// gone to; any other is opened beside, renamed, closed or deleted too
+// Buttons for a session, most used first. A session this terminal may not write is opened, read or cloned only. One a window here shows is
+// gone to. Any other is opened beside, renamed, closed or deleted too
 func (b *browser) hints(row listing) []wm.Hint {
 	shown := b.desk.showing(row.session.GetId()) != nil
 	hints := []wm.Hint{{Action: "hub.use", Label: "open"}}
@@ -360,7 +360,7 @@ func (b *browser) showArchived() tea.Cmd {
 	return b.reread()
 }
 
-// Runs a change of the session the person asked for while this terminal may write it; for one another terminal or the server runs, says
+// Runs a change of the session the user asked for while this terminal may write it. For one another terminal or the server runs, says
 // who runs it
 func (b *browser) writes(row listing, change func(row listing) tea.Cmd) tea.Cmd {
 	if said := b.runBy(row); said != "" {
@@ -370,7 +370,7 @@ func (b *browser) writes(row listing, change func(row listing) tea.Cmd) tea.Cmd 
 }
 
 // What a session is doing in a few words: shown in the window the screen came from or in another, run by another terminal or the server,
-// waiting for an answer, working, or run here; then whether it is pinned or archived. Nothing for one that is only stored
+// waiting for an answer, working, or run here. Then whether it is pinned or archived. Nothing for one that is only stored
 func (b *browser) state(row listing) string {
 	var words []string
 	id, live := row.session.GetId(), b.live(row)
@@ -401,7 +401,7 @@ func (b *browser) state(row listing) string {
 	return strings.Join(words, ", ")
 }
 
-// When a session was last active: the time today, else the day
+// When a session was last active: the time today, otherwise the day
 func when(s *sessionsv1.Session) string {
 	at := s.GetUpdated()
 	if at == nil {
@@ -430,7 +430,7 @@ func origin(source string) string {
 	return strs.Capital(source)
 }
 
-// How a session came from another one, in words; empty for one that came from none
+// How a session came from another one, in words. Empty for one that came from none
 func relation(kind string) string {
 	switch kind {
 	case "continuation":
@@ -438,7 +438,7 @@ func relation(kind string) string {
 	case "branch":
 		return "A clone of another session"
 	case relationSubagent:
-		return "A subagent of another session"
+		return "Another session's subagent"
 	case "fork":
 		return "Started from another session"
 	case "spawned":
@@ -540,7 +540,7 @@ func (b *browser) load() tea.Cmd {
 	return b.read()
 }
 
-// Reads the sessions again at the person's asking, the note under the list saying so until that read is in
+// Reads the sessions again at the user's asking, the note under the list saying so until that read is in
 func (b *browser) reread() tea.Cmd {
 	b.hub.Busy("Reading your sessions...")
 	b.noted = true
@@ -548,7 +548,7 @@ func (b *browser) reread() tea.Cmd {
 }
 
 // Reads the stored sessions of the profile, and those the windows of this terminal show that the list leaves out, the cursor kept on its
-// session; running ones first, then by when they were active. What runs comes from the registry as the rows are made. The read asked for
+// session. Running ones first, then by when they were active. What runs comes from the registry as the rows are made. The read asked for
 // meanwhile follows once the spacing since this one started passed
 func (b *browser) read() tea.Cmd {
 	ctx, archived, started, listed := b.ctx, b.archived, time.Now(), b.profile
@@ -637,7 +637,7 @@ func (b *browser) read() tea.Cmd {
 	})
 }
 
-// Takes in the sessions read, the cursor kept on its session; nothing when the archived sessions were shown or hidden since they were
+// Takes in the sessions read, the cursor kept on its session. Nothing when the archived sessions were shown or hidden since they were
 // asked for, which the read that follows answers
 func (b *browser) take(rows []listing, archived bool, err error) tea.Cmd {
 	if b.noted && !b.again {
@@ -667,7 +667,7 @@ func (b *browser) take(rows []listing, archived bool, err error) tea.Cmd {
 		}
 	}
 	if err != nil && len(rows) > 0 {
-		return b.hub.Fail("Your stored sessions could not be read, so only those of your windows are listed. " + tui.Reason(err))
+		return b.hub.Fail("Your stored sessions could not be read, so only sessions open in windows are listed. " + tui.Reason(err))
 	}
 	return nil
 }
@@ -724,7 +724,7 @@ func (b *browser) watch(ctx context.Context) tea.Cmd {
 	}
 }
 
-// Shows the session in a window that takes the place of the one the screen was opened from, or goes to the window that shows it; in a
+// Shows the session in a window that replaces the one the screen was opened from, or goes to the window that shows it. In a
 // new window when the screen came from none
 func (b *browser) use(session *sessionsv1.Session) tea.Cmd {
 	kit := b.desk.kit
@@ -750,7 +750,7 @@ func (b *browser) space(session *sessionsv1.Session) tea.Cmd {
 	return b.leave(tea.Batch(cmd, kit.WM.Switch(kit.WM.IndexOf(space)), kit.WM.Focus(c)))
 }
 
-// Clones the session into a new session of this terminal, shown in a window that takes the place of the one the screen came from, or in
+// Clones the session into a new session of this terminal, shown in a window that replaces the one the screen came from, or in
 // a new window
 func (b *browser) clone(row listing) tea.Cmd {
 	kit := b.desk.kit
@@ -843,7 +843,7 @@ func (b *browser) archive(row listing) tea.Cmd {
 	})
 }
 
-// Closes a session this terminal runs, which stays stored, or deletes a stored one no process runs, after a yes; never one a window here
+// Closes a session this terminal runs, which stays stored, or deletes a stored one no process runs, after a yes. Never one a window here
 // shows
 func (b *browser) remove(row listing) tea.Cmd {
 	if !b.writable(row) {
@@ -889,7 +889,7 @@ type deed struct {
 	run                        func() tea.Cmd
 }
 
-// View over the hub of everything a screen does, under headings, each row with the key that does it straight from the screen; enter does
+// View over the hub of everything a screen does, under headings, each row with the key that does it straight from the screen. Enter does
 // the highlighted one, the view closing first
 func showDeeds(kit *tui.Kit, hub *cards.Hub, title string, deeds []deed) tea.Cmd {
 	t := kit.Env.Theme

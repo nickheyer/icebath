@@ -1,5 +1,5 @@
-// Page of Approvals in the settings menu: when the agent asks, skipping approvals in the session in hand, what runs without asking and the ways
-// to add to it, the blocked commands, the check of a command and the rest of the options; and /approvals, the shortcut to them
+// Package app is the Approvals settings page and the /approvals shortcut. The page covers when the agent asks, skipping approvals for the
+// focused session, the allowlist, blocked commands, the command check, and the remaining options.
 package app
 
 import (
@@ -27,13 +27,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of Approvals, the page of its area
+// Screen is the Approvals screen name.
 const Screen = "approvals"
 
-// Help under the field an allowed command is typed into
-const patternHelp = "An exact command, or a pattern where * stands for anything.\nA command joined to others with && or ; never matches."
+// patternHelp is the help text under the allowed-command field.
+const patternHelp = "An exact command, or a pattern where * stands for anything.\nA command chained with && or a semicolon never matches."
 
-// Rows of the page that do something: allow a command, allow a kind of action, suggest commands, check a command
+// Action rows: allow a command, allow an action kind, suggest commands, check a command.
 const (
 	actCommand = "command"
 	actKind    = "kind"
@@ -41,7 +41,7 @@ const (
 	actCheck   = "check"
 )
 
-// Heading of what runs without asking
+// allowedHeading is the heading over the allowlist.
 const allowedHeading = "Allowed"
 
 // Cells an allowed command or kind takes in its row before it is cut
@@ -95,7 +95,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}
 }
 
-// Session in hand, empty when the window in hand shows none
+// session returns the focused session, or "" when the focused window has no session.
 func session(kit *tui.Kit) string {
 	if shown, ok := kit.Focused().(tui.Sessioned); ok {
 		return shown.Session()
@@ -103,8 +103,8 @@ func session(kit *tui.Kit) string {
 	return ""
 }
 
-// /approvals: alone it opens the page; a mode is the shortcut to Mode, the setting, and with --session, or --session alone, to the switch that
-// skips approvals in the session in hand. Each answers with the note of its control
+// command handles /approvals. With no argument it opens the page. A mode sets the Mode setting. --session toggles skipping approvals for
+// the focused session. Each form replies with its control's note.
 func command(kit *tui.Kit, service approvalsv1connect.ApprovalsServiceClient, argument string) tea.Cmd {
 	name, rest := profile.Split(argument)
 	mode, chat := "", false
@@ -115,7 +115,7 @@ func command(kit *tui.Kit, service approvalsv1connect.ApprovalsServiceClient, ar
 		case approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off:
 			mode = word
 		default:
-			return kit.WM.Toast("/approvals takes manual, smart or off, and --session for this session alone.", wm.Warn, wm.DefaultToastTTL)
+			return kit.WM.Toast("/approvals takes manual, smart or off. Add --session to change only this session.", wm.Warn, wm.DefaultToastTTL)
 		}
 	}
 	say := func(note string, err error) tea.Cmd {
@@ -153,16 +153,16 @@ func command(kit *tui.Kit, service approvalsv1connect.ApprovalsServiceClient, ar
 	})
 }
 
-// The page of Approvals for one profile
+// page is the Approvals page for one profile.
 type page struct {
 	kit      *tui.Kit
 	service  approvalsv1connect.ApprovalsServiceClient
 	settings configv1connect.ConfigServiceClient
-	// Places commands run, which the check of a command chooses among
+	// backends lists where commands run. The command check picks one.
 	backends terminalv1connect.BackendServiceClient
-	// Profile the page is of, the one in use when empty
+	// profile is the page's profile. Empty means the active profile.
 	profile string
-	// Session the page was opened from, empty for none
+	// session is the session that opened the page, if any.
 	session string
 	hub     *cards.Hub
 	root    *cards.List
@@ -171,12 +171,12 @@ type page struct {
 	listed  *approvalsv1.ListResponse
 	loaded  bool
 	err     error
-	// Count of the reads of the page asked for, the one whose answer was taken last, and the one the hub says it waits for, zero for none
+	// asked counts page reads requested, heard is the last read answered, and told is the read the hub is waiting on (0 when idle).
 	asked, heard, told uint64
 }
 
-// Row of the page: an option, the switch of the session in hand, an entry of what runs without asking, a row that does something, or the row
-// of the advanced options with its cells
+// row is one page row: an option, the focused session's switch, an allowlist entry, an action row, or the advanced-options row with its
+// cells.
 type row struct {
 	setting  *configv1.Setting
 	skip     bool
@@ -186,9 +186,8 @@ type row struct {
 	cells    []string
 }
 
-// The first view: what the page is for and what wins over it, Mode and the switch of the session in hand, what runs without asking
-// with the rows that add to it, then the blocked commands, the check of a command and the other options. Opened on one of the rows that do
-// something, its view opens once the page is read
+// open builds the first view: the page's purpose and what overrides it, Mode and the session switch, the allowlist with its add rows, then
+// blocked commands, the command check and the other options. With an action row as target, that row's view opens once the page has loaded.
 func (p *page) open(target string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []row
@@ -250,7 +249,7 @@ func (p *page) intro() []string {
 	return lines
 }
 
-// Rows of the first view
+// rows returns the first view's rows.
 func (p *page) rows() []row {
 	if !p.loaded || p.err != nil {
 		return nil
@@ -292,8 +291,8 @@ func (p *page) rows() []row {
 	return rows
 }
 
-// Heading a row is listed under: none for Mode and the switch of the session, Allowed for what runs without asking and
-// the rows that add to it, Options for the rest
+// group returns a row's heading: none for Mode and the session switch, Allowed for the allowlist and its add rows, Options for everything
+// else.
 func group(r row) string {
 	switch {
 	case r.skip, r.setting.GetKey() == approvalsconfig.Mode:
@@ -313,7 +312,7 @@ func (p *page) cells(r row) []string {
 	case r.skip:
 		return []string{approvalsconfig.SkipTitle, "", strs.OnOff(p.listed.GetSkipped())}
 	case r.entry != nil:
-		// A long command or kind is cut in its row and said whole under it
+		// A long command or kind is truncated in its row and shown in full below.
 		return []string{ansi.Truncate(r.entry.GetTitle(), entryRoom, t.Glyphs.Ellipsis), "", render.Dim(r.entry.GetThrough(), t)}
 	case r.act == actCommand:
 		return []string{"Command", opens, ""}
@@ -331,14 +330,14 @@ func (p *page) cells(r row) []string {
 	return r.cells
 }
 
-// Lines under the rows about the row in hand
+// detail returns the lines shown under the list for the selected row.
 func (p *page) detail(r row, cut bool) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.setting != nil:
 		return p.options.Detail(r.setting, cut)
 	case r.skip:
-		lines := []string{"Run every command of this session without asking, until you turn this off.", render.Dim("Also /yolo", t)}
+		lines := []string{"Run every command in this session without asking until you turn this off.", render.Dim("Also /yolo", t)}
 		if p.listed.GetLaunched() {
 			lines = append(lines, render.Warm("Locked. icebath started with ICEBATH_YOLO_MODE set.", t))
 		}
@@ -348,7 +347,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.act == actCommand:
 		return []string{"Let one command, or every command that matches a pattern, run without asking."}
 	case r.act == actKind:
-		return []string{"Let every action of one risky kind run without asking."}
+		return []string{"Allow one kind of risky action without asking."}
 	case r.act == actSuggest:
 		return []string{"Commands you approved often, which you can let run without asking."}
 	case r.act == actCheck:
@@ -357,8 +356,8 @@ func (p *page) detail(r row, cut bool) []string {
 	return nil
 }
 
-// What an entry lets through and what asks about it. An entry that refers to a variable is said as it is written, never as the variable
-// reads, with which of its variables are not set
+// entryDetail describes what an entry allows and what still asks. An entry that references a variable is shown as written, never expanded,
+// along with any of its variables that are unset.
 func (p *page) entryDetail(entry *approvalsv1.Entry) []string {
 	t := p.kit.Env.Theme
 	value := entry.GetValue()
@@ -375,7 +374,7 @@ func (p *page) entryDetail(entry *approvalsv1.Entry) []string {
 		lines = []string{"The agent runs every command that matches " + value + " without asking.",
 			render.Dim("* stands for anything, ? for one character.", t)}
 	case referring:
-		lines = []string{"The agent runs the command " + value + " reads as without asking, exactly as it reads."}
+		lines = []string{"The agent runs the command that " + value + " expands to without asking."}
 	default:
 		lines = []string{"The agent runs " + value + " without asking, exactly as written."}
 	}
@@ -433,7 +432,7 @@ func (p *page) use(l *cards.List, r row) tea.Cmd {
 	return nil
 }
 
-// Opens what the page was opened on: allowing a command or a kind of action, the suggestions or the check of a command
+// reach opens the page's target: allowing a command or an action kind, the suggestions, or the command check.
 func (p *page) reach(target string) tea.Cmd {
 	switch target {
 	case actCommand:
@@ -448,8 +447,8 @@ func (p *page) reach(target string) tea.Cmd {
 	return nil
 }
 
-// Reads what runs without asking and the option rows, which hold what runs without asking too, then draws every list again and runs then.
-// An answer that comes after the answer to a read asked later is dropped, then still running once the page is known
+// load reads the allowlist and the option rows, redraws every list, then runs then. A stale answer that arrives after a newer one is
+// dropped, but then still runs once the page is known.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -457,7 +456,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 		response, err := p.service.List(p.kit.Env.Ctx, &approvalsv1.ListRequest{Profile: p.profile, Session: p.session})
 		return func() tea.Cmd {
 			return p.options.Load(func() tea.Cmd {
-				// The note that says the page is read again goes once it answers, a note saying what came of other work meanwhile kept
+				// The "reading again" note clears once this read answers. A note from other work in the meantime is kept.
 				if p.told > 0 && at >= p.told {
 					p.told = 0
 					if p.hub.Waiting() {
@@ -478,7 +477,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 				p.refresh()
 				switch {
 				case err != nil && p.hub.Top() != p.root:
-					// The first view says why in place of its rows; a view over it has the reason under it
+					// The first view shows the reason instead of its rows. A view on top of it shows the reason below itself.
 					return p.hub.Fail(tui.Reason(err))
 				case then == nil || err != nil:
 					return nil
@@ -489,7 +488,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Reads the page again at the person's asking, the hub saying so until it answers
+// again rereads the page on request. The hub shows a busy note until the answer arrives.
 func (p *page) again() tea.Cmd {
 	p.hub.Busy("Reading the approvals again...")
 	cmd := p.load(nil)
@@ -507,7 +506,7 @@ func (p *page) watch(view *cards.List) {
 	p.options.Watch(view)
 }
 
-// Puts the cursor of the first view on the entry once it is read again
+// point moves the first view's cursor to the entry once the page has been reread.
 func (p *page) point(value string) {
 	for i, r := range p.rows() {
 		if r.entry != nil && r.entry.GetValue() == value {
@@ -516,7 +515,7 @@ func (p *page) point(value string) {
 	}
 }
 
-// Turns skipping approvals in the session in hand on or off, saying what the switch says
+// skip turns skipping approvals for the focused session on or off and shows the switch's note.
 func (p *page) skip(on bool) tea.Cmd {
 	if p.listed.GetLaunched() {
 		return p.hub.Fail(p.listed.GetWinning())
@@ -596,7 +595,8 @@ func (p *page) kinds() []*approvalsv1.Kind {
 	})
 }
 
-// Picks a kind of risky action and lets it run without asking: a list to search, a name too long for the width said whole under it
+// allowKind picks a risky action kind to allow without asking. The list is searchable, and a name too long for the row is shown in full
+// below it.
 func (p *page) allowKind() tea.Cmd {
 	kinds := p.kinds()
 	if len(kinds) == 0 {

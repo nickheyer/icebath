@@ -220,7 +220,7 @@ func (s *service) Wait(ctx context.Context, request *runnerv1.WaitRequest) (*run
 }
 
 // The services of this icebath that are not well, which the health of icebath counts: each wanted up that is not up and ready, and each
-// that stays down until a person brings it up
+// that stays down until a user brings it up
 func (s *service) Unwell(context.Context) []server.Problem {
 	var out []server.Problem
 	for _, standing := range s.runner.Here() {

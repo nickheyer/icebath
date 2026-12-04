@@ -22,7 +22,7 @@ const (
 )
 
 // Addresses of Spotify: where the browser comes back to by default, the Web API, the sign-in, the page apps are made on, and the page of
-// a person's account where the access given to an app is taken back
+// a user's account where the access given to an app is taken back
 const (
 	DefaultRedirect = "http://127.0.0.1:43827/spotify/callback"
 	DefaultAPI      = "https://api.spotify.com/v1"

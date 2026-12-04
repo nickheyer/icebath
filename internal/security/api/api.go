@@ -148,7 +148,7 @@ func (r routes) dismiss(w http.ResponseWriter, req *http.Request, cfg *config.Co
 		return err
 	}
 	if len(body.IDs) == 0 {
-		refused(w, "Name the findings in ids, as the report gives them.")
+		refused(w, "Put the finding ids from the report in ids.")
 		return nil
 	}
 	fail, ok := threshold(w, body.FailOn)

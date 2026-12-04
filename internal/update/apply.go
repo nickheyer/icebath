@@ -21,7 +21,7 @@ type Progress struct {
 	Status string
 }
 
-// What the person must agree to before the update goes ahead, which /update --yes, or the same answer on the screen, gives
+// What the user must agree to before the update goes ahead, which /update --yes, or the same answer on the screen, gives
 type Question struct {
 	Text string
 }
@@ -86,7 +86,7 @@ func (u *Updater) Current() (Receipt, bool) {
 
 // Updates icebath to the newest build of its channel, each step told as it happens: the plan, the new program fetched and checked, the
 // hold of one that can't read what this build wrote, the backup, the other processes of the install handed over, the swap, the servers
-// started again, the receipt. A Question when the update would move back or close processes and the options don't say yes; an error a
+// started again, the receipt. A Question when the update would move back or close processes and the options don't say yes. An error a
 // person reads when it can't go ahead, with nothing changed but what it says. The receipt of the update, nil when none was begun
 func (u *Updater) Apply(ctx context.Context, opts Options, tell func(Progress)) (*Receipt, error) {
 	in, b := install.Current(), install.Running()
@@ -108,7 +108,7 @@ func (u *Updater) Apply(ctx context.Context, opts Options, tell func(Progress)) 
 		return nil, err
 	}
 	if other != nil {
-		return nil, errors.New("An update of this icebath is already going on: " + other.said() + " It goes on; follow it on the Update page.")
+		return nil, errors.New("An update for this icebath is already running: " + other.said() + " Follow it on the Update page.")
 	}
 	defer release()
 	u.mu.Lock()
@@ -127,7 +127,7 @@ func (u *Updater) Apply(ctx context.Context, opts Options, tell func(Progress)) 
 func (r *run) apply(ctx context.Context) (err error) {
 	u := r.u
 	defer func() {
-		// Nothing is kept of an update the person has yet to agree to, but what it began to write down
+		// Nothing is kept of an update the user has yet to agree to, but what it began to write down
 		if question, asked := errors.AsType[*Question](err); asked {
 			if len(r.receipt.Steps) > 0 {
 				r.receipt.finish(FailedOutcome, question.Text+" Nothing changed, as the update waits for a yes.")
@@ -147,7 +147,7 @@ func (r *run) apply(ctx context.Context) (err error) {
 			u.emit(Event{Kind: Failed, Text: err.Error(), Update: r.receipt.ID})
 		}
 	}()
-	r.say("Looking for the newest build of the channel…")
+	r.say("Looking for the newest build of the channel...")
 	p, err := u.Plan(ctx, r.opts)
 	if err != nil {
 		return err
@@ -249,23 +249,23 @@ func (r *run) fetch(ctx context.Context) (string, *checkoutState, error) {
 // one named for this update alone
 func (r *run) hold(built install.Build) error {
 	p := r.plan
-	why := fmt.Sprintf("%s reads what icebath keeps up to the form of state %d, and this build wrote state %d, which it can't read.",
+	why := fmt.Sprintf("%s reads icebath's data up to state format %d, and this build wrote state format %d, which it can't read.",
 		built.Shown(), built.Epoch, p.Build.Epoch)
 	if built.Epoch == 0 {
-		why = built.Shown() + " carries no mark of the form of what icebath keeps that it reads, so it may not read what this build wrote."
+		why = built.Shown() + " does not declare a state format, so it may not be able to read this build's data."
 	}
 	if p.Following.From == fromAsked {
 		return errors.New(why + " Nothing changed. To move back anyway, restore a backup taken with " + built.Shown() +
 			" in /backup, then update again.")
 	}
 	said := why + " icebath stays on " + p.Build.Shown() + " until a newer " + p.Channel + " build can read it."
-	r.receipt.step("hold", true, said)
+	r.receipt.step("compatibility", true, said)
 	r.receipt.finish(Held, said)
 	r.say(said)
 	return nil
 }
 
-// Takes the backup before the update, as the options or the settings of backups say; what it took on the receipt
+// Takes the backup before the update, as the options or the settings of backups say. What it took on the receipt
 func (r *run) backup(ctx context.Context) {
 	if r.u.backups == nil {
 		return

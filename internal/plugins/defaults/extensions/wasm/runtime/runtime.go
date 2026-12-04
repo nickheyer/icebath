@@ -42,7 +42,7 @@ type module struct{}
 
 func (module) Name() string { return extensions.Wasm }
 
-// Compiled code of the profile's modules its cache holds open, nil when it can't be made, which leaves the module compiled anew
+// Compiled code of the profile's modules its cache holds open, nil when it can't be made, which leaves the module compiled again
 func compilation(cache *extensions.Cache) wazero.CompilationCache {
 	if cache == nil {
 		return nil

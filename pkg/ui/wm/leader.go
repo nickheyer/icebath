@@ -55,7 +55,7 @@ func (m *Model) startsLeader(target *entry, msg tea.KeyPressMsg) bool {
 // Vim waits as long for the rest of a mapping.
 const rawLeaderWait = time.Second
 
-// Shows the keys after the leader, which then wait for a key; for no longer than the wait when one is set
+// Shows the keys after the leader, which then wait for a key. For no longer than the wait when one is set
 func (m *Model) beginLeader(target *entry) tea.Cmd {
 	m.leader.on = true
 	m.leader.n++
@@ -119,7 +119,7 @@ func (m *Model) leaderKey(target *entry, msg tea.KeyPressMsg) tea.Cmd {
 }
 
 // Whether a key after the leader that fires the target does something for the window in hand, the overlay when one is up: its command is
-// ready, or its action is one of the window's contexts the window has a use for, or of every window; a target that names neither is for
+// ready, or its action is one of the window's contexts the window has a use for, or of every window. A target that names neither is for
 // any window
 func (m *Model) leads(target string) bool {
 	if c, ok := m.command(target); ok {
@@ -257,7 +257,7 @@ func (m *Model) leaderLines(items []leaderItem) []string {
 }
 
 // Paints the sheet of the keys after the leader across the bottom of the stage while they wait, one line for each group of keys, over
-// whatever is there; lines past the top of the stage are left out from the first
+// whatever is there. Lines past the top of the stage are left out from the first
 func (m *Model) paintLeader() {
 	if !m.leader.on || m.width < 20 || m.height <= barHeight+1 {
 		return

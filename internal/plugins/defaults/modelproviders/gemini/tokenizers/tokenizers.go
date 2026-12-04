@@ -16,7 +16,7 @@ func Register(registry *tokenizers.Registry) {
 	registry.Register(published{})
 }
 
-// The tokenizer of the Gemma models the Gemini API serves, from the hub; Google publishes none of Gemini's, whose requests Google counts
+// The tokenizer of the Gemma models the Gemini API serves, from the hub. Google publishes none of Gemini's, whose requests Google counts
 func (published) Tokenizers(_ context.Context, _ *config.Config, route provider.Route) []tokenizers.Source {
 	if route.Spec != geminiconfig.Name {
 		return nil

@@ -18,7 +18,7 @@ import (
 const Manage = "manage_connections"
 
 // Registers the tools of every profile's MCP servers and manage_connections, a settings section for each server and the guard every write
-// of the servers and their values goes through; the engine behind them, for the plugin's other parts
+// of the servers and their values goes through. The engine behind them, for the plugin's other parts
 func Register(registry *tools.Registry, profiles *profile.Registry, cfg *config.Config, catalog *mcp.Registry, helpers Helpers, owner mcp.Owner) *Manager {
 	m := newManager(cfg, catalog, helpers, owner)
 	registry.Register(m)
@@ -108,7 +108,7 @@ func (m *Manager) manageDef() tools.Def {
 				"says what happened, with a link for the USER to open in a browser when one is needed (never open it yourself). Never hand-edit the MCP server " +
 				"settings. Always use this tool. After a skip or a timeout, do not re-ask on your own: continue without the server or ask in chat. A later " +
 				"request from the USER for that same server is not a re-ask, so run it. A connected server's tools are named in the result and are callable on " +
-				"your next step. This tool can NOT remove a server or revoke its authorization. Only the USER can, so direct the user to /mcp.",
+				"your next step. This tool can NOT remove a server or revoke its authorization. Only the USER can do that, so direct the user to /mcp.",
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{

@@ -21,7 +21,7 @@ type ongoing struct {
 	streams map[chan struct{}]struct{}
 }
 
-// Tells every stream of the sessions this process runs that the list may have changed; never blocks
+// Tells every stream of the sessions this process runs that the list may have changed. Never blocks
 func (a *Agent) stir() {
 	a.ongoing.mu.Lock()
 	defer a.ongoing.mu.Unlock()

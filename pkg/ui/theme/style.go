@@ -49,7 +49,7 @@ type styleFile struct {
 }
 
 // Theme of a style file: the colors it sets over those of the style of the kit it names as its base, the default style when it names none.
-// Its name is the file's own, else the one given
+// Its name is the file's own, otherwise the one given
 func Parse(fallback string, data []byte) (Theme, error) {
 	var file styleFile
 	if err := yaml.Unmarshal(data, &file); err != nil {
@@ -63,7 +63,7 @@ func Parse(fallback string, data []byte) (Theme, error) {
 	if _, kit := Named(look.Name); kit {
 		return Theme{}, fmt.Errorf("style %s uses a built-in style name", look.Name)
 	}
-	look.About = cmp.Or(strings.TrimSpace(file.About), "A style of your own")
+	look.About = cmp.Or(strings.TrimSpace(file.About), "Custom style")
 	c := file.Colors
 	for _, part := range []struct {
 		into  *color.Color
@@ -80,7 +80,7 @@ func Parse(fallback string, data []byte) (Theme, error) {
 		}
 		value, err := rgb(part.value)
 		if err != nil {
-			return Theme{}, fmt.Errorf("style %s sets %s to %q; use a #rrggbb color", look.Name, part.key, part.value)
+			return Theme{}, fmt.Errorf("style %s sets %s to %q, which is not a #rrggbb color", look.Name, part.key, part.value)
 		}
 		*part.into = value
 	}
@@ -144,7 +144,7 @@ func marked(into *Glyphs, named map[string]any) error {
 	return nil
 }
 
-// Color of a part of the style by the name a style file sets it by, such as accent or text_dim; false for a name of no part
+// Color of a part of the style by the name a style file sets it by, such as accent or text_dim. false for a name of no part
 func (t Theme) Part(name string) (color.Color, bool) {
 	parts := map[string]color.Color{"bg": t.Bg, "surface": t.Surface, "text": t.Text, "text_dim": t.TextDim, "steel": t.Steel,
 		"steel_bright": t.SteelBright, "ghost": t.Ghost, "accent": t.Accent, "ice": t.Ice, "pulse": t.Pulse, "alive": t.Alive, "alarm": t.Alarm}

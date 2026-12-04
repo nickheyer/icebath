@@ -197,7 +197,7 @@ func (s *service) base() string {
 
 func (s *service) project() string { return project(s.cfg) }
 
-// Project the memories of the profile are kept under: the one its settings name, else icebath and the profile's name
+// Project the memories of the profile are kept under: the one its settings name, otherwise icebath and the profile's name
 func project(cfg *config.Config) string {
 	return cmp.Or(strings.TrimSpace(cfg.GetString(retaindbconfig.Project)), "icebath-"+cfg.Profile())
 }
@@ -303,8 +303,8 @@ func unreached(err error) error {
 	return fmt.Errorf("RetainDB could not be reached: %s", strs.Sentence(httpx.Unaddressed(err).Error()))
 }
 
-// Why the service refused a request in its own words: the message of the error it answered with, else its answer when that is short text,
-// else the name of the status, never the body of a reply as it came
+// Why the service refused a request in its own words: the message of the error it answered with, otherwise its answer when that is short
+// text, otherwise the name of the status, never the body of a reply as it came
 func reason(status int, data []byte) string {
 	var answer map[string]any
 	if json.Unmarshal(data, &answer) == nil {
@@ -437,7 +437,7 @@ func reasoning(query string) string {
 }
 
 // What RetainDB recalls for the turn: the recall readied after the session's last turn when there is one, alpha's prefetch that hands out
-// what its queue readied; else the overlay and the synthesis asked now with the question memory made of the message
+// what its queue readied. Otherwise the overlay and the synthesis asked now with the question memory made of the message
 func (s *service) Recall(ctx context.Context, session string, ask memory.Ask) (string, error) {
 	s.readyMu.Lock()
 	readied, ok := s.ready[session]
@@ -563,7 +563,7 @@ func (s *service) drain() {
 	}
 }
 
-// Sends every exchange waiting while holding the lease, so no other icebath sends the same one; false when one failed and stays, or
+// Sends every exchange waiting while holding the lease, so no other icebath sends the same one. false when one failed and stays, or
 // another icebath holds the lease and sends them. One the service refuses for what it holds goes, said in the log, so it never holds up
 // those after it, as alpha's queue moves past a row that failed
 func (s *service) flush() bool {

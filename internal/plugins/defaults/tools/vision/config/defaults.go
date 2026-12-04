@@ -14,9 +14,9 @@ func Register(cfg *config.Config) {
 		Order:  100,
 		Settings: []config.Setting{
 			{Key: Video, Title: "Video", About: "Let the agent analyze videos with the video helper model.", Default: false},
-			{Key: MaxCallsPerImage, Title: "Image load limit", About: "Maximum loads of the same image per session.", Default: 0,
+			{Key: MaxCallsPerImage, Title: "Image load limit", About: "Maximum loads per image in a session.", Default: 0,
 				Empty: true, Counts: "loads", Least: config.Num(1)},
-			{Key: SubagentLooks, Title: "Subagent load limit", About: "Maximum loads of the same image per subagent.", Default: 3,
+			{Key: SubagentLooks, Title: "Subagent load limit", About: "Maximum loads per image in a subagent.", Default: 3,
 				Empty: true, Counts: "loads", Least: config.Num(1)},
 			{Key: EmbedTargetBytes, Title: "Image size", About: "Target image size when sending images directly to the model.", Default: 262144,
 				Counts: config.Bytes, Least: config.Num(65536), Most: config.Num(4194304), Advanced: true},

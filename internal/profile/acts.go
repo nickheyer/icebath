@@ -266,7 +266,7 @@ func (p *Profiles) catchUp() {
 }
 
 // What became of an act whose process ended before it finished, written once in the journal under its lock: done where the change of its
-// folders is there, else called off. The state the journal holds after, asked still where it could not be written
+// folders is there, otherwise called off. The state the journal holds after, asked still where it could not be written
 func (p *Profiles) orphaned(a act) string {
 	state := actOff
 	switch a.Kind {
@@ -311,7 +311,7 @@ func (p *Profiles) stop(a act) {
 	// Nothing new starts on the profile here until the act ends
 	p.Registry.halt(a.Profile)
 	if err := p.Registry.Stop(a.Profile); err != nil {
-		log.Warn().Str("profile", a.Profile).Err(err).Msg("What ran for a profile another process changes could not all be stopped")
+		log.Warn().Str("profile", a.Profile).Err(err).Msg("Some work could not be stopped for a profile that another process is changing")
 	}
 }
 
@@ -340,14 +340,14 @@ func (p *Profiles) apply(a act) {
 			}
 		}
 		if _, err := p.Registry.Move(a.Profile, a.To); err != nil {
-			log.Warn().Str("profile", a.To).Err(err).Msg("What this process kept of a renamed profile could not all move")
+			log.Warn().Str("profile", a.To).Err(err).Msg("Some local state for a renamed profile could not be moved")
 		} else if !a.Settled {
 			p.settled(a.Seq)
 		}
 		p.moved(a.Profile, a.To, "")
 	case actDelete:
 		if err := p.Registry.Delete(a.Profile); err != nil {
-			log.Warn().Str("profile", a.Profile).Err(err).Msg("What this process kept of a deleted profile could not all be removed")
+			log.Warn().Str("profile", a.Profile).Err(err).Msg("Some local state for a deleted profile could not be removed")
 		} else if !a.Settled {
 			p.settled(a.Seq)
 		}
@@ -462,7 +462,7 @@ func (p *Profiles) act(kind string, names []string, to string, by Asking, check 
 	return 0, err
 }
 
-// Why the profile's folder can't move or go now: what this process has under way for it, else what another process has
+// Why the profile's folder can't move or go now: what this process has under way for it, otherwise what another process has
 func (p *Profiles) held(name string) string {
 	if why := p.Registry.Holds(name); why != "" {
 		return why
@@ -540,7 +540,7 @@ func (p *Profiles) conclude(seqs []int64, state string, settled bool) error {
 	})
 }
 
-// Waits up to ten seconds for every other live process to stop its work for the act; the error names the profiles when one did not
+// Waits up to ten seconds for every other live process to stop its work for the act. The error names the profiles when one did not
 func (p *Profiles) waitStopped(seq int64, names []string) error {
 	me, dir := p.Self().Key(), p.config.Dir()
 	deadline := time.Now().Add(ackWait)

@@ -16,7 +16,7 @@ import (
 
 type landers struct{}
 
-// What another agent remembered, added to the agent's notes or to what it knows of the person: each entry once, within the limit of the
+// What another agent remembered, added to the agent's notes or to what it knows of the user: each entry once, within the limit of the
 // file, an entry the scan of memory flags left out
 func Register(host *migrate.Migrate) {
 	host.Register(migrate.Landers{{Kind: migrate.Memory{}.Kind(), Plan: landers{}.plan, Land: landers{}.land, Undo: landers{}.undo}})
@@ -70,7 +70,7 @@ func (landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing) 
 	at := target(v)
 	fit := migrate.Fit{To: memory.Title(at) + ", " + fsx.Tilde(store.Path(at))}
 	if !store.Enabled(at) {
-		fit.Note = memory.Title(at) + " is turned off for the agent's writes; what comes is kept and read all the same."
+		fit.Note = memory.Title(at) + " is off for agent writes. Imported entries are still stored and read."
 	}
 	all, fitting := fresh(store, at, v.Entries)
 	switch {
@@ -84,7 +84,7 @@ func (landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing) 
 		fit.State = migrate.Fresh
 		fit.Does = "Adds " + strs.Count(len(fitting), "entry") + " to " + memory.Title(at)
 		if left := len(all) - len(fitting); left > 0 {
-			fit.Note = joined(fit.Note, fmt.Sprintf("%s more do not fit its limit of %s characters; raise it in /settings memory to bring "+
+			fit.Note = joined(fit.Note, fmt.Sprintf("%s more exceed its %s character limit. Raise it in /settings memory to bring "+
 				"them in too.", strs.Count(left, "entry"), strs.Thousands(store.Limit(at))))
 		}
 	}

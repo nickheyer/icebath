@@ -314,7 +314,7 @@ func (t *pieceTable) isReservedID(id int) bool {
 	return k != Normal && k != UserDefined && k != Unused
 }
 
-// Length of the longest user defined symbol at the start of w and true, else of its first character and false
+// Length of the longest user defined symbol at the start of w and true, otherwise of its first character and false
 func (t *pieceTable) prefixMatch(w string) (int, bool) {
 	if n := t.user.longest(w); n > 0 {
 		return n, true

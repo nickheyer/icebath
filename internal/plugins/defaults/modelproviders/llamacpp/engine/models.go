@@ -26,7 +26,8 @@ type Model struct {
 	// Bytes of its parts on disk
 	Size  int64
 	Facts gguf.Facts
-	// Why it can't be loaded, a sentence: a part missing, a header that does not read, a size the catalog does not give it; empty when it can
+	// Why it can't be loaded, a sentence: a part missing, a header that does not read, a size the catalog does not give it. Empty when it
+	// can
 	Problem string
 	// Catalog model and build it is, empty for one the catalog lists none of
 	Entry, Quant string

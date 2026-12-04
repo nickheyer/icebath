@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters of a reply an answer carries back; the whole reply stays in the Bot Session it was written in
+// Most characters of a reply an answer carries back. The whole reply stays in the Bot Session it was written in
 const answerChars = 100_000
 
 // The bot a delivery went to, by its name and handle as the bot that sent it reads them, and who it is as the author of the answer
@@ -25,7 +25,7 @@ func (f *follow) answerer() (string, string, mail.Author) {
 }
 
 // The answer that goes back to the bot that sent a message, into the session it was sent from: the reply, or what kept it from one, as a
-// message the bot answers in a reply of its own; a note it reads with no reply to it when the bot stayed silent or the message was
+// message the bot answers in a reply of its own. A note it reads with no reply to it when the bot stayed silent or the message was
 // stopped. Nil for a delivery that is no message of a bot of this icebath, or that has no session to go back to
 func (f *follow) answerOf(end mail.End) *mail.Mail {
 	d := f.delivery
@@ -42,7 +42,7 @@ func (f *follow) answerOf(end mail.End) *mail.Mail {
 		}
 		reply := end.Reply
 		if cut := strs.Fit(reply, answerChars, ""); cut != reply {
-			reply = cut + "\n\n[The reply was cut here. The whole of it is in the Bot Session of @" + handle + ".]"
+			reply = cut + "\n\n[The reply was cut here. The full reply is in the Bot Session for @" + handle + ".]"
 		}
 		return &mail.Mail{ID: mail.AnswerID(d.ID), Target: d.Author.Profile, Session: d.Author.Session, Author: author,
 			Category: mail.Answer, Message: reply, Text: roster.Replied(name, handle, reply)}
@@ -51,7 +51,7 @@ func (f *follow) answerOf(end mail.End) *mail.Mail {
 	case mail.Refused:
 		what = "was not delivered: " + strs.Full(end.Error)
 	case mail.Ambiguous:
-		what = "reached it, and what came of it is not known: " + strs.Full(end.Error)
+		what = "reached it, but the outcome is unknown: " + strs.Full(end.Error)
 	case mail.Cancelled:
 		category, what = mail.Note, "was stopped before it was answered: "+strs.Full(end.Error)
 	}
@@ -60,7 +60,7 @@ func (f *follow) answerOf(end mail.End) *mail.Mail {
 		Message: text, Text: text}
 }
 
-// Tells a person who sent a message what came of it, in the windows of the profile they sent it from
+// Tells a user who sent a message what came of it, in the windows of the profile they sent it from
 func (f *follow) tell(done mail.Delivery) {
 	if done.Author.Kind != mail.FromPerson || done.Author.Profile == "" || done.Category != mail.Message {
 		return

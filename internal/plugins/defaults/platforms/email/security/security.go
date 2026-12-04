@@ -39,7 +39,7 @@ func servers(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		return nil, nil
 	}
 	sides := []struct{ key, title, host, security, verify, securityTitle, verifyTitle string }{
-		{"incoming", "the server mail is read from", emailconfig.IMAPHost, emailconfig.IMAPSecurity, emailconfig.IMAPVerify,
+		{"incoming", "the incoming mail server", emailconfig.IMAPHost, emailconfig.IMAPSecurity, emailconfig.IMAPVerify,
 			"Incoming encryption", "Check incoming certificate"},
 		{"outgoing", "the server mail is sent through", emailconfig.SMTPHost, emailconfig.SMTPSecurity, emailconfig.SMTPVerify,
 			"Outgoing encryption", "Check outgoing certificate"},
@@ -54,9 +54,9 @@ func servers(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 			key, title := side.security, side.securityTitle
 			out = append(out, security.Finding{Key: side.key + "/plain", Severity: security.High,
 				Title: "The mailbox reaches " + side.title + " unencrypted",
-				About: host + " is reached with no encryption, so the password of the mailbox and every mail the agent reads or writes " +
-					"crosses the network where others on it read them.",
-				Fix:     "Set " + title + " to Automatic or TLS in the settings of Email.",
+				About: host + " is reached without encryption, so the mailbox password and every mail the agent reads or writes " +
+					"cross the network in plain text.",
+				Fix:     "Set " + title + " to Automatic or TLS in the Email settings.",
 				Repairs: "Sets " + title + " to Automatic.",
 				Repair: func(context.Context) (string, error) {
 					if err := cfg.Set(key, emailconfig.Automatic); err != nil {
@@ -69,9 +69,9 @@ func servers(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 			key, title := side.verify, side.verifyTitle
 			out = append(out, security.Finding{Key: side.key + "/certificate", Severity: security.High,
 				Title: "The certificate of " + side.title + " is not checked",
-				About: "Anyone between this computer and " + host + " can pass for it, read the password of the mailbox and read and change the " +
+				About: "Anyone between this computer and " + host + " can impersonate it, read the mailbox password and read and change the " +
 					"mail.",
-				Fix:     "Turn " + title + " on in the settings of Email.",
+				Fix:     "Turn " + title + " on in the Email settings.",
 				Repairs: "Turns " + title + " on.",
 				Repair: func(context.Context) (string, error) {
 					if err := cfg.Set(key, true); err != nil {
@@ -84,16 +84,16 @@ func servers(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 	return out, nil
 }
 
-// Whether mail is taken from whoever its From line names: anyone can write the address of a person let in there and drive the agent as
+// Whether mail is taken from whoever its From line names: anyone can write the address of a user let in there and drive the agent as
 // them
 func senders(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !mailbox(cfg) || cfg.GetBool(emailconfig.Confirmed) {
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.High, Title: "Mail is taken from whoever its From line names",
-		About: "Confirmed senders only is off, so anyone can send a mail that says it is from a person let in, and the agent answers it " +
-			"and does what it asks as if that person wrote.",
-		Fix:     "Turn Confirmed senders only on in the settings of Email.",
+		About: "Confirmed senders only is off, so anyone can forge a mail from an allowed user, and the agent answers it " +
+			"and follows it as if that user wrote it.",
+		Fix:     "Turn Confirmed senders only on in the Email settings.",
 		Repairs: "Turns Confirmed senders only on.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(emailconfig.Confirmed, true); err != nil {

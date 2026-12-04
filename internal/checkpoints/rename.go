@@ -13,7 +13,7 @@ import (
 )
 
 // Moves the projects that lay in the old folder of a renamed profile, now in its new one, to the keys of where they are now: their snapshots,
-// metadata and agent write ledgers. A project whose new key already holds snapshots that do not continue its own is left and told; how many
+// metadata and agent write ledgers. A project whose new key already holds snapshots that do not continue its own is left and told. How many
 // moved
 func (s *Store) Rekey(oldRoot, newRoot string) (int, error) {
 	if !s.made() {

@@ -117,7 +117,7 @@ func (e *EnvSpec) UnmarshalYAML(node *yaml.Node) error {
 	return node.Decode((*plain)(e))
 }
 
-// Whether the variable holds a secret: as the manifest says, else as its name says
+// Whether the variable holds a secret: as the manifest says, otherwise as its name says
 func (e EnvSpec) Hidden() bool {
 	if e.Secret != nil {
 		return *e.Secret
@@ -137,7 +137,7 @@ type SettingSpec struct {
 	Options []choice  `yaml:"options"`
 	Env     words     `yaml:"env"`
 	// How a list written as one text splits into its items, by a word of config.SplitNames: words, the default, at commas and spaces;
-	// names at commas and new lines; lines, one item for each; or arguments, as a shell splits a command line
+	// names at commas and new lines; lines, one item for each. Or arguments, as a shell splits a command line
 	Split string `yaml:"split"`
 }
 
@@ -168,8 +168,8 @@ type PromptCommand struct {
 	Prompt string `yaml:"prompt"`
 }
 
-// Blueprint of a scheduled job an extension offers: what a person knows it by, the heading it is listed under, its schedule and prompt with
-// the slots in braces, where it delivers when the person picks nothing else and the skills it loads
+// Blueprint of a scheduled job an extension offers: what a user knows it by, the heading it is listed under, its schedule and prompt with
+// the slots in braces, where it delivers when the user picks nothing else and the skills it loads
 type JobSpec struct {
 	Name     string     `yaml:"name"`
 	Title    string     `yaml:"title"`
@@ -182,7 +182,7 @@ type JobSpec struct {
 	Skills   words      `yaml:"skills"`
 }
 
-// One value a person fills in a job an extension offers, named in braces in its schedule or prompt
+// One value a user fills in a job an extension offers, named in braces in its schedule or prompt
 type SlotSpec struct {
 	Name string `yaml:"name"`
 	// time, enum, text or weekdays, text when not given
@@ -238,7 +238,7 @@ type Grants struct {
 	Requests words `yaml:"requests"`
 }
 
-// What the person agrees to an extension reaching as it installs, kept in its record: its grants with every variable it may read in place
+// What the user agrees to an extension reaching as it installs, kept in its record: its grants with every variable it may read in place
 // of those they name, the form its code runs in, and how each MCP server it ships starts or where it is
 type Reach struct {
 	Grants
@@ -246,7 +246,7 @@ type Reach struct {
 	Servers []string `json:"servers,omitempty"`
 }
 
-// Forms of code by how far they reach: none, a module sealed inside icebath, a program with the person's access to this computer
+// Forms of code by how far they reach: none, a module sealed inside icebath, a program with the user's access to this computer
 var forms = []string{"", Wasm, Program}
 
 // Whether what was agreed to covers all the reach asks for: every file, host and variable, every kind of trust and request, a form of code
@@ -260,7 +260,7 @@ func (r Reach) Covers(asked Reach) bool {
 		slices.Index(forms, r.Runtime) >= slices.Index(forms, asked.Runtime) && within(r.Servers, asked.Servers)
 }
 
-// What the extension reaches, as the person agrees to it
+// What the extension reaches, as the user agrees to it
 func (m *Manifest) Reach() Reach {
 	grants := m.Grants
 	grants.Env = m.Readable()
@@ -276,7 +276,7 @@ func (m *Manifest) Reach() Reach {
 	return Reach{Grants: grants, Runtime: m.Runtime, Servers: servers}
 }
 
-// What the extension may do, one line each in a person's words: the files, hosts and variables its grants name, and the MCP servers it
+// What the extension may do, one line each in a user's words: the files, hosts and variables its grants name, and the MCP servers it
 // ships. What its kinds of trust and its requests may do is said by the host, which knows them
 func (m *Manifest) Lines() []string {
 	var out []string
@@ -432,7 +432,7 @@ func readManifest(files fs.FS, dir string) (*Manifest, error) {
 		return nil, fmt.Errorf("%s of %s is not a manifest icebath can read: %w", ManifestFile, dir, err)
 	}
 	if m.Format > manifestFormat {
-		return nil, fmt.Errorf("%s needs a newer icebath. Its manifest is of format %d and this icebath reads %d at most.", m.Name, m.Format,
+		return nil, fmt.Errorf("%s needs a newer icebath. Its manifest uses format %d and this icebath supports up to %d.", m.Name, m.Format,
 			manifestFormat)
 	}
 	m.Description = strs.Line(m.Description)
@@ -478,7 +478,7 @@ func (m *Manifest) fill(files fs.FS) {
 // What is wrong with the manifest, nil when it can be loaded
 func (m *Manifest) check() error {
 	if !ValidName(m.Name) {
-		return fmt.Errorf("The name %q can't be used. Use lower case letters, digits, - and _, 64 at most, and no name of a setting of extensions.",
+		return fmt.Errorf("The name %q can't be used. Use up to 64 lower case letters, digits, - and _, and avoid extension setting names.",
 			m.Name)
 	}
 	switch m.Runtime {
@@ -508,19 +508,19 @@ func (m *Manifest) check() error {
 	}
 	for _, command := range m.Commands {
 		if !commandName.MatchString(command.Name) || strings.TrimSpace(command.Prompt) == "" {
-			return fmt.Errorf("%s has a command %q that can't be used. Name it with lower case letters, digits, - and _, and give it a prompt.",
+			return fmt.Errorf("%s has a command %q that can't be used. Its name needs lower case letters, digits, - and _, and it needs a prompt.",
 				m.Name, command.Name)
 		}
 	}
 	for _, job := range m.Jobs {
 		if !commandName.MatchString(job.Name) || strings.TrimSpace(job.Schedule) == "" || strings.TrimSpace(job.Prompt) == "" && len(job.Skills) == 0 {
-			return fmt.Errorf("%s has a job %q that can't be used. Name it with lower case letters, digits, - and _, and give it a schedule "+
+			return fmt.Errorf("%s has a job %q that can't be used. Its name needs lower case letters, digits, - and _, and it needs a schedule "+
 				"and a prompt or skills.", m.Name, job.Name)
 		}
 		for _, slot := range job.Slots {
 			if !slotName.MatchString(slot.Name) || !slices.Contains(slotKinds, cmp.Or(slot.Kind, runner.SlotText)) {
-				return fmt.Errorf("%s has a job %q with a slot %q that can't be used. Name it with lower case letters, digits and _, of the "+
-					"kind time, enum, text or weekdays.", m.Name, job.Name, slot.Name)
+				return fmt.Errorf("%s has a job %q with a slot %q that can't be used. Its name needs lower case letters, digits and _, and its "+
+					"kind must be time, enum, text or weekdays.", m.Name, job.Name, slot.Name)
 			}
 		}
 	}

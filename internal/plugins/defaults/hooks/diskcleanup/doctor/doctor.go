@@ -27,7 +27,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 }
 
 // Whether the record of what disk cleanup tracks reads and its folder takes writes, and whether it had to come back from its copy or begin
-// anew since icebath started. Nothing to say while disk cleanup is off and keeps no record
+// again since icebath started. Nothing to say while disk cleanup is off and keeps no record
 func (c checks) record(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !cfg.GetBool(diskcleanupconfig.Enabled) {
 		return nil, nil
@@ -42,7 +42,7 @@ func (c checks) record(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 			Fix: "Check the permissions of " + cleanup.Path(cfg) + ".", Key: "unread"})
 	}
 	if mend, ok := c.cleanup.Mended(cfg.Profile()); ok {
-		finding := doctor.Finding{Status: doctor.Warn, Text: "The disk cleanup record did not read and began anew", Detail: cleanup.Path(cfg),
+		finding := doctor.Finding{Status: doctor.Warn, Text: "The disk cleanup record did not read and began again", Detail: cleanup.Path(cfg),
 			Fix: "What it tracked before is no longer cleaned; /disk-cleanup track adds a path again.", Key: "fresh"}
 		if mend.Copy {
 			finding.Text, finding.Key = "The disk cleanup record did not read and came back from its copy", "copy"

@@ -17,7 +17,7 @@ import (
 )
 
 // Words of the setting under the key as the settings write it when they write it with a reference, which is said as it is written and
-// never as the value of the variable it names; the words given else
+// never as the value of the variable it names. The words given else
 func writtenOr(cfg *config.Config, key, words string) string {
 	if text, ok := cfg.Written(key).(string); ok && config.Referencing(text) {
 		return strings.TrimSpace(text)
@@ -62,7 +62,7 @@ func (l *Loops) owned(ctx context.Context, cfg *config.Config, session string) e
 	case err != nil:
 		return err
 	case found.GetProfile() != cfg.Profile():
-		return fmt.Errorf("The session %s is of another profile.", session)
+		return fmt.Errorf("The session %s belongs to another profile.", session)
 	}
 	return nil
 }
@@ -126,10 +126,10 @@ func (l *Loops) SetLoop(ctx context.Context, cfg *config.Config, session string,
 	}
 	lines := []string{"The loop is set, " + loop.cadence() + ": " + loop.Prompt}
 	if replacing {
-		lines = append(lines, "It takes the place of the loop this session had.")
+		lines = append(lines, "It replaces the loop this session had.")
 	}
 	if raised {
-		lines = append(lines, "The interval was raised to the shortest a loop takes, "+
+		lines = append(lines, "The interval was raised to the minimum loop interval, "+
 			writtenOr(cfg, loopsconfig.MinInterval, strs.Span(loop.Interval))+".")
 	}
 	if loop.Mode == modePaced {
@@ -144,7 +144,7 @@ func (l *Loops) SetLoop(ctx context.Context, cfg *config.Config, session string,
 		lines = append(lines, "It pauses after "+writtenOr(cfg, loopsconfig.MaxTicks, strs.Count(loop.MaxTicks, "wakeup"))+".")
 	}
 	if loop.Until != "" {
-		lines = append(lines, "It ends once this holds: "+loop.Until+".")
+		lines = append(lines, "It ends when this is true: "+loop.Until+".")
 	}
 	lines = append(lines, "The first wakeup goes once the session is idle. /loop status, /loop pause, /loop resume and /loop stop control it.")
 	return strings.Join(lines, "\n"), nil
@@ -175,7 +175,7 @@ func (l *Loops) SetHeartbeat(ctx context.Context, cfg *config.Config, session st
 	}
 	said := "The heartbeat is set. It comes back each time the session sits idle for " + strs.Span(interval) + ", with: " + beat.Prompt
 	if replacing {
-		said += "\nIt takes the place of the heartbeat this session had."
+		said += "\nIt replaces the heartbeat this session had."
 	}
 	return said, nil
 }
@@ -230,7 +230,7 @@ func loopControl(set *Set, verb string) string {
 		return "The loop ended. Set a new one with /loop."
 	case verb == verbPause:
 		loop.Status, loop.Reason = paused, "Paused by you."
-		return "The loop is paused: " + loop.Prompt + "\n/loop resume goes on."
+		return "The loop is paused: " + loop.Prompt + "\n/loop resume continues it."
 	}
 	loop.Status, loop.Reason = active, ""
 	if !loop.Awaiting {
@@ -239,7 +239,7 @@ func loopControl(set *Set, verb string) string {
 	if loop.Times == 0 && loop.MaxTicks > 0 && loop.Fired >= loop.MaxTicks {
 		loop.MaxTicks = loop.Fired + loop.MaxTicks
 	}
-	return "The loop goes on, " + loop.cadence() + ": " + loop.Prompt
+	return "The loop is running, " + loop.cadence() + ": " + loop.Prompt
 }
 
 func heartbeatControl(set *Set, verb string) string {
@@ -254,10 +254,10 @@ func heartbeatControl(set *Set, verb string) string {
 		return "The heartbeat is stopped."
 	case verb == verbPause:
 		beat.Status = paused
-		return "The heartbeat is paused: " + beat.Prompt + "\n/heartbeat resume goes on."
+		return "The heartbeat is paused: " + beat.Prompt + "\n/heartbeat resume continues it."
 	}
 	beat.Status = active
-	return "The heartbeat goes on, every " + strs.Span(beat.Interval) + " of quiet: " + beat.Prompt
+	return "The heartbeat is running, every " + strs.Span(beat.Interval) + " of quiet: " + beat.Prompt
 }
 
 // One loop or heartbeat as the screen of loops lists it

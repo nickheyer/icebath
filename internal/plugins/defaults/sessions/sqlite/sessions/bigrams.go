@@ -22,7 +22,7 @@ func paired(r rune) bool {
 }
 
 // Text as the bigram index holds it: every run of Chinese, Japanese or Korean letters said as its overlapping pairs, a run of one letter as
-// that letter, each apart from the text around it, so the word tokenizer finds 東京都 as 東京 and 京都; all other text as it is
+// that letter, each apart from the text around it, so the word tokenizer finds 東京都 as 東京 and 京都. All other text as it is
 func bigrams(text string) string {
 	if !strings.ContainsFunc(text, paired) {
 		return text
@@ -73,7 +73,7 @@ func lone(query string) bool {
 }
 
 // Query as the bigram index takes it: each word but the operators a quoted phrase of its pairs, which match only where they follow one
-// another as in the word; the quotes of a phrase typed are let go, each of its words then matched alone
+// another as in the word. The quotes of a phrase typed are let go, each of its words then matched alone
 func bigramQuery(query string) string {
 	var words []string
 	for _, word := range strings.Fields(query) {

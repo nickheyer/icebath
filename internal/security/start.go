@@ -15,11 +15,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long a finding the person was told of goes untold again
+// How long a finding the user was told of goes untold again
 const remind = 24 * time.Hour
 
 // Audits every profile whose settings ask for it once a long-lived server starts, in the background, and again every while its settings
-// say as long as the server runs: each finding that stands goes to the log, and the person on the profile is told of the serious ones
+// say as long as the server runs: each finding that stands goes to the log, and the user on the profile is told of the serious ones
 func (s *Security) Start(ctx context.Context) {
 	s.mu.Lock()
 	began := s.started
@@ -51,7 +51,7 @@ func (s *Security) Start(ctx context.Context) {
 	}
 }
 
-// The soonest time a profile is due to be audited again; false when none is
+// The soonest time a profile is due to be audited again. false when none is
 func soonest(due map[string]time.Time) (time.Time, bool) {
 	var next time.Time
 	for _, at := range due {
@@ -91,12 +91,12 @@ func (s *Security) round(ctx context.Context, due map[string]time.Time) {
 }
 
 // Says what the audit of a profile found: every finding that stands in the log, those every profile shares once a round, and the serious
-// ones the person on the profile was not told of within a day to that person
+// ones the user on the profile was not told of within a day to that person
 func (s *Security) said(cfg *config.Config, report Report, logged map[string]bool) {
 	for _, check := range report.Checks {
 		if check.Failure != "" && !logged["failed:"+check.Name] {
 			logged["failed:"+check.Name] = check.Global
-			log.Warn().Str("profile", cfg.Profile()).Str("check", check.Name).Msg("A check of the security audit could not look: " + check.Failure)
+			log.Warn().Str("profile", cfg.Profile()).Str("check", check.Name).Msg("A security audit check could not run: " + check.Failure)
 		}
 	}
 	standing := report.Standing()
@@ -134,11 +134,11 @@ func (s *Security) said(cfg *config.Config, report Report, logged map[string]boo
 		times[found.ID] = now
 	}
 	if err := tellingKept(cfg, times, now.Add(-remind)); err != nil {
-		log.Debug().Err(err).Msg("When the person was told of the security audit could not be kept")
+		log.Debug().Err(err).Msg("The security audit notice time could not be saved")
 	}
 }
 
-// What the person is told of findings the audit came to on its own, the most serious first: what it is, how many more stand, and where to
+// What the user is told of findings the audit came to on its own, the most serious first: what it is, how many more stand, and where to
 // see them all
 func Told(findings []Found, standing int) string {
 	first := slices.MaxFunc(findings, func(a, b Found) int { return int(a.Severity) - int(b.Severity) })

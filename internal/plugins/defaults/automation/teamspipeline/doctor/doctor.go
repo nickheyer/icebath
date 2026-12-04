@@ -13,7 +13,7 @@ type checks struct {
 	teams *pipeline.Pipeline
 }
 
-// What keeps the summaries of Teams meetings from working; whether Microsoft signs the app in, answers it and reaches the receiver is
+// What keeps the summaries of Teams meetings from working. Whether Microsoft signs the app in, answers it and reaches the receiver is
 // Microsoft Graph's to check, msgraph.subscriptions and msgraph.reach
 func Register(registry *doctor.Registry, teams *pipeline.Pipeline) {
 	registry.Register(checks{teams: teams})
@@ -25,7 +25,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// What keeps the summaries from working and what may, alpha's validation; nothing for a profile that never set them up
+// What keeps the summaries from working and what may, alpha's validation. Nothing for a profile that never set them up
 func (c checks) setup(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !pipeline.Used(cfg) {
 		return nil, nil

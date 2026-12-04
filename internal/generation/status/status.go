@@ -31,7 +31,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		case !generation.On(cfg, kind.kind):
 			row.Value, row.Mark = "Turned off", status.Off
 		case standing.Serving() == "":
-			row.Value, row.Mark = "Nothing makes them", status.Warn
+			row.Value, row.Mark = "No service available", status.Warn
 			if hindrance := standing.Hindrance(); hindrance != "" {
 				row.Notes = []string{hindrance}
 			}

@@ -47,7 +47,7 @@ func (s *storage) exportFlow() tea.Cmd {
 	fields = append(fields, conditions("")...)
 	fields = append(fields,
 		cards.Field{ID: "output", Label: "Output", Path: cards.PathFile, Value: folder,
-			Help: "The folder the files go in, or the file a JSONL export, a web page, or one session named is written to."},
+			Help: "A folder for the files, or a file path for a JSONL export, a web page or a single session."},
 		cards.Field{ID: "redact", Label: "Redact", Kind: cards.FieldBool, Value: "true", Help: "Hide API keys, tokens and passwords in the files."},
 		cards.Field{ID: "preview", Label: "Preview", Kind: cards.FieldBool, Value: "false", More: true,
 			Help: "List the sessions it would save, writing nothing."},
@@ -60,7 +60,7 @@ func (s *storage) exportFlow() tea.Cmd {
 		cards.Field{ID: "delete", Label: "Delete", Kind: cards.FieldBool, Value: "false", More: true,
 			Help: "Delete the one session named once its Markdown or Quarto file checks out."},
 		cards.Field{ID: "upload", Label: "Upload", Kind: cards.FieldBool, Value: "false", More: true,
-			Help: "As a trace or a trajectory, send the session named, else the newest that matches, to your Hugging Face dataset instead " +
+			Help: "As a trace or a trajectory, send the session named, otherwise the newest that matches, to your Hugging Face dataset instead " +
 				"of a file."},
 		cards.Field{ID: "public", Label: "Public", Kind: cards.FieldBool, Value: "false", More: true,
 			Help: "Make that Hugging Face dataset public. It is private otherwise."})
@@ -74,7 +74,7 @@ func (s *storage) exportFlow() tea.Cmd {
 		page := request.GetFormat() == export.FormatMD || request.GetFormat() == export.FormatQMD
 		switch {
 		case strings.TrimSpace(values["output"]) == "-":
-			return s.hub.Fail("An export from here goes to a folder or a file. Name one, or leave Output empty for the exports folder.")
+			return s.hub.Fail("Output must be a folder or a file. Leave it empty to use the exports folder.")
 		case request.GetUpload() && request.GetFormat() != export.FormatTrace && request.GetFormat() != export.FormatTrajectory:
 			return s.hub.Fail("Only a trace or a trajectory goes to Hugging Face. Pick Trace or Trajectory as the format.")
 		case request.GetPrompts() && request.GetFormat() != export.FormatMD && request.GetFormat() != export.FormatJSONL:
@@ -120,7 +120,7 @@ func (s *storage) withToken(f *tui.Flow, request *sessionsv1.SaveRequest) tea.Cm
 		return f.Ask("Make a token that may write at https://huggingface.co/settings/tokens: choose New token, then the type Write.",
 			[]cards.Field{{ID: "token", Label: "Token", Kind: cards.FieldSecret, Required: true, Help: "The Hugging Face token to upload with."},
 				{ID: "keep", Label: "Keep", Kind: cards.FieldBool, Value: "true",
-					Help: "Save it as " + export.TokenVariables[0] + " in the keys file of this profile."}},
+					Help: "Save it as " + export.TokenVariables[0] + " in this profile's keys file."}},
 			"Send", func(values map[string]string) tea.Cmd {
 				request.Token = strings.TrimSpace(values["token"])
 				if values["keep"] != "true" {

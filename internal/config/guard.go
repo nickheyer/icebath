@@ -7,22 +7,22 @@ import (
 	"strings"
 )
 
-// Owner of the keys under a prefix, which every write a person asks for of them goes through, such as a plugin whose settings name things
+// Owner of the keys under a prefix, which every write a user asks for of them goes through, such as a plugin whose settings name things
 // it keeps or go together. Each is handed the full key as the settings keep it, the parts icebath declares spelled as declared and the names
-// a person gives as they were written, and the value read, nil putting the default back
+// a user gives as they were written, and the value read, nil putting the default back
 type Guard struct {
 	// Why a value kept under the key can't be used, nil when it can: what a write of it would refuse. Nil takes every value
 	Check func(cfg *Config, key string, value any) error
-	// Checks a write as Check does and makes it itself, true when it did; false leaves it to the generic one, which a refusal stops. Nil
+	// Checks a write as Check does and makes it itself, true when it did. false leaves it to the generic one, which a refusal stops. Nil
 	// leaves every write Check takes to the generic one
 	Write func(cfg *Config, key string, value any) (bool, error)
 	// Checks that the entry under the key may be given the name to, and gives it that name itself, true when it did, such as an owner that
-	// keeps more than the settings under the name; false leaves it to the generic rename, which a refusal stops. Nil checks the entry under
+	// keeps more than the settings under the name. false leaves it to the generic rename, which a refusal stops. Nil checks the entry under
 	// its new name with Check, as it reads once it is renamed, and leaves the rename to the generic one
 	Rename func(cfg *Config, key, to string) (bool, error)
 }
 
-// Hands the writes a person asks for of the key and every key under it to the guard, the guard of the longest prefix taking a key. The
+// Hands the writes a user asks for of the key and every key under it to the guard, the guard of the longest prefix taking a key. The
 // prefix is a key icebath declares, which a key answers to in any case
 func (c *Config) Guard(prefix string, guard Guard) {
 	c.guardMu.Lock()
@@ -106,8 +106,8 @@ func (v View) Merge(fields map[string]any) error {
 	return joined.write(v.within, v.prefix, entry)
 }
 
-// Gives the entry under the key the name to, the last part of the key put in its place, as a person asks for it: through the guard that
-// owns the key, which checks it and may make the rename itself, else checked under its new name by the guard's Check and made as Move makes
+// Gives the entry under the key the name to, the last part of the key put in its place, as a user asks for it: through the guard that owns
+// the key, which checks it and may make the rename itself, otherwise checked under its new name by the guard's Check and made as Move makes
 // it. Through a reading, what the reading kept is dropped before and after it, so the guard decides by the settings as they are
 func (c *Config) Rename(key, to string) error {
 	c.readAgain()
@@ -135,7 +135,7 @@ func (c *Config) Rename(key, to string) error {
 // the owner of a key makes a rename it checked itself, and as the layer keeps it: a config.yaml keeps the entry's place, its comments, its
 // formatting, its anchor and every reference in it, Remote Config moves it in one change. Refused as Set refuses a write of either name: a
 // lock of either, the administrator pinning anything under the old name, which would stay under it, and a config.yaml that does not read
-// or parse; and refused when another entry holds the new name already. Nothing for an entry the settings hold nothing under. A rename
+// or parse. And refused when another entry holds the new name already. Nothing for an entry the settings hold nothing under. A rename
 // through a reading is decided by the settings as they are, what the reading kept dropped before and after it
 func (c *Config) Move(key, to string) error {
 	c.readAgain()
@@ -149,7 +149,7 @@ func (c *Config) Move(key, to string) error {
 		return err
 	}
 	if len(path.parts) < 2 {
-		return fmt.Errorf("%s can't be renamed, as it is no entry of a table.", path.String())
+		return fmt.Errorf("%s can't be renamed because it is not a table entry.", path.String())
 	}
 	target := keyPath{parts: slices.Clone(path.parts), match: slices.Clone(path.match)}
 	target.parts[len(target.parts)-1] = to
@@ -176,8 +176,8 @@ func (c *Config) Move(key, to string) error {
 	return store.rename(path, to, look.schema())
 }
 
-// Saves a value a person asked for under the key, nil removing it: through the guard that owns the key, which checks it and may make the
-// write itself, else as Set does. Through a reading, what the reading kept is dropped before and after it, so the guard decides by the
+// Saves a value a user asked for under the key, nil removing it: through the guard that owns the key, which checks it and may make the
+// write itself, otherwise as Set does. Through a reading, what the reading kept is dropped before and after it, so the guard decides by the
 // settings as they are
 func (c *Config) Change(key string, value any) error {
 	c.readAgain()

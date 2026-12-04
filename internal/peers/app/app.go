@@ -112,7 +112,7 @@ func (p *page) open() tea.Cmd {
 			if !p.loaded {
 				return ""
 			}
-			return tui.Waiting(p.loaded, p.err, "No peers yet. Press the key of add to give the address of another icebath and its key.")
+			return tui.Waiting(p.loaded, p.err, "No peers yet.")
 		},
 		Free: map[string]bool{"hub.add": true, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -215,10 +215,10 @@ func (p *page) detail(peer *peersv1.Peer) []string {
 		lines = append(lines, note)
 	}
 	if peer.GetKeyed() {
-		lines = append(lines, render.Dim("Its key is kept in the .env of the profile as "+peer.GetVariable()+".", t))
+		lines = append(lines, render.Dim("Its key is stored in the profile's .env as "+peer.GetVariable()+".", t))
 	} else {
-		lines = append(lines, render.Warm("No key is kept for it. Change it to give the key of its profile, or put it in the .env of the "+
-			"profile as "+peer.GetVariable()+".", t))
+		lines = append(lines, render.Warm("It has no key. Edit it to enter its profile's key, or put the key in this "+
+			"profile's .env as "+peer.GetVariable()+".", t))
 	}
 	if needs := peer.GetNeeds(); len(needs) > 0 {
 		lines = append(lines, render.Dim("Used by "+strs.And(needs)+".", t))
@@ -293,7 +293,7 @@ func (p *page) save(peer *peersv1.Peer, key, done string) tea.Cmd {
 	}, func(saved *peersv1.SaveResponse) tea.Cmd {
 		note := done + " the peer " + saved.GetPeer().GetName() + "."
 		if !saved.GetPeer().GetKeyed() {
-			note += " Give it the key of its profile before it is used."
+			note += " Enter its profile's key before using it."
 		}
 		return tea.Batch(p.hub.PopTo(p.list), p.hub.Done(note), p.load())
 	})
@@ -338,7 +338,7 @@ func (p *page) check(peer *peersv1.Peer) tea.Cmd {
 // Asks what a run at the peer answers, and the profile there when it is not the peer's own, then starts it and shows the runs
 func (p *page) start(peer *peersv1.Peer) tea.Cmd {
 	flow := p.kit.Flow(p.hub, "Run at "+peer.GetName())
-	return flow.Ask("A run at "+peer.GetName()+" answers what you write and goes on while you do something else", []cards.Field{
+	return flow.Ask("A run at "+peer.GetName()+" answers your message and keeps running while you do something else", []cards.Field{
 		{ID: "text", Label: "Prompt", Required: true},
 		{ID: "profile", Label: "Remote profile", More: true},
 		{ID: "session", Label: "Session there", More: true},

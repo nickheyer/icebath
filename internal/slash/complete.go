@@ -38,7 +38,7 @@ type Filler interface {
 	Fill(ctx context.Context, ask Ask) ([]Value, bool)
 }
 
-// Where a slash line is completed: the session, its folder and the app; and the usage of a command the place answers itself, such as a
+// Where a slash line is completed: the session, its folder and the app. And the usage of a command the place answers itself, such as a
 // screen of the app, which completes its argument in place of a command of the profile: the words it writes and the holes every command
 // shares
 type Where struct {
@@ -47,7 +47,7 @@ type Where struct {
 }
 
 // One row a slash line offers: the text that replaces the line from the completion's place, what the row shows, what it is, and the heading
-// it is listed under; a row with no text only tells, such as what a hole takes
+// it is listed under. A row with no text only tells, such as what a hole takes
 type Offer struct {
 	Text, Shown, About, Group string
 }
@@ -108,7 +108,7 @@ func (r *Registry) visible(cfg *config.Config, where Where) []Command {
 }
 
 // What the slash line offers as it is typed: commands its name finds anywhere, ranked as alpha ranks them, an alias said with the command it
-// stands for; after the name, the skills a skill's line stacks, else the words its usage writes for the next place and the values its
+// stands for. After the name, the skills a skill's line stacks, otherwise the words its usage writes for the next place and the values its
 // holes take, each found by the word being typed
 func (r *Registry) Complete(ctx context.Context, cfg *config.Config, line string, where Where) Completion {
 	typed, ok := strings.CutPrefix(line, "/")
@@ -197,7 +197,7 @@ func stacked(commands []Command, first Command, done []string, typing string) []
 }
 
 // Rows of what may come at the place being typed after the command's name: the words its usage writes there and the values of its holes,
-// found by the word being typed; with nothing to offer, a row telling what each hole there takes
+// found by the word being typed. With nothing to offer, a row telling what each hole there takes
 func (r *Registry) arguments(ctx context.Context, command Command, ask Ask) []Offer {
 	slots := slashmatch.Next(command.Usage, ask.Words)
 	var items []slashmatch.Item
@@ -236,8 +236,8 @@ func (r *Registry) arguments(ctx context.Context, command Command, ask Ask) []Of
 	return out
 }
 
-// Values a hole of the command takes: the command's own, else those of a registrant that fills holes of that name, read within their time;
-// a reading that fails or runs over gives none
+// Values a hole of the command takes: the command's own, otherwise those of a registrant that fills holes of that name, read within their
+// time; a reading that fails or runs over gives none
 func (r *Registry) values(ctx context.Context, command Command, ask Ask) []Value {
 	ctx, cancel := context.WithTimeout(ctx, valuesWait)
 	defer cancel()

@@ -42,7 +42,7 @@ var named = map[string]string{
 	".asf": Video, ".flv": Video, ".mpg": Video, ".mpeg": Video,
 }
 
-// What the sender calls the file: the kind named, else what its media type or the end of its name says
+// What the sender calls the file: the kind named, otherwise what its media type or the end of its name says
 func (s Source) claims() string {
 	switch s.Kind {
 	case Image, Audio, Video:
@@ -103,8 +103,8 @@ func Keep(cfg *config.Config, source Source, body io.Reader, limit int64) (Kept,
 		}
 	}
 	if ext == "" {
-		// The end of the name the sender gave where it fits the kind, else what the media type ends with, else what most files of the
-		// kind end with, as what reads sound or video goes by the end of a name
+		// The end of the name the sender gave where it fits the kind, otherwise what the media type ends with, otherwise what most files of
+		// the kind end with, as what reads sound or video goes by the end of a name
 		switch {
 		case named[given] == kept.Kind || kept.Kind == Document && given != "":
 			ext = given
@@ -198,7 +198,7 @@ func Copy(cfg *config.Config, path, name string, limit int64) (Kept, error) {
 	case err != nil:
 		return Kept{}, err
 	case !there.Mode().IsRegular() || !info.Mode().IsRegular():
-		return Kept{}, errors.New("it is no regular file")
+		return Kept{}, errors.New("it is not a regular file")
 	case !os.SameFile(there, info):
 		return Kept{}, errors.New("another file took its place as it was read")
 	case limit > 0 && info.Size() > limit:
@@ -249,7 +249,7 @@ func Copy(cfg *config.Config, path, name string, limit int64) (Kept, error) {
 	return kept, nil
 }
 
-// Lets go of a copy Copy made, and of the folder it was in once that holds nothing; a path outside the cache of files being sent is left
+// Lets go of a copy Copy made, and of the folder it was in once that holds nothing. A path outside the cache of files being sent is left
 // alone
 func Uncopy(cfg *config.Config, path string) {
 	root := filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(Sending))

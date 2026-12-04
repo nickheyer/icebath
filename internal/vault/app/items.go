@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// What a field is called and the line under it where it is typed, by its key; an identifier is called by what it is
+// What a field is called and the line under it where it is typed, by its key. An identifier is called by what it is
 var fieldWords = map[string]struct{ title, help string }{
 	"label":               {"Name", "A name for you."},
 	"origin":              {"Site", "The site's address, where it is filled in."},
@@ -39,7 +39,7 @@ var fieldWords = map[string]struct{ title, help string }{
 }
 
 // Steps of the fields of a new item of each kind after its name and site, each a form of at most three fields under the line that says what
-// it asks; a field of a kind no step names is asked after them, three at a time
+// it asks. A field of a kind no step names is asked after them, three at a time
 var steps = map[string][]struct {
 	intro string
 	keys  []string
@@ -197,8 +197,8 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 				}
 				switch {
 				case r.remove:
-					question := cards.Question{Text: "Remove " + item.GetItem().GetLabel() + "? The agent can no longer fill it in, and what it holds is " +
-						"gone for good.", Verb: "Remove", Deletes: true}
+					question := cards.Question{Text: "Remove " + item.GetItem().GetLabel() + "? The agent can no longer fill it in, and its contents are " +
+						"permanently deleted.", Verb: "Remove", Deletes: true}
 					l.Confirm(question, func() tea.Cmd {
 						label := item.GetItem().GetLabel()
 						p.hub.Busy("Removing " + label + "...")
@@ -321,8 +321,8 @@ type batch struct {
 	fields []*vaultv1.Field
 }
 
-// Forms of the fields of a new item of the kind after its name and site: those its steps name, then the rest three at a time; what an account
-// signs in with is picked before them
+// Forms of the fields of a new item of the kind after its name and site: those its steps name, then the rest three at a time. What an
+// account signs in with is picked before them
 func batches(kind *vaultv1.Kind) []batch {
 	byKey := map[string]*vaultv1.Field{}
 	for _, field := range kind.GetFields() {
@@ -355,7 +355,7 @@ func batches(kind *vaultv1.Kind) []batch {
 	return out
 }
 
-// Asks the form at the place, then the next, then saves the item; a refusal is said and the job stays on its last step
+// Asks the form at the place, then the next, then saves the item. A refusal is said and the job stays on its last step
 func (p *page) fields(f *tui.Flow, identifier string, request *vaultv1.AddRequest, forms []batch, at int) tea.Cmd {
 	form := forms[at]
 	var asked []cards.Field

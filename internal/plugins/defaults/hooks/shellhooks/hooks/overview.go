@@ -21,7 +21,7 @@ type View struct {
 	Allowed bool
 	// When it was allowed, empty when the allowlist does not say
 	ApprovedAt string
-	// 1 when the script changed since it was allowed, 0 when it did not, -1 when that cannot be told; with its time then and now
+	// 1 when the script changed since it was allowed, 0 when it did not, -1 when that cannot be told. With its time then and now
 	Drift    int
 	DriftWas string
 	DriftNow string
@@ -32,7 +32,7 @@ type Check struct {
 	// The script is there and can run as the command runs it
 	Runnable bool
 	Allowed  bool
-	// On the allowlist, a person having allowed it; false for a hook that runs with no approval of its own: one the launch accepted, or any
+	// On the allowlist, a person having allowed it. false for a hook that runs with no approval of its own: one the launch accepted, or any
 	// while Run without asking is on
 	Listed bool
 	// When it was allowed, empty when the allowlist does not say
@@ -115,8 +115,8 @@ func scriptOf(command string) scriptNow {
 }
 
 // Whether the hook's script changed since it was allowed: by the digest of its bytes where the approval keeps one, as a script changed
-// within the tick of its clock it was allowed in, or put back with an older time, keeps a time that tells nothing; else by its time now.
-// 1 when it did, 0 when it did not, -1 when it is not known; with the time recorded and the time now
+// within the tick of its clock it was allowed in, or put back with an older time, keeps a time that tells nothing. Otherwise by its time
+// now. 1 when it did, 0 when it did not, -1 when it is not known. With the time recorded and the time now
 func drift(now scriptNow, entry map[string]any) (int, string, string, error) {
 	recorded := entry["script_mtime_at_approval"]
 	at := show(recorded)
@@ -151,7 +151,7 @@ func driftByTime(now string, recorded any, at string) (int, string, string, erro
 }
 
 // Sample event of the point for a run of a hook: the example the hooks declare of the event the point fires, so a hook is tried on every
-// field it is handed when the point fires, naming the tool when one is given; no field for a name that is no point
+// field it is handed when the point fires, naming the tool when one is given. No field for a name that is no point
 func Sample(event, tool string) map[string]any {
 	payload, ok := hooks.Example(event)
 	if !ok {
@@ -163,7 +163,7 @@ func Sample(event, tool string) map[string]any {
 	return payload
 }
 
-// What a shell hook of the event reads on its input when the event fires, as indented JSON a person reads, made of the sample event: the
+// What a shell hook of the event reads on its input when the event fires, as indented JSON a user reads, made of the sample event: the
 // event's name, the tool and its arguments, the session, the folder and the profile, and every other field of the event under extra
 func Input(ctx context.Context, cfg *config.Config, event string) (string, error) {
 	compact, err := raw(input(ctx, cfg, event, Sample(event, "")))
@@ -177,7 +177,7 @@ func Input(ctx context.Context, cfg *config.Config, event string) (string, error
 	return out.String(), nil
 }
 
-// Runs every configured hook of the event once on its sample event, the fields given laid over it; with a tool, only the hooks of tool
+// Runs every configured hook of the event once on its sample event, the fields given laid over it. With a tool, only the hooks of tool
 // calls whose matcher names it. The hooks it ran, each with how it went
 func (r *Registrant) Test(ctx context.Context, cfg *config.Config, event, tool string, fields map[string]any) ([]Spec, []*Run, error) {
 	payload := Sample(event, tool)

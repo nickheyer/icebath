@@ -58,13 +58,13 @@ func (measures) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
 		{Name: source, About: "The computer went onto its battery or back onto the wall", Severity: monitoring.Info,
 			Labels: []monitoring.Label{{Name: "source", Values: sources}}, Values: []string{"charge"}},
-		{Name: low, About: "The battery of the computer fell to bad or critical while it drains", Severity: monitoring.Warning,
+		{Name: low, About: "The computer's battery dropped to bad or critical while discharging", Severity: monitoring.Warning,
 			Labels: []monitoring.Label{{Name: "category", Values: lows}}, Values: []string{"charge"}},
 	}
 }
 
 // Looks at the battery every half a minute while icebath runs, telling the computer going onto its battery or the wall, and its charge
-// falling into bad or critical while it drains, each once until it changes again; nothing on a computer without one
+// falling into bad or critical while it drains, each once until it changes again. Nothing on a computer without one
 func (measures) Watch(ctx context.Context, tell func(monitoring.Event)) {
 	was, fell, first := "", "", true
 	for {

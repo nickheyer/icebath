@@ -62,8 +62,8 @@ func (c *Composer) clipboardImage(quiet bool) tea.Cmd {
 	}
 }
 
-// What the person is told of a clipboard image that was not attached: the program to install, or why no desktop clipboard is reachable,
-// in full the first time and in short after it; nothing for a quiet read
+// What the user is told of a clipboard image that was not attached: the program to install, or why no desktop clipboard is reachable,
+// in full the first time and in short after it. Nothing for a quiet read
 func (c *Composer) unpasted(err error, quiet bool) tea.Cmd {
 	if quiet {
 		return nil
@@ -88,7 +88,7 @@ func (c *Composer) unpasted(err error, quiet bool) tea.Cmd {
 }
 
 // Takes a paste that is an image rather than text: one of nothing, as a terminal pastes for an image on the clipboard, which reads the
-// clipboard image quietly, and an image a terminal pasted as a data URL, kept and put in as its label; false for a paste of text
+// clipboard image quietly, and an image a terminal pasted as a data URL, kept and put in as its label. false for a paste of text
 func (c *Composer) pastedImage(msg tea.PasteMsg) (tea.Cmd, bool) {
 	content := msg.Content
 	switch {
@@ -124,7 +124,7 @@ func (c *Composer) pastedText(before composerSnap) bool {
 }
 
 // Puts the label of the kept image at the cursor as one edit, apart from the words around it (pdf.go), and says what was attached and how
-// undo takes it back; pasted for an image a terminal pasted, else the one read from the clipboard
+// undo takes it back. Pasted for an image a terminal pasted, otherwise the one read from the clipboard
 func (c *Composer) placeImage(path string, img clipimage.Image, pasted bool) tea.Cmd {
 	placed := c.Place(labelOf(path))
 	said := lang.Window()

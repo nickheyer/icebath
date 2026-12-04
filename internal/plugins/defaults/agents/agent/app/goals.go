@@ -54,7 +54,7 @@ func goalJudged(goal *agentv1.Goal) string {
 	return ""
 }
 
-// When the goal was set and when it last changed, as a line of its detail; empty when neither is known
+// When the goal was set and when it last changed, as a line of its detail. Empty when neither is known
 func goalTimes(goal *agentv1.Goal) string {
 	var parts []string
 	if at := goal.GetCreated(); at != nil && at.GetSeconds() > 0 {
@@ -158,7 +158,7 @@ func (b *goalBoard) open() tea.Cmd {
 		title: "Goals",
 		key:   goalScreen,
 		intro: func() []string {
-			return []string{"Set a goal with /goal. A judge checks progress after each reply; the agent continues until the goal is complete."}
+			return []string{"Set a goal with /goal. A judge checks progress after each reply, and the agent continues until the goal is complete."}
 		},
 		rows: func() []pageRow {
 			var rows []pageRow
@@ -196,7 +196,7 @@ func (b *goalBoard) open() tea.Cmd {
 	return tea.Batch(kit.WM.ShowOverlay(b.hub), b.load())
 }
 
-// Reads the goals again at the person's asking, the note under the list saying so until they are in
+// Reads the goals again at the user's asking, the note under the list saying so until they are in
 func (b *goalBoard) reread() tea.Cmd {
 	b.hub.Busy("Reading the goals...")
 	b.noted = true
@@ -289,7 +289,7 @@ func (b *goalBoard) row(goal *agentv1.Goal) pageRow {
 		use: func(*cards.List) tea.Cmd { return b.hub.Push(b.page(goal)) }}
 }
 
-// What a change of a goal answers: what the person is told, and the goal as it stands after, nil once it has none
+// What a change of a goal answers: what the user is told, and the goal as it stands after, nil once it has none
 type goalChange struct {
 	said string
 	goal *agentv1.Goal
@@ -394,7 +394,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 			}
 			if fixed {
 				session.detail, session.hints = []string{"View the session that works toward this goal."}, []wm.Hint{{Action: "hub.use", Label: "view"}}
-				return append(rows, session, action("Clone", "clone", "Clone the session into a new session of this terminal, its goal with it.",
+				return append(rows, session, action("Clone", "clone", "Clone the session and its goal into a new session in this terminal.",
 					func(*cards.List) tea.Cmd { return tea.Batch(b.hub.Leave(), b.desk.cloneSession(on, id)) }))
 			}
 			rows = append(rows, session)
@@ -429,7 +429,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 			rows = append(rows,
 				action("Change", "change", "Reset the goal and turn count. Keep its contract, subgoals and quality gates.",
 					func(*cards.List) tea.Cmd {
-						return ask("Goal", "Goal", goal.GetText(), "Its completion contract, subgoals and quality gates stay as they are.",
+						return ask("Goal", "Goal", goal.GetText(), "Its completion contract, subgoals and quality gates are not changed.",
 							func(text string) func() (goalChange, error) {
 								return func() (goalChange, error) {
 									response, err := agents.SetGoal(ctx, &agentv1.SetGoalRequest{SessionId: id, Text: text, Profile: on, Keep: true})

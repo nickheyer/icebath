@@ -114,7 +114,7 @@ func (s *service) History(context.Context, *updatev1.HistoryRequest) (*updatev1.
 func (s *service) Receipt(_ context.Context, request *updatev1.ReceiptRequest) (*updatev1.ReceiptResponse, error) {
 	r, ok := s.updater.Receipt(request.GetId())
 	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "No update of this icebath has the id "+request.GetId()+".")
+		return nil, connect.NewError(connect.CodeNotFound, "This icebath has no update with the id "+request.GetId()+".")
 	}
 	return &updatev1.ReceiptResponse{Receipt: receipt(r)}, nil
 }

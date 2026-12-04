@@ -28,10 +28,10 @@ const (
 	describedChars = 240
 )
 
-// Voices a voice speaks with, one catalog the host offers twice: as the list a person picks the voice its setting keeps from on its page in
+// Voices a voice speaks with, one catalog the host offers twice: as the list a user picks the voice its setting keeps from on its page in
 // Voice, and to the model, which may pick one for each call with voice_id after it searched them with find_voices
 type Catalog struct {
-	// Setting that keeps the voice a person picked
+	// Setting that keeps the voice a user picked
 	Setting string
 	// The model may pick a voice for each call
 	Picks bool
@@ -56,7 +56,7 @@ type Page struct {
 	Total  int
 }
 
-// One voice of a catalog: the id a call or the setting names it by, the name a person knows it by, the languages it speaks as BCP 47 codes,
+// One voice of a catalog: the id a call or the setting names it by, the name a user knows it by, the languages it speaks as BCP 47 codes,
 // its gender, the styles it speaks in, the samples a second of its audio, what it is, and the address of a sample of it
 type Persona struct {
 	ID, Name  string
@@ -84,8 +84,8 @@ func (v Voice) cataloged() Voice {
 	return v
 }
 
-// Voices of the catalog a person picks from, page after page until the list holds its most or the catalog has no more; what the pages
-// before a failure gave, else the failure
+// Voices of the catalog a user picks from, page after page until the list holds its most or the catalog has no more. What the pages
+// before a failure gave, otherwise the failure
 func (c *Catalog) list(ctx context.Context, job *Job) ([]Pick, error) {
 	var picks []Pick
 	seen := map[string]bool{}
@@ -155,7 +155,7 @@ func searchSchema() map[string]any {
 		"description": "Search voices instead of speaking (text is then not needed). Returns a page of voices with voice_id, name, languages, " +
 			"gender, styles and description. Pass next_page back as page. You can't hear voices: choose from what each says of itself.",
 		"properties": map[string]any{
-			"query":     text("Words of the voice's name or description, e.g. 'calm narrator'."),
+			"query":     text("Words from the voice's name or description, e.g. 'calm narrator'."),
 			"language":  text("Language code, e.g. en or en-GB."),
 			"gender":    text("e.g. female, male, neutral."),
 			"page":      text("next_page from the previous result."),
@@ -207,7 +207,7 @@ func (c *Catalog) find(ctx context.Context, job *Job, query map[string]any) (map
 			row["sample_rate"] = voice.Rate
 		}
 		if about := strs.Line(voice.About); about != "" {
-			row["description"] = strs.Fit(about, describedChars, "…")
+			row["description"] = strs.Fit(about, describedChars, "...")
 		}
 		if voice.Preview != "" {
 			row["preview_url"] = voice.Preview

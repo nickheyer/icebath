@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// GLM 5.3 spellings and efforts; GLM 5.2's are the host's, which take 5.3 too
+// GLM 5.3 spellings and efforts. GLM 5.2's are the host's, which take 5.3 too
 var (
 	glm53Tokens    = []string{"glm-5.3", "glm-5-3", "glm-5p3"}
 	glm53Efforts   = []string{"low", "medium", "high", "max"}
@@ -30,7 +30,7 @@ func thinks(model string) bool {
 	return major > 4 || major == 4 && minor >= 5
 }
 
-// Effort on the GLM 5.2 or 5.3 vocabulary, an effort below them taken up to their floor; empty unasked or off
+// Effort on the GLM 5.2 or 5.3 vocabulary, an effort below them taken up to their floor. Empty unasked or off
 func effort(ask provider.Ask, model string) string {
 	requested := ask.Requested()
 	if requested == "" || requested == "none" {
@@ -46,7 +46,7 @@ func effort(ask provider.Ask, model string) string {
 	return floor
 }
 
-// Thinking toggle in the body, keeping replayed reasoning, plus GLM 5.2's own effort; GLM 5.3 never takes thinking off
+// Thinking toggle in the body, keeping replayed reasoning, plus GLM 5.2's own effort. GLM 5.3 never takes thinking off
 func shape(call *provider.Call) (map[string]any, map[string]any) {
 	model := strings.ToLower(strings.TrimSpace(call.Model))
 	is52 := provider.Contains(model, glm52Tokens...)

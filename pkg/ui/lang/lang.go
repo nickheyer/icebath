@@ -1,5 +1,5 @@
 // Package lang gives the kit the language of the window it draws in: its words for every text the window shows, its casing and the way
-// it is written. One window speaks one language at a time; the server speaks each request's own, never this one
+// it is written. One window speaks one language at a time. The server speaks each request's own, never this one
 package lang
 
 import (
@@ -48,13 +48,13 @@ func As(context, english string, args ...any) string {
 // The text in the window's language, its {key:action.id} placeholders naming the keys bound now
 func Say(text base.Text) string { return Keys(Window().Say(text)) }
 
-// The error as a person reads it in the window's language
+// The error as a user reads it in the window's language
 func Error(err error) string { return Window().Error(err) }
 
-// An error a person reads, its English as written and its words said in the window's language where Error shows it
+// An error a user reads, its English as written and its words said in the window's language where Error shows it
 func Errorf(english string, args ...any) error { return base.Errorf(english, args...) }
 
-// Registry copy in the window's language: what the language says under the structural name kind:id:field, else under the English
+// Registry copy in the window's language: what the language says under the structural name kind:id:field, otherwise under the English
 func Copy(kind, id, field, english string) string {
 	return Keys(Window().Copy(kind+":"+id+":"+field, english))
 }

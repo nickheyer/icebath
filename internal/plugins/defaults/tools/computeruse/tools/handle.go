@@ -205,7 +205,7 @@ func summarize(action string, args map[string]any) string {
 	case "scroll":
 		return "Scroll " + strings.Trim(show(arg(args, "direction", "down")), "'") + " by " + strings.Trim(show(arg(args, "amount", 3.0)), "'") + fg
 	case "type":
-		return "Type “" + strs.Fit(text(args, "text", ""), 61, "…") + "”" + fg
+		return "Type “" + strs.Fit(text(args, "text", ""), 61, "...") + "”" + fg
 	case "key":
 		return "Press " + show(arg(args, "keys", "")) + fg
 	case "focus_app":
@@ -217,7 +217,7 @@ func summarize(action string, args map[string]any) string {
 	return said(action) + fg
 }
 
-// Drag end of a prompt: the element when one is set, else the point, an unknown place with neither
+// Drag end of a prompt: the element when one is set, otherwise the point, an unknown place with neither
 func endpoint(args map[string]any, side string) string {
 	end := args[side+"_element"]
 	if !config.Truthy(end) {
@@ -229,7 +229,7 @@ func endpoint(args map[string]any, side string) string {
 	return strings.Trim(show(end), "'")
 }
 
-// Asks for the action in its scope and delivery, nil when it may go ahead, else the refusal the model reads
+// Asks for the action in its scope and delivery, nil when it may go ahead, otherwise the refusal the model reads
 func approve(ctx context.Context, env *tools.Env, scope string, args map[string]any) string {
 	if env.Gate == nil {
 		return ""
@@ -260,7 +260,7 @@ func (r *registrant) handle(ctx context.Context, tc *tools.Call) string {
 	args := tc.Args
 	if raw, ok := args["action"]; ok && config.Truthy(raw) {
 		if _, isText := raw.(string); !isText {
-			return tools.ErrorResult(fmt.Errorf("action is %T where text was expected", raw))
+			return tools.ErrorResult(fmt.Errorf("action is %T instead of text", raw))
 		}
 	}
 	action := strings.ToLower(strings.TrimSpace(text(args, "action", "")))
@@ -304,7 +304,7 @@ func (r *registrant) handle(ctx context.Context, tc *tools.Call) string {
 	if _, err := desktop.Admit(cfg); err != nil {
 		return taken(action, err)
 	}
-	// A person who took the screen over while the action ran voids its result
+	// A user who took the screen over while the action ran voids its result
 	fence := func() error {
 		if desktop.Epoch(cfg) != admitted {
 			return &botdesktop.HumanHasControl{Message: fenceMessage}
@@ -335,7 +335,7 @@ func (r *registrant) handle(ctx context.Context, tc *tools.Call) string {
 const fenceMessage = "A human took over this desktop while the action ran, so its result was discarded. Tell the user what you need and re-capture " +
 	"once they hand back."
 
-// Refusal of an action while a person holds the agent's screen
+// Refusal of an action while a user holds the agent's screen
 func taken(action string, err error) string {
 	return refusal("ok", false, "action", action, "code", "human_has_control", "error", err.Error())
 }
@@ -660,7 +660,7 @@ func ladder(a *cua.Action) map[string]any {
 		return map[string]any{"decision": "done"}
 	case effect == "unverifiable":
 		return map[string]any{"decision": "verify_fresh_state", "hint": "Input was delivered but not confirmed. Re-capture and check the result BEFORE " +
-			"any retry. Do not repeat the input on an escalation recommendation alone."}
+			"any retry. Do not repeat the input based only on an escalation recommendation."}
 	case effect == "suspected_noop" || !a.OK || a.Code != nil:
 		delivered, okD := a.Meta["delivered_chars"].(float64)
 		requested, okR := a.Meta["requested_chars"].(float64)

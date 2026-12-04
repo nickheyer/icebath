@@ -29,13 +29,13 @@ func (s *service) Mount(services *connect.Server) {
 	secretsv1connect.RegisterSecretServiceHandler(services, s)
 }
 
-// Refusal of a change in a person's words
+// Refusal of a change in a user's words
 func refuse(err error) error {
 	return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 }
 
 // Every store of the profile in the order they are asked, how each stands and what the pass over them did, the pass made beside asking how
-// they stand; fresh has each store ask again what it keeps of how it stands
+// they stand. Fresh has each store ask again what it keeps of how it stands
 func (s *service) sources(ctx context.Context, cfg *config.Config, fresh bool, pass func() secrets.Report) *secretsv1.SourcesResponse {
 	asked, states, report := s.secrets.States(ctx, cfg, fresh, pass)
 	done := map[string]secrets.SourceReport{}
@@ -169,7 +169,7 @@ func (s *service) Forget(ctx context.Context, request *secretsv1.ForgetRequest) 
 		return nil, refuse(err)
 	}
 	if !removed {
-		return nil, connect.NewError(connect.CodeNotFound, "Your keys file holds no token of "+s.label(cfg, request.GetName())+".")
+		return nil, connect.NewError(connect.CodeNotFound, "Your keys file has no token for "+s.label(cfg, request.GetName())+".")
 	}
 	return &secretsv1.ChangeResponse{Note: "Removed the token of " + s.label(cfg, request.GetName()) + " from your keys file."}, nil
 }

@@ -37,7 +37,7 @@ type Exit struct {
 	Crashed bool `json:"crashed,omitempty"`
 }
 
-// What the process was, as a person calls it: terminal, server or command
+// What the process was, as a user calls it: terminal, server or command
 func (e Exit) Kind() string {
 	if e.Purpose == running.AsWindow {
 		return "terminal"
@@ -62,7 +62,7 @@ func (l *Logs) end(started time.Time) {
 
 // Finds the processes of the settings folder that ended without closing their record, says each in the log and keeps them in exits.json
 func (l *Logs) ended() {
-	// A process that tells the person nothing, such as a shell completion, leaves the records to one that does
+	// A process that tells the user nothing, such as a shell completion, leaves the records to one that does
 	if l.tell == nil {
 		return
 	}
@@ -80,13 +80,13 @@ func (l *Logs) ended() {
 			"as when it is killed or the computer loses power"
 		if exit.Crashed {
 			said = "An icebath " + exit.Kind() + " that started at " + exit.Started.Local().Format(time.DateTime) + " crashed. crash.log " +
-				"holds what it said as it died"
+				"has its last output"
 		}
 		// Records it held for the secrets of their profile as it ended were never written
 		mark := waitingMark(l.Folder(), dead.PID)
 		if info, err := os.Stat(mark); err == nil {
 			if !info.ModTime().Before(dead.Started) {
-				said += ". Its last records are missing from its log, as it ended while they waited for its secrets to be read"
+				said += ". Its last records are missing from its log because it exited before its secrets were loaded"
 			}
 			os.Remove(mark)
 		}

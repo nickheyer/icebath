@@ -124,7 +124,7 @@ func (b *bot) shrunk(path string) (string, bool) {
 }
 
 // What a video of this computer shows Telegram before it plays, as the computer's ffprobe reads it and its ffmpeg takes a picture of it a
-// quarter of the way in; nothing of what they can't read, and nothing at all where the computer has no speech or neither program
+// quarter of the way in. Nothing of what they can't read, and nothing at all where the computer has no speech or neither program
 func (b *bot) measured(ctx context.Context, path string) shape {
 	if b.speech == nil {
 		return shape{}

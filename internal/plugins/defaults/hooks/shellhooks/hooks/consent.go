@@ -55,7 +55,7 @@ func (p pair) written() string {
 	return command
 }
 
-// Pair of an approval of the allowlist: its event, and its command with the digest of what it runs where it keeps one; false for an
+// Pair of an approval of the allowlist: its event, and its command with the digest of what it runs where it keeps one. false for an
 // approval that is not well formed
 func approval(item any) (pair, bool) {
 	entry, _ := item.(map[string]any)
@@ -75,7 +75,7 @@ func Allowlist(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), AllowlistFile)
 }
 
-// The allowlist read, and whether it can be trusted: a missing file can and a broken one cannot; either way its approvals are a list
+// The allowlist read, and whether it can be trusted: a missing file can and a broken one cannot. Either way its approvals are a list
 func read(path string) (map[string]any, bool) {
 	empty := map[string]any{"approvals": []any{}}
 	data, err := os.ReadFile(path)
@@ -120,7 +120,7 @@ func matches(item any, event *string, command string) bool {
 	return ok && (event == nil || consent.event == *event) && consent.command == command
 }
 
-// Writes the allowlist whole, readable by the user alone; a write the system refuses is warned about and the approval holds for this
+// Writes the allowlist whole, readable by the user alone. A write the system refuses is warned about and the approval holds for this
 // process only
 func save(path string, doc map[string]any) error {
 	data, err := json.MarshalIndent(doc, "", "  ")
@@ -139,7 +139,7 @@ func save(path string, doc map[string]any) error {
 }
 
 // The profile's allowlist as last read, known by its path and its version just before it was read (fsx.Settled), kept only from a settled
-// file; with its pairs and the first approval of each
+// file. With its pairs and the first approval of each
 type listed struct {
 	path     string
 	version  string
@@ -201,7 +201,7 @@ func (r *Registrant) list(cfg *config.Config) *listed {
 	return fresh
 }
 
-// Changes the allowlist under its lock file, so writes of several processes never lose one another's approvals; the profile's cached
+// Changes the allowlist under its lock file, so writes of several processes never lose one another's approvals. The profile's cached
 // allowlist is let go, so a write never hides behind a time of change the file system did not move
 func (r *Registrant) update(cfg *config.Config, change func(doc map[string]any)) error {
 	path := Allowlist(cfg)
@@ -264,7 +264,7 @@ func (r *Registrant) Revoke(cfg *config.Config, command string) (int, error) {
 }
 
 // Moves the consent given to the hooks of the event from of the commands, as pairs hold them, to the event to, where those hooks went: each
-// approval kept as it was given, its time and the time its script had then, in place of any approval of the same command there; and the
+// approval kept as it was given, its time and the time its script had then, in place of any approval of the same command there. And the
 // approvals a launch or Run without asking gave in this process alone
 func (r *Registrant) moveConsent(cfg *config.Config, from, to string, commands []string) error {
 	if len(commands) == 0 {
@@ -311,7 +311,7 @@ func stamp(t time.Time) string {
 	return out + "Z"
 }
 
-// Script a command runs: its first word with a script's suffix, else its first word that looks like a path, else its first word
+// Script a command runs: its first word with a script's suffix, otherwise its first word that looks like a path, otherwise its first word
 func script(command string) string {
 	words, err := strs.Shell(command)
 	if err != nil {
@@ -349,7 +349,7 @@ func Mtime(command string) (string, bool) {
 	return stamp(info.ModTime()), true
 }
 
-// Digest of the bytes of the command's script, which tells any change of it since it was allowed whatever its time says; empty when the
+// Digest of the bytes of the command's script, which tells any change of it since it was allowed whatever its time says. Empty when the
 // script is missing or can't be read
 func ScriptDigest(command string) string {
 	path := script(command)
@@ -363,7 +363,7 @@ func ScriptDigest(command string) string {
 	return sum
 }
 
-// File of the script the command runs, as Mtime and Runnable find it, its ~ written out; empty when it names no file that is there
+// File of the script the command runs, as Mtime and Runnable find it, its ~ written out. Empty when it names no file that is there
 func Script(command string) string {
 	path := fsx.ExpandHome(script(command))
 	if path == "" || !fsx.IsFile(path) {

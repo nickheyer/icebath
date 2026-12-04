@@ -80,7 +80,7 @@ type page struct {
 	opened bool
 	// Reads of the services asked for so far and the newest of them taken, so a read that answers after a later one is dropped
 	reads, heard int
-	// The read the person asked for, its spinner shown until it is in; zero for none
+	// The read the user asked for, its spinner shown until it is in. Zero for none
 	asked int
 }
 
@@ -134,8 +134,8 @@ func (p *page) open(target string) tea.Cmd {
 		Detail: func(i int) []string { return p.detail(shown[i], p.root.Cut(i, 2)) },
 		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Free:   map[string]bool{"hub.refresh": true},
-		// Read again as a view over it closes, which may have changed how the services stand, such as Free; the options changed there are kept
-		// as they were changed, so they are not read again
+		// Read again as a view over it closes, which may have changed how the services stand, such as Free. The options changed there are
+		// kept as they were changed, so they are not read again
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !p.opened || p.hub.Depth() > 0 {
 				return nil
@@ -243,7 +243,7 @@ func rank(s *webv1.Backend) int {
 	return 2
 }
 
-// Options of web search, and the cells of the row of the advanced ones with what it opens; the advanced ones in place, no row, while they
+// Options of web search, and the cells of the row of the advanced ones with what it opens. The advanced ones in place, no row, while they
 // are few
 func (p *page) webOptions() (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	everyday, rare := p.options.Section(webconfig.Key)
@@ -258,7 +258,7 @@ func (p *page) mainIn(choice string) bool {
 	return p.state.GetBackend() == choice && p.state.GetSearchBackend() == "" && p.state.GetExtractBackend() == ""
 }
 
-// What a main choice is used for now, in the state words; empty while it is not chosen or the pins take both
+// What a main choice is used for now, in the state words. Empty while it is not chosen or the pins take both
 func (p *page) mainState(choice string) string {
 	pinned := [2]bool{p.state.GetSearchBackend() != "", p.state.GetExtractBackend() != ""}
 	switch {
@@ -347,7 +347,7 @@ func (p *page) detail(r row, cut bool) []string {
 	return nil
 }
 
-// What the service is used for now, a sentence; empty while it is not in use
+// What the service is used for now, a sentence. Empty while it is not in use
 func (p *page) usedFor(s *webv1.Backend) string {
 	switch {
 	case s.GetRotating():
@@ -376,7 +376,7 @@ func (p *page) hints(r row) []wm.Hint {
 	return p.options.Hints(r.setting)
 }
 
-// Goes where the page was opened at: the page of a service named by its name or title, else the services searched for the words
+// Goes where the page was opened at: the page of a service named by its name or title, otherwise the services searched for the words
 func (p *page) reach(target string) tea.Cmd {
 	if target == "" {
 		return nil

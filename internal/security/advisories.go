@@ -65,7 +65,7 @@ func toolchain(version string) string {
 	return out
 }
 
-// Version of a module as OSV writes it, without its v; empty for one built from a checkout, which no advisory names
+// Version of a module as OSV writes it, without its v. Empty for one built from a checkout, which no advisory names
 func module(version string) string {
 	if version == "" || version == "(devel)" {
 		return ""
@@ -80,7 +80,7 @@ type asked struct {
 }
 
 // The known flaws and malware of every package the installation runs, as OSV knows them: icebath's own and those every feature brings.
-// Malware is critical whatever its record says; a flaw is as serious as its record grades it
+// Malware is critical whatever its record says. A flaw is as serious as its record grades it
 func (s *Security) advisories(ctx context.Context, cfg *config.Config) ([]Finding, error) {
 	listed, err := s.Components(ctx, cfg)
 	if err != nil {

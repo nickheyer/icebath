@@ -23,18 +23,18 @@ const SandboxProfile = "/root/.icebath"
 type Mount struct {
 	Host    string
 	Sandbox string
-	// Both paths as a person is told them, where a setting names the file: its path as the setting writes it, every ${NAME} kept. Empty
+	// Both paths as a user is told them, where a setting names the file: its path as the setting writes it, every ${NAME} kept. Empty
 	// for a mount no setting names in words of its own, which is told as it is
 	ShownHost, ShownSandbox string
 }
 
-// Host and sandbox paths of the mount as a person is told them
+// Host and sandbox paths of the mount as a user is told them
 func (m Mount) Told() (string, string) {
 	return cmp.Or(m.ShownHost, m.Host), cmp.Or(m.ShownSandbox, m.Sandbox)
 }
 
 // Credential files the profile hands its remote sandboxes: the files the credential files setting names under the profile folder that
-// exist there, each under SandboxProfile; an absolute path or one leaving the folder is refused. Each is told by its path as the setting
+// exist there, each under SandboxProfile. An absolute path or one leaving the folder is refused. Each is told by its path as the setting
 // writes it
 func CredentialFiles(cfg *config.Config) []Mount {
 	dir := cfg.ProfileDir(cfg.Profile())
@@ -62,7 +62,7 @@ func CredentialFiles(cfg *config.Config) []Mount {
 	return mounts
 }
 
-// Regular file at a path relative to the profile folder dir, resolved through links; an absolute path or one leaving the folder is
+// Regular file at a path relative to the profile folder dir, resolved through links. An absolute path or one leaving the folder is
 // refused with the message, which names the path as told, the path as the setting that names it writes it
 func profileFile(dir, rel, told, absolute, traversal string) (string, bool) {
 	if filepath.IsAbs(rel) {
@@ -86,8 +86,8 @@ type Skills struct {
 	// The profile's own skill folder, the extra ones and the trusted project's
 	Own      string
 	External []string
-	// The extra folders as a person is told them, each in the place of the folder of External it stands for: the entry of the settings that
-	// names it as the settings write it where that holds a reference, else the folder
+	// The extra folders as a user is told them, each in the place of the folder of External it stands for: the entry of the settings that
+	// names it as the settings write it where that holds a reference, otherwise the folder
 	ShownExternal []string
 	Project       []string
 	// Credential files of the profile folder the session's skills read, by path in it
@@ -218,7 +218,7 @@ func (t *Terminal) Hosted(cfg *config.Config, named string) string {
 }
 
 // Path the commands of the profile's backend see a file of the profile's caches at: where the backend's Home holds the cache folder in
-// a sandbox, its sandboxes that keep copies brought up to date first; the host path itself where host paths hold or the file is in no
+// a sandbox, its sandboxes that keep copies brought up to date first. The host path itself where host paths hold or the file is in no
 // cache folder
 func (t *Terminal) Visible(cfg *config.Config, host string) string {
 	backend, err := t.Configured(cfg)

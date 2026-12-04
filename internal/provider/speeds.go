@@ -12,7 +12,7 @@ const (
 	SpeedNormal    = "normal"
 	SpeedFast      = "fast"
 	SpeedUltrafast = "ultrafast"
-	// Fast for a while after each message a person sends, and the same on a session's first reply alone
+	// Fast for a while after each message a user sends, and the same on a session's first reply alone
 	SpeedAuto = "auto"
 	SpeedCold = "cold"
 	SpeedSlow = "slow"
@@ -39,7 +39,7 @@ var requestSpeeds = []config.Option{
 func SpeedChoices() []config.Option {
 	return []config.Option{NormalSpeed, requestSpeeds[1], requestSpeeds[2],
 		{Value: SpeedAuto, Title: "Automatic", About: "Fast for a while after each message you send"},
-		{Value: SpeedCold, Title: "First reply only", About: "Fast for a while on the first reply of a session"},
+		{Value: SpeedCold, Title: "First reply only", About: "Fast for a while on a session's first reply"},
 		requestSpeeds[0]}
 }
 

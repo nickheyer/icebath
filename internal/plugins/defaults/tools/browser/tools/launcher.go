@@ -173,7 +173,7 @@ func throwawayDir(cfg *config.Config, key string) string {
 func ephemeralRoot(dir string) string { return filepath.Join(dir, "cache", "browser", "chromium") }
 func recordsDir(dir string) string    { return filepath.Join(dir, "cache", "browser", "chromium-records") }
 
-// How long a launch waits: the one given, else the command timeout and never under the first launch minimum
+// How long a launch waits: the one given, otherwise the command timeout and never under the first launch minimum
 func launchTimeout(cfg *config.Config, given time.Duration) time.Duration {
 	if given > 0 {
 		return given
@@ -244,7 +244,7 @@ func privateDir(path string) string {
 	if isPrivateDir(path) {
 		return path
 	}
-	log.Debug().Msg("browser: not using " + path + " for launcher state: not a private directory of this user")
+	log.Debug().Msg("browser: not using " + path + " for launcher state: not a private directory owned by this user")
 	return ""
 }
 
@@ -345,7 +345,7 @@ func devtoolsLive(port int, path string) bool {
 	return json.Unmarshal(body, &version) == nil && strings.HasSuffix(version.WebSocketDebuggerURL, path)
 }
 
-// A Chromium is on disk, the package manager's pinned one installed once a process when none is and the profile allows it; else what to do
+// A Chromium is on disk, the package manager's pinned one installed once a process when none is and the profile allows it. Else what to do
 func (r *registrant) chromiumReady(ctx context.Context, cfg *config.Config) (bool, string) {
 	if r.browser.Resolved(cfg) != "" {
 		return true, ""
@@ -499,7 +499,7 @@ func spawn(cfg *config.Config, argv []string, env map[string]string, dir string)
 	return p, nil
 }
 
-// The live Chromium already on a shared profile, leased; the profile's lock held
+// The live Chromium already on a shared profile, leased. The profile's lock held
 func attachRunning(key, dir, profile string) (*launched, error) {
 	port, path, pid, ok := runningInstance(dir)
 	if !ok {
@@ -656,7 +656,7 @@ func (r *registrant) keyLock(key string) *sync.Mutex {
 	return l
 }
 
-// Starts or reuses the key's Chromium; a shared profile's live browser is attached to and never killed by this process
+// Starts or reuses the key's Chromium. A shared profile's live browser is attached to and never killed by this process
 func (r *registrant) launch(ctx context.Context, cfg *config.Config, key string, opts launchOptions) (*launched, string) {
 	l := r.keyLock(key)
 	l.Lock()
@@ -738,7 +738,7 @@ func (r *registrant) abandon(cfg *config.Config, p *child, starting *launched) {
 	}
 }
 
-// Whether a browser still runs, as its child or by its pid and start time; the launcher lock held
+// Whether a browser still runs, as its child or by its pid and start time. The launcher lock held
 func (r *registrant) alive(b *launched) bool {
 	if p := r.launcher.procs[b.key]; p != nil && b.owned {
 		_, exited := p.poll()
@@ -780,7 +780,7 @@ func (r *registrant) lookup(cfg *config.Config, key string) *launched {
 	return nil
 }
 
-// Another key of this process on the same shared Chromium that inherits its hold; the launcher lock held
+// Another key of this process on the same shared Chromium that inherits its hold. The launcher lock held
 func (r *registrant) heir(b *launched) (string, bool) {
 	if b.ephemeral {
 		return "", false
@@ -800,7 +800,7 @@ func sameBrowser(a, b *launched) bool {
 		(!a.foreign || a.cdp == b.cdp)
 }
 
-// Drops the key's browser, its hold unless an heir takes it, and an owned one's record; the launcher lock held
+// Drops the key's browser, its hold unless an heir takes it, and an owned one's record. The launcher lock held
 func (r *registrant) forget(key string, b *launched, dropRecord bool) {
 	var p *child
 	heir, inherited := r.heir(b)
@@ -962,7 +962,7 @@ func recordPath(b *launched) string {
 	return filepath.Join(records, recordName(b))
 }
 
-// Record the holds are keyed by: the bound one, else this namespace's name
+// Record the holds are keyed by: the bound one, otherwise this namespace's name
 func recordName(b *launched) string {
 	if b.recordName != "" {
 		return b.recordName
@@ -1092,7 +1092,7 @@ func (r *registrant) reapState(records, profile string) int {
 		return 0
 	}
 	if !isPrivateDir(records) {
-		log.Debug().Msg("browser: not reaping from " + records + ": not a private directory of this user")
+		log.Debug().Msg("browser: not reaping from " + records + ": not a private directory owned by this user")
 		return 0
 	}
 	locked, unlock, err := recordsLock(records, profile != "")

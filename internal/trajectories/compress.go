@@ -79,7 +79,7 @@ func settingsOf(cfg *config.Config, o Options) Settings {
 	return s
 }
 
-// Shrinks trajectories to the token budget, a summary a helper model writes taking the place of the middle of each that runs over it
+// Shrinks trajectories to the token budget, a summary a helper model writes replacing the middle of each that runs over it
 type compressor struct {
 	s Settings
 	// Tokens of a text as the tokenizer counts them
@@ -237,7 +237,7 @@ func (c *compressor) content(traj []any, start, until int) (string, error) {
 		if n > longTurn {
 			s, ok := value.(string)
 			if !ok {
-				return "", fmt.Errorf("turn %d: its value of %d items is no text, and only text can be shortened for the summary", i, n)
+				return "", fmt.Errorf("turn %d: its value has %d items and is not text, and only text can be shortened for the summary", i, n)
 			}
 			text = contexts.ElideMiddle(s, keptHead, keptTail)
 		}
@@ -282,7 +282,7 @@ func finished(text string) string {
 	return summaryPrefix + " " + text
 }
 
-// One summary asked of the helper model; a reply cut at its most tokens fails the attempt
+// One summary asked of the helper model. A reply cut at its most tokens fails the attempt
 func (c *compressor) attempt(ctx context.Context, prompt string) (string, error) {
 	temperature := c.s.Temperature
 	answer, err := c.helpers.Ask(ctx, auxiliary.Request{Task: trajectoriesconfig.Task, Messages: auxiliary.Prompt("", prompt),
@@ -291,7 +291,7 @@ func (c *compressor) attempt(ctx context.Context, prompt string) (string, error)
 		return "", err
 	}
 	if strings.EqualFold(strings.TrimSpace(answer.Finish), "length") {
-		return "", errors.New("the summary was cut off at the most tokens it may take, so it is not whole")
+		return "", errors.New("the summary reached its token limit, so it is incomplete")
 	}
 	return finished(answer.Text), nil
 }
@@ -331,7 +331,7 @@ func (c *compressor) summary(ctx context.Context, content string, m *Metrics) (s
 	return summaryFallback, nil
 }
 
-// The region to summarize, from start up to until, with the metrics of the trajectory as it is; false when nothing can shrink
+// The region to summarize, from start up to until, with the metrics of the trajectory as it is. false when nothing can shrink
 func (c *compressor) plan(traj []any, m *Metrics) (int, int, bool, error) {
 	counts, err := c.turnTokens(traj)
 	if err != nil {
@@ -381,7 +381,7 @@ func (c *compressor) plan(traj []any, m *Metrics) (int, int, bool, error) {
 }
 
 // The trajectory compressed: the turns before the region, a system turn among them told summaries may stand in, the summary as a turn of
-// the person, then the turns after it, with the metrics of the result
+// the user, then the turns after it, with the metrics of the result
 func (c *compressor) assemble(traj []any, start, until int, summary string, m *Metrics) ([]any, error) {
 	out := make([]any, 0, start+1+len(traj)-until)
 	for i, raw := range traj[:start] {
@@ -418,7 +418,7 @@ func (c *compressor) assemble(traj []any, start, until int, summary string, m *M
 	return out, nil
 }
 
-// One trajectory compressed to the budget, the trajectory as it was when it needs nothing; a dry run plans and asks for no summary
+// One trajectory compressed to the budget, the trajectory as it was when it needs nothing. A dry run plans and asks for no summary
 func (c *compressor) compress(ctx context.Context, conversations any, dry bool) (any, *Metrics, error) {
 	m := newMetrics()
 	traj, ok := conversations.([]any)
@@ -445,7 +445,7 @@ func (c *compressor) compress(ctx context.Context, conversations any, dry bool) 
 }
 
 // One line of a file of trajectories compressed: its conversations shrunk, carrying its metrics when it was compressed and the settings
-// ask for them; a line that is no object or has no conversations as it was
+// ask for them. A line that is no object or has no conversations as it was
 func (c *compressor) entry(ctx context.Context, line any, dry bool) (any, *Metrics, error) {
 	object, ok := line.(*jsonx.Object)
 	if !ok {

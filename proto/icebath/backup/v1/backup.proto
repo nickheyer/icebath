@@ -29,7 +29,7 @@ service BackupService {
   rpc PruneSnapshots(PruneSnapshotsRequest) returns (PruneSnapshotsResponse);
   // What a full backup would hold now, by what the features call each part, with its size
   rpc Contents(ContentsRequest) returns (ContentsResponse);
-  // Checks every database the features keep; asked to mend, restores each damaged one from the newest snapshot holding a good copy
+  // Checks every database the features keep. Asked to mend, restores each damaged one from the newest snapshot holding a good copy
   rpc Check(CheckRequest) returns (stream Event);
 }
 
@@ -65,7 +65,7 @@ message Snapshot {
   string id = 1;
   string label = 2;
   google.protobuf.Timestamp made = 3;
-  // Why it was taken: snapshot (a person asked), schedule, update or restore
+  // Why it was taken: snapshot (a user asked), schedule, update or restore
   string reason = 4;
   int32 files = 5;
   int64 bytes = 6;
@@ -103,7 +103,7 @@ message Damage {
   string restored = 5;
   // Why it could not be restored
   string failure = 6;
-  // Newest snapshot holding a good copy of it, which a repair restores; empty when none does
+  // Newest snapshot holding a good copy of it, which a repair restores. Empty when none does
   string copy = 7;
 }
 
@@ -155,7 +155,7 @@ message ArchivesResponse {
   repeated Archive archives = 1;
   // Folder of archives
   string folder = 2;
-  // What the schedule takes: off, snapshot or full; when next, unset while it is off; and what it took last, unset when nothing yet
+  // What the schedule takes: off, snapshot or full. When next, unset while it is off. And what it took last, unset when nothing yet
   string schedule = 3;
   google.protobuf.Timestamp next = 4;
   Last last = 5;
@@ -190,7 +190,7 @@ message RestoreRequest {
   bool alone = 4;
   // The one profile asked for is written back under this name
   string as = 5;
-  // The person confirmed restoring a backup another installation signed, or none signed
+  // The user confirmed restoring a backup another installation signed, or none signed
   bool trust = 6;
   // The terminals working on the profiles may go on while their files are written over
   bool others = 7;

@@ -75,13 +75,14 @@ type window struct {
 	service  languagesv1connect.LanguageServiceClient
 	settings configv1connect.ConfigServiceClient
 	mu       sync.Mutex
-	// Language the window chose of its own for its life, empty while it follows the profile's; the profile's as last followed
+	// Language the window chose of its own for its life, empty while it follows the profile's. The profile's as last followed
 	own, profile string
 	// Count of the languages asked for, so the words of one a later choice replaced are dropped
 	asked int
 }
 
-// The profile's choice changed, or the app started: the window speaks its own choice, else the profile's, else this computer's language
+// The profile's choice changed, or the app started: the window speaks its own choice, otherwise the profile's, otherwise this computer's
+// language
 func (w *window) follow(kit *tui.Kit, value string) tea.Cmd {
 	var chosen string
 	yaml.Unmarshal([]byte(value), &chosen)
@@ -154,8 +155,8 @@ func languageOf(response *languagesv1.CatalogResponse) *base.Language {
 	return base.New(known, catalog)
 }
 
-// /language: alone, the list of the languages; with a language, every window of the profile speaks it, auto following this computer
-// again; with here after it, this window alone speaks it, auto here having it follow the profile again
+// /language: alone, the list of the languages. With a language, every window of the profile speaks it, auto following this computer
+// again. With here after it, this window alone speaks it, auto here having it follow the profile again
 func (w *window) open(kit *tui.Kit, argument string) tea.Cmd {
 	words := strings.Fields(argument)
 	if len(words) == 0 {
@@ -184,13 +185,13 @@ func (w *window) open(kit *tui.Kit, argument string) tea.Cmd {
 	})
 }
 
-// Has the window alone, or every window of the profile, speak the language of the id; empty for this computer's, or the profile's again
+// Has the window alone, or every window of the profile, speak the language of the id. Empty for this computer's, or the profile's again
 func (w *window) choose(kit *tui.Kit, id string, here bool) tea.Cmd {
 	if here {
 		w.mu.Lock()
 		w.own = id
 		w.mu.Unlock()
-		said := lang.T("This window follows the language of the profile again.")
+		said := lang.T("This window follows the profile's language again.")
 		if id != "" {
 			said = lang.T("This window speaks %s until it closes.", languages.Carried(id).Endonym())
 		}
@@ -203,7 +204,7 @@ func (w *window) choose(kit *tui.Kit, id string, here bool) tea.Cmd {
 				return kit.WM.Toast(lang.Error(err), wm.Error, wm.DefaultToastTTL)
 			}
 			if id == "" {
-				return kit.WM.Toast(lang.T("icebath speaks the language of this computer from now on."), wm.Success, wm.DefaultToastTTL)
+				return kit.WM.Toast(lang.T("icebath speaks this computer's language from now on."), wm.Success, wm.DefaultToastTTL)
 			}
 			known, _ := base.Describe(id)
 			return kit.WM.Toast(lang.T("icebath speaks %s from now on.", known.Endonym), wm.Success, wm.DefaultToastTTL)
@@ -241,7 +242,7 @@ func (w *window) list(kit *tui.Kit) tea.Cmd {
 		},
 		Intro: func() []string {
 			if chosen == "" {
-				return []string{lang.T("The profile speaks the language of this computer, or the one a chat app says the person uses.")}
+				return []string{lang.T("The profile speaks this computer's language, or the language a chat app reports for the user.")}
 			}
 			return []string{lang.T("The profile speaks %s.", endonym(listed, chosen))}
 		},

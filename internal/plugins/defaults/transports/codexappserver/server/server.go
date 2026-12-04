@@ -77,7 +77,7 @@ func (s *service) Use(ctx context.Context, request *codexappserverv1.UseRequest)
 }
 
 // Has a provider of the profile run on the Codex app, or on its own request format again, for the profile or a session alone: refused for
-// a provider whose kind Codex can't reach, and while Codex can't run; what the change means in a sentence
+// a provider whose kind Codex can't reach, and while Codex can't run. What the change means in a sentence
 func Use(ctx context.Context, codex *codexapptransport.Codex, providers *provider.Registry, cfg *config.Config, name, session string, on bool) (
 	string, error) {
 	instance, ok := providers.Instance(cfg, name)

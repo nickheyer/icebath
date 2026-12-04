@@ -19,7 +19,7 @@ func Register(host *monitoring.Monitoring, ax *auxiliary.Auxiliary) {
 func (m measures) Metrics() []monitoring.Metric {
 	tasked := []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "task", Opaque: true}}
 	return []monitoring.Metric{
-		{Name: "icebath.auxiliary.calls", About: "Calls of helper models that answered, by task", Unit: "{call}", Kind: monitoring.Counter,
+		{Name: "icebath.auxiliary.calls", About: "Answered helper model calls, by task", Unit: "{call}", Kind: monitoring.Counter,
 			Labels: tasked, Read: m.each(func(spent auxiliary.Spent) []float64 { return []float64{float64(spent.Calls)} }, "")},
 		{Name: "icebath.auxiliary.tokens", About: "Tokens the calls of helper models took, by task and direction", Unit: "{token}",
 			Kind: monitoring.Counter, Labels: append(tasked[:2:2], monitoring.Label{Name: "direction", Values: []string{"input", "output"}}),

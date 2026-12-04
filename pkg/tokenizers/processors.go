@@ -58,7 +58,7 @@ func parseTemplate(raw json.RawMessage, specials map[string][]int) ([]templatePi
 		case "B", "1":
 			return 1, nil
 		}
-		return 0, fmt.Errorf("tokenizers: the template names the sequence %q, which is neither A nor B", name)
+		return 0, fmt.Errorf("tokenizers: the template uses the sequence %q, which is neither A nor B", name)
 	}
 	for _, item := range items {
 		var p templatePiece
@@ -94,7 +94,7 @@ func parseTemplate(raw json.RawMessage, specials map[string][]int) ([]templatePi
 			if err = json.Unmarshal(item["SpecialToken"], &special); err == nil {
 				ids, ok := specials[special.ID]
 				if !ok {
-					return nil, fmt.Errorf("tokenizers: the template names the special token %q without its ids", special.ID)
+					return nil, fmt.Errorf("tokenizers: the template uses the special token %q without its ids", special.ID)
 				}
 				p.seq, p.ids, p.typeID = -1, ids, special.TypeID
 			}
@@ -127,14 +127,14 @@ func templateOfString(spelled string, specials map[string][]int) ([]templatePiec
 			case "B", "1":
 				seq = 1
 			default:
-				return nil, fmt.Errorf("tokenizers: template word %q names no sequence", word)
+				return nil, fmt.Errorf("tokenizers: template word %q has no sequence", word)
 			}
 			out = append(out, templatePiece{seq: seq, typeID: typeID})
 			continue
 		}
 		ids, ok := specials[name]
 		if !ok {
-			return nil, fmt.Errorf("tokenizers: the template names the special token %q without its ids", name)
+			return nil, fmt.Errorf("tokenizers: the template uses the special token %q without its ids", name)
 		}
 		out = append(out, templatePiece{seq: -1, ids: ids, typeID: typeID})
 	}

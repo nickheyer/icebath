@@ -32,7 +32,7 @@ type Exchanger interface {
 		error)
 }
 
-// A registrant that stands on the wire refused the request before it went out, in words a person reads: the client's call fails with them
+// A registrant that stands on the wire refused the request before it went out, in words a user reads: the client's call fails with them
 // as they are, and the request is not sent again
 type Refusal struct {
 	Message string
@@ -120,7 +120,7 @@ func Send(client *http.Client, call *http.Request, body []byte, stream bool) (*h
 	return send(call.Context(), call, body)
 }
 
-// One AWS event stream frame of the headers in order and the payload, as NewEventStream reads it back, bytes written as bytes; a header
+// One AWS event stream frame of the headers in order and the payload, as NewEventStream reads it back, bytes written as bytes. A header
 // whose value is of no type the wire takes is left out
 func EventFrame(headers []EventHeader, payload []byte) []byte {
 	var block bytes.Buffer

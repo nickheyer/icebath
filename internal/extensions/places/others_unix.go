@@ -58,7 +58,7 @@ func Identity(path string) (string, error) {
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return "", fmt.Errorf("%s tells nothing of what it is", path)
+		return "", fmt.Errorf("%s has no readable file info", path)
 	}
 	return fmt.Sprintf("%d:%d", stat.Dev, stat.Ino), nil
 }

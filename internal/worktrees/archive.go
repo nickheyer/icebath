@@ -130,7 +130,7 @@ func archiveOK(ctx context.Context, dir string, env map[string]string, timeout t
 	return result.Stdout, nil
 }
 
-// Runs a converting command with attributes read from the empty tree, so no filter or line end conversion applies; again without on a
+// Runs a converting command with attributes read from the empty tree, so no filter or line end conversion applies. Again without on a
 // git older than 2.40 that has no --attr-source
 func rawAttrs(ctx context.Context, dir string, env map[string]string, empty string, args ...string) (string, error) {
 	result, err := archiveRun(ctx, dir, env, 0, nil, append([]string{"--attr-source", empty}, args...)...)
@@ -246,7 +246,7 @@ func writeRaw(ctx context.Context, dest string, env map[string]string) error {
 		}
 		header := strings.Fields(string(out[pos : pos+end]))
 		if len(header) < 3 {
-			return errors.New("A header of the git archive has fewer than three fields.")
+			return errors.New("A git archive header has fewer than three fields.")
 		}
 		size, err := strconv.Atoi(header[2])
 		if err != nil {
@@ -307,7 +307,7 @@ func untracked(ctx context.Context, tree string, env map[string]string) ([]strin
 const SubmoduleReason = "the submodule "
 
 // Why a submodule keeps the tree: a repository of submodules that removing the tree deletes, or a submodule whose work only its commit
-// reference holds, any gitlink at all when gitlinks is set; empty when none does. Its runs only read, and stop once the context ends
+// reference holds, any gitlink at all when gitlinks is set. Empty when none does. Its runs only read, and stop once the context ends
 func SubmoduleWork(ctx context.Context, tree string, gitlinks bool) (string, error) {
 	env, err := archiveEnv(ctx, tree, "")
 	if err != nil {
@@ -389,7 +389,7 @@ func Preflight(tree string, maxMB float64) *RemovalBlock {
 	return Blocker(ctx, tree, skipped, true)
 }
 
-// Makes the archive's ref: the tree's name, else stamped with the time, else numbered
+// Makes the archive's ref: the tree's name, otherwise stamped with the time, otherwise numbered
 func createRef(ctx context.Context, repo, name, sha string, env map[string]string) (string, error) {
 	base := ArchivePrefix + RefSafe(name)
 	stamp := time.Now().Format("20060102T150405")
@@ -529,7 +529,7 @@ func Snapshot(repo, tree, reason string, maxMB float64) (*Archive, error) {
 	return &Archive{Ref: ref, Name: strings.TrimPrefix(ref, ArchivePrefix), Sha: sha, Created: time.Unix(meta.Created, 0), Meta: meta, Staged: staged}, nil
 }
 
-// Every archive of the repository, newest first; none when git can't list them or the context ended first
+// Every archive of the repository, newest first. None when git can't list them or the context ended first
 func Archives(ctx context.Context, repo string) []Archive {
 	env, err := archiveEnv(ctx, repo, "")
 	if err != nil {
@@ -563,7 +563,7 @@ func Archives(ctx context.Context, repo string) []Archive {
 	return archives
 }
 
-// Archive of the name or ref, else the newest archive of a tree of that name; nil when there is none
+// Archive of the name or ref, otherwise the newest archive of a tree of that name. nil when there is none
 func Find(repo, name string) *Archive {
 	archives := Archives(context.Background(), repo)
 	wanted := strings.TrimPrefix(name, ArchivePrefix)
@@ -616,7 +616,7 @@ func Expire(repo string, retentionDays float64, dryRun bool) ([]string, error) {
 	return refs, nil
 }
 
-// Arguments of the worktree add of a restore: the archived branch when it can be had again, else a detached HEAD, and whether it is
+// Arguments of the worktree add of a restore: the archived branch when it can be had again, otherwise a detached HEAD, and whether it is
 // detached
 func addArgs(ctx context.Context, repo, dest, branch, head string, env map[string]string) ([]string, bool, error) {
 	base := []string{"worktree", "add", "--no-checkout"}

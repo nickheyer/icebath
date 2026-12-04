@@ -49,7 +49,7 @@ func number(key string, value float64) *commonpb.KeyValue {
 	return &commonpb.KeyValue{Key: key, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_DoubleValue{DoubleValue: value}}}
 }
 
-// The value of a label as it leaves this computer: the id of what a person named, the word of the code as it is
+// The value of a label as it leaves this computer: the id of what a user named, the word of the code as it is
 func (m *Monitoring) Leaving(label Pair) string {
 	if label.Opaque {
 		return m.Opaque(label.Value)
@@ -82,7 +82,7 @@ type sentTotals struct {
 }
 
 // The measures as one request: gauges as they stand, totals and histograms as they stand since the process started or, for delta, as
-// what changed since the send of last; the totals the request says, for the next send of delta once this one went
+// what changed since the send of last. The totals the request says, for the next send of delta once this one went
 func (m *Monitoring) metricsRequest(measures []Measure, delta bool, last sentTotals, now time.Time) (*collmetrics.ExportMetricsServiceRequest,
 	sentTotals) {
 	start := m.started

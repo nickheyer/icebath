@@ -94,7 +94,7 @@ func (r *Registry) forgetCatalogs() {
 }
 
 // Folder, its version, its child folders and the version of its SKILL.md (fsx.Settled) for a root and every folder below it a scan walks,
-// as a SKILL.md changed in place moves no version of its folder; whole asks for the version of every file of a skill, as the scan that
+// as a SKILL.md changed in place moves no version of its folder. Whole asks for the version of every file of a skill, as the scan that
 // holds back a project's dangerous skill reads them all. While one changed a moment ago, as a change right after it may keep its version,
 // its line ends in the time of the look, so no two looks then are taken for the same folders and the catalog is scanned again
 func signature(root string, out *[]string, depth int, whole bool) {

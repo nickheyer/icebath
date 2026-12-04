@@ -127,7 +127,7 @@ func TestSanitizeAsAlpha(t *testing.T) {
 }
 
 // A property that says it is required with a flag of its own joins its object's required under the key it is sent as, the parent keeping
-// what it said, the input left as it was; what a schema holds as data is never changed
+// what it said, the input left as it was. What a schema holds as data is never changed
 func TestSanitizeRequiredFlagsAndData(t *testing.T) {
 	for _, required := range []string{`[]`, `["existing"]`} {
 		given := read(t, `{"type":"object","required":`+required+`,"properties":{"existing":{"type":"string"},"nested":{"type":"array",`+

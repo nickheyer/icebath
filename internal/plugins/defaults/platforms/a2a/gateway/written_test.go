@@ -12,7 +12,7 @@ import (
 	a2aconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
 )
 
-// Connects an agent of settings with the values, giving the agent or why it could not be served and what it told the person
+// Connects an agent of settings with the values, giving the agent or why it could not be served and what it told the user
 func connected(t *testing.T, values map[string]any) (*agent, *gatewaytest.Heard, error) {
 	t.Helper()
 	cfg := gatewaytest.Config(t, a2aconfig.Register, values)
@@ -40,10 +40,10 @@ func TestWhereTheAgentIsServedIsToldAsWritten(t *testing.T) {
 	select {
 	case told := <-heard.Told:
 		if !strings.Contains(told, "${ICEBATH_TEST_A2A_HOST}") || strings.Contains(told, "192.0.2.1") {
-			t.Errorf("the person is told %q", told)
+			t.Errorf("the user is told %q", told)
 		}
 	case <-time.After(5 * time.Second):
-		t.Error("the person was not told the agent answers this computer alone")
+		t.Error("the user was not told the agent answers this computer alone")
 	}
 	if !strings.HasPrefix(a.exchange.Addr(), "127.0.0.1:") {
 		t.Errorf("the agent is served at %s", a.exchange.Addr())

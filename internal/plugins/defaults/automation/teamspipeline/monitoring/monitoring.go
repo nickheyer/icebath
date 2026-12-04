@@ -12,7 +12,7 @@ type measures struct {
 }
 
 // What the summaries of Teams meetings measure: notifications taken, meetings summarized, failed and waiting, summaries delivered and not,
-// by profile; and the events of a meeting failed and a subscription lost, told as they happen. Notifications refused for their secret are
+// by profile. And the events of a meeting failed and a subscription lost, told as they happen. Notifications refused for their secret are
 // Microsoft Graph's to measure, as its receiver refuses them before they are any feature's
 func Register(registry *monitoring.Registry, teams *pipeline.Pipeline) {
 	registry.Register(measures{teams: teams})
@@ -38,7 +38,7 @@ func (m measures) Happenings() []monitoring.Happening {
 	labels := []monitoring.Label{{Name: "profile", Opaque: true}}
 	return []monitoring.Happening{
 		{Name: "icebath.teams_pipeline.failed", About: "A Teams meeting was given up without a summary", Severity: monitoring.Error, Labels: labels},
-		{Name: "icebath.teams_pipeline.lost", About: "Microsoft removed a subscription of Teams meetings", Severity: monitoring.Warning,
+		{Name: "icebath.teams_pipeline.lost", About: "Microsoft removed a Teams meetings subscription", Severity: monitoring.Warning,
 			Labels: labels},
 	}
 }
@@ -60,7 +60,7 @@ func (m measures) Metrics() []monitoring.Metric {
 		return monitoring.Metric{Name: name, About: about, Unit: unit, Kind: monitoring.Counter, Labels: labels, Read: m.each(read)}
 	}
 	return []monitoring.Metric{
-		counter("icebath.teams_pipeline.notified", "Notifications of Teams meetings taken", "{notification}",
+		counter("icebath.teams_pipeline.notified", "Teams meeting notifications received", "{notification}",
 			func(c pipeline.Counts) float64 { return float64(c.Notified) }),
 		counter("icebath.teams_pipeline.completed", "Teams meetings summarized", "{meeting}",
 			func(c pipeline.Counts) float64 { return float64(c.Completed) }),

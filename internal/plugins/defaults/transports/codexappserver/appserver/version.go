@@ -19,7 +19,7 @@ var Least = Version{0, 125, 0}
 // Release from which a refusal of the first protocol's approvals carries its reason
 var Rejecting = Version{0, 145, 0}
 
-// Release from which a turn takes any effort its model names, max and ultra among them; those before take none above xhigh
+// Release from which a turn takes any effort its model names, max and ultra among them. Those before take none above xhigh
 var Efforts = Version{0, 138, 0}
 
 // How long `codex --version` is given
@@ -49,7 +49,7 @@ func (v Version) Zero() bool {
 
 var versioned = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
-// Release a text names, such as what `codex --version` prints or the user agent of the handshake; false when it names none
+// Release a text names, such as what `codex --version` prints or the user agent of the handshake. false when it names none
 func ParseVersion(text string) (Version, bool) {
 	found := versioned.FindStringSubmatch(text)
 	if found == nil {
@@ -66,7 +66,7 @@ func ParseVersion(text string) (Version, bool) {
 	return v, true
 }
 
-// Release of the program as `codex --version` prints it, run with the environment given; an error in words a person reads when it does not
+// Release of the program as `codex --version` prints it, run with the environment given. An error in words a user reads when it does not
 // run or names no release
 func Check(ctx context.Context, command string, env map[string]string) (Version, error) {
 	ctx, cancel := context.WithTimeout(ctx, versionWait)

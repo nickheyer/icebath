@@ -96,7 +96,7 @@ func TestRepliesGrowInTheChat(t *testing.T) {
 	if f.route.Sent != last || f.stream != nil {
 		t.Fatalf("sent %d, stream %v", f.route.Sent, f.stream)
 	}
-	// A reply written anew replaces what showed, one that ends unkept loses its mark, and one that held nothing goes
+	// A reply written again replaces what showed, one that ends unkept loses its mark, and one that held nothing goes
 	conn.did = nil
 	said(Event{Delta: "A first try"})
 	*now = now.Add(2 * time.Second)
@@ -111,7 +111,7 @@ func TestRepliesGrowInTheChat(t *testing.T) {
 	if len(conn.did) != 0 {
 		t.Fatalf("a reply of no text showed: %q", conn.did)
 	}
-	// A long reply is posted anew at its end where the profile wants that, in the place of the message that showed it
+	// A long reply is posted again at its end where the profile wants that, in the place of the message that showed it
 	if err := cfg.Set(gatewayconfig.FreshFinal, "30s"); err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestRepliesShowAsDraftsWhereAnAppHasThem(t *testing.T) {
 	if want := []string{"draft Writing ▉", "post p1 Writing is done."}; !slices.Equal(conn.did, want) {
 		t.Fatalf("did %q", conn.did)
 	}
-	// In a chat of several people the reply grows in a message, as drafts are one person's
+	// In a chat of several people the reply grows in a message, as drafts are one user's
 	conn.did = nil
 	f.route.Chat.Kind = Group
 	g.heard(g.ctx, f, Event{Delta: "Hello all"})
@@ -266,7 +266,7 @@ func TestRepliesThatMayBeLeftOutAreHeldBack(t *testing.T) {
 	if want := []string{"post p1 All done. ▉", "edit p1 All done."}; !slices.Equal(conn.did, want) {
 		t.Fatalf("did %q", conn.did)
 	}
-	// A reply the chat watched grow that is then written anew as the word goes where the chat may be left without one, and tells the
+	// A reply the chat watched grow that is then written again as the word goes where the chat may be left without one, and tells the
 	// person who waited for a reply that none came
 	conn.did = nil
 	said(Event{Delta: "Let me think"})

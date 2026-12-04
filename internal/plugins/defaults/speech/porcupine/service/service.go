@@ -213,7 +213,7 @@ func need(path, shown, what string) error {
 	return nil
 }
 
-// Builds the engine from the profile's access key and its keyword, built in or a file; the sensitivity inverted, Porcupine's being
+// Builds the engine from the profile's access key and its keyword, built in or a file. The sensitivity inverted, Porcupine's being
 // looser the higher it is
 func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	if _, ok := wake.Speech.Packages().ExtraPython(config.Extra); !ok {
@@ -300,7 +300,7 @@ func create(key, library, model, keyword string, sensitivity float32) (*engine, 
 	return e, nil
 }
 
-// Failure of a step with the messages of the native error stack, freed after reading; the stack's own failure when it can't be read
+// Failure of a step with the messages of the native error stack, freed after reading. The stack's own failure when it can't be read
 func (e *engine) failed(status int32, message string) error {
 	var at uintptr
 	var depth int32

@@ -98,8 +98,8 @@ func Register(cfg *config.Config, labels func() []config.Option) {
 				{Key: Access, Title: "Access", About: "Who can read the /metrics endpoint.", Default: Token,
 					Help: "The token is stored as ICEBATH_METRICS_TOKEN in the server profile's .env and generated when first requested.",
 					Options: config.Options(
-						config.Option{Value: Token, Title: "Token required", About: "Require the token as a Bearer token or password"},
-						config.Option{Value: Local, Title: "Local access", About: "Allow localhost without a token; require it elsewhere"},
+						config.Option{Value: Token, Title: "Token", About: "Require the token as a Bearer token or password"},
+						config.Option{Value: Local, Title: "Local", About: "Allow localhost without a token and require it elsewhere"},
 						config.Option{Value: Open, Title: "Anyone"},
 					)},
 			},
