@@ -146,7 +146,7 @@ func (b *bot) forget(r *room) {
 	b.mu.Unlock()
 }
 
-// Discord's library for encrypted calls: the release icebath was written against, fetched the first time, else one the computer has
+// Discord's library for encrypted calls: the release icebath was written against, fetched the first time, otherwise one the computer has
 func (b *bot) dave(ctx context.Context) (voice.E2EE, error) {
 	daveLoading.Lock()
 	defer daveLoading.Unlock()
@@ -197,16 +197,16 @@ func joinFailure(err error, name string) error {
 	return fmt.Errorf("The bot could not join %s: %s", name, strs.Full(err.Error()))
 }
 
-// Joins the voice channel the person is in, with what is said there going to the chat. A bot already in a channel of the server moves
-// to the person's, and answers the chat it was last asked from
+// Joins the voice channel the user is in, with what is said there going to the chat. A bot already in a channel of the server moves
+// to the user's, and answers the chat it was last asked from
 func (b *bot) Join(ctx context.Context, chat gateway.Chat, person gateway.Person) (gateway.Room, error) {
 	if chat.Scope == "" {
-		return gateway.Room{}, errors.New("Voice channels belong to servers. Send /voice join in a channel of the server whose voice " +
-			"channel you are in.")
+		return gateway.Room{}, errors.New("Voice channels belong to servers. Send /voice join in a server channel while you are in that server's voice " +
+			"channel.")
 	}
 	state, err := b.session.State.VoiceState(chat.Scope, person.ID)
 	if err != nil || state == nil || state.ChannelID == "" {
-		return gateway.Room{}, errors.New("You are in no voice channel of this server. Join one, then send /voice join again.")
+		return gateway.Room{}, errors.New("You are not in a voice channel on this server. Join one, then send /voice join again.")
 	}
 	if b.self() == "" {
 		return gateway.Room{}, errors.New("The bot is still signing in to Discord. Send /voice join again in a moment.")
@@ -290,7 +290,7 @@ func (b *bot) Join(ctx context.Context, chat gateway.Chat, person gateway.Person
 		if receiver != nil {
 			receiver.Stop()
 		}
-		return gateway.Room{}, fmt.Errorf("The call in %s ended as the bot joined it. Send /voice join to try again.", name)
+		return gateway.Room{}, fmt.Errorf("The call in %s ended while the bot was joining. Send /voice join to try again.", name)
 	}
 	go b.attend(attending, r)
 	return b.describe(r), nil
@@ -318,7 +318,7 @@ func (b *bot) full(server, id string) bool {
 }
 
 // Has the bot speak on a stage it came onto, where Discord lets it in as one who listens: it takes the floor where it may moderate the
-// stage, else asks for it, and the chat is told when people hear it only once a moderator lets it speak
+// stage, otherwise asks for it, and the chat is told when people hear it only once a moderator lets it speak
 func (b *bot) stage(ctx context.Context, r *room, chat gateway.Chat) {
 	id := r.call.Channel()
 	channel, err := b.channel(id)
@@ -338,7 +338,7 @@ func (b *bot) stage(ctx context.Context, r *room, chat gateway.Chat) {
 		body["request_to_speak_timestamp"] = time.Now().UTC().Format(time.RFC3339)
 	default:
 		b.note(chat, "The bot listens on the stage "+channel.Name+" and may not ask to speak there, so nobody hears its replies. Invite it "+
-			"up as a speaker to hear them.")
+			"to speak to hear them.")
 		return
 	}
 	endpoint := discordgo.EndpointGuild(r.server) + "/voice-states/@me"
@@ -474,7 +474,7 @@ func (b *bot) hangUp() {
 // Writes a line in the chat that no session wrote
 func (b *bot) note(chat gateway.Chat, text string) {
 	if _, err := b.Send(b.link.Context(), chat, gateway.Outgoing{Text: text}); err != nil {
-		b.link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("A chat could not be told of its voice channel")
+		b.link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("A chat could not be notified about its voice channel")
 	}
 }
 
@@ -529,14 +529,14 @@ func (b *bot) sole(r *room) string {
 	return heard[0]
 }
 
-// The person of the id in the voice channel as the host knows people who write, with the names of their roles beside their ids
+// The user of the id in the voice channel as the host knows people who write, with the names of their roles beside their ids
 func (b *bot) listener(server, id string, member *discordgo.Member) gateway.Person {
 	person := b.speaker(server, id, member)
 	person.Roles = b.roleNames(server, person.Roles)
 	return person
 }
 
-// The person of the id in the server, as the host knows people: from what the voice channel told, else what Discord tells when asked
+// The user of the id in the server, as the host knows people: from what the voice channel told, otherwise what Discord tells when asked
 func (b *bot) speaker(server, id string, member *discordgo.Member) gateway.Person {
 	if member == nil || member.User == nil {
 		if cached, err := b.session.State.Member(server, id); err == nil {
@@ -664,10 +664,10 @@ func (b *bot) hang(r *room, idle time.Duration) {
 	defer cancel()
 	chat := b.depart(ctx, r)
 	b.link.Hung(chat)
-	b.note(chat, "Left the voice channel, as nothing was said there for "+strs.About(idle)+". Send /voice join to have the bot come back.")
+	b.note(chat, "Left the voice channel after "+strs.About(idle)+" of silence. Send /voice join to bring the bot back.")
 }
 
-// Hands what a person said in the room to the host, as a recording of the chat the room answers
+// Hands what a user said in the room to the host, as a recording of the chat the room answers
 func (b *bot) said(r *room, chat gateway.Chat, said voice.Utterance) {
 	sound := voice.Speech(said.PCM)
 	wav := speech.WAV(sound, 16000, 1, 2)
@@ -725,7 +725,7 @@ func (b *bot) furnish(ctx context.Context, r *room) {
 		}
 		if err != nil || len(bed) == 0 {
 			b.link.Log().Warn().Str("file", path).Err(err).
-				Msg("The background sound of the voice channels could not be read, so the hum of icebath plays")
+				Msg("The voice channel background sound could not be read, so icebath's default hum plays")
 		}
 	}
 	if len(bed) == 0 {
@@ -758,12 +758,12 @@ func (b *bot) decode(ctx context.Context, data []byte, kind string) ([]byte, err
 		return voice.NewUpsampler(wave.Rate).Write(mono), nil
 	}
 	if b.speech == nil {
-		return nil, errors.New("nothing here reads sound of that kind")
+		return nil, errors.New("this audio format is not supported")
 	}
 	job := b.speech.Job(b.link.Config)
 	ffmpeg := job.FFmpeg(ctx)
 	if ffmpeg == "" {
-		return nil, errors.New("ffmpeg is needed to play this voice in a voice channel, and this computer has none")
+		return nil, errors.New("ffmpeg is needed to play this voice in a voice channel, and it is not installed")
 	}
 	dir, err := os.MkdirTemp(job.Scratch(), "icebath-discord-")
 	if err != nil {
@@ -976,7 +976,7 @@ func (b *bot) affirm(r *room) {
 }
 
 // The voice the profile speaks with, as what it said is kept under: the service with every setting of it that is no secret, and the
-// voice, model and speed the profile names; nothing while no service is named
+// voice, model and speed the profile names. Nothing while no service is named
 func voiceOf(cfg *config.Config) string {
 	provider := cfg.GetString(speechconfig.TTSProvider)
 	if provider == "" {
@@ -996,7 +996,7 @@ func voiceOf(cfg *config.Config) string {
 	return strings.Join(parts, "\x01")
 }
 
-// A phrase as sound in the voice the profile speaks with, made once for each voice and kept; nothing when the voice can't speak now
+// A phrase as sound in the voice the profile speaks with, made once for each voice and kept. Nothing when the voice can't speak now
 func (b *bot) phrase(ctx context.Context, text string) []byte {
 	cfg := b.link.Config
 	key := voiceOf(cfg) + "\x00" + text
@@ -1021,7 +1021,7 @@ func (b *bot) phrase(ctx context.Context, text string) []byte {
 	defer os.RemoveAll(dir)
 	made := job.TextToSpeech(ctx, speech.Call{Text: text, OutputPath: filepath.Join(dir, "word.mp3"), Speech: true})
 	if !made.Success {
-		b.link.Log().Debug().Str("error", made.Error).Msg("An acknowledgement could not be said")
+		b.link.Log().Debug().Str("error", made.Error).Msg("An acknowledgement could not be spoken")
 		return nil
 	}
 	var pcm []byte

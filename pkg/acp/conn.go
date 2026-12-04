@@ -320,7 +320,7 @@ func (c *Conn) answer(got frame) {
 // Key of the id of the request a handler answers, in the context it is handed
 type idKey struct{}
 
-// Id the other end gave the request a handler answers, as it wrote it; empty outside the answer to a request
+// Id the other end gave the request a handler answers, as it wrote it. Empty outside the answer to a request
 func RequestID(ctx context.Context) json.RawMessage {
 	id, _ := ctx.Value(idKey{}).(json.RawMessage)
 	return id

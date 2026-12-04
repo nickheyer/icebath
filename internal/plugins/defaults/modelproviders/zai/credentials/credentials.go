@@ -52,7 +52,7 @@ func Register(registry *credentials.Registry, cfg *config.Config) {
 }
 
 // Key of the account, and the name its endpoint is kept by in its profile when a probe picks the endpoint rather than an address of the
-// provider's own; ok false for no key
+// provider's own. ok false for no key
 func (s *source) key(account credentials.Account) (credential credentials.Credential, id string, ok bool) {
 	credential, ok = s.keyed.Credential(account)
 	if !ok {
@@ -79,7 +79,7 @@ func stored(path string) map[string]string {
 	return kept
 }
 
-// Endpoint found for the key of the name, the file of its profile read once; empty for none. Called with mu held
+// Endpoint found for the key of the name, the file of its profile read once. Empty for none. Called with mu held
 func (s *source) endpoint(id string) string {
 	profile, hash, _ := strings.Cut(id, "/")
 	if !s.read[profile] {
@@ -116,7 +116,7 @@ func (s *source) Due(account credentials.Account) bool {
 	return s.endpoint(id) == "" && (!failed || time.Since(at) >= probeCooldown)
 }
 
-// Probes every endpoint with the key and keeps the one that answers in the cache of the profile; the global one is used while none does
+// Probes every endpoint with the key and keeps the one that answers in the cache of the profile. The global one is used while none does
 func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, error) {
 	if !s.Due(account) {
 		return false, nil

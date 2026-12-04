@@ -19,7 +19,7 @@ func Register(registry *status.Registry, calls *meet.Meet) {
 	registry.Register(report{calls: calls})
 }
 
-// The bot of the profile among the tools: its call and how it stands at every depth; how much it wrote, how it joins, its voice, what
+// The bot of the profile among the tools: its call and how it stands at every depth. How much it wrote, how it joins, its voice, what
 // follows calls on peers and the calls kept in the full report. Nothing for a profile that never used it
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
@@ -67,13 +67,13 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if standing.Identity == meetconfig.SignedIn {
 		joins = "Signed in to Google"
 		if !standing.Signed {
-			joins += ", and the browser holds no sign-in"
+			joins += ", but the browser is not signed in"
 		}
 	}
 	row.Rows = append(row.Rows, status.Row{Label: "Joins", Value: joins})
 	voice := status.Row{Label: "Speaks through", Value: "A virtual microphone"}
 	if standing.DeviceMissing != "" {
-		voice.Value, voice.Notes = "The page of the call", []string{standing.DeviceMissing}
+		voice.Value, voice.Notes = "The call page", []string{standing.DeviceMissing}
 	}
 	row.Rows = append(row.Rows, voice)
 	if !standing.Launches {

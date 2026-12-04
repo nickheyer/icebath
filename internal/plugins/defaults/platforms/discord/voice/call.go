@@ -239,7 +239,7 @@ func (c *Call) speak() {
 func (c *Call) flag(state int) {
 	if ws := c.conn.gateway(); ws != nil {
 		if err := ws.speak(state); err != nil {
-			c.log.Debug().Err(err).Msg("Discord could not be told whether the bot speaks")
+			c.log.Debug().Err(err).Msg("The bot's speaking state could not be sent to Discord")
 		}
 	}
 }

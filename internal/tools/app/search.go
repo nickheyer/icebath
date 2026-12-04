@@ -25,7 +25,7 @@ const (
 func (c *catalog) searchCells() []string {
 	s := c.searching
 	// On Automatic and off, the tools fit under the size that turns it on
-	state := "Off, the tools fit"
+	state := "Off: the tools fit"
 	switch {
 	case s.GetFound() == 0 && s.GetWhen() != toolsconfig.SearchOff:
 		state = "Not needed"
@@ -107,7 +107,7 @@ func (c *catalog) results(words string, found []*toolsv1.Found) *cards.List {
 			return []string{strs.Full(strings.Join(strings.Fields(found[i].GetDescription()), " "))}
 		},
 		Empty: func() string {
-			return "Tool search finds nothing for “" + words + "”. Name the service and what to do."
+			return "Tool search found nothing for “" + words + "”. Try the service name and an action."
 		},
 	})
 }

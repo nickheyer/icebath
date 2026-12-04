@@ -1,6 +1,6 @@
 // Ways approval prompts reach a person that the extensions of a profile bring, such as a push notification, a pager or a company's
 // approval system, each picked as the channel of approvals in /approvals as icebath's own would be. An answer counts only bound to the
-// prompt it answers, one of its choices and before its deadline, for the kinds of approval and with the lasting the person lets through the
+// prompt it answers, one of its choices and before its deadline, for the kinds of approval and with the lasting the user lets through the
 // channel, as the approvals host checks it
 package approvals
 
@@ -23,7 +23,7 @@ import (
 // Kind of the approval transports of extensions, as a call names it
 var kind = extensions.KindOf(&protocolv1.ApprovalTransport{})
 
-// Word of the grants of a manifest whose extension brings a way of asking approvals, and what one may do, as the person is told
+// Word of the grants of a manifest whose extension brings a way of asking approvals, and what one may do, as the user is told
 const (
 	grant = "approvals"
 	trust = "Shows your approval prompts and brings your answers back: icebath can't tell whether you or the extension gave an answer, so it " +
@@ -52,7 +52,7 @@ func Register(registry *approvals.Registry, kinds *extensions.Registry) {
 // No transport is fixed, every one comes and goes with its extension
 func (*transports) Transports() []approvals.Transport { return nil }
 
-// One registration of a transport: the extension that brought it, its key among those it registered, and what a person calls the
+// One registration of a transport: the extension that brought it, its key among those it registered, and what a user calls the
 // extension
 type site struct {
 	extension, key, from string
@@ -87,7 +87,7 @@ func (t *transports) Live(profile string) []approvals.Transport {
 	return out
 }
 
-// Shows the prompt through the extension, the extension started first when it does not run, then asks it for the person's answer until one
+// Shows the prompt through the extension, the extension started first when it does not run, then asks it for the user's answer until one
 // came, the prompt's deadline passed or the approvals stop waiting, which ends ctx. The answer goes back as the extension gave it, which the
 // approvals host binds to the request and its choices
 func (t *transports) present(ctx context.Context, at site, request approvals.Request) (approvals.Decision, error) {

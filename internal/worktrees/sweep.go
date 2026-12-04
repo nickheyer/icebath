@@ -22,7 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Prefixes of the trees icebath names itself, aged on the base tier; any other tree is named by the user and gets three times as long
+// Prefixes of the trees icebath names itself, aged on the base tier. Any other tree is named by the user and gets three times as long
 var autoPrefixes = []string{"icebath-", "subagent-"}
 
 // Idle hours before a tree may be reclaimed: the base tier for trees icebath named, three times it for the user's
@@ -184,7 +184,7 @@ func (w *Worktrees) reapOne(repo string, v pruneVerdict) (string, error) {
 }
 
 // Removes the trees of the repository idle past their tier and the branches no tree has, archiving the ones holding work first unless the
-// settings act as the pruner before archives; then reclaims what features keep for checkouts that are gone
+// settings act as the pruner before archives. Then reclaims what features keep for checkouts that are gone
 func (w *Worktrees) PruneStale(ctx context.Context, cfg *config.Config, repo string, hours float64) error {
 	defer w.Hooks().Reclaim(ctx)
 	dir := filepath.Join(repo, ".worktrees")
@@ -228,7 +228,7 @@ func footprint(repo string) {
 		if mb != nil && *mb != 0 {
 			size = fmt.Sprintf(" (%.1fGB)", float64(*mb)/1024)
 		}
-		log.Warn().Msgf(".worktrees/ holds %s%s. See and clean them up in /worktree.", strs.Count(count, "tree"), size)
+		log.Warn().Msgf(".worktrees/ has %s%s. Review and clean them up in /worktree.", strs.Count(count, "tree"), size)
 	}
 }
 
@@ -437,7 +437,7 @@ func (w *Worktrees) Plan(cfg *config.Config, repo string, hours float64, olderTh
 	return decisions
 }
 
-// Whether the branch is on a remote; when that can't be told it counts as published, so doubt keeps it
+// Whether the branch is on a remote. When that can't be told it counts as published, so doubt keeps it
 func published(repo, branch string, heads map[string]string, known bool) bool {
 	ctx := context.Background()
 	remotes, ok, err := output(ctx, repo, 10*time.Second, "remote")
@@ -474,7 +474,7 @@ type ArchiveRemoval struct {
 	WhyKept string
 }
 
-// Archives the tree, then removes it unless it changed meanwhile, is in use, or holds what the archive lacks; its branch goes too unless
+// Archives the tree, then removes it unless it changed meanwhile, is in use, or holds what the archive lacks. Its branch goes too unless
 // it is kept, protected or published. heads gives origin's branches, read in the profile's environment when nil
 func (w *Worktrees) ArchiveThenRemove(cfg *config.Config, repo, tree, reason string, maxMB float64, unlock bool, heads func() (map[string]string, bool), keepBranch bool, exclude ...int) (*ArchiveRemoval, error) {
 	started := time.Now()

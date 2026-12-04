@@ -1,4 +1,4 @@
-// /security: the security audit from any client that runs the server's commands. At this computer anyone may use it, on any profile; from a
+// /security: the security audit from any client that runs the server's commands. At this computer anyone may use it, on any profile. From a
 // chat app only an approver writing in a chat of their own with the bot, on the profile of that chat, since the report tells where the
 // installation is weak
 package slash
@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-const usage = "/security [@profile] [list | run | fix <number or id>… | fix all | dismiss <number or id>… | restore <number or id>…]"
+const usage = "/security [@profile] [list | run | fix <number or id>... | fix all | dismiss <number or id>... | restore <number or id>...]"
 
 type commands struct {
 	config   *config.Config
@@ -34,7 +34,7 @@ func Register(host *slash.Slash, cfg *config.Config, audit *security.Security, e
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "security", Usage: strings.TrimPrefix(usage, "/security "),
-		Help: "See what makes icebath unsafe here, and put it right", Run: c.run}}
+		Help: "Audit icebath's security and fix findings", Run: c.run}}
 }
 
 // Settings of the profile the command works on, the session's own unless one is named, or why the one who typed it may not see the audit
@@ -102,7 +102,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return Said(report), nil
 	case "fix", "repair":
 		if len(rest) == 0 {
-			return "", errors.New("Specify finding numbers, IDs or all; for example, /security fix 2.\n" +
+			return "", errors.New("Specify finding numbers, IDs or all. For example, /security fix 2.\n" +
 				"Usage: " + usage)
 		}
 		var ids []string
@@ -118,7 +118,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return Repaired(repaired) + "\n\n" + Said(report), nil
 	case "dismiss", "restore":
 		if len(rest) == 0 {
-			return "", errors.New("Specify finding numbers or IDs; for example, /security " + verb + " 3.\nUsage: " + usage)
+			return "", errors.New("Specify finding numbers or IDs. For example, /security " + verb + " 3.\nUsage: " + usage)
 		}
 		ids, err := c.named(cfg, rest)
 		if err != nil {

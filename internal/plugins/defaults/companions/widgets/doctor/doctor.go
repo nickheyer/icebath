@@ -28,7 +28,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Whether Open-Meteo gives the weather of the place the widget shows when /weather names none, asked anew; nothing to say while the
+// Whether Open-Meteo gives the weather of the place the widget shows when /weather names none, asked again. Nothing to say while the
 // widget is off, and no question asked where each /weather names its place
 func (c checks) weather(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !cfg.GetBool(widgetsconfig.WeatherOn) {
@@ -56,7 +56,7 @@ func (c checks) weather(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	return []doctor.Finding{{Status: doctor.Good, Text: "Open-Meteo gives the weather of " + weather.Place, Detail: weather.Condition()}}, nil
 }
 
-// Whether a source of the ticker gives the prices of each of Ticker symbols, asked anew: a source that turns icebath away is told apart,
+// Whether a source of the ticker gives the prices of each of Ticker symbols, asked again: a source that turns icebath away is told apart,
 // as asking another first helps, from a symbol no source knows, which can be taken out of the list, and from a source that failed or no
 // network. Nothing to say while the widget is off, and no question asked where each /ticker names its symbols
 func (c checks) ticker(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {

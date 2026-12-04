@@ -11,7 +11,7 @@ func Glob(name, pattern string) bool {
 	return re != nil && re.MatchString(name)
 }
 
-// Expression of the glob as Glob reads it, for a caller matching many names; nil for a pattern that makes none
+// Expression of the glob as Glob reads it, for a caller matching many names. nil for a pattern that makes none
 func CompileGlob(pattern string) *regexp.Regexp {
 	var b strings.Builder
 	b.WriteString(`(?s)\A`)

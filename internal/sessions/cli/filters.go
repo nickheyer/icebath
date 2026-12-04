@@ -42,7 +42,7 @@ func (f *filters) bind(cmd *cobra.Command, olderHelp string) {
 	flags.StringVar(&f.provider, "provider", "", "Only sessions billed through this provider, such as openrouter")
 	flags.StringVar(&f.user, "user", "", "Only sessions from this user id")
 	flags.StringVar(&f.chat, "chat-id", "", "Only sessions from this chat or channel id")
-	flags.StringVar(&f.chatType, "chat-type", "", "Only sessions of this chat type, such as dm or group")
+	flags.StringVar(&f.chatType, "chat-type", "", "Only sessions with this chat type, such as dm or group")
 	flags.StringVar(&f.branch, "branch", "", "Only sessions whose git branch contains this text")
 	flags.Int64Var(&f.minTokens, "min-tokens", 0, "Only sessions with at least this many tokens in and out")
 	flags.Int64Var(&f.maxTokens, "max-tokens", 0, "Only sessions with at most this many tokens in and out")

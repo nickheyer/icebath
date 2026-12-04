@@ -71,7 +71,7 @@ func (p *Peers) Run(ctx context.Context, cfg *config.Config, spec, text, key, se
 	case text == "":
 		return Started{}, errors.New("Write what the peer is to answer after it.")
 	case len(text) > maxText:
-		return Started{}, fmt.Errorf("What a run of a peer is asked has %d KiB at most.", maxText>>10)
+		return Started{}, fmt.Errorf("A peer run prompt has %d KiB at most.", maxText>>10)
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -94,7 +94,7 @@ func (p *Peers) Run(ctx context.Context, cfg *config.Config, spec, text, key, se
 		return Started{}, err
 	}
 	if started.Run == "" {
-		return Started{}, fmt.Errorf("The peer %s started the run but told no id of it.", target)
+		return Started{}, fmt.Errorf("The peer %s started the run but did not return its id.", target)
 	}
 	out := Started{Target: target.String(), Session: session, Run: started.Run, Status: strs.Filled(started.Status, "started"), Key: key,
 		Replayed: started.Replayed, Durable: p.durable(ctx, target)}
@@ -143,7 +143,7 @@ func (t told) standing(target Target) Standing {
 func runID(run string) (string, error) {
 	run = strings.TrimSpace(run)
 	if run == "" {
-		return "", errors.New("Name the run, by the id its start gave.")
+		return "", errors.New("Give the run id.")
 	}
 	return run, nil
 }
@@ -169,7 +169,7 @@ func (p *Peers) Status(ctx context.Context, cfg *config.Config, spec, run string
 	return p.standing(ctx, target, run)
 }
 
-// Stops a run of a peer, and tells how it stands; one that ended already is told as it ended
+// Stops a run of a peer, and tells how it stands. One that ended already is told as it ended
 func (p *Peers) Stop(ctx context.Context, cfg *config.Config, spec, run string) (Standing, error) {
 	target, err := p.Target(cfg, spec)
 	if err != nil {
@@ -206,7 +206,7 @@ func (p *Peers) Check(ctx context.Context, cfg *config.Config, spec string) (Hea
 		health.Reached = failure.Status != 0
 		health.Problem = failure.Error()
 		if failure.Status == http.StatusUnauthorized {
-			health.Problem = fmt.Sprintf("The peer %s does not take the key kept for it. Give it the key of its profile on the Peers screen.",
+			health.Problem = fmt.Sprintf("The peer %s rejected its stored key. Enter its profile's key on the Peers screen.",
 				target)
 		}
 		return health, nil

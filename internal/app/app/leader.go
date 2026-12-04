@@ -15,7 +15,7 @@ var leaderKeys = []keys.Action{
 	keys.Leading("", "open.keys", "help", "List all shortcuts, including leader sequences", "?"),
 }
 
-// Keys of a shortcut as a person presses them: the leader's key and then the chord for a key after the leader, the chord alone for any
+// Keys of a shortcut as a user presses them: the leader's key and then the chord for a key after the leader, the chord alone for any
 // other
 func spelled(bound *keys.Map, action keys.Action, chord string) string {
 	if action.Context != keys.Leader {

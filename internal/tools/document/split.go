@@ -77,7 +77,7 @@ func splitPDF(data []byte) (*pdfSplit, error) {
 		return nil, err
 	}
 	if len(pages) == 0 {
-		return nil, errors.New("its page tree holds no page")
+		return nil, errors.New("its page tree has no pages")
 	}
 	return &pdfSplit{file: f, pages: pages}, nil
 }
@@ -154,7 +154,7 @@ func pdfParse(data []byte, at, depth int) (any, int, error) {
 			}
 			name, ok := key.(pdfName)
 			if !ok {
-				return nil, next, fmt.Errorf("a dictionary has a key that is no name at byte %d", at)
+				return nil, next, fmt.Errorf("a dictionary has a key that is not a name at byte %d", at)
 			}
 			value, after, err := pdfParse(data, next, depth+1)
 			if err != nil {
@@ -188,7 +188,7 @@ func pdfParse(data []byte, at, depth int) (any, int, error) {
 	w, next := pdfWord(data, at)
 	switch w {
 	case "":
-		return nil, at, fmt.Errorf("byte %d holds %q, which starts no object", at, data[at])
+		return nil, at, fmt.Errorf("byte %d is %q, which does not start an object", at, data[at])
 	case "true", "false":
 		return w == "true", next, nil
 	case "null":
@@ -299,8 +299,8 @@ func pdfHex(digits []byte) []byte {
 	return out
 }
 
-// The object defined at the offset, "num gen obj" first, with its number; a stream with the bytes its length takes, resolved through the
-// file where it is a reference, else those up to endstream
+// The object defined at the offset, "num gen obj" first, with its number. A stream with the bytes its length takes, resolved through the
+// file where it is a reference, otherwise those up to endstream
 func (f *pdfFile) objectAt(at int) (int, any, error) {
 	data := f.data
 	if at < 0 || at >= len(data) {
@@ -354,7 +354,7 @@ func (f *pdfFile) resolve(value any) any {
 	return value
 }
 
-// The object of the number as the newest entry of the file places it, read once; one whose entry leads nowhere is looked for where a scan
+// The object of the number as the newest entry of the file places it, read once. One whose entry leads nowhere is looked for where a scan
 // of the file finds it
 func (f *pdfFile) object(num int) any {
 	if value, ok := f.cache[num]; ok {
@@ -438,7 +438,7 @@ func (f *pdfFile) scanned() map[int]int {
 var objectHead = regexp.MustCompile(`(?m)(?:^|\r)[ \t]*(\d+)[ \t\r\n]+\d+[ \t\r\n]+obj\b`)
 
 // Reads every cross-reference section from the one startxref names back through each /Prev, the newest entry of each object standing,
-// and the trailer of the newest; a file whose sections can't be read has its objects found by a scan of it instead
+// and the trailer of the newest. A file whose sections can't be read has its objects found by a scan of it instead
 func (f *pdfFile) load() error {
 	at := bytes.LastIndex(f.data, []byte("startxref"))
 	if at < 0 {
@@ -493,7 +493,7 @@ func (f *pdfFile) section(offset int) (pdfDict, error) {
 		}
 		s, ok := value.(*pdfStream)
 		if !ok || s.dict["Type"] != pdfName("XRef") {
-			return nil, fmt.Errorf("byte %d holds no cross-reference section", offset)
+			return nil, fmt.Errorf("byte %d has no cross-reference section", offset)
 		}
 		return s.dict, f.xrefStream(s)
 	}
@@ -507,7 +507,7 @@ func (f *pdfFile) section(offset int) (pdfDict, error) {
 			}
 			trailer, ok := value.(pdfDict)
 			if !ok {
-				return nil, errors.New("its trailer is no dictionary")
+				return nil, errors.New("its trailer is not a dictionary")
 			}
 			return trailer, nil
 		}
@@ -548,13 +548,13 @@ func (f *pdfFile) xrefStream(s *pdfStream) error {
 	}
 	widths, _ := f.resolve(s.dict["W"]).(pdfArray)
 	if len(widths) != 3 {
-		return errors.New("its cross-reference stream gives no field widths")
+		return errors.New("its cross-reference stream has no field widths")
 	}
 	w := make([]int, 3)
 	for i, v := range widths {
 		n, ok := f.resolve(v).(int64)
 		if !ok || n < 0 || n > 8 {
-			return errors.New("its cross-reference stream gives field widths that can't be")
+			return errors.New("its cross-reference stream has invalid field widths")
 		}
 		w[i] = int(n)
 	}
@@ -602,8 +602,8 @@ func (f *pdfFile) xrefStream(s *pdfStream) error {
 }
 
 // The objects of a file whose cross-reference sections can't be read, found by a scan of it: each definition, the last of a number
-// standing, the objects of each object stream found, and the trailer: the last one written, else the dictionary of the last
-// cross-reference stream, else one naming the catalog found
+// standing, the objects of each object stream found, and the trailer: the last one written, otherwise the dictionary of the last
+// cross-reference stream, otherwise one naming the catalog found
 func (f *pdfFile) rebuild() error {
 	f.entries, f.cache, f.streams, f.found, f.trailer = map[int]xrefEntry{}, map[int]any{}, map[int]map[int]any{}, nil, nil
 	for num, at := range f.scanned() {
@@ -727,10 +727,10 @@ func (f *pdfFile) decode(s *pdfStream) ([]byte, error) {
 		case "ASCII85Decode", "A85":
 			data, err = pdfASCII85(data)
 		default:
-			return nil, fmt.Errorf("its structure is kept in streams of the %s filter, which icebath does not read", filter)
+			return nil, fmt.Errorf("its structure is stored in streams with the %s filter, which icebath does not support", filter)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("a stream of its structure could not be read: %w", err)
+			return nil, fmt.Errorf("a structure stream could not be read: %w", err)
 		}
 	}
 	return data, nil
@@ -787,7 +787,7 @@ func (f *pdfFile) predicted(data []byte, parm pdfDict) ([]byte, error) {
 	row := (colors*bits*columns + 7) / 8
 	if predictor == 2 {
 		if bits != 8 {
-			return nil, errors.New("its TIFF predictor is of components that are not bytes")
+			return nil, errors.New("its TIFF predictor uses components that are not bytes")
 		}
 		out := slices.Clone(data)
 		for start := 0; start+row <= len(out); start += row {

@@ -46,7 +46,7 @@ type Record struct {
 	LastPatchedAt             string `json:"last_patched_at,omitempty"`
 	CreatedAt                 string `json:"created_at,omitempty"`
 	State                     string `json:"state"`
-	// Kept from automatic maintenance; skill_manage may not delete it
+	// Kept from automatic maintenance. skill_manage may not delete it
 	Pinned     bool   `json:"pinned"`
 	ArchivedAt string `json:"archived_at,omitempty"`
 	// When the curator first saw it, which starts its inactivity clock
@@ -90,7 +90,7 @@ func (s *Scope) ArchiveDir() string { return filepath.Join(s.Dir(), ".archive") 
 
 type heldKey struct{}
 
-// Holds an exclusive lock on the path across processes, again for a context already holding it; the returned context holds it
+// Holds an exclusive lock on the path across processes, again for a context already holding it. The returned context holds it
 func hold(ctx context.Context, path string) (context.Context, func(), error) {
 	key := filepath.Clean(path)
 	held, _ := ctx.Value(heldKey{}).(map[string]bool)
@@ -108,7 +108,7 @@ func hold(ctx context.Context, path string) (context.Context, func(), error) {
 	return context.WithValue(ctx, heldKey{}, next), release, nil
 }
 
-// Every record of the profile's skills, by name, each a copy the caller may change; none when there is no file. The file is decoded again
+// Every record of the profile's skills, by name, each a copy the caller may change. None when there is no file. The file is decoded again
 // only once its version moved, and on each look while it changed a moment ago
 func (s *Scope) Usage() (map[string]*Record, error) {
 	file := s.usageFile()
@@ -279,7 +279,7 @@ func (s *Scope) Used(ctx context.Context, name string) error {
 	return err
 }
 
-// Counts a change of a skill and starts a new patch generation; the hooks hear of a patch as patched and of any other change as edited
+// Counts a change of a skill and starts a new patch generation. The hooks hear of a patch as patched and of any other change as edited
 func (s *Scope) patched(ctx context.Context, name, action string) error {
 	err := s.mutate(ctx, name, nil, func(r *Record) {
 		r.PatchCount++
@@ -388,7 +388,7 @@ func (s *Scope) SetLocked(ctx context.Context, name string, locked bool) error {
 	return s.mutate(ctx, name, nil, func(r *Record) { r.Locked = locked })
 }
 
-// Whether the user locked the skill's content; an error when the records can't be read, so a write guard fails closed
+// Whether the user locked the skill's content. An error when the records can't be read, so a write guard fails closed
 func (s *Scope) IsLocked(name string) (bool, error) {
 	usage, err := s.Usage()
 	if err != nil {
@@ -663,9 +663,9 @@ func (o *Origins) Unmanaged(name string) error {
 	case provenance == "hub":
 		return fmt.Errorf("Skill '%s' is installed from the hub, so the curator never changes it.", name)
 	case provenance == "bundled":
-		return fmt.Errorf("Skill '%s' comes with icebath. Turn on Bundled in the options of the curator to let it tend bundled skills.", name)
+		return fmt.Errorf("Skill '%s' comes with icebath. Turn on Bundled in the curator's options to let it manage bundled skills.", name)
 	case provenance == "external":
-		return fmt.Errorf("Skill '%s' lives in an extra skills folder of yours, which the curator never changes.", name)
+		return fmt.Errorf("Skill '%s' is in one of your extra skills folders, which the curator never changes.", name)
 	}
 	return fmt.Errorf("There is no skill named %s.", name)
 }
@@ -701,7 +701,7 @@ func (s *Scope) Unmanaged(name string) error {
 	return s.Origins().Unmanaged(name)
 }
 
-// Setting of the curator that lets it archive built in skills; the curator's own section registers it
+// Setting of the curator that lets it archive built in skills. The curator's own section registers it
 const PruneBuiltins = "curator.prune_builtins"
 
 // Where a skill comes from: hub, bundled, external or agent, the last for any of the profile's own folder, whose record says who made it
@@ -714,7 +714,7 @@ func (s *Scope) Archive(ctx context.Context, name string) (string, error) {
 	origins := s.Origins()
 	dir := origins.local(name)
 	if dir == "" && origins.external(name) != "" {
-		return "", fmt.Errorf("Skill '%s' lives in an extra skills folder of yours, which the curator never changes.", name)
+		return "", fmt.Errorf("Skill '%s' is in one of your extra skills folders, which the curator never changes.", name)
 	}
 	eligible, err := origins.Eligible(name, dir)
 	if err != nil {
@@ -724,7 +724,7 @@ func (s *Scope) Archive(ctx context.Context, name string) (string, error) {
 		if origins.HubInstalled(name) {
 			return "", fmt.Errorf("Skill '%s' is installed from the hub, so it is never archived. Uninstall it in /skills instead.", name)
 		}
-		return "", fmt.Errorf("Skill '%s' comes with icebath. Turn on Bundled in the options of the curator to let it be archived.", name)
+		return "", fmt.Errorf("Skill '%s' comes with icebath. Turn on Bundled in the curator's options to allow archiving it.", name)
 	}
 	if dir == "" {
 		return "", fmt.Errorf("Skill '%s' was not found.", name)

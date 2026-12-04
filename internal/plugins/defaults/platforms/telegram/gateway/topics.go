@@ -22,7 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a topic's name holds, how long a person is not shown the picture of BotFather's settings again, and how long a direct chat kept
+// Most a topic's name holds, how long a user is not shown the picture of BotFather's settings again, and how long a direct chat kept
 // for commands is not reminded of that again
 const (
 	topicName   = 128
@@ -44,7 +44,7 @@ const systemTopic = "System"
 // Words after /topic that ask for its help or turn the keeping of the chat for commands off, which take up no session in a topic
 var topicWords = map[string]bool{"help": true, "?": true, "-h": true, "--help": true, "off": true, "disable": true, "stop": true}
 
-// Most of the person's earlier sessions /topic lists in the main chat
+// Most of the user's earlier sessions /topic lists in the main chat
 const restorableMost = 10
 
 // What a direct chat kept for commands says
@@ -78,7 +78,7 @@ type forumTopic struct {
 // What the bot knows of one topic
 type topic struct {
 	Name string `json:"name"`
-	// A person gave the topic its name, so the bot leaves the name as it is
+	// A user gave the topic its name, so the bot leaves the name as it is
 	Named bool `json:"named,omitempty"`
 	// When a person first wrote in it, as seconds since 1970, which tells the topic of a direct chat they opened last
 	Opened int64 `json:"opened,omitempty"`
@@ -136,7 +136,7 @@ func (t *topics) first(chat string, thread int64, name string) {
 	}
 }
 
-// Takes what a topic is called now. A name a person gave is marked as theirs for good
+// Takes what a topic is called now. A name a user gave is marked as theirs for good
 func (t *topics) learn(chat string, thread int64, name string, person bool) {
 	if thread == 0 || strings.TrimSpace(name) == "" {
 		return
@@ -156,7 +156,7 @@ func (t *topics) learn(chat string, thread int64, name string, person bool) {
 	t.keep()
 }
 
-// Notes that a person wrote in the topic, the first time they did
+// Notes that a user wrote in the topic, the first time they did
 func (t *topics) open(chat, thread string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -173,7 +173,7 @@ func (t *topics) open(chat, thread string) {
 	t.keep()
 }
 
-// The topic of the chat a person opened last and what it is called, empty when none is known
+// The topic of the chat a user opened last and what it is called, empty when none is known
 func (t *topics) newest(chat string) (string, string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -210,7 +210,7 @@ func (t *topics) keepFor(chat string, on bool) bool {
 	return true
 }
 
-// Lets go of a topic that is gone, so a topic of its name is made anew the next time one is asked for
+// Lets go of a topic that is gone, so a topic of its name is made again the next time one is asked for
 func (t *topics) forget(chat, thread string) {
 	number, err := strconv.ParseInt(thread, 10, 64)
 	if err != nil {
@@ -227,7 +227,7 @@ func (t *topics) forget(chat, thread string) {
 	t.keep()
 }
 
-// What the topic is called and whether a person named it, as far as the bot knows
+// What the topic is called and whether a user named it, as far as the bot knows
 func (t *topics) of(chat, thread string) (string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -282,7 +282,7 @@ func (b *bot) adopted(chat string, person, sent int64, threaded bool) int64 {
 
 // Whether a message of a direct chat goes on to the host. Where the chat is kept for commands, one outside any topic that is no command,
 // from someone the profile lets in, goes on in the topic its writer opened last, or else they are reminded where to write and it goes no
-// further; a word that starts a chat over says how to start another talk. A profile that has such messages answered in a new topic has
+// further. A word that starts a chat over says how to start another talk. A profile that has such messages answered in a new topic has
 // the host make one
 func (b *bot) lobbied(out *gateway.Message) bool {
 	if out.Chat.Thread != "" || !b.topics.lobby(out.Chat.ID) || strings.HasPrefix(strings.TrimSpace(out.Text), "/") ||
@@ -417,7 +417,7 @@ func (b *bot) ThreadsDirect(gateway.Chat) bool {
 	return b.threaded && b.link.Config.GetBool(telegramconfig.AutoTopic)
 }
 
-// Gives a topic another name, where the profile has topics named after their sessions. A topic a person named keeps its name, as does
+// Gives a topic another name, where the profile has topics named after their sessions. A topic a user named keeps its name, as does
 // one the settings have the bot keep, whose name is how it is found
 func (b *bot) Rename(ctx context.Context, place gateway.Chat, _, to string) error {
 	thread, err := strconv.ParseInt(place.Thread, 10, 64)
@@ -539,8 +539,8 @@ func (b *bot) keepTopics(ctx context.Context) {
 }
 
 // Answers /topic in a direct chat, and in a chat of several people that it works in a direct chat alone. A word that starts a chat over
-// written in a direct chat kept for commands says how to start another talk there; inside one of its topics the host starts the topic's
-// session over, after the person is told how to start another talk beside it
+// written in a direct chat kept for commands says how to start another talk there. Inside one of its topics the host starts the topic's
+// session over, after the user is told how to start another talk beside it
 func (b *bot) Command(ctx context.Context, message gateway.Message) (string, bool) {
 	if marked(message.Chat.Thread) {
 		return "", false
@@ -562,7 +562,7 @@ func (b *bot) Command(ctx context.Context, message gateway.Message) (string, boo
 }
 
 // What /topic does with the words after it: with none it keeps the chat for commands, each talk going on in a topic of its own, after
-// saying what to turn on in BotFather where the bot has no topics, with a picture of where that is, and says how it stands; off has the
+// saying what to turn on in BotFather where the bot has no topics, with a picture of where that is, and says how it stands. Off has the
 // chat answered again, and help says all this
 func (b *bot) topic(ctx context.Context, message gateway.Message, rest string) string {
 	place := message.Chat
@@ -645,7 +645,7 @@ func bound(listed []gateway.Resumable) string {
 		"takes that session up here, and /resume lists those this topic can take up."
 }
 
-// What /topic says in the main chat of the person's earlier sessions a topic can take up, the one last written in first: up to ten, each
+// What /topic says in the main chat of the user's earlier sessions a topic can take up, the one last written in first: up to ten, each
 // with its title, its id and the start of the last thing said there, none another chat talks to or the main chat holds, and how to take
 // one up
 func restorable(listed []gateway.Resumable) string {
@@ -706,7 +706,7 @@ func (b *bot) system(ctx context.Context, place gateway.Chat) {
 	}
 }
 
-// Shows the person where BotFather keeps the settings of threads, at most once in a while for each chat
+// Shows the user where BotFather keeps the settings of threads, at most once in a while for each chat
 func (b *bot) picture(ctx context.Context, place gateway.Chat) {
 	b.topics.mu.Lock()
 	last := b.topics.shown[place.ID]

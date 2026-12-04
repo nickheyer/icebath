@@ -60,7 +60,7 @@ type Command struct {
 	Name string
 	// What it does, for listings
 	Description string
-	// Name it loads by: a namespaced skill's qualified name or a skill's folder; the bundle's skills for a bundle
+	// Name it loads by: a namespaced skill's qualified name or a skill's folder. The bundle's skills for a bundle
 	Identifier string
 	// Skills of a bundle, none for a skill
 	Skills []string
@@ -82,7 +82,7 @@ func (s *Scope) Commands(taken Taken) map[string]Command {
 		if e.Status != Unique {
 			continue
 		}
-		// The file as it is now, read again only once its size or time moved; one that is not UTF-8 gives no command
+		// The file as it is now, read again only once its size or time moved. One that is not UTF-8 gives no command
 		file, ok := readSkill(e.Path)
 		if !ok || !file.strict {
 			continue
@@ -112,14 +112,14 @@ func (s *Scope) Commands(taken Taken) map[string]Command {
 		if taken != nil && taken(slug) {
 			if s.registry.first("collides\x00" + slug) {
 				log.Warn().Str("skill", name).Str("command", "/"+slug).
-					Msg("skills: a skill's slash command collides with one of icebath's own, so it is not registered")
+					Msg("skills: a skill's slash command collides with a built-in command, so it is not registered")
 			}
 			continue
 		}
 		if prior, ok := commands[slug]; ok {
 			if s.registry.first("claimed\x00" + slug + "\x00" + name) {
 				log.Warn().Str("skill", name).Str("command", "/"+slug).Str("kept", prior.Name).
-					Msg("skills: a skill's slash command is claimed by another skill; the first is kept")
+					Msg("skills: a skill's slash command is claimed by another skill, keeping the first")
 			}
 			continue
 		}
@@ -503,7 +503,7 @@ func (s *Scope) AutoLoaded(ctx context.Context) (string, []string, []string) {
 	return strings.Join(parts, "\n\n"), names, missing
 }
 
-// A message that loads skills as the user typed it: the slash command and its instruction joined by the separator; false for any other
+// A message that loads skills as the user typed it: the slash command and its instruction joined by the separator. false for any other
 // text. A session's title and transcript show this in place of the message
 func Describe(content, separator string) (string, bool) {
 	if strings.HasPrefix(content, autoLoadPrefix) {
@@ -534,7 +534,7 @@ func Describe(content, separator string) (string, bool) {
 	return "", false
 }
 
-// The user's instruction of a message that loads skills, the text itself for any other message; false for one with no instruction
+// The user's instruction of a message that loads skills, the text itself for any other message. false for one with no instruction
 func Instruction(content string) (string, bool) {
 	if !strings.HasPrefix(content, invokedPrefix) {
 		return content, true
@@ -548,7 +548,7 @@ func Instruction(content string) (string, bool) {
 	return "", false
 }
 
-// Text after a marker up to a stop, stripped; false when the marker is not there or the span is blank
+// Text after a marker up to a stop, stripped. false when the marker is not there or the span is blank
 func between(content, marker, stop string, last bool) (string, bool) {
 	at := strings.Index(content, marker)
 	if last {

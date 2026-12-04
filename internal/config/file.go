@@ -38,12 +38,12 @@ type layer interface {
 	load() error
 	// Saves the value under the key, nil removing the key and everything under it
 	set(key keyPath, value any) error
-	// Gives the name at the end of the key another name, keeping all it holds as it holds it; nothing for a key it holds nothing under. Where
-	// the place takes names in any case, to may spell the same name otherwise
+	// Gives the name at the end of the key another name, keeping all it holds as it holds it. Nothing for a key it holds nothing under.
+	// Where the place takes names in any case, to may spell the same name otherwise
 	rename(key keyPath, to string, place *declared) error
 	// Why a write can't be saved now, such as a file that does not read or parse, nil when it can
 	writable() error
-	// Where its writes go, as a person reads it
+	// Where its writes go, as a user reads it
 	where() string
 	// Level of Remote Config that locks the key, empty when none does
 	locked(key keyPath) string
@@ -96,12 +96,12 @@ func (s *stoodLayer) stand() *stoodLayer {
 	return s
 }
 
-// Stream the warnings about the settings go to besides the log, as the person at the terminal reads them: a config file that does not read
+// Stream the warnings about the settings go to besides the log, as the user at the terminal reads them: a config file that does not read
 // or parse, an administrator's file Remote Config ignores
 var NoticeOut io.Writer = os.Stderr
 
-// Gives a warning about the file of settings at the path to the person, and to the log as a record the terminal never shows: through the
-// teller once one is named, so it reaches the window of every profile, else on the terminal
+// Gives a warning about the file of settings at the path to the user, and to the log as a record the terminal never shows: through the
+// teller once one is named, so it reaches the window of every profile, otherwise on the terminal
 func (c *core) tell(notice, record, path string) {
 	c.toldMu.Lock()
 	teller := c.teller
@@ -114,7 +114,7 @@ func (c *core) tell(notice, record, path string) {
 	log.Warn().Bool(logx.Told, true).Str("path", path).Msg(record)
 }
 
-// Names how the warnings about the settings files reach the person from now on, such as a broken config.yaml found while a window runs:
+// Names how the warnings about the settings files reach the user from now on, such as a broken config.yaml found while a window runs:
 // the windows show it rather than the terminal they draw over
 func (c *Config) Telling(teller func(text string)) {
 	c.toldMu.Lock()
@@ -122,7 +122,7 @@ func (c *Config) Telling(teller func(text string)) {
 	c.teller = teller
 }
 
-// Version of a file as reads compare it, as fsx.Version stamps it; empty when it is not there
+// Version of a file as reads compare it, as fsx.Version stamps it. Empty when it is not there
 func version(path string) string {
 	return fsx.Version(path)
 }
@@ -139,16 +139,16 @@ func versions(paths ...string) (string, bool) {
 }
 
 // config.yaml of one scope, read again whenever its version changes: one stat for each read of a setting, as reads cache by the version of
-// the file. A read that fails keeps what the last good read gave, else the newest good copy kept beside the file, and says why once for
-// each version of the file. A write changes the file where the change is and keeps the rest as the person wrote it
+// the file. A read that fails keeps what the last good read gave, otherwise the newest good copy kept beside the file, and says why once
+// for each version of the file. A write changes the file where the change is and keeps the rest as the user wrote it
 type fileLayer struct {
 	core *core
 	path string
 	mu   sync.RWMutex
-	// Held by one goroutine's writes at a time, together with the lock beside the file (batch.go); a write nested inside another write of
+	// Held by one goroutine's writes at a time, together with the lock beside the file (batch.go). A write nested inside another write of
 	// the same goroutine joins it
 	writing sync.Mutex
-	// Goroutine that holds writing, how many of its writes hold it now, and the release of the lock beside the file; under owning
+	// Goroutine that holds writing, how many of its writes hold it now, and the release of the lock beside the file. Under owning
 	owning sync.Mutex
 	owner  uint64
 	depth  int
@@ -175,7 +175,7 @@ func newFile(c *core, path string) *fileLayer {
 	return &fileLayer{core: c, path: path, tree: map[string]any{}}
 }
 
-// Document of YAML text and the settings it holds, every name as the text spells it; an error saying why it does not parse to a mapping
+// Document of YAML text and the settings it holds, every name as the text spells it. An error saying why it does not parse to a mapping
 func parse(data []byte) (*yaml.Node, map[string]any, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -348,7 +348,7 @@ func (f *fileLayer) reread() {
 	f.broken(err)
 }
 
-// Falls back from a read that failed and tells the person once for this version of the file, keeping a copy of a broken one
+// Falls back from a read that failed and tells the user once for this version of the file, keeping a copy of a broken one
 func (f *fileLayer) broken(err error) {
 	fallback := "last-known-good"
 	if !f.good {
@@ -374,7 +374,7 @@ func (f *fileLayer) warn(err error, fallback string) {
 	f.core.tell(fmt.Sprintf("⚠ %s\n  The error: %s.", message, details(err)), message+" The error: "+details(err)+".", f.path)
 }
 
-// The file as it is on disk now, under f.mu: its text, its document and the settings it holds; nothing for a file that is not there, the
+// The file as it is on disk now, under f.mu: its text, its document and the settings it holds. Nothing for a file that is not there, the
 // refusal of one that does not read or parse rather than replacing it
 func (f *fileLayer) onDisk() ([]byte, *yaml.Node, map[string]any, error) {
 	data, err := os.ReadFile(f.path)
@@ -408,8 +408,8 @@ func (f *fileLayer) set(key keyPath, value any) error {
 	return f.amend(keyPath{}, key, value, nil)
 }
 
-// Saves the value as set does while the file on disk keeps the table at within, writing nothing once that table is gone; always for no
-// within. The file is changed where the key is and kept as the person wrote it elsewhere, with every name the schema declares spelled as
+// Saves the value as set does while the file on disk keeps the table at within, writing nothing once that table is gone. Always for no
+// within. The file is changed where the key is and kept as the user wrote it elsewhere, with every name the schema declares spelled as
 // declared
 func (f *fileLayer) amend(within, key keyPath, value any, declares *declared) error {
 	f.mu.Lock()
@@ -451,7 +451,7 @@ func (f *fileLayer) amend(within, key keyPath, value any, declares *declared) er
 }
 
 // Gives the entry under the key another name in the file as it is on disk now, in place: its place among the names beside it, its comments,
-// its formatting, its anchor and every reference in it stay as the person wrote them, and so does the rest of the file. A file that does
+// its formatting, its anchor and every reference in it stay as the user wrote them, and so does the rest of the file. A file that does
 // not read or parse is refused rather than replaced, and a key the file holds nothing under leaves it as it is
 func (f *fileLayer) rename(key keyPath, to string, place *declared) error {
 	f.mu.Lock()
@@ -522,7 +522,7 @@ func osError(err error) bool {
 	return errors.As(err, &pathErr) || errors.As(err, &linkErr) || errors.As(err, &sysErr) || errors.As(err, &errno)
 }
 
-const fixPerms = "Fix the permissions of the file, or move the file aside."
+const fixPerms = "Fix the file's permissions, or move the file away."
 
 func readFix(err error) string {
 	if errors.Is(err, fs.ErrPermission) {
@@ -531,12 +531,12 @@ func readFix(err error) string {
 	return "Try again, and check the file in Settings files in /settings if it keeps failing."
 }
 
-// What a person reads about a config file that does not read or parse: what icebath runs on meanwhile and how to fix it
+// What a user reads about a config file that does not read or parse: what icebath runs on meanwhile and how to fix it
 func parseFailure(path string, err error, fallback string) string {
 	meanwhile := map[string]string{
 		"last-known-good":        "Until it is fixed, icebath uses the settings it had before the edit, so recent changes have no effect.",
 		"last-known-good-backup": "Until it is fixed, icebath uses the last settings that worked, so recent changes have no effect.",
-		"refuse-write":           "Nothing was saved, so the file is as it was.",
+		"refuse-write":           "Nothing was saved, so the file is unchanged.",
 	}[fallback]
 	if meanwhile == "" {
 		meanwhile = "Until it is fixed, icebath uses the default settings, so none of your saved settings have an effect."

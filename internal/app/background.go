@@ -15,7 +15,7 @@ import (
 // gives itself, which the first frame of the next run in it is drawn for until it answers
 const backgroundsFile = "terminal-backgrounds.json"
 
-// Name of the terminal program the app runs in, as the file keeps it: what TERM_PROGRAM says, else TERM
+// Name of the terminal program the app runs in, as the file keeps it: what TERM_PROGRAM says, otherwise TERM
 func terminalName() string {
 	return cmp.Or(os.Getenv("TERM_PROGRAM"), os.Getenv("TERM"), "terminal")
 }
@@ -49,6 +49,6 @@ func (a *App) rememberBackground(dark bool) {
 		return nil
 	})
 	if err != nil {
-		log.Debug().Err(err).Msg("The background of the terminal was not kept for the next start")
+		log.Debug().Err(err).Msg("The terminal background color was not saved for the next start")
 	}
 }

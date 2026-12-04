@@ -36,12 +36,12 @@ type Options struct {
 	Port int
 	// Longest one command of a step may take, and the longest wait for the started app to answer
 	Timeout, ReadyTimeout time.Duration
-	// Told what the run does now, such as the command a step runs; nil to tell nothing
+	// Told what the run does now, such as the command a step runs. nil to tell nothing
 	Doing func(text string)
 	// Asked of every command the run is to start before the first of them starts: why it may not run, nil when it may. nil lets every
-	// one run, as for a person who asked for the run themselves
+	// one run, as for a user who asked for the run themselves
 	Allow func(command string) error
-	// Why the recipe may not be saved at the path, empty when it may; nil lets it be saved anywhere
+	// Why the recipe may not be saved at the path, empty when it may. nil lets it be saved anywhere
 	Unwritable func(path string) string
 }
 
@@ -69,7 +69,7 @@ type Report struct {
 	Result   *recipes.Result
 }
 
-// Whether every step passed and the app, when it was started, answered; a run that only worked out the recipe passes
+// Whether every step passed and the app, when it was started, answered. A run that only worked out the recipe passes
 func (r *Report) OK() bool { return r.Result == nil || r.Result.OK() }
 
 // A name given to a run for a step that is none of those it may take, said to whoever named it
@@ -88,7 +88,7 @@ func (e *NotFolderError) Error() string { return e.Path + " is not a folder." }
 type NoRecipeError struct{ Root string }
 
 func (e *NoRecipeError) Error() string {
-	return e.Root + " holds no project that icebath recognizes. Write a recipe of your own in " + recipes.ManifestPath(e.Root) + "."
+	return e.Root + " is not a project type that icebath recognizes. Write your own recipe in " + recipes.ManifestPath(e.Root) + "."
 }
 
 // Works out the recipe of the project in the folder, or reads its saved one, saving it when asked, then runs its steps and records the run
@@ -111,7 +111,7 @@ func Run(ctx context.Context, env Env, path string, o Options) (*Report, error) 
 	doing("Reading the recipe")
 	recipe, source, err := recipes.LoadOrDetect(root)
 	if err != nil {
-		return nil, errors.New("Could not read the recipe of the project. " + strs.Full(err.Error()))
+		return nil, errors.New("Could not read the project's recipe. " + strs.Full(err.Error()))
 	}
 	if recipe == nil {
 		return nil, &NoRecipeError{Root: root}
@@ -199,7 +199,7 @@ func merge(root string, recipe *recipes.Recipe) {
 	}
 }
 
-// Records the run as evidence for the project's workspace, a partial one as targeted; a ledger that fails leaves the run as it is
+// Records the run as evidence for the project's workspace, a partial one as targeted. A ledger that fails leaves the run as it is
 func record(ctx context.Context, env Env, root string, recipe *recipes.Recipe, result *recipes.Result, partial bool) {
 	var tails []string
 	for _, p := range result.Phases {
@@ -221,7 +221,7 @@ func record(ctx context.Context, env Env, root string, recipe *recipes.Recipe, r
 	env.Ledger.Verify(ctx, env.Config, root, env.Session, result.OK(), scope, strings.Join(tails, "\n"))
 }
 
-// Word a person reads a step as, such as Setup for bootstrap
+// Word a user reads a step as, such as Setup for bootstrap
 func Word(step string) string {
 	switch step {
 	case "bootstrap":
@@ -232,7 +232,7 @@ func Word(step string) string {
 	return step
 }
 
-// How a step went, as a person reads it
+// How a step went, as a user reads it
 func Outcome(ok, timedOut bool) string {
 	switch {
 	case ok:
@@ -248,7 +248,7 @@ func Source(manifest bool) string {
 	if manifest {
 		return "read from .icebath/environment.json"
 	}
-	return "worked out from the files of the project"
+	return "detected from the project's files"
 }
 
 // What a recipe is of, the folder of its project when one is given, and where it came from, in words, such as Go project in ~/code/app,
@@ -266,7 +266,7 @@ func Took(seconds float64) string {
 	return strs.Span(time.Duration(seconds * float64(time.Second)).Round(100 * time.Millisecond))
 }
 
-// Whether the started app answered at the address, in a sentence: the status it answered with, else the last failure to reach it
+// Whether the started app answered at the address, in a sentence: the status it answered with, otherwise the last failure to reach it
 func Answered(url string, ready bool, status int32, failure string) string {
 	switch {
 	case ready:

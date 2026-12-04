@@ -161,7 +161,7 @@ func (c counted) Sections(values *config.Config) []config.Section {
 	return moving{}.Sections(values)
 }
 
-// One reading of many keys makes the sections that come and go once, and reads through them what reading each key anew reads
+// One reading of many keys makes the sections that come and go once, and reads through them what reading each key again reads
 func TestReadingMakesSectionsOnce(t *testing.T) {
 	cfg, dir := setup(t)
 	cfg.Register(config.Sections{{Key: "items", Title: "Items"}})
@@ -278,7 +278,7 @@ func TestReadingMakesSectionsOnce(t *testing.T) {
 	if reading.GetInt("items.two.size") != 8 || reading.GetInt("items.one.size") != 9 {
 		t.Fatal("a read after a write through the reading does not read the settings again")
 	}
-	// A reading of a reading something was written through makes its sections anew, as does the listing of its sections
+	// A reading of a reading something was written through makes its sections again, as does the listing of its sections
 	before := made
 	if got := reading.Reading().GetInt("items.two.size"); got != 8 || made != before+1 {
 		t.Fatalf("a reading of a reading written through reads %d, the sections made %d times for it", got, made-before)

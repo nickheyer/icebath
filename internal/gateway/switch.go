@@ -20,7 +20,7 @@ const (
 	recapLimit   = 600
 )
 
-// Word after /resume that lists every session of the profile, for a person who may approve others
+// Word after /resume that lists every session of the profile, for a user who may approve others
 const everySession = "all"
 
 // Whether the sessions of the chat are those of every thread of it, as a chat of one person on an app with SharedThreads has them
@@ -29,7 +29,7 @@ func whole(link *Link, r *route) bool {
 }
 
 // Sessions the chat talked to before, the one last written in first: those of the same app, chat and thread, the thread left aside where
-// the chat's sessions are those of every thread of it, and of the same person where the chat is one person's or keeps people apart. Asked
+// the chat's sessions are those of every thread of it, and of the same person where the chat is one user's or keeps people apart. Asked
 // for every one, the sessions of the whole profile, whatever they were started on
 func (g *Gateway) earlier(ctx context.Context, link *Link, store sessions.Store, r *route, every bool) ([]*sessionsv1.Session, error) {
 	filter := &sessionsv1.Filter{Profile: r.Profile, Limit: earlierShown}
@@ -54,8 +54,8 @@ func (g *Gateway) earlier(ctx context.Context, link *Link, store sessions.Store,
 	return out, nil
 }
 
-// Sessions /resume goes back to as a person completes its line, the one last written in first, at most earlierShown: those the chat a chat
-// app's session talks in went to before, else the sessions of the profile, none that a summary ended
+// Sessions /resume goes back to as a user completes its line, the one last written in first, at most earlierShown: those the chat a chat
+// app's session talks in went to before, otherwise the sessions of the profile, none that a summary ended
 func (g *Gateway) Resumable(ctx context.Context, cfg *config.Config, session string) ([]Resumable, error) {
 	store, err := g.store(cfg)
 	if err != nil {
@@ -106,7 +106,7 @@ func (g *Gateway) Resume(ctx context.Context, cfg *config.Config, session, argum
 	return g.back(ctx, link, r, agent, from, strings.TrimSpace(argument))
 }
 
-// The sessions the chat can go back to, or the chat going back to the one the argument names, as the person who wrote asked
+// The sessions the chat can go back to, or the chat going back to the one the argument names, as the user who wrote asked
 func (g *Gateway) back(ctx context.Context, link *Link, r *route, agent Agent, from Person, argument string) error {
 	store, err := g.store(link.Config)
 	if err != nil {
@@ -115,7 +115,7 @@ func (g *Gateway) back(ctx context.Context, link *Link, r *route, agent Agent, f
 	every := false
 	if first, rest, _ := strings.Cut(argument, " "); strings.EqualFold(first, everySession) {
 		if !g.approver(link, r, from) {
-			g.brief(ctx, link, r, "Only an approver sees every session, in a chat of their own with the bot. Type /resume to see the sessions of this chat.")
+			g.brief(ctx, link, r, "Only an approver can list every session, and only in a direct chat with the bot. Type /resume to see this chat's sessions.")
 			return nil
 		}
 		every, argument = true, strings.TrimSpace(rest)
@@ -158,15 +158,15 @@ func (g *Gateway) back(ctx context.Context, link *Link, r *route, agent Agent, f
 		return err
 	}
 	if err := agent.Leave(ctx, current, target.GetId(), sessions.EndSwitch); err != nil && !errors.Is(err, sessions.ErrNotFound) {
-		link.Log().Warn().Str("session", current).Err(err).Msg("The session a chat left did not end cleanly")
+		link.Log().Warn().Str("session", current).Err(err).Msg("A chat's previous session did not end cleanly")
 	}
 	g.followed(link, r, true)
-	g.tell(ctx, link, r, "This chat goes on in "+titled(target)+"."+g.recap(ctx, store, target.GetId()))
+	g.tell(ctx, link, r, "This chat continues in "+titled(target)+"."+g.recap(ctx, store, target.GetId()))
 	return nil
 }
 
-// The session an answer to /resume names: the one at a number of the list shown, else the one a title or an id names among the sessions
-// the one who wrote may go back to; or what to tell them when it names none of those
+// The session an answer to /resume names: the one at a number of the list shown, otherwise the one a title or an id names among the
+// sessions the one who wrote may go back to. Or what to tell them when it names none of those
 func (g *Gateway) pick(ctx context.Context, link *Link, store sessions.Store, r *route, from Person, listed []*sessionsv1.Session,
 	argument string) (*sessionsv1.Session, string) {
 	if n, err := strconv.Atoi(argument); err == nil && len(argument) <= 3 {
@@ -182,15 +182,15 @@ func (g *Gateway) pick(ctx context.Context, link *Link, store sessions.Store, r 
 	}
 	found, err := store.Resolve(ctx, r.Profile, argument)
 	if err != nil || found == nil {
-		return nil, "No session of this chat is called " + argument + ". Type /resume to see those there are."
+		return nil, "This chat has no session called " + argument + ". Type /resume to list them."
 	}
-	// A session of another chat or of the terminal is only an approver's to take over; one of another thread of a chat whose sessions are
+	// A session of another chat or of the terminal is only an approver's to take over. One of another thread of a chat whose sessions are
 	// those of every thread of it is the chat's own
 	peer := g.peer(r)
 	own := sessions.Surface(found) == strings.ToLower(r.Platform) && found.GetPeer().GetChatId() == peer.GetChatId() &&
 		(whole(link, r) || found.GetPeer().GetThreadId() == peer.GetThreadId()) && (peer.GetUserId() == "" || found.GetPeer().GetUserId() == peer.GetUserId())
 	if !own && !g.approver(link, r, from) {
-		return nil, "No session of this chat is called " + argument + ". Type /resume to see those there are."
+		return nil, "This chat has no session called " + argument + ". Type /resume to list them."
 	}
 	return found, ""
 }
@@ -222,7 +222,7 @@ func listing(listed []*sessionsv1.Session, current string, every bool, held func
 	if every {
 		b.WriteString("Your sessions, the one last written in first:\n")
 	} else {
-		b.WriteString("Sessions of this chat, the one last written in first:\n")
+		b.WriteString("This chat's sessions, most recent first:\n")
 	}
 	for i, session := range listed {
 		fmt.Fprintf(&b, "%d. %s, %s", i+1, titled(session), strs.Count(int(session.GetMessages()), "message"))
@@ -273,9 +273,9 @@ type Resumable struct {
 	Current, Held bool
 }
 
-// The sessions the person can go back to with /resume in the chat of the connection's app, the one last written in first, as /resume lists
-// them there: on an app with SharedThreads, those of every thread of the person's chat. For an app that lists them its own way, such as
-// with the status of a command of its own; none for a connection no host keeps
+// The sessions the user can go back to with /resume in the chat of the connection's app, the one last written in first, as /resume lists
+// them there: on an app with SharedThreads, those of every thread of the user's chat. For an app that lists them its own way, such as
+// with the status of a command of its own. None for a connection no host keeps
 func (l *Link) Resumable(ctx context.Context, chat Chat, person Person) ([]Resumable, error) {
 	g := l.host
 	if g == nil {

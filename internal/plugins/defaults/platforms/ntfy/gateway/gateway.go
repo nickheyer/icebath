@@ -43,17 +43,17 @@ const ownTag = "icebath"
 func hint(markdown bool) string {
 	shown := "Markdown renders in the ntfy app: bold, italic, lists, links and code."
 	if !markdown {
-		shown = "Notifications show plain text, so write no Markdown."
+		shown = "Notifications show plain text, so do not write Markdown."
 	}
 	return "You are on ntfy, where each reply arrives as a push notification on a phone. " + shown + " Keep replies short. To send a " +
-		"file, put MEDIA:/absolute/path on a line of its own, and it is attached to a notification."
+		"file, put MEDIA:/absolute/path on its own line, and it is attached to a notification."
 }
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:    ntfyconfig.Name,
 		Title:   "ntfy",
-		About:   "A topic of an ntfy server",
+		About:   "An ntfy server topic",
 		Limit:   messageLimit,
 		Measure: markup.Bytes,
 		Hint:    hint(true),
@@ -140,10 +140,10 @@ func (t *topic) open(ctx context.Context) (io.ReadCloser, error) {
 		response.Body.Close()
 		switch response.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
-			return nil, &wire.Fatal{Err: fmt.Errorf("The ntfy server does not let you read the topic %s. Put the token of an account that "+
-				"may into Token in /settings ntfy.", t.name)}
+			return nil, &wire.Fatal{Err: fmt.Errorf("The ntfy server does not let you read the topic %s. Put a token from an account with "+
+				"access into Token in /settings ntfy.", t.name)}
 		case http.StatusNotFound:
-			return nil, &wire.Fatal{Err: fmt.Errorf("The ntfy server at %s has no topic %s. Check the address of the server and the topic "+
+			return nil, &wire.Fatal{Err: fmt.Errorf("The ntfy server at %s has no topic %s. Check the server address and the topic "+
 				"in /settings ntfy.", t.server, t.name)}
 		}
 		return nil, fmt.Errorf("The ntfy server answered %s for the topic %s, so it is read again after a wait.", response.Status, t.name)
@@ -167,7 +167,7 @@ func (t *topic) read(ctx context.Context, stream io.ReadCloser) {
 		}
 		for {
 			failed++
-			t.link.Log().Warn().Err(err).Msg("The stream of the ntfy topic fell")
+			t.link.Log().Warn().Err(err).Msg("The ntfy topic stream dropped")
 			if !wire.Sleep(ctx, wire.Backoff(failed, time.Minute)) {
 				return
 			}
@@ -286,8 +286,8 @@ func (t *topic) notify(ctx context.Context, to, text string, silent bool, file *
 	var posted event
 	if err := wire.Do(t.client, request, &posted); err != nil {
 		if failed, ok := errors.AsType[*wire.Error](err); ok && (failed.Status == http.StatusForbidden || failed.Status == http.StatusUnauthorized) {
-			return "", gateway.Refuse(fmt.Errorf("The ntfy server does not let you publish to the topic %s. Put the token of an account "+
-				"that may into Token in /settings ntfy.", to))
+			return "", gateway.Refuse(fmt.Errorf("The ntfy server does not let you publish to the topic %s. Put a token from an account "+
+				"with access into Token in /settings ntfy.", to))
 		}
 		return "", err
 	}

@@ -20,11 +20,11 @@ import (
 const childLimit = 20
 
 // Has the helper model of task splitting break the triage task into a small graph of tasks, each given to the profile whose description
-// fits it, the task itself waiting on them in todo as the plan its owner wakes to once they are done; a task that is one piece of work is
-// written up as Specify does, and given to the profile the model picks when it has none. The helper session runs as the planner profile
-// of the settings, else the default, which is also the author when none is given. The owner is that planner when the settings name one,
-// else the task's own profile, else the profile the session ran as; a task of the split the model routes to no profile of this computer
-// goes to the default profile of the settings, else the task's own profile, else that same profile
+// fits it, the task itself waiting on them in todo as the plan its owner wakes to once they are done. A task that is one piece of work is
+// written up as Specify does, and given to the profile the model picks when it has none. The helper session runs as the planner profile of
+// the settings, otherwise the default, which is also the author when none is given. The owner is that planner when the settings name one,
+// otherwise the task's own profile, otherwise the profile the session ran as. A task of the split the model routes to no profile of this
+// computer goes to the default profile of the settings, otherwise the task's own profile, otherwise that same profile
 func (t *Triage) Decompose(ctx context.Context, store *board.Store, id, author string) Outcome {
 	task, reason := t.waiting(ctx, store, id)
 	if reason != "" {
@@ -62,7 +62,7 @@ func (t *Triage) single(ctx context.Context, store *board.Store, task board.Task
 	title, body = strs.Head(title, titleLimit), clamp(body, bodyLimit)
 	if task.Assignee == "" {
 		picked, _ := reply["assignee"].(string)
-		// Given only while it still waits in triage for nobody, as a person may have taken it on while the helper model wrote
+		// Given only while it still waits in triage for nobody, as a user may have taken it on while the helper model wrote
 		if now, err := store.Task(ctx, task.ID); err == nil && now.Status == board.Triage && now.Assignee == "" {
 			if _, err := store.Assign(ctx, task.ID, pick(known, fallback, picked), by, kanbanconfig.DecomposeTask); err != nil {
 				return Outcome{Task: task.ID, Reason: failed(err, "task moved out of triage before promotion")}
@@ -76,7 +76,7 @@ func (t *Triage) single(ctx context.Context, store *board.Store, task board.Task
 }
 
 // Makes the tasks of the split the reply lays out, each given to the profile it picks when that is one of this computer and to the
-// fallback else, the task waiting on them in todo under its owner; they move on at once when the settings start the subtasks of a split
+// fallback else, the task waiting on them in todo under its owner. They move on at once when the settings start the subtasks of a split
 func (t *Triage) fanout(ctx context.Context, store *board.Store, task board.Task, reply map[string]any, known map[string]bool, fallback,
 	owner, by string) Outcome {
 	listed, _ := reply["tasks"].([]any)
@@ -102,7 +102,7 @@ func (t *Triage) fanout(ctx context.Context, store *board.Store, task board.Task
 		chosen := pick(known, fallback, picked)
 		if picked = strings.TrimSpace(picked); picked != "" && picked != chosen {
 			log.Info().Str("board", store.Slug()).Str("task", task.ID).Int("child", i).Str("picked", picked).Str("profile", chosen).
-				Msg("A task of a split names no profile of this computer, so it goes to the fallback profile")
+				Msg("A split task has no local profile, so it goes to the fallback profile")
 		}
 		children = append(children, board.Child{Title: strs.Head(title, titleLimit), Body: clamp(strings.TrimSpace(body), bodyLimit),
 			Assignee: chosen, Parents: parents(item["parents"], i, len(listed))})
@@ -111,18 +111,18 @@ func (t *Triage) fanout(ctx context.Context, store *board.Store, task board.Task
 	if err != nil {
 		if cyclic(children) {
 			log.Info().Str("board", store.Slug()).Str("task", task.ID).Err(err).
-				Msg("The board did not take the split of a triage task, whose tasks wait on each other in a loop")
+				Msg("The board rejected a triage task's split because its tasks depend on each other in a loop")
 			return Outcome{Task: task.ID, Reason: "DB rejected graph: " + strs.Line(err.Error())}
 		}
 		reason := failed(err, "task already decomposed or moved out of triage")
 		log.Warn().Str("board", store.Slug()).Str("task", task.ID).Str("reason", reason).
-			Msg("The board did not take the split of a triage task")
+			Msg("The board rejected a triage task's split")
 		return Outcome{Task: task.ID, Reason: reason}
 	}
 	return Outcome{Task: task.ID, OK: true, Reason: fmt.Sprintf("decomposed into %d children", len(ids)), Children: ids}
 }
 
-// Indexes of the other tasks of the split one waits on, as the reply lists them, each once; any that is no whole number naming another
+// Indexes of the other tasks of the split one waits on, as the reply lists them, each once. Any that is no whole number naming another
 // task of the split is left out
 func parents(value any, self, count int) []int {
 	listed, _ := value.([]any)

@@ -21,12 +21,12 @@ import (
 // Rows of scrollback a terminal window keeps when no setting names a count
 const DefaultScrollback = 10000
 
-// Changes of what cards show counted so far: a card drawn again reads what it shows from its spec anew only once the count moved since
+// Changes of what cards show counted so far: a card drawn again reads what it shows from its spec again only once the count moved since
 // it last read it, so a frame that only moves a spinner or draws a card again beside another reads and measures nothing
 var news atomic.Uint64
 
-// Counts a change of what cards show, so each card reads what it shows anew the next time it is drawn. The cards count every message they
-// take but their own cursor and scroll moving; a card of another package calls it when it changes, on a message no card of this package
+// Counts a change of what cards show, so each card reads what it shows again the next time it is drawn. The cards count every message they
+// take but their own cursor and scroll moving. A card of another package calls it when it changes, on a message no card of this package
 // takes, something the cards show
 func Stir() { news.Add(1) }
 
@@ -83,7 +83,7 @@ type Env struct {
 	// Styles this app draws with: those of the kit and the ones the profile and its extensions bring, kept for this app alone
 	Styles *theme.Set
 	// Variables the shells of terminal windows run with over this process's own as KEY=value, such as the folder and profile the window runs
-	// on as it starts the shell, so an icebath started in one works on the same profile; nil for none
+	// on as it starts the shell, so an icebath started in one works on the same profile. nil for none
 	ShellEnv func() []string
 	// Terminal graphics as probed, what the terminal draws and how big its cells are, and the one picture element every card draws a
 	// picture with (gfx.Picture)
@@ -92,7 +92,7 @@ type Env struct {
 	Send func(tea.Msg)
 }
 
-// Program a terminal window starts: the command line the settings name, else the shell of the system, which is looked for on the disk
+// Program a terminal window starts: the command line the settings name, otherwise the shell of the system, which is looked for on the disk
 // the first time it is asked for
 func (e *Env) Shell() term.Command {
 	if own, named := e.OwnShell(); named {

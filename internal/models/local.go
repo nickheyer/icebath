@@ -161,7 +161,7 @@ type verdict struct {
 	at   time.Time
 }
 
-// Kind of local server at the address, found by the endpoints only it answers: lm-studio, ollama, llamacpp or vllm; empty for a known
+// Kind of local server at the address, found by the endpoints only it answers: lm-studio, ollama, llamacpp or vllm. Empty for a known
 // provider's host or when none answers
 func (m *Models) ServerType(ctx context.Context, cfg *config.Config, base, key string) string {
 	normalized := ipv4(strings.TrimRight(strings.TrimSpace(base), "/"))
@@ -310,7 +310,7 @@ func (m *Models) ollamaShow(ctx context.Context, cfg *config.Config, model, base
 	})
 }
 
-// Window an Ollama server on this machine runs the model with, its Modelfile's num_ctx before its weights' most; false when the server
+// Window an Ollama server on this machine runs the model with, its Modelfile's num_ctx before its weights' most. false when the server
 // is no Ollama or doesn't answer
 func (m *Models) OllamaWindow(ctx context.Context, cfg *config.Config, model, base, key string) (int, bool) {
 	bare, root := bareModel(m, model), serverRoot(base)
@@ -357,7 +357,7 @@ func (m *Models) OllamaThinks(ctx context.Context, cfg *config.Config, model, ba
 	return answer == 2, answer > 0
 }
 
-// Whether an Ollama server's model sees images, and whether the server said: its capabilities, else a vision block in its weights
+// Whether an Ollama server's model sees images, and whether the server said: its capabilities, otherwise a vision block in its weights
 func (m *Models) OllamaVision(ctx context.Context, cfg *config.Config, route provider.Route) (bool, bool) {
 	bare := bareModel(m, route.Model)
 	if bare == "" || route.BaseURL == "" || m.ServerType(ctx, cfg, route.BaseURL, route.APIKey) != "ollama" {
@@ -486,7 +486,7 @@ func (m *Models) localWindow(ctx context.Context, cfg *config.Config, model, bas
 	})
 }
 
-// Window llama.cpp allocated, from its props for the model or as a whole, else the --ctx-size its router launched the model with
+// Window llama.cpp allocated, from its props for the model or as a whole, otherwise the --ctx-size its router launched the model with
 func llamacppWindow(get func(string) (*answer, error), root, model string) (int, bool, error) {
 	for _, path := range []string{"/props?model=" + url.QueryEscape(model) + "&autoload=false", "/props"} {
 		reply, err := get(root + path)
@@ -544,7 +544,7 @@ func bareModel(m *Models, model string) string {
 	return model
 }
 
-// Kind of provider an address belongs to: the kind claiming its host, else the kind whose base URL has that host; empty for none
+// Kind of provider an address belongs to: the kind claiming its host, otherwise the kind whose base URL has that host. Empty for none
 func (m *Models) Kind(base string) string {
 	plugins := m.providers.Plugins()
 	m.mu.Lock()

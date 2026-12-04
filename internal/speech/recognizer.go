@@ -8,11 +8,11 @@ type Recognizer struct {
 	Name  string
 	Title string
 	About string
-	// Short name the voice requirements show it by, such as Groq or command: name; the title when empty
+	// Short name the voice requirements show it by, such as Groq or command: name. The title when empty
 	Label string
 	// What the log names it by when no local engine is installed and it transcribes in their place, such as Groq Whisper API
 	Detected string
-	// Warning logged when stt.provider names it and neither it nor its fallback can transcribe; empty logs its reason after the name
+	// Warning logged when stt.provider names it and neither it nor its fallback can transcribe. Empty logs its reason after the name
 	Warning string
 	// Info logged when its fallback transcribes in its place, nothing logged when empty
 	Instead string
@@ -41,9 +41,9 @@ type Recognizer struct {
 	Transcribe func(ctx context.Context, job *Job, path string, hints Hints) Transcript
 	// Live session of the speech as it is spoken, nil for a recognizer that only transcribes whole files
 	Live func(ctx context.Context, job *Job, hints Hints, partial func(string)) (Live, error)
-	// What a person sets up to use it
+	// What a user sets up to use it
 	Setup Setup
-	// Settings of it a person picks from a list on its page in Voice, such as its model
+	// Settings of it a user picks from a list on its page in Voice, such as its model
 	Choices []Choices
 }
 
@@ -103,7 +103,7 @@ type Live interface {
 }
 
 // A live session whose recognizer hears where the speaker stopped, which ends a recording there rather than at the silence the microphone
-// hears; a recognizer that does not leaves the end to the recording. Ended is closed once it heard the speaker stop
+// hears. A recognizer that does not leaves the end to the recording. Ended is closed once it heard the speaker stop
 type Endpointed interface {
 	Live
 	Ended() <-chan struct{}

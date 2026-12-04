@@ -18,7 +18,7 @@ func Register(registry *slash.Slash, verbs *server.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "update", Usage: "[check|plan|channel|channels|history|show|settle|id] [--yes] [--channel <name>] [--backup|--no-backup] …",
+		{Name: "update", Usage: "[check|plan|channel|channels|history|show|settle|id] [--yes] [--channel <name>] [--backup|--no-backup] ...",
 			Help: "Update icebath to the newest build of its channel", Run: c.update},
 	}
 }

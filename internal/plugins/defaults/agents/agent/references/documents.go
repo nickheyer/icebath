@@ -16,7 +16,7 @@ import (
 )
 
 // @file: of a document the reader of the read_file tool reads, such as a PDF, a Word or an Excel file or an EPUB: its text as that reader
-// makes it, a PDF with a range its pages; false for a file that is no document, which is attached as any other file. Its bytes are read
+// makes it, a PDF with a range its pages. false for a file that is no document, which is attached as any other file. Its bytes are read
 // from source, the copy a chat's check made or the file itself (unsent), and it is named by its path
 func (b *builtin) documentText(ctx context.Context, ask references.Ask, ref references.Reference, path, source string, size int64) (string,
 	bool, error) {
@@ -48,7 +48,7 @@ func (b *builtin) documentText(ctx context.Context, ask references.Ask, ref refe
 		// The range of any other document names lines of its text
 		lines := strings.Split(text, "\n")
 		if ref.Start > len(lines) {
-			return "", true, fmt.Errorf("The text of %s holds nothing at lines %d to %d.", path, ref.Start, last)
+			return "", true, fmt.Errorf("The text in %s has no lines %d to %d.", path, ref.Start, last)
 		}
 		text = strings.Join(lines[ref.Start-1:min(last, len(lines))], "\n")
 	}
@@ -63,7 +63,7 @@ func (b *builtin) documentText(ctx context.Context, ask references.Ask, ref refe
 	tokens := ask.Tokens(text)
 	if tokens > ask.Budget {
 		return b.onDisk(ask, ref, path, size, fmt.Sprintf("document, approximately %d tokens of text", tokens), "too large to inline safely.",
-			"Use read_file with a narrow line range, or name the pages of a PDF after its path, such as :3-5."), true, nil
+			"Use read_file with a narrow line range, or add a PDF page range after the path, such as :3-5."), true, nil
 	}
 	return fmt.Sprintf("%s %s (%d tokens)\n```\n%s\n```", references.SignFile, ref.Raw, tokens, text), true, nil
 }

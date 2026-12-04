@@ -77,7 +77,7 @@ func (h *Hints) Given() Given {
 	return out
 }
 
-// Hands each hint given or held back from now on to tell, such as monitoring's count of them; tell never blocks
+// Hands each hint given or held back from now on to tell, such as monitoring's count of them. Tell never blocks
 func (h *Hints) Telling(tell func(outcome string)) {
 	h.told.Store(&tell)
 }

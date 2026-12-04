@@ -50,9 +50,9 @@ type windows struct {
 	using map[string]bool
 	// Profiles of the sessions this process runs, from the last check
 	sessions []string
-	// Called with the windows here each time they change; nil for none
+	// Called with the windows here each time they change. nil for none
 	recorded func(windows []running.Window)
-	// Ends the watch, nil before it starts; and whether the profiles were closed, after which no watch starts and no window attends
+	// Ends the watch, nil before it starts. And whether the profiles were closed, after which no watch starts and no window attends
 	stop   context.CancelFunc
 	done   chan struct{}
 	closed bool
@@ -103,7 +103,7 @@ func (a *Attendance) Profile() string {
 	return a.on
 }
 
-// Signals each change of the window's profile; Changes returns them
+// Signals each change of the window's profile. Changes returns them
 func (a *Attendance) Ready() <-chan struct{} {
 	return a.ready
 }
@@ -138,7 +138,7 @@ func (a *Attendance) tell(change Change, to string) {
 	}
 }
 
-// Ends the attendance; closing again does nothing
+// Ends the attendance. Closing again does nothing
 func (a *Attendance) Close() {
 	a.mu.Lock()
 	if a.closed {
@@ -170,7 +170,7 @@ func (p *Profiles) writeWindows() {
 		record.Windows = list
 	})
 	if err != nil {
-		log.Warn().Err(err).Msg("The windows of this process could not be written into its record")
+		log.Warn().Err(err).Msg("This process's windows could not be written to its record")
 	}
 	p.windows.mu.Lock()
 	recorded := p.windows.recorded
@@ -268,7 +268,7 @@ func (p *Profiles) Working(working func() []string) {
 	p.working = working
 }
 
-// Tells that this process took a session to run or let one go, so the watch finds the profiles of its sessions again; returns at once
+// Tells that this process took a session to run or let one go, so the watch finds the profiles of its sessions again. Returns at once
 func (p *Profiles) Worked() {
 	select {
 	case p.windows.worked <- struct{}{}:
@@ -276,9 +276,9 @@ func (p *Profiles) Worked() {
 	}
 }
 
-// Runs the User hooks of each profile that came into use since the last check; a profile that left use runs them again when it comes back.
+// Runs the User hooks of each profile that came into use since the last check. A profile that left use runs them again when it comes back.
 // One refresh at a time finds and keeps the profiles, so one that found them before a change never keeps them after one that found them
-// since; the hooks run outside, as they may refresh in turn
+// since. The hooks run outside, as they may refresh in turn
 func (p *Profiles) refresh() {
 	p.windows.refreshing.Lock()
 	p.windows.mu.Lock()
@@ -311,14 +311,14 @@ func (p *Profiles) refresh() {
 			continue
 		}
 		if err := p.Registry.Use(name); err != nil {
-			log.Warn().Str("profile", name).Err(err).Msg("What the features keep of a profile in use could not all be taken up")
+			log.Warn().Str("profile", name).Err(err).Msg("Some feature state for an active profile could not be loaded")
 		}
 	}
 }
 
 // Starts the watch, if it is not running yet and the profiles were not closed: a look at the journal of acts and one at the folder of the
 // records of the processes as the system tells that either changed (fsx.Watch), each read further only once it changed, and once a second
-// while an act another process left under way is tested for whether that process still runs; the profiles of the sessions here are found
+// while an act another process left under way is tested for whether that process still runs. The profiles of the sessions here are found
 // again each time Worked says they changed. A session of
 // this process that another one took over, as it found this one ended, is let go here as this process next touches it and is refused,
 // which says so through Worked
@@ -417,7 +417,7 @@ func (p *Profiles) strangers() {
 			if told || teller == nil {
 				continue
 			}
-			teller(name, "Another install of icebath ("+programOf(other)+") is also running on "+name+". Close one of them before "+
+			teller(name, "Another icebath install ("+programOf(other)+") is also running on "+name+". Close one of them before "+
 				"you change settings, or they may undo each other's changes.")
 		}
 	}
@@ -431,7 +431,7 @@ func programOf(p running.Process) string {
 	return p.Install
 }
 
-// Stops the check and ends the attendance of every window still here; no watch starts and no window attends after
+// Stops the check and ends the attendance of every window still here. No watch starts and no window attends after
 func (p *Profiles) Close() error {
 	p.windows.mu.Lock()
 	stop, done := p.windows.stop, p.windows.done

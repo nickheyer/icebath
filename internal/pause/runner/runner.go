@@ -24,7 +24,7 @@ func (watch) Sources() []runner.Source {
 
 func (watch) Service() runner.Service {
 	return runner.Service{Name: "pause", Title: "Emergency stop",
-		About: "Acts here on a stop put in force or lifted in any icebath of this computer"}
+		About: "Applies stops started or lifted by any icebath on this computer"}
 }
 
 func (w watch) Start(ctx context.Context, _ *runner.Runner) error {

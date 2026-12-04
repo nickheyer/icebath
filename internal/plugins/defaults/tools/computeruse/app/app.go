@@ -128,7 +128,7 @@ func (p *page) open() tea.Cmd {
 			case r.job != nil:
 				return []string{r.job.about + "."}
 			case r.checks != nil:
-				return []string{r.checks.about + ".", "Names of checks as Health lists them, such as tcc_accessibility, apart by commas."}
+				return []string{r.checks.about + ".", "Check names from Health, such as tcc_accessibility, separated by commas."}
 			case r.setting != nil:
 				return p.options.Detail(r.setting, p.list.Cut(i, 2))
 			}
@@ -193,7 +193,7 @@ func (p *page) order() []row {
 		{title: "Health", about: "Run the health checks of cua-driver and see each result", verb: "run", run: func() tea.Cmd {
 			// The checks named now, taken on the UI loop, as the rows that name them may change while the job runs
 			request := &computerusev1.DoctorRequest{Profile: p.profile, Include: slices.Clone(p.only), Skip: slices.Clone(p.skip)}
-			return p.run("Health of cua-driver", func() (stream, error) {
+			return p.run("cua-driver health", func() (stream, error) {
 				return p.service.Doctor(ctx, request)
 			})
 		}},
@@ -212,7 +212,7 @@ func (p *page) order() []row {
 	for _, j := range jobs {
 		rows = append(rows, row{job: j})
 	}
-	rows = append(rows, row{checks: &checks{title: "Only", about: "The checks Health runs, every one when none is named", names: &p.only}},
+	rows = append(rows, row{checks: &checks{title: "Only", about: "The checks for Health to run (all when empty)", names: &p.only}},
 		row{checks: &checks{title: "Skip", about: "The checks Health leaves out", names: &p.skip}})
 	everyday, rare := p.options.Own(computeruseconfig.Key)
 	_, _, apart := p.options.OwnAdvanced(computeruseconfig.Key)
@@ -240,7 +240,7 @@ func named(names []string) string {
 func (p *page) choose(c *checks) tea.Cmd {
 	f := p.kit.Flow(p.hub, c.title)
 	field := cards.Field{ID: "names", Label: c.title, Value: strings.Join(*c.names, ", "), Select: true,
-		Help: c.about + ". Names of checks as Health lists them."}
+		Help: c.about + ". Use check names from Health."}
 	return f.Ask("", []cards.Field{field}, "Keep", func(values map[string]string) tea.Cmd {
 		var names []string
 		for _, name := range strings.FieldsFunc(values["names"], func(r rune) bool { return r == ',' || r == ' ' }) {

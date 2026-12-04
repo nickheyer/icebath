@@ -141,7 +141,7 @@ func TestChatAppOfAnExtension(t *testing.T) {
 		t.Errorf("the pressed choice came as %+v", press)
 	}
 	if told := <-heard.Told; told != "Tie the code to the pigeon's leg." {
-		t.Errorf("the person was told %q", told)
+		t.Errorf("the user was told %q", told)
 	}
 	body, err := conn.(gateway.Fetcher).Fetch(context.Background(), got.Files[0])
 	if err != nil {
@@ -316,7 +316,7 @@ func TestChatAppsOfExtensionsThatSpeak(t *testing.T) {
 	if _, talks := conn.(gateway.Talker).Talk(ctx, loft); talks {
 		t.Error("speech was taken for a chat nothing plays it for")
 	}
-	// What people say in the room arrives as theirs, marked as spoken, and a person who talks over the bot or stops it says so
+	// What people say in the room arrives as theirs, marked as spoken, and a user who talks over the bot or stops it says so
 	guest.queue(&protocolv1.ChatEvents{Messages: []*protocolv1.ChatMessage{
 		{Chat: &protocolv1.ChatPlace{Id: "loft", Kind: "group", Topic: "Seeds"}, From: &protocolv1.ChatPerson{Id: "ada"}, Spoken: true, Cut: true,
 			Mentioned: true, Files: []*protocolv1.ChatFile{{Kind: gateway.Voice, Path: "/tmp/said.wav"}}},

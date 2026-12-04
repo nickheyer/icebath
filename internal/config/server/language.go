@@ -7,7 +7,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
-// The listing in the language of the request: every group, section, setting and option said by its structural name, else by its English
+// The listing in the language of the request: every group, section, setting and option said by its structural name, otherwise by its
+// English
 func spoken(l *lang.Language, response *configv1.ListResponse) {
 	if l == lang.English {
 		return

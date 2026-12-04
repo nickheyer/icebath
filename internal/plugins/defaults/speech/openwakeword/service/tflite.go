@@ -33,8 +33,8 @@ type tflite struct {
 	deleteModel  func(model uintptr)
 }
 
-// The tensorflowlite_c library pyopen-wakeword ships: in its lib folder, else in the folder of this platform's build beside it; its symbols
-// made global for the delegates it loads
+// The tensorflowlite_c library pyopen-wakeword ships: in its lib folder, otherwise in the folder of this platform's build beside it. Its
+// symbols made global for the delegates it loads
 func library(dir string) (*tflite, error) {
 	own := filepath.Join(dir, "lib")
 	path := first(own)

@@ -34,7 +34,7 @@ func Changed(text string, look theme.Theme) string {
 	return render.Good(fmt.Sprintf("+%d", added), look) + " " + render.Bad(fmt.Sprintf("-%d", removed), look)
 }
 
-// Rows of a diff, at most six files and 80 lines of it, the rest counted in a last row; only the rows shown are painted
+// Rows of a diff, at most six files and 80 lines of it, the rest counted in a last row. Only the rows shown are painted
 func Diff(text string, look theme.Theme) []string {
 	var out []string
 	omittedFiles, omittedLines := 0, 0

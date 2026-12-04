@@ -12,7 +12,7 @@ import (
 type Launch struct {
 	// Names the browser among the launches of this process: a launch under a key whose browser runs answers that browser
 	Key string
-	// Profile folder kept between launches, such as one a person signed in to; a throwaway one made for the launch when empty
+	// Profile folder kept between launches, such as one a user signed in to. A throwaway one made for the launch when empty
 	Folder string
 	// The window shows where the computer has a display
 	Headed bool
@@ -31,14 +31,14 @@ type Launched struct {
 }
 
 // Registrant that starts Chromium for other features, the browser tools, whose launcher keeps, reaps and stops every Chromium of this
-// machine; one that only brings this ability implements Providers and Pages returning nil
+// machine. One that only brings this ability implements Providers and Pages returning nil
 type Launcher interface {
 	Launch(ctx context.Context, cfg *config.Config, launch Launch) (*Launched, error)
 	// Stops the Chromium of the key, a kept profile folder left as it is
 	Halt(cfg *config.Config, key string)
 }
 
-// The first registrant that starts Chromium, those of nested registries in their place; nil when none does
+// The first registrant that starts Chromium, those of nested registries in their place. nil when none does
 func (r *Registry) launcher() Launcher {
 	for _, registrant := range r.registrants {
 		if nested, ok := registrant.(*Registry); ok {

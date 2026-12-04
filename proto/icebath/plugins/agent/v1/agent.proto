@@ -11,7 +11,7 @@ service AgentService {
   rpc Watch(WatchRequest) returns (stream WatchResponse);
   // Sessions the server runs on the profile, and what each is doing
   rpc Live(LiveRequest) returns (LiveResponse);
-  // Stops running a session here, stopping its turn; it stays stored
+  // Stops running a session here, stopping its turn. It stays stored
   rpc Shut(ShutRequest) returns (ShutResponse);
   // Takes back a message the user sent and everything after it, then sends the text in its place
   rpc Edit(EditRequest) returns (EditResponse);
@@ -32,7 +32,7 @@ service AgentService {
   // Sends guidance to the reply running, read at its next step: by the session's agent and every subagent running under it, or by one
   // subagent of its spawn tree
   rpc Steer(SteerRequest) returns (SteerResponse);
-  // Blocks or lets through new subagents of the session's spawn tree, those running going on; answers the state set
+  // Blocks or lets through new subagents of the session's spawn tree, those running going on. Answers the state set
   rpc Pause(PauseRequest) returns (PauseResponse);
   // Newest part of the live transcript of a subagent the session's spawn tree ran, running or finished
   rpc Tail(TailRequest) returns (TailResponse);
@@ -46,7 +46,7 @@ service AgentService {
   rpc SetAccount(SetAccountRequest) returns (SetAccountResponse);
   // Sends the session's last turn again when its account's limit resets, or now, or drops a retry that waits
   rpc WaitAccount(WaitAccountRequest) returns (WaitAccountResponse);
-  // Ends the sessions as their hooks know it, such as those of an app that exits, and gives what the hooks have to tell the person
+  // Ends the sessions as their hooks know it, such as those of an app that exits, and gives what the hooks have to tell the user
   rpc Finalize(FinalizeRequest) returns (FinalizeResponse);
   // Tells the session's pre_command hooks of a slash command the app runs itself
   rpc Observe(ObserveRequest) returns (ObserveResponse);
@@ -82,7 +82,7 @@ service AgentService {
   rpc AddGate(AddGateRequest) returns (AddGateResponse);
   rpc RemoveGate(RemoveGateRequest) returns (RemoveGateResponse);
   rpc ClearGates(ClearGatesRequest) returns (ClearGatesResponse);
-  // Messages the person sent that the agent has not read yet, in the order they go
+  // Messages the user sent that the agent has not read yet, in the order they go
   rpc ListQueue(ListQueueRequest) returns (ListQueueResponse);
   // Gives a message that waits new text, its attachments kept
   rpc EditQueued(EditQueuedRequest) returns (EditQueuedResponse);
@@ -156,13 +156,13 @@ message SetGoalRequest {
   bool draft = 3;
   // Profile the session runs on, the one in use when empty: a session of another profile is not found
   string profile = 4;
-  // The goal set anew keeps the subgoals and quality gates of the one it replaces, and its completion contract but for the parts the text or
+  // The goal set again keeps the subgoals and quality gates of the one it replaces, and its completion contract but for the parts the text or
   // the draft gives
   bool keep = 5;
 }
 
 message SetGoalResponse {
-  // What the person is told
+  // What the user is told
   string said = 1;
   // The goal as it stands after, unset when the session has none
   Goal goal = 2;
@@ -284,25 +284,25 @@ message ClearGatesResponse {
   Goal goal = 2;
 }
 
-// Where a message the person sent that the agent has not read yet is
+// Where a message the user sent that the agent has not read yet is
 enum PendingState {
   PENDING_STATE_UNSPECIFIED = 0;
   // Sent once the reply running ends
   PENDING_STATE_QUEUED = 1;
   // Read at the next step of the reply running
   PENDING_STATE_STEERING = 2;
-  // Waits out of line until the person sends another message or sends it from the queue
+  // Waits out of line until the user sends another message or sends it from the queue
   PENDING_STATE_HELD = 3;
 }
 
-// A message the person sent that the agent has not read yet
+// A message the user sent that the agent has not read yet
 message Pending {
   // Stable while it waits, which a change of it names
   string id = 1;
-  // As the person typed it
+  // As the user typed it
   string text = 2;
   PendingState state = 3;
-  // Subagent a steering message is for, by its goal; empty for the session's own agent and every subagent running under it
+  // Subagent a steering message is for, by its goal. Empty for the session's own agent and every subagent running under it
   string subagent = 4;
   // Subagents that read a steering message so far, by their goals
   repeated string reached = 5;
@@ -406,7 +406,7 @@ message ChatRequest {
 message ChatResponse {
   reserved 1;
   string profile = 2;
-  // Provider of the model in effect, by its name in the profile and as a person knows it, and the model; no model while none is known
+  // Provider of the model in effect, by its name in the profile and as a user knows it, and the model. No model while none is known
   string provider = 3;
   string provider_title = 4;
   string model = 5;
@@ -415,16 +415,16 @@ message ChatResponse {
   // Effort in effect, empty for the model's own, and whether the session holds one of its own
   string effort = 7;
   bool own_effort = 8;
-  // What a message sent while the agent works does: queue, steer or interrupt; and whether the session holds a choice of its own
+  // What a message sent while the agent works does: queue, steer or interrupt. And whether the session holds a choice of its own
   string busy = 9;
   bool own_busy = 10;
   // Account of the provider the session is held to, @rotate for the accounts that take turns, empty for the provider's own choice; and
-  // the name a person knows it by
+  // the name a user knows it by
   string account = 11;
   string account_title = 12;
   // Accounts the provider of the model in effect has
   int32 accounts = 13;
-  // Speed the session asks its model for: normal, fast, ultrafast, auto or cold; whether the session holds one of its own; and the service
+  // Speed the session asks its model for: normal, fast, ultrafast, auto or cold. Whether the session holds one of its own. And the service
   // tier its requests carry for it, the fast one while the window of auto and cold is open, empty at normal speed or where its model has no
   // faster tier
   string speed = 14;
@@ -443,37 +443,37 @@ message ChatResponse {
   // Where the speed in effect comes from: subagent (its task's route), run (what a run asks of the reply running), chat (its own), profile
   // (Speed)
   string speed_from = 22;
-  // When the window of auto and cold speed closes, the requests asking for the fast tier until then; unset while it is closed
+  // When the window of auto and cold speed closes, the requests asking for the fast tier until then. Unset while it is closed
   google.protobuf.Timestamp fast_until = 23;
-  // Model the person picked for their next reply alone, empty for none
+  // Model the user picked for their next reply alone, empty for none
   string model_once = 24;
 }
 
 message SetModelRequest {
   string session_id = 1;
-  // Provider of the profile, by its name there; none for a model shortcut, which says where it runs
+  // Provider of the profile, by its name there. None for a model shortcut, which says where it runs
   string provider = 2;
-  // Model or model shortcut; none takes the provider's default model
+  // Model or model shortcut. None takes the provider's default model
   string model = 3;
   // Lets go of the session's own model, the one of new sessions applying again
   bool clear = 4;
   // Profile the session runs on, the one in use when empty: a session of another profile is not found
   string profile = 5;
-  // Token of the confirmation the person gave where they picked the model, as the provider service's Guard made it for this pick: what the
-  // guards of the models host warn of is not asked again; empty asks the person in the session's window or chat app
+  // Token of the confirmation the user gave where they picked the model, as the provider service's Guard made it for this pick: what the
+  // guards of the models host warn of is not asked again. Empty asks the user in the session's window or chat app
   string confirm = 6;
   // Nobody is there to answer what the guards ask, such as a query of the command line: a pick they warn of goes ahead only where the
   // settings let a run nobody watches use it, and is refused otherwise
   bool unattended = 7;
   // How far the pick reaches: session (this session, the reach when empty), global (the model of the profile, of new sessions and of this
-  // one) or once (the person's next reply alone, after which the session goes back to the model it had)
+  // one) or once (the user's next reply alone, after which the session goes back to the model it had)
   string reach = 8;
-  // Effort the pick comes with, none, minimal, low, medium, high, xhigh or max, as far as the pick reaches; empty leaves the effort as it is
+  // Effort the pick comes with, none, minimal, low, medium, high, xhigh or max, as far as the pick reaches. Empty leaves the effort as it is
   string effort = 9;
 }
 
 message SetModelResponse {
-  // What the person is told, the note the control gives
+  // What the user is told, the note the control gives
   string said = 1;
 }
 
@@ -486,7 +486,7 @@ message SetEffortRequest {
   // Profile the session runs on, the one in use when empty: a session of another profile is not found
   string profile = 4;
   // Sets the effort of the model the session runs on in every session of the profile, as Reasoning by model keeps it, ultra among the
-  // efforts; with clear the model thinks as Reasoning effort says again
+  // efforts. With clear the model thinks as Reasoning effort says again
   bool for_model = 5;
 }
 
@@ -510,7 +510,7 @@ message SetBusyResponse {
 
 message SetSpeedRequest {
   string session_id = 1;
-  // normal, fast, ultrafast, auto (fast for a while after each message the person sends) or cold (the same on the session's first reply
+  // normal, fast, ultrafast, auto (fast for a while after each message the user sends) or cold (the same on the session's first reply
   // alone)
   string speed = 2;
   // Lets go of the session's own speed, the speed of new sessions applying again
@@ -549,7 +549,7 @@ message FinalizeRequest {
 }
 
 message FinalizeResponse {
-  // What the hooks have to tell the person, in the order of the sessions
+  // What the hooks have to tell the user, in the order of the sessions
   repeated string messages = 1;
 }
 
@@ -576,7 +576,7 @@ enum ApprovalScope {
 message Delta {
   string text = 1;
   string reasoning = 2;
-  // The reply streamed so far was dropped, such as one asked for again; what streams next starts it over
+  // The reply streamed so far was dropped, such as one asked for again. What streams next starts it over
   bool restart = 3;
 }
 
@@ -602,9 +602,9 @@ message Approval {
   bool smart_denied = 6;
   // When it stops waiting and counts as denied
   google.protobuf.Timestamp deadline = 7;
-  // Heading of a prompt that is no approval of a command, such as the confirmation of a slash command; empty for the usual one
+  // Heading of a prompt that is no approval of a command, such as the confirmation of a slash command. Empty for the usual one
   string title = 8;
-  // Changes to files the action makes, which a surface that draws changes shows as such; none for an action that changes no file
+  // Changes to files the action makes, which a surface that draws changes shows as such. None for an action that changes no file
   repeated Edit edits = 9;
 }
 
@@ -617,7 +617,7 @@ message Edit {
   optional string after = 3;
 }
 
-// Approval prompts of the session waiting for an answer, oldest first; none when nothing waits
+// Approval prompts of the session waiting for an answer, oldest first. None when nothing waits
 message Approvals {
   repeated Approval pending = 1;
 }
@@ -627,7 +627,7 @@ message Question {
   // Stable within the set, the key of its answer
   string id = 1;
   string text = 2;
-  // Choices to pick from as shown, the recommended one first; none for an open question, which takes typed text
+  // Choices to pick from as shown, the recommended one first. None for an open question, which takes typed text
   repeated string choices = 3;
   // Whether any number of the choices may be picked
   bool multi_select = 4;
@@ -648,7 +648,7 @@ message Questions {
   string id = 1;
   repeated Question questions = 2;
   map<string, Answer> answers = 3;
-  // Who asks, as a person reads it, such as the extension Foo; empty for the agent
+  // Who asks, as a user reads it, such as the extension Foo. Empty for the agent
   string from = 4;
 }
 
@@ -687,7 +687,7 @@ message State {
   double cost = 10;
   // What a message sent while the session's agent works does: queue, steer or interrupt
   string busy_input_mode = 11;
-  // Name a person knows the provider by
+  // Name a user knows the provider by
   string provider_title = 12;
   // The session runs on the profile of the terminal watching it, the profile in use for a watcher that names none
   bool profile_in_use = 13;
@@ -702,19 +702,19 @@ message State {
   // Where reasoning_effort comes from: subagent, run, chat (its own), model (Reasoning by model), profile (Reasoning effort), empty for the
   // model's own default
   string effort_from = 18;
-  // The session's model takes the images a message attaches as they are; false for one they are left out for, to which the pages of a PDF
+  // The session's model takes the images a message attaches as they are. false for one they are left out for, to which the pages of a PDF
   // go as their text
   bool images = 19;
-  // Speed the session's requests ask for: fast, ultrafast, auto or cold; empty at normal speed, where its model has no faster tier, where its
+  // Speed the session's requests ask for: fast, ultrafast, auto or cold. Empty at normal speed, where its model has no faster tier, where its
   // provider refused the faster tier for the account, and for cold once its first reply's window closed
   string speed = 20;
-  // When the window of auto and cold speed closes, its requests asking for the fast tier until then; unset while it is closed
+  // When the window of auto and cold speed closes, its requests asking for the fast tier until then. Unset while it is closed
   google.protobuf.Timestamp fast_until = 21;
   // Where the model comes from: once (picked for the next reply only) or session (the session's own)
   string model_from = 22;
-  // Model the person picked for their next reply only, which the session goes back from once that reply ends; empty for none
+  // Model the user picked for their next reply only, which the session goes back from once that reply ends. Empty for none
   string model_once = 23;
-  // Start of the session's conversation; unset while not known
+  // Start of the session's conversation. Unset while not known
   google.protobuf.Timestamp started = 24;
   // Share in percent of the prompt tokens of the session's model calls that the provider read from its cache; 0 while none was
   int32 cache_hit = 25;
@@ -732,11 +732,11 @@ message State {
   string holder = 31;
   // The terminal or code editor asking may write it
   bool mine = 32;
-  // continuation, branch, subagent, fork or spawned; empty for none
+  // continuation, branch, subagent, fork or spawned. Empty for none
   string relation = 33;
   string parent_id = 34;
   string conversation_id = 35;
-  // Why its calls run where model and provider say: fallback, mixture or voice; empty for its own model
+  // Why its calls run where model and provider say: fallback, mixture or voice. Empty for its own model
   string route_from = 36;
 }
 
@@ -750,11 +750,11 @@ message SendRequest {
   string client_host = 4;
   // The session runs every command without asking from this message on, as a one-shot run of the command line does, kept with the session
   bool yolo = 5;
-  // What the launch of the command line asks of the session from this message on, kept with it; each field set replaces what it held
+  // What the launch of the command line asks of the session from this message on, kept with it. Each field set replaces what it held
   Launch launch = 6;
-  // The person spoke the message in voice mode: its turn runs on the voice mode helper's model when one is set
+  // The user spoke the message in voice mode: its turn runs on the voice mode helper's model when one is set
   bool voice = 7;
-  // The person cut a spoken reply off before sending the message, typed or spoken, which the model is told
+  // The user cut a spoken reply off before sending the message, typed or spoken, which the model is told
   bool interrupted = 8;
   // Session the window left with /new for the one this message starts, whose end and reset the session hooks hear of
   string left = 9;
@@ -769,11 +769,11 @@ message SendRequest {
   // session up as its own when it was another's, as a chat app or a code editor takes up the sessions people write to from there: its
   // turns from then on carry that surface's hints, tools and approvals. None changes nothing
   string surface = 13;
-  // Images the message hands the model, such as files the person dropped on the terminal: each of a type the model reads (PNG, JPEG, GIF
+  // Images the message hands the model, such as files the user dropped on the terminal: each of a type the model reads (PNG, JPEG, GIF
   // or WebP) and at most 20 MB. A message that carries images waits its turn rather than steer the reply running
   repeated icebath.sessions.v1.Media media = 14;
-  // The message as the person typed it where long pastes went into it folded into chips, each label of a chip standing for the paste the
-  // text carries in its place; empty when the text is as typed. Kept as the message's shown, which the transcript draws it from
+  // The message as the user typed it where long pastes went into it folded into chips, each label of a chip standing for the paste the
+  // text carries in its place. Empty when the text is as typed. Kept as the message's shown, which the transcript draws it from
   string shown = 15;
 }
 
@@ -789,7 +789,7 @@ message Launch {
   optional bool pass_session_id = 4;
   // No project instructions, SOUL.md, memory or preloaded skills go into its prompt
   optional bool ignore_rules = 5;
-  // The profile's config files are left out, the defaults standing in for them; credentials in its .env still count
+  // The profile's config files are left out, the defaults standing in for them. Credentials in its .env still count
   optional bool ignore_user_config = 6;
   // Every customization is left out: the config files, project instructions and memory, and MCP servers
   optional bool safe_mode = 7;
@@ -903,13 +903,13 @@ message WatchResponse {
     Progress progress = 10;
     // Session the conversation goes on in from now on, the watched one closed by a compression that continued it there
     string continued = 11;
-    // What the session does besides the reply, such as compacting its context, shown while it lasts; empty once it is done
+    // What the session does besides the reply, such as compacting its context, shown while it lasts. Empty once it is done
     string activity = 12;
     // How a subagent of the session's spawn tree goes
     Subagent subagent = 13;
     // The account the session is on ran out, and icebath does not move it to another by itself
     AccountExhausted exhausted = 14;
-    // Messages the person sent that the agent has not read yet, sent whenever they change
+    // Messages the user sent that the agent has not read yet, sent whenever they change
     Queue queue = 15;
     // A message of the transcript as it stands now, what it said having changed since it was shown, such as one its writer took back in a
     // chat app
@@ -917,7 +917,7 @@ message WatchResponse {
   }
 }
 
-// Messages the person sent that the agent has not read yet, in the order they go: those steering the reply first, then the queued and
+// Messages the user sent that the agent has not read yet, in the order they go: those steering the reply first, then the queued and
 // held ones
 message Queue {
   repeated Pending messages = 1;
@@ -927,7 +927,7 @@ message Queue {
 
 // One tool result among the last a subagent got
 message SubagentOutput {
-  // Title of the tool, and a line a person reads of what it gave back, or of what the call worked on when its result is no text
+  // Title of the tool, and a line a user reads of what it gave back, or of what the call worked on when its result is no text
   string tool = 1;
   string preview = 2;
   bool error = 3;
@@ -975,7 +975,7 @@ message Subagent {
   google.protobuf.Timestamp started = 27;
   // Live transcript it streams to
   string transcript = 28;
-  // Kind of failure that ended it, such as rate_limit or auth; empty when it did not fail on its model
+  // Kind of failure that ended it, such as rate_limit or auth. Empty when it did not fail on its model
   string failure_reason = 29;
 }
 
@@ -998,7 +998,7 @@ message AccountExhausted {
   bool rotation = 8;
   // What the session does once the account runs out: fail or rotate
   string on_exhausted = 9;
-  // Name a person knows the provider by
+  // Name a user knows the provider by
   string provider_title = 10;
 }
 
@@ -1022,7 +1022,7 @@ message LiveSession {
   bool mine = 6;
   // Session it came from, as relation says
   string parent_id = 7;
-  // continuation, branch, subagent, fork or spawned; empty for none
+  // continuation, branch, subagent, fork or spawned. Empty for none
   string relation = 8;
   string title = 9;
   // Start of its conversation
@@ -1031,7 +1031,7 @@ message LiveSession {
   // Surface that has it now, such as "tui" or a chat app
   string surface = 12;
   string model = 13;
-  // Name a person knows its provider by
+  // Name a user knows its provider by
   string provider_title = 14;
   // Its last turn failed
   bool failed = 15;
@@ -1052,7 +1052,7 @@ message ShutRequest {
   string session_id = 1;
   // Profile the session runs on, the one in use when empty: a session of another profile is not found
   string profile = 2;
-  // Close it only while no reply runs in it and no work of it goes on; it is left as it is otherwise
+  // Close it only while no reply runs in it and no work of it goes on. It is left as it is otherwise
   bool idle = 3;
 }
 
@@ -1064,7 +1064,7 @@ message EditRequest {
   int64 message_id = 2;
   // Text sent in its place, none to only take it back
   string text = 3;
-  // The person cut a spoken reply off before sending the text, which the model is told
+  // The user cut a spoken reply off before sending the text, which the model is told
   bool interrupted = 4;
   // Profile the session runs on, the one in use when empty: a session of another profile is not found
   string profile = 5;
@@ -1230,9 +1230,9 @@ message SetAccountRequest {
   string session_id = 1;
   // Provider of the profile the choice is for, the session's current one when empty
   string provider = 2;
-  // Account to use: its id or name, @rotate for the provider's rotation; empty keeps the one in use
+  // Account to use: its id or name, @rotate for the provider's rotation. Empty keeps the one in use
   string account = 3;
-  // What the session does once that account runs out: fail or rotate; empty keeps what it does
+  // What the session does once that account runs out: fail or rotate. Empty keeps what it does
   string on_exhausted = 4;
   // Sends the last turn again on the new choice
   bool retry = 5;
@@ -1249,9 +1249,9 @@ message SetAccountResponse {
   // The choice is for the session's current provider and applies from its next turn
   bool current = 3;
   bool retried = 4;
-  // Why the choice could not apply now; the choice is kept
+  // Why the choice could not apply now. The choice is kept
   string warning = 5;
-  // What the person is told
+  // What the user is told
   string said = 6;
 }
 

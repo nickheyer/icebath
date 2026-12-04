@@ -27,7 +27,7 @@ const (
 const humanMessage = "A human has taken over this desktop (they may be entering a credential). Screen actions and captures are refused until " +
 	"they hand control back. Tell the user what you need in your reply."
 
-// Refusal of a screen action while a person holds the screen
+// Refusal of a screen action while a user holds the screen
 type HumanHasControl struct{ Message string }
 
 func (e *HumanHasControl) Error() string { return e.Message }
@@ -35,7 +35,7 @@ func (e *HumanHasControl) Error() string { return e.Message }
 // Who drives a profile's screen. Every change of hands moves the epoch on, so an action admitted before it can tell its result is void
 type Lease struct {
 	Holder string `json:"holder"`
-	// Capability of the person's client that took it, never shown
+	// Capability of the user's client that took it, never shown
 	Viewer string `json:"viewer_id,omitempty"`
 	// Unix seconds of the last change of hands
 	Since  float64 `json:"since"`
@@ -56,7 +56,7 @@ func (l Lease) Hash() string {
 
 func leasePath(cfg *config.Config) string { return filepath.Join(StateDir(cfg), "lease.json") }
 
-// Lease of the profile as kept: the agent's with no file, a person's for one that cannot be read, so the agent never acts blind
+// Lease of the profile as kept: the agent's with no file, a user's for one that cannot be read, so the agent never acts blind
 func readLease(path string) Lease {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -83,7 +83,7 @@ func writeLease(path string, l Lease) error {
 	return fsx.Write(path, data, 0o600)
 }
 
-// Lease of the profile, a person's hold that the launcher of its screen judged abandoned as it stopped the screen handed back first
+// Lease of the profile, a user's hold that the launcher of its screen judged abandoned as it stopped the screen handed back first
 func (d *Desktop) Lease(cfg *config.Config) Lease {
 	d.abandoned(cfg)
 	return readLease(leasePath(cfg))
@@ -113,7 +113,7 @@ func (d *Desktop) transition(cfg *config.Config, mutate func(*Lease) bool) (Leas
 	return l, nil
 }
 
-// A person takes the screen under the viewer id of their client, last one in winning; a hold by the same viewer stays as it is
+// A user takes the screen under the viewer id of their client, last one in winning. A hold by the same viewer stays as it is
 func (d *Desktop) Take(cfg *config.Config, viewer, reason string) (Lease, error) {
 	d.Touch(cfg)
 	return d.transition(cfg, func(l *Lease) bool {
@@ -125,7 +125,7 @@ func (d *Desktop) Take(cfg *config.Config, viewer, reason string) (Lease, error)
 	})
 }
 
-// How control is handed back: by the viewer that took it, none meaning anyone; not while a person holds it when unless says so; only
+// How control is handed back: by the viewer that took it, none meaning anyone. Not while a user holds it when unless says so; only
 // while the lease is still at the epoch judged, when one is
 type Handback struct {
 	Viewer string
@@ -141,7 +141,7 @@ func (d *Desktop) Release(cfg *config.Config, h Handback) (Lease, error) {
 			log.Info().Int64("epoch", *h.Epoch).Msg("bot-desktop lease: release of an older epoch ignored, the lease changed since")
 			return false
 		case h.Unless && l.Holder == Human:
-			log.Info().Msg("bot-desktop lease: bare release ignored, a human holds")
+			log.Info().Msg("bot-desktop lease: bare release ignored, a human has control")
 			return false
 		case h.Viewer != "" && l.Holder == Human && l.Viewer != h.Viewer:
 			log.Info().Msg("bot-desktop lease: release by another viewer ignored")
@@ -154,10 +154,10 @@ func (d *Desktop) Release(cfg *config.Config, h Handback) (Lease, error) {
 	})
 }
 
-// Whether a person holds the profile's screen
+// Whether a user holds the profile's screen
 func (d *Desktop) HumanHolds(cfg *config.Config) bool { return d.Lease(cfg).Holder == Human }
 
-// Epoch an agent action is admitted under, HumanHasControl while a person holds the screen
+// Epoch an agent action is admitted under, HumanHasControl while a user holds the screen
 func (d *Desktop) Admit(cfg *config.Config) (int64, error) {
 	l := d.Lease(cfg)
 	if l.Holder == Human {

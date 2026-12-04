@@ -15,7 +15,7 @@ type landers struct {
 	access *access.Access
 }
 
-// People another agent let write to it on a chat app, let in on the same app here as a person approved
+// People another agent let write to it on a chat app, let in on the same app here as a user approved
 func Register(host *migrate.Migrate, ga *access.Access) {
 	l := landers{access: ga}
 	host.Register(migrate.Landers{{Kind: migrate.Person{}.Kind(), Plan: l.plan, Land: l.land, Undo: l.undo}})
@@ -45,11 +45,11 @@ func (l landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing
 	case app.Shape.Trusted:
 		return migrate.Fit{State: migrate.Refused, Why: app.Title + " lets in whoever reaches the bot there, so it lists nobody."}
 	case strings.TrimSpace(v.ID) == "" || v.ID == "*":
-		return migrate.Fit{State: migrate.Refused, Why: "It names no person, and letting everyone in is not brought over."}
+		return migrate.Fit{State: migrate.Refused, Why: "It has no user list, and open access is not imported."}
 	}
 	approved, blocked, err := l.access.People(cfg)
 	if err != nil {
-		return migrate.Fit{State: migrate.Refused, Why: "The people of the profile can't be read: " + err.Error()}
+		return migrate.Fit{State: migrate.Refused, Why: "The profile's approved users can't be read: " + err.Error()}
 	}
 	fit := migrate.Fit{To: "Who may write › " + app.Title}
 	switch {
@@ -62,7 +62,7 @@ func (l landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing
 		fit.State, fit.Does = migrate.Fresh, "Lets "+v.ID+" write to the bot on "+app.Title
 	}
 	if !app.On {
-		fit.Note = app.Title + " is not set up in this profile yet; they may write once it is."
+		fit.Note = app.Title + " is not set up in this profile yet. They can write once it is."
 	}
 	return fit
 }
@@ -81,7 +81,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 		Said: "Let " + person.User + " write to the bot on " + app.Title + "."}, nil
 }
 
-// Takes back the leave the import gave, unless the person was let in otherwise since
+// Takes back the leave the import gave, unless the user was let in otherwise since
 func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	var said []string
 	for _, id := range landed.Parts {

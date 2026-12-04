@@ -33,7 +33,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 		{Name: "backup.databases", Title: "Databases", Area: doctor.AreaStorage, Order: 30, Limit: long, Run: c.databases},
 		{Name: "backup.snapshots", Title: "Snapshots", Area: doctor.AreaStorage, Order: 31, Run: c.snapshots},
 		{Name: "backup.archives", Title: "Backups", Area: doctor.AreaStorage, Order: 32, Limit: long, Run: c.archives},
-		{Name: "backup.folder", Title: "Folder of backups", Area: doctor.AreaStorage, Order: 33, Run: c.folder},
+		{Name: "backup.folder", Title: "Directory", Area: doctor.AreaStorage, Order: 33, Run: c.folder},
 	}
 }
 
@@ -45,7 +45,7 @@ func (c checks) databases(ctx context.Context, _ *config.Config) ([]doctor.Findi
 		return nil, err
 	}
 	if len(found) == 0 {
-		return []doctor.Finding{{Status: doctor.Good, Text: "Every database the features keep is whole"}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: "All databases are intact"}}, nil
 	}
 	var out []doctor.Finding
 	for _, d := range found {
@@ -61,7 +61,7 @@ func (c checks) databases(ctx context.Context, _ *config.Config) ([]doctor.Findi
 			continue
 		}
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: of + " is damaged and no snapshot holds a good copy", Detail: detail,
-			Fix: "Mend it with the tool of the feature that keeps it, or restore an archive that holds it in /backups.", Key: d.Path})
+			Fix: "Repair it with its feature's own tool, or restore an archive that contains it in /backups.", Key: d.Path})
 	}
 	return out, nil
 }
@@ -82,7 +82,7 @@ func (c checks) mend(path string) func(ctx context.Context) (string, error) {
 				return "", fmt.Errorf("%s could not be restored: %s", fsx.Tilde(path), d.Failure)
 			}
 		}
-		return fsx.Tilde(path) + " is whole now.", nil
+		return fsx.Tilde(path) + " is intact now.", nil
 	}
 }
 
@@ -100,7 +100,7 @@ func (c checks) snapshots(context.Context, *config.Config) ([]doctor.Finding, er
 	for _, s := range snapshots {
 		switch {
 		case s.Manifest == nil:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The snapshot " + s.ID + " does not read", Detail: s.Problem,
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The snapshot " + s.ID + " is unreadable", Detail: s.Problem,
 				Fix: "Remove it in /snapshots.", Key: "unread:" + s.ID})
 		case s.Signer == backup.Forged:
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The snapshot " + s.ID + " changed after it was taken",
@@ -114,7 +114,7 @@ func (c checks) snapshots(context.Context, *config.Config) ([]doctor.Finding, er
 			Fix: "Older snapshots are kept until one takes every file. Take another with /snapshot create once nothing writes the stores."})
 	}
 	if len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Count(len(snapshots), "snapshot") + " kept, each as it was taken"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Count(len(snapshots), "snapshot") + " kept, all intact"})
 	}
 	return out, nil
 }
@@ -129,7 +129,7 @@ func (c checks) archives(ctx context.Context, cfg *config.Config) ([]doctor.Find
 	for _, a := range archives {
 		switch {
 		case a.Problem != "":
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: a.Name() + " does not read", Detail: a.Problem,
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: a.Name() + " is unreadable", Detail: a.Problem,
 				Fix: "Remove it in /backups, or move it out of " + fsx.Tilde(c.backup.Folder()) + ".", Key: "unread:" + a.Name()})
 		case a.Signer == backup.Forged:
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: a.Name() + " changed after it was signed",
@@ -152,7 +152,7 @@ func (c checks) archives(ctx context.Context, cfg *config.Config) ([]doctor.Find
 	}
 	if last, ok := c.backup.Last(); ok && last.Failure != "" {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The last scheduled backup failed", Detail: last.Failure, Key: "schedule",
-			Fix: "Look at the folder of backups under Backups in /settings, then take one with /backup create to see it work."})
+			Fix: "Check the backup folder under Backups in /settings, then run /backup create to test it."})
 	}
 	if len(archives) == 0 && cfg.GetString(backupconfig.Schedule) != backupconfig.Full {
 		out = append(out, doctor.Finding{Status: doctor.Note, Text: "No archive is kept", Key: "none",
@@ -168,25 +168,25 @@ func (c checks) archives(ctx context.Context, cfg *config.Config) ([]doctor.Find
 func (c checks) folder(context.Context, *config.Config) ([]doctor.Finding, error) {
 	dir := c.backup.Folder()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The folder of backups can't be made", Detail: doctor.Said(err),
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The backup folder can't be created", Detail: doctor.Said(err),
 			Fix: "Make " + dir + " writable by the user icebath runs as, or set Folder under Backups in /settings to another.",
 			Key: "unwritable"}}, nil
 	}
 	probe, err := os.CreateTemp(dir, ".probe-")
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The folder of backups takes no files", Detail: doctor.Said(err),
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The backup folder is not writable", Detail: doctor.Said(err),
 			Fix: "Make " + dir + " writable by the user icebath runs as, or set Folder under Backups in /settings to another.",
 			Key: "unwritable"}}, nil
 	}
 	probe.Close()
 	os.Remove(probe.Name())
-	out := []doctor.Finding{{Status: doctor.Good, Text: "The folder of backups takes files", Detail: fsx.Tilde(dir)}}
+	out := []doctor.Finding{{Status: doctor.Good, Text: "The backup folder is writable", Detail: fsx.Tilde(dir)}}
 	archives, err := c.backup.Archives()
 	if err != nil || len(archives) == 0 {
 		return out, nil
 	}
 	if free, _, ok := fsx.Disk(dir); ok && free < archives[0].Size {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The disk of the backups has no room for another archive",
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The backup disk has no room for another archive",
 			Detail: fmt.Sprintf("%s free, the newest archive %s", strs.Size(float64(free)), strs.Size(float64(archives[0].Size))),
 			Fix:    "Free space on it, keep fewer archives under Backups in /settings, or set Folder to another disk.", Key: "room"})
 	}

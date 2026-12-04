@@ -60,7 +60,7 @@ func Extract(archive, dest string) error {
 			return extractTar(r, dest)
 		}
 	}
-	return fmt.Errorf("icebath cannot unpack an archive of the kind %s.", filepath.Base(archive))
+	return fmt.Errorf("icebath cannot unpack the archive %s.", filepath.Base(archive))
 }
 
 // Stream of a compressed tarball by the suffix of its name
@@ -148,7 +148,7 @@ func extractTar(r io.Reader, dest string) error {
 	return nil
 }
 
-// Where a member lands under root, the folders on the way made; empty for the root itself; refusing a name or a linked folder leaving root
+// Where a member lands under root, the folders on the way made. Empty for the root itself. Refusing a name or a linked folder leaving root
 func place(root, name string) (string, error) {
 	clean, err := relative(name)
 	if err != nil || clean == "." {
@@ -170,7 +170,7 @@ func place(root, name string) (string, error) {
 	return target, nil
 }
 
-// Slash separated member name relative to the destination, leading slashes dropped; refusing a drive or a name climbing out of it
+// Slash separated member name relative to the destination, leading slashes dropped. Refusing a drive or a name climbing out of it
 func relative(name string) (string, error) {
 	slashed := name
 	if runtime.GOOS == "windows" {
@@ -252,7 +252,7 @@ func placeLink(root string, h *tar.Header) error {
 	if fsx.IsFile(source) {
 		return fsx.Copy(source, target)
 	}
-	return &UnsafeMember{Member: h.Name, Reason: "is a link this system cannot make, and its target is no file to copy"}
+	return &UnsafeMember{Member: h.Name, Reason: "is a link that this system cannot create, and its target is not a file that can be copied"}
 }
 
 // Extracts a zip, keeping executable bits and placing symlinks that stay inside dest last

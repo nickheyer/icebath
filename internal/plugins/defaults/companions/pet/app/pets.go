@@ -146,7 +146,7 @@ func titleOf(listed *petv1.ListResponse, name string) string {
 	return name
 }
 
-// Reads the pets again, then runs then; a read that answers after one asked later is dropped
+// Reads the pets again, then runs then. A read that answers after one asked later is dropped
 func (p *pets) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -288,8 +288,8 @@ func (p *pets) install(from string) tea.Cmd {
 	})
 }
 
-// What installs the pet the words name: an address to download, a file of this computer read here and handed over, else the name of a pet
-// of the index
+// What installs the pet the words name: an address to download, a file of this computer read here and handed over, otherwise the name of a
+// pet of the index
 func installRequest(from string) (*petv1.InstallRequest, error) {
 	from = strings.TrimSpace(from)
 	lower := strings.ToLower(from)
@@ -379,7 +379,7 @@ func (p *pets) rename(it *petv1.Pet) tea.Cmd {
 		})
 }
 
-// Removes the pet once the person says so
+// Removes the pet once the user says so
 func (p *pets) remove(it *petv1.Pet) tea.Cmd {
 	what := "It can be installed again from where it came from."
 	if !it.GetDownloaded() {
@@ -400,7 +400,7 @@ func (p *pets) remove(it *petv1.Pet) tea.Cmd {
 	return p.hub.PopTo(p.list)
 }
 
-// Saves the pet as a zip to a file of this computer: the one given, else one asked for, in the folder of the window by default
+// Saves the pet as a zip to a file of this computer: the one given, otherwise one asked for, in the folder of the window by default
 func (p *pets) export(it *petv1.Pet, to string) tea.Cmd {
 	if to == "" {
 		suggested := filepath.Join(p.kit.Env.WorkDir(), it.GetName()+".zip")
@@ -435,9 +435,9 @@ func exportPet(kit *tui.Kit, c *companion, name, to string) (string, error) {
 	return path, nil
 }
 
-// Runs /pet with the words after it: none opens the Pets screen; show, off and toggle put the pet out or away; list installs from the
-// index; install from an address, a file or the index; size and draw set how it is drawn; rename, remove, export and info act on a pet,
-// the one shown when none is named; preview watches one; any other word is the name of a pet to show
+// Runs /pet with the words after it: none opens the Pets screen; show, off and toggle put the pet out or away. List installs from the
+// index. Install from an address, a file or the index. Size and draw set how it is drawn; rename, remove, export and info act on a pet,
+// the one shown when none is named. Preview watches one. Any other word is the name of a pet to show
 func (c *companion) words(kit *tui.Kit, argument string) tea.Cmd {
 	page := &pets{c: c, kit: kit}
 	word, rest, _ := strings.Cut(argument, " ")
@@ -487,7 +487,7 @@ func (c *companion) words(kit *tui.Kit, argument string) tea.Cmd {
 	return page.open(func() tea.Cmd { return page.choose(argument) })
 }
 
-// Runs the action on the pet the words start with the name of, else, where the words may be more than a name, on the pet shown
+// Runs the action on the pet the words start with the name of, otherwise, where the words may be more than a name, on the pet shown
 func (p *pets) named(words string, more bool, do func(it *petv1.Pet) tea.Cmd) tea.Cmd {
 	name, _, _ := strings.Cut(words, " ")
 	if it := p.find(name); it != nil {

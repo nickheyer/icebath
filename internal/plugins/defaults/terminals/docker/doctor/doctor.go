@@ -32,7 +32,7 @@ func (checks) Checks(*config.Config) []doctor.Check {
 }
 
 // Whether each socket of a Docker or Podman daemon mounted into the container takes a connection of the user icebath works as: one it may
-// not use stops the Docker sandbox, a failure when the profile runs its commands there; nothing outside a container
+// not use stops the Docker sandbox, a failure when the profile runs its commands there. Nothing outside a container
 func socket(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !proc.Contained() {
 		return nil, nil

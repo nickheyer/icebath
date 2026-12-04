@@ -33,8 +33,8 @@ func Register(registry *migrate.Registry, providers *provider.Registry) {
 	})
 }
 
-// Finds the provider of the profile the model names: one of that name, else the first of that kind, else the first whose title says it;
-// the kind it is of when the profile has none of it yet; why when icebath knows neither
+// Finds the provider of the profile the model names: one of that name, otherwise the first of that kind, otherwise the first whose title
+// says it; the kind it is of when the profile has none of it yet. Why when icebath knows neither
 func (l landers) provider(cfg *config.Config, name string) (string, provider.Spec, string) {
 	instances := l.providers.Instances(cfg)
 	if name == "" {
@@ -44,7 +44,7 @@ func (l landers) provider(cfg *config.Config, name string) (string, provider.Spe
 		if len(instances) > 0 {
 			return instances[0].ID, provider.Spec{}, ""
 		}
-		return "", provider.Spec{}, "It names no provider, and the profile has none yet."
+		return "", provider.Spec{}, "It has no provider, and the profile has no provider yet."
 	}
 	slug := migrate.Slug(name, "")
 	for _, match := range []func(provider.Instance) bool{
@@ -62,11 +62,11 @@ func (l landers) provider(cfg *config.Config, name string) (string, provider.Spe
 	if spec, ok := l.providers.Spec(name); ok {
 		return "", spec, ""
 	}
-	return "", provider.Spec{}, "The profile has no provider " + name + ", and icebath knows no kind of that name."
+	return "", provider.Spec{}, "The profile has no provider " + name + ", and icebath has no provider kind with that name."
 }
 
 // The model a short name stands for among the models the kind of the provider lists, newest first, such as opus for the newest Claude
-// Opus; the name itself for a full one or one no listed model shares
+// Opus. The name itself for a full one or one no listed model shares
 func (l landers) resolved(cfg *config.Config, id string, spec provider.Spec, name string) string {
 	if id != "" {
 		if instance, ok := l.providers.Instance(cfg, id); ok {
@@ -121,7 +121,7 @@ func keysOf(changes [][2]any) []string {
 	return out
 }
 
-// Model as a person reads it, its provider first
+// Model as a user reads it, its provider first
 func named(provider, model string) string {
 	if provider == "" {
 		return model
@@ -149,7 +149,7 @@ func (l landers) planModel(_ context.Context, cfg *config.Config, thing migrate.
 	more := besides(v)
 	if strings.TrimSpace(v.Name) == "" {
 		if len(more) == 0 {
-			return migrate.Fit{State: migrate.Refused, Why: "It names no model and sets nothing of how the agent answers."}
+			return migrate.Fit{State: migrate.Refused, Why: "It has no model and no agent settings."}
 		}
 		changes := sets(v, "")
 		fit := migrate.Fit{To: "Model", Digest: holding(cfg, keysOf(changes)), Does: "The agent answers " + strs.And(more)}
@@ -242,7 +242,7 @@ func (l landers) landModel(_ context.Context, cfg *config.Config, thing migrate.
 // Puts the settings of the model back as they were before the import, unless they changed since
 func (l landers) undoModel(_ context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	if holding(cfg, landed.Parts) != landed.Digest {
-		return "How the agent answers changed since, so it stays as it is.", nil
+		return "The agent settings changed after the import, so they were left alone.", nil
 	}
 	before, _ := landed.Before.(map[string]any)
 	for _, key := range landed.Parts {
@@ -250,7 +250,7 @@ func (l landers) undoModel(_ context.Context, cfg *config.Config, landed migrate
 			return "", err
 		}
 	}
-	return "The agent answers with " + named(cfg.GetString(agentconfig.Provider), cfg.GetString(agentconfig.Model)) + " again, as it did before.", nil
+	return "The agent answers with " + named(cfg.GetString(agentconfig.Provider), cfg.GetString(agentconfig.Model)) + " again, as before the import.", nil
 }
 
 // Path of the profile's SOUL.md
@@ -309,7 +309,7 @@ func instructions(v migrate.Instructions) string {
 func (l landers) planInstructions(_ context.Context, _ *config.Config, thing migrate.Thing) migrate.Fit {
 	v, _ := thing.Value.(migrate.Instructions)
 	if strings.TrimSpace(v.Folder) == "" {
-		return migrate.Fit{State: migrate.Refused, Why: "No folder is given for it; give one, and it comes there."}
+		return migrate.Fit{State: migrate.Refused, Why: "It needs a target folder. Give one to import it."}
 	}
 	if !fsx.IsDir(fsx.ExpandHome(v.Folder)) {
 		return migrate.Fit{State: migrate.Refused, Why: "There is no folder " + v.Folder + "."}
@@ -360,13 +360,13 @@ func (l landers) undoFile(_ context.Context, _ *config.Config, landed migrate.La
 		return fsx.Tilde(landed.Name) + " was gone already.", nil
 	}
 	if migrate.Digest(held) != landed.Digest {
-		return fsx.Tilde(landed.Name) + " changed since, so it stays as it is.", nil
+		return fsx.Tilde(landed.Name) + " changed after the import, so it was left alone.", nil
 	}
 	if before, ok := landed.Before.(string); ok && landed.Did != migrate.Added {
 		if err := fsx.Replace(landed.Name, []byte(before), 0o600); err != nil {
 			return "", err
 		}
-		return "Put " + fsx.Tilde(landed.Name) + " back as it was.", nil
+		return "Restored " + fsx.Tilde(landed.Name) + ".", nil
 	}
 	if err := os.Remove(landed.Name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err

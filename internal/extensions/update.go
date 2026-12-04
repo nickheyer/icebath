@@ -41,7 +41,7 @@ func (h *Extensions) Updates(cfg *config.Config) map[string]Available {
 	return out
 }
 
-// Looks for newer files of every installed extension of the profile, keeping what it found; a source that can't be reached is left as it
+// Looks for newer files of every installed extension of the profile, keeping what it found. A source that can't be reached is left as it
 // was, and the catalog is read only when an extension came from it
 func (h *Extensions) CheckUpdates(ctx context.Context, cfg *config.Config) (map[string]Available, error) {
 	defer h.working(cfg.Profile())()
@@ -117,8 +117,8 @@ func (h *Extensions) newer(ctx context.Context, cfg *config.Config, e *Extension
 	return Available{}, false, true
 }
 
-// Commit an ls-remote of the ref answered, the one a clone of the ref checks out: the branch of that name, else the commit its tag points
-// at rather than the tag itself, else the first ref it named, such as HEAD
+// Commit an ls-remote of the ref answered, the one a clone of the ref checks out: the branch of that name, otherwise the commit its tag
+// points at rather than the tag itself, otherwise the first ref it named, such as HEAD
 func remoteCommit(stdout, ref string) string {
 	found := map[string]string{}
 	var first string
@@ -205,7 +205,7 @@ func (h *Extensions) Start(ctx context.Context) {
 				}
 				// The check and the updates it puts in fetch new versions with nobody asking, so they wait for the computer to be plugged
 				// in as On battery says of downloads
-				if power.Held(cfg, power.Downloads, "The look for updates of the extensions of "+profile) {
+				if power.Held(cfg, power.Downloads, "The extension update check for "+profile) {
 					soon(time.Now().Add(updateTick))
 					continue
 				}
@@ -251,7 +251,7 @@ func (h *Extensions) rouse() {
 	}
 }
 
-// Puts in every update found that asks nothing of the person
+// Puts in every update found that asks nothing of the user
 func (h *Extensions) applyQuiet(ctx context.Context, cfg *config.Config) {
 	for name := range h.Updates(cfg) {
 		review, err := h.Update(ctx, cfg, name)

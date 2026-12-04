@@ -37,13 +37,13 @@ type Service struct {
 	Title string
 	// Whether it can be used with the settings, its key or sign-in there
 	Ready func(cfg *config.Config) bool
-	// How a person sets it up
+	// How a user sets it up
 	Setup  Setup
 	Images *Images
 	Videos *Videos
 }
 
-// What a person sets up to use a service
+// What a user sets up to use a service
 type Setup struct {
 	// Price in a word, free for one that costs nothing
 	Badge string
@@ -51,9 +51,10 @@ type Setup struct {
 	Key string
 	// What the key is called and where to get one
 	Prompt, Link string
-	// Kinds of model provider whose account it uses instead, the first the one a person adds; none for a service with a key of its own
+	// Kinds of model provider whose account it uses instead, the first the one a user adds. None for a service with a key of its own
 	Providers []string
-	// Variables of the profile it needs set besides, such as those the manifest of an extension names; none for a service that needs no more
+	// Variables of the profile it needs set besides, such as those the manifest of an extension names. None for a service that needs no
+	// more
 	Needs []string
 }
 
@@ -71,7 +72,7 @@ type Images struct {
 	// What the model it would draw with takes, which shapes the arguments of image_generate
 	Takes    func(cfg *config.Config) ImageTakes
 	Generate func(ctx context.Context, job *Job, request ImageRequest) Result
-	// Enlarges a picture it is handed by one of the factors its Takes names, which image_upscale offers; nil for a service that upscales
+	// Enlarges a picture it is handed by one of the factors its Takes names, which image_upscale offers. nil for a service that upscales
 	// nothing
 	Upscale func(ctx context.Context, job *Job, request UpscaleRequest) Result
 }
@@ -97,7 +98,7 @@ type Model struct {
 	Speed     string
 	Strengths string
 	Price     string
-	// What it makes videos from, text and image; its lengths in seconds, zero when not known
+	// What it makes videos from, text and image. Its lengths in seconds, zero when not known
 	Modalities  []string
 	MinDuration int
 	MaxDuration int
@@ -118,7 +119,7 @@ type ImageTakes struct {
 	// What the pickers say of the service as the settings have it, such as what its storage keeps
 	Notes []string
 	// Arguments of its own beyond those every service shares, such as steps, guidance or a style of its own: a JSON schema of an object
-	// whose properties image_generate offers the model, a call checked against it before the service is asked; nil for none
+	// whose properties image_generate offers the model, a call checked against it before the service is asked. nil for none
 	Arguments map[string]any
 	// Values of its own arguments a person set on its page, which a call's own replace
 	Defaults map[string]any
@@ -132,7 +133,7 @@ type UpscaleRequest struct {
 	Image string
 	// Times it is enlarged, one of the factors the service takes
 	Factor int
-	// What the picture shows, which some upscalers sharpen by; empty for none
+	// What the picture shows, which some upscalers sharpen by. Empty for none
 	Prompt string
 	// Model the service's own setting names, empty for its default
 	Model string
@@ -169,7 +170,7 @@ type ImageRequest struct {
 	Upscale *bool
 	// Creative controls the call gave that the service takes, by name
 	Controls map[string]any
-	// Arguments of the service's own, the call's over the person's, checked against its schema
+	// Arguments of the service's own, the call's over the user's, checked against its schema
 	Arguments map[string]any
 	// Model the service's own setting names, empty for its default
 	Model string
@@ -214,12 +215,12 @@ type VideoRequest struct {
 // What a service is handed to make one picture or video
 type Job struct {
 	Config *config.Config
-	// Told of the tokens a call billed by them took and the route it went to; nil when nobody counts them
+	// Told of the tokens a call billed by them took and the route it went to. nil when nobody counts them
 	Used func(route provider.Route, usage provider.Usage)
-	// Why a file of this machine the job is asked to read may not be read, as the tools guard the reads of the profile; nil where nothing
+	// Why a file of this machine the job is asked to read may not be read, as the tools guard the reads of the profile. nil where nothing
 	// guards them
 	Guard func(path string) string
-	// Told how far a job that takes a while got: done out of total, total nil when not known, and what it does now; nil where nobody
+	// Told how far a job that takes a while got: done out of total, total nil when not known, and what it does now. nil where nobody
 	// watches
 	Progress func(done float64, total *float64, message string)
 }
@@ -272,7 +273,7 @@ func (r *Registry) Services(cfg *config.Config) []Service {
 		for _, service := range registrant.Services(cfg) {
 			if (service.Images != nil && (service.Images.Section == "" || service.Images.Model == "")) ||
 				(service.Videos != nil && (service.Videos.Section == "" || service.Videos.Model == "")) {
-				panic("generation: service " + service.Name + " names no section or no model setting of its own")
+				panic("generation: service " + service.Name + " is missing its settings section or model setting")
 			}
 			if !taken[service.Name] {
 				taken[service.Name] = true
@@ -366,8 +367,8 @@ func Chosen(cfg *config.Config, kind Kind) string {
 	return ""
 }
 
-// Service that makes the kind with the settings: the one chosen, set up or not, else the first set up; an error the model reads when the
-// one chosen is not registered or none is set up
+// Service that makes the kind with the settings: the one chosen, set up or not, otherwise the first set up. An error the model reads when
+// the one chosen is not registered or none is set up
 func (r *Registry) Active(cfg *config.Config, kind Kind) (Service, error) {
 	making, chosen := r.Making(cfg, kind), Chosen(cfg, kind)
 	if i := pick(making, chosen, func(at int) bool { return making[at].Set(cfg) }); i >= 0 {
@@ -430,7 +431,7 @@ func New(cfg *config.Config) *Generation {
 	return g
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (g *Generation) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = g

@@ -82,15 +82,15 @@ func (c Claims) Guest() room.Guest {
 // Refusal of claims that are not well formed
 func (c Claims) check() error {
 	if c.Version != Version {
-		return refused(room.ErrGrant, "The grant is of another version of the way icebaths seat members, so it is not taken.")
+		return refused(room.ErrGrant, "The grant uses another seating protocol version, so it is refused.")
 	}
 	for _, field := range []string{c.ID, c.Room, c.Home, c.Authority, c.Member, c.Installation, c.Profile} {
 		if !identifier(field) {
-			return refused(room.ErrGrant, "The grant names its seat with something that is no id.")
+			return refused(room.ErrGrant, "The grant's seat is not a valid id.")
 		}
 	}
 	if c.Epoch < 1 || !digest(c.Policy) {
-		return refused(room.ErrGrant, "The grant names no epoch of its room or no digest of what its profile may do.")
+		return refused(room.ErrGrant, "The grant is missing its room epoch or its profile policy digest.")
 	}
 	if !(c.Issued < c.Expires && c.Expires <= c.Horizon) || c.Expires-c.Issued > DispatchTTL.Milliseconds() ||
 		c.Horizon-c.Issued > StatusTTL.Milliseconds()+DispatchTTL.Milliseconds() {
@@ -126,7 +126,7 @@ func Issue(secret []byte, claims Claims) (string, error) {
 	mac.Write(encoded)
 	token := base64.RawURLEncoding.EncodeToString(encoded) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	if len(token) > maxToken {
-		return "", refused(room.ErrGrant, "The grant would be longer than a grant may be.")
+		return "", refused(room.ErrGrant, "The grant would be over the grant size limit.")
 	}
 	return token, nil
 }
@@ -169,7 +169,7 @@ func Verify(secret []byte, token, permission string, now time.Time) (Claims, err
 // of the icebath that signed it
 func read(token string) (Claims, error) {
 	if len(token) > maxToken {
-		return Claims{}, refused(room.ErrGrant, "The grant is longer than a grant may be.")
+		return Claims{}, refused(room.ErrGrant, "The grant is over the grant size limit.")
 	}
 	encoded, _, ok := strings.Cut(token, ".")
 	if !ok {
@@ -181,7 +181,7 @@ func read(token string) (Claims, error) {
 	}
 	var claims Claims
 	if err := json.Unmarshal(payload, &claims); err != nil {
-		return Claims{}, refused(room.ErrGrant, "The grant does not read as one.")
+		return Claims{}, refused(room.ErrGrant, "The grant is not valid.")
 	}
 	return claims, nil
 }

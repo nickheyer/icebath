@@ -23,7 +23,7 @@ const title = "Codex CLI"
 // Folder of the skills it brings
 const category = "codex"
 
-// Value the person may give: the profile of its config.toml to take
+// Value the user may give: the profile of its config.toml to take
 const profileField = "profile"
 
 // Options of Codex's setup
@@ -82,7 +82,7 @@ func every(leave ...string) []string {
 	return out
 }
 
-// Where Codex keeps its setup as the profile's environment names it: CODEX_HOME, else .codex in the home folder
+// Where Codex keeps its setup as the profile's environment names it: CODEX_HOME, otherwise .codex in the home folder
 func folder(cfg *config.Config) string {
 	return fsx.ExpandFrom(cmp.Or(strings.TrimSpace(cfg.Getenv("CODEX_HOME")), filepath.Join("~", ".codex")), cfg.Getenv)
 }
@@ -120,7 +120,7 @@ func (r *reading) left(text string) {
 	r.setup.Left = append(r.setup.Left, text)
 }
 
-// Where a value of its config comes from, as a person reads it: the profile's table when the profile sets it
+// Where a value of its config comes from, as a user reads it: the profile's table when the profile sets it
 func (r *reading) from(names ...string) string {
 	if r.profile != "" {
 		if _, ok := migrate.Table(migrate.Table(r.raw, "profiles"), r.profile)[names[0]]; ok {
@@ -158,7 +158,7 @@ func read(_ context.Context, _ *config.Config, place migrate.Place, ask migrate.
 	return r.setup, nil
 }
 
-// Its config with the profile laid over it: the one the person names, else the one its config names
+// Its config with the profile laid over it: the one the user names, otherwise the one its config names
 func (r *reading) laid(raw map[string]any) map[string]any {
 	profiles := migrate.Table(raw, "profiles")
 	r.profile = cmp.Or(strings.TrimSpace(r.ask.Values[profileField]), migrate.Text(raw["profile"]))

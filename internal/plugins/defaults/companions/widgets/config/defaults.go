@@ -33,7 +33,7 @@ var keyVariables = map[string]string{feeds.SourceTwelveData: "TWELVE_DATA_API_KE
 	feeds.SourceAlphaVantage: "ALPHA_VANTAGE_API_KEY"}
 
 // Each source's own setting: the key of one that needs it, said as needed until one is set with where to get one free and what its terms
-// say; the switch of one whose terms forbid programs, off, which asks before it is turned on with the words of its terms
+// say. The switch of one whose terms forbid programs, off, which asks before it is turned on with the words of its terms
 func perSource() []config.Setting {
 	var out []config.Setting
 	for _, source := range feeds.Sources {

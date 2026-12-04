@@ -24,7 +24,7 @@ const (
 	Wipe Mode = "data"
 )
 
-// Every mode, in the order a person is offered them
+// Every mode, in the order a user is offered them
 var Modes = []Mode{Keep, Everything, Wipe}
 
 // Mode the word names, false for a word that names none
@@ -33,7 +33,7 @@ func ModeOf(word string) (Mode, bool) {
 	return mode, slices.Contains(Modes, mode)
 }
 
-// What a person calls the mode, and what it does in one line
+// What a user calls the mode, and what it does in one line
 func (m Mode) Title() string {
 	switch m {
 	case Everything:
@@ -47,9 +47,9 @@ func (m Mode) Title() string {
 func (m Mode) About() string {
 	switch m {
 	case Everything:
-		return "Removes icebath and the data of the profiles chosen, every profile unless some are picked"
+		return "Removes icebath and the selected profiles' data (all profiles by default)"
 	case Wipe:
-		return "Removes the data of the profiles chosen and keeps icebath installed"
+		return "Removes the selected profiles' data and keeps icebath installed"
 	}
 	return "Removes icebath and what installing it put on this computer, keeping every profile's data"
 }
@@ -57,7 +57,7 @@ func (m Mode) About() string {
 // What an uninstall removes: the mode, and for one that removes data the profiles whose data goes
 type Scope struct {
 	Mode Mode
-	// Profiles whose data goes, by name; every profile and the settings they share with All
+	// Profiles whose data goes, by name. Every profile and the settings they share with All
 	Profiles []string
 	All      bool
 }
@@ -109,9 +109,9 @@ func (s Scope) keeps(l Leftover) string {
 // A leftover as an uninstall of a scope takes it
 type Item struct {
 	Leftover
-	// It goes in the uninstall planned; Kept says why one stays
+	// It goes in the uninstall planned. Kept says why one stays
 	Goes bool
-	// Profile whose folder the item is, all for the folder of the settings every profile sits in; empty for a leftover of a registrant
+	// Profile whose folder the item is, all for the folder of the settings every profile sits in. Empty for a leftover of a registrant
 	folder string
 }
 
@@ -121,14 +121,14 @@ const all = "*"
 // What an uninstall of a scope would stop and remove and what it would leave, read without changing anything: the dry run
 type Plan struct {
 	Scope Scope
-	// Name of the computer the uninstall is of, and the word a person types to confirm it, its name or uninstall for one without
+	// Name of the computer the uninstall is of, and the word a user types to confirm it, its name or uninstall for one without
 	Computer, Confirm string
 	// Every profile, the default one first
 	Profiles []string
 	Items    []Item
 }
 
-// Refusal of an uninstall a person asked for wrongly, said to them as it is
+// Refusal of an uninstall a user asked for wrongly, said to them as it is
 type Refused string
 
 func (r Refused) Error() string { return string(r) }
@@ -181,7 +181,7 @@ func computer() string {
 	return strings.TrimSpace(name)
 }
 
-// Word a person types to confirm an uninstall of the computer of the name
+// Word a user types to confirm an uninstall of the computer of the name
 func confirmWord(name string) string {
 	if name == "" {
 		return "uninstall"
@@ -189,13 +189,13 @@ func confirmWord(name string) string {
 	return name
 }
 
-// Whether what a person typed confirms the uninstall, case and spaces around it aside
+// Whether what a user typed confirms the uninstall, case and spaces around it aside
 func confirmed(typed, word string) bool {
 	return strings.EqualFold(strings.TrimSpace(typed), word)
 }
 
 // What an uninstall of the scope would stop and remove and what it would leave, every leftover of the registrants with the folders of
-// the profiles and of the settings after them; nothing changes
+// the profiles and of the settings after them. Nothing changes
 func (u *Uninstall) Plan(ctx context.Context, scope Scope) (Plan, error) {
 	names, err := u.profiles.List()
 	if err != nil {
@@ -211,7 +211,7 @@ func (u *Uninstall) Plan(ctx context.Context, scope Scope) (Plan, error) {
 		plan.Items = append(plan.Items, item(scope, leftover, ""))
 	}
 	for _, name := range names {
-		folder := Leftover{Title: "Data of the profile " + name, Where: u.profiles.Dir(name), Part: Data, Profile: name}
+		folder := Leftover{Title: "Data for the profile " + name, Where: u.profiles.Dir(name), Part: Data, Profile: name}
 		plan.Items = append(plan.Items, item(scope, folder, name))
 	}
 	settings := Leftover{Title: "Settings and data every profile shares", Where: u.config.Dir(), Part: Data}
@@ -237,5 +237,5 @@ func (p Plan) empty() error {
 	if p.Removes() {
 		return nil
 	}
-	return errors.New("Nothing of icebath is on this computer for this uninstall to remove.")
+	return errors.New("This uninstall found nothing to remove on this computer.")
 }

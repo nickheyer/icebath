@@ -75,7 +75,7 @@ func signal(pid int, sig syscall.Signal) {
 	}
 }
 
-// Whether no member of the group is left, an unclear answer keeping it covered; no pid or this process's own group is never one to wait on
+// Whether no member of the group is left, an unclear answer keeping it covered. No pid or this process's own group is never one to wait on
 func GroupGone(pgid int) bool {
 	if pgid <= 0 || pgid == syscall.Getpgrp() {
 		return true
@@ -83,7 +83,7 @@ func GroupGone(pgid int) bool {
 	return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
 }
 
-// TERM, or KILL when forced, to the whole group; ErrGone when none of it is left, this process's own group never signalled
+// TERM, or KILL when forced, to the whole group. ErrGone when none of it is left, this process's own group never signalled
 func SignalGroup(pgid int, force bool) error {
 	if pgid <= 0 || pgid == syscall.Getpgrp() {
 		return ErrGone
@@ -175,7 +175,7 @@ func leaderIsOurs(pgid int, start int64) bool {
 	return !ok || SameStart(start, current)
 }
 
-// TERM to the group, then KILL after a second while its leader is still ours; nil once it was signalled or is gone
+// TERM to the group, then KILL after a second while its leader is still ours. nil once it was signalled or is gone
 func signalGroup(p *HostProc, pgid int) error {
 	switch err := syscall.Kill(-pgid, syscall.SIGTERM); {
 	case err == nil:

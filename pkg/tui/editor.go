@@ -19,7 +19,7 @@ import (
 // Why nothing was opened in an editor: none is set and none of the usual ones is on this machine
 var ErrNoEditor = lang.Errorf("No editor was found. Set EDITOR to the editor you use.")
 
-// Opens the file in the person's editor with the terminal handed over to it, the editor found off the UI loop. done runs on the UI loop once
+// Opens the file in the user's editor with the terminal handed over to it, the editor found off the UI loop. done runs on the UI loop once
 // the editor is back, with ErrNoEditor when there is none and why it did not start when it could not. An editor that ends with a status of
 // its own still ran
 func EditFile(ctx context.Context, path string, done func(err error) tea.Cmd) tea.Cmd {
@@ -34,7 +34,7 @@ func EditFile(ctx context.Context, path string, done func(err error) tea.Cmd) te
 	})
 }
 
-// Opens the text in the person's editor, in a file of the name made off the UI loop in a folder of its own that only its owner can read.
+// Opens the text in the user's editor, in a file of the name made off the UI loop in a folder of its own that only its owner can read.
 // done runs on the UI loop once the editor is back, with what the file holds then, the folder gone, or why the text could not be edited
 func EditText(ctx context.Context, name, text string, done func(edited string, err error) tea.Cmd) tea.Cmd {
 	failed := func(err error) func() tea.Cmd {
@@ -69,7 +69,7 @@ func EditText(ctx context.Context, name, text string, done func(edited string, e
 	})
 }
 
-// Opens the text in the person's editor in a terminal window beside what they work in, which stays on the screen and goes on while they
+// Opens the text in the user's editor in a terminal window beside what they work in, which stays on the screen and goes on while they
 // edit, such as the list of the actions while the keys of the keymap are edited: in a file of the name made off the UI loop in a folder of
 // its own that only its owner can read. done runs on the UI loop once the editor ended or its window was closed, with what the file holds
 // then, the folder gone, or why the text could not be edited

@@ -39,7 +39,7 @@ func enumText(item any) (string, bool) {
 }
 
 // Schema kept to the subset Gemini's parameters field takes, its type unions as anyOf branches with their own constraints, enums of numbers
-// and booleans as text, required naming only properties it has; read as JSON reads it back, so a list of any Go type, such as an enum of
+// and booleans as text, required naming only properties it has. Read as JSON reads it back, so a list of any Go type, such as an enum of
 // integers a tool builds, is seen as the list it is
 func Gemini(schema any) map[string]any {
 	m, ok := copyOf(schema).(map[string]any)
@@ -180,7 +180,7 @@ func unionTypes(types []any, cleaned map[string]any) {
 const refExpansions = 256
 
 // Full JSON schema with its $schema dropped, its local refs put in place and an object at its root, as Gemini's parametersJsonSchema and
-// responseJsonSchema take it; kept as it is, but for $schema, when a ref can't be put in place
+// responseJsonSchema take it. Kept as it is, but for $schema, when a ref can't be put in place
 func Inlined(parameters map[string]any) map[string]any {
 	if len(parameters) == 0 {
 		return map[string]any{"type": "object", "properties": map[string]any{}}
@@ -190,7 +190,7 @@ func Inlined(parameters map[string]any) map[string]any {
 	budget := refExpansions
 	inlined, err := inlineRefs(schema, schema, &budget, nil)
 	if err != nil {
-		log.Debug().Msg("A tool's schema is sent with its $ref kept, as it could not be put in place: " + err.Error())
+		log.Debug().Msg("A tool's schema is sent with its $ref unresolved because inlining failed: " + err.Error())
 		return schema
 	}
 	schema = inlined.(map[string]any)
@@ -316,13 +316,13 @@ var (
 )
 
 // A copy of a schema without the keywords a grammar can't take at any depth, and whether it held any: what is sent again to a llama.cpp
-// server that refused a schema it could not turn into a grammar, and always to xAI's Responses API; the schema given left as it was
+// server that refused a schema it could not turn into a grammar, and always to xAI's Responses API. The schema given left as it was
 func Plain(schema map[string]any) (map[string]any, bool) {
 	return walked(schema, func(key string, _ any) bool { return ungrammatical[key] })
 }
 
 // A copy of a schema without each enum one of whose values holds a slash at any depth, which xAI's Responses API fails to compile into a
-// grammar, and whether it held any; the schema given left as it was
+// grammar, and whether it held any. The schema given left as it was
 func Slashless(schema map[string]any) (map[string]any, bool) {
 	return walked(schema, func(key string, value any) bool {
 		if key != "enum" {
@@ -336,7 +336,7 @@ func Slashless(schema map[string]any) (map[string]any, bool) {
 	})
 }
 
-// A copy of a schema without the keywords leave says go, at any depth of its schemas, and whether any went; data is never walked into
+// A copy of a schema without the keywords leave says go, at any depth of its schemas, and whether any went. Data is never walked into
 func walked(node map[string]any, leave func(key string, value any) bool) (map[string]any, bool) {
 	out := make(map[string]any, len(node))
 	changed := false

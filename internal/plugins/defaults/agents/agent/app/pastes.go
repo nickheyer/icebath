@@ -10,8 +10,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// Rows of a message the person sent with long pastes folded into chips: the message as typed, then a fold for each paste that opens on the
-// text it carried, folded unless the person showed the pastes; false for a message sent as typed, or one its pastes can't be read back from
+// Rows of a message the user sent with long pastes folded into chips: the message as typed, then a fold for each paste that opens on the
+// text it carried, folded unless the user showed the pastes. false for a message sent as typed, or one its pastes can't be read back from
 func (d *drawer) pasted(id string, message *sessionsv1.Message) bool {
 	shown := message.GetShown()
 	if shown == "" {
@@ -35,7 +35,7 @@ func (d *drawer) pasted(id string, message *sessionsv1.Message) bool {
 	return true
 }
 
-// Shows or hides the pastes of every message the person sent, what the paste key does when the prompt holds no chip; each fold clicked
+// Shows or hides the pastes of every message the user sent, what the paste key does when the prompt holds no chip. Each fold clicked
 // before goes back to that
 func (c *chat) foldSent() {
 	c.pastesOpen = !c.pastesOpen

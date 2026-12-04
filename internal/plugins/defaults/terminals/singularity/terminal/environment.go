@@ -32,7 +32,7 @@ type instance struct {
 	env   map[string]string
 	image string
 	id    string
-	// Writes land in an overlay folder kept until icebath stops, else in a tmpfs gone with the instance
+	// Writes land in an overlay folder kept until icebath stops, otherwise in a tmpfs gone with the instance
 	persistent bool
 	overlay    string
 	cpu        float64
@@ -184,7 +184,7 @@ func (i *instance) Run(_ context.Context, script string, login bool, _ time.Dura
 	return p, nil
 }
 
-// Stops the instance; a persistent overlay stays until icebath stops
+// Stops the instance. A persistent overlay stays until icebath stops
 func (i *instance) Cleanup(bool) error {
 	if !i.started.Load() {
 		return nil
@@ -203,7 +203,7 @@ func (i *instance) Cleanup(bool) error {
 	return nil
 }
 
-// The program's exec into the instance, nil before it started; instances run as the user who started them, whoever is asked for
+// The program's exec into the instance, nil before it started. Instances run as the user who started them, whoever is asked for
 func (e *environment) ExecPrefix(string, bool) ([]string, error) {
 	if !e.box.started.Load() {
 		return nil, nil

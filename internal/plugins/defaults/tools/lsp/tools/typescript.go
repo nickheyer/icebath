@@ -40,7 +40,7 @@ func (l *tsLocation) position() position {
 	return position{Line: max(l.Line, 1) - 1, Character: max(l.Offset, 1) - 1}
 }
 
-// Diagnostics of the text last synced, asked of tsserver; false when the server has no such request, a timeout past the budget
+// Diagnostics of the text last synced, asked of tsserver. false when the server has no such request, a timeout past the budget
 func (c *client) syncDiagnostics(ctx context.Context, abs string, timeout time.Duration) ([]diagnostic, bool, error) {
 	if !c.syncs() || timeout <= 0 {
 		return nil, false, nil

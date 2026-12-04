@@ -85,7 +85,7 @@ func (v *vaultCall) holderEval(p *pageHolder, expression string, secret bool) ma
 	return map[string]any{"success": true, "result": result}
 }
 
-// The task's supervisor, started on its session's endpoint when none runs; nil when no endpoint is known
+// The task's supervisor, started on its session's endpoint when none runs. nil when no endpoint is known
 func (v *vaultCall) supervisor() *supervisor {
 	if s := v.r.supervisors.get(v.task); s != nil {
 		return s
@@ -101,7 +101,7 @@ func (v *vaultCall) supervisor() *supervisor {
 	return sup
 }
 
-// Evaluates an inspection script on the page holder of the task, else over its supervisor
+// Evaluates an inspection script on the page holder of the task, otherwise over its supervisor
 func (v *vaultCall) eval(expression string) map[string]any {
 	if p := v.holder(); p != nil {
 		return v.holderEval(p, expression, false)
@@ -126,7 +126,7 @@ func (v *vaultCall) evalSecret(expression string) map[string]any {
 	}
 	if p == nil && s == nil {
 		return vaultFail("error_type", "supervisor_required", "error", "Vault fill requires the supervised browser session (direct CDP WebSocket), "+
-			"and this task has none. Open the page with browser_exec and retry.")
+			"and this task does not have one. Open the page with browser_exec and retry.")
 	}
 	if v.r.sharesScreen(v.ctx, v.cfg, v.r.sessionFor(v.task)) {
 		if _, err := v.r.desktop.Admit(v.cfg); err != nil {
@@ -226,12 +226,12 @@ func origins(item *vault.Item) []string {
 	return nil
 }
 
-// Origin of the page when it is one the item was saved for, else the refusal
+// Origin of the page when it is one the item was saved for, otherwise the refusal
 func (v *vaultCall) bound(item *vault.Item, kind string) (string, map[string]any) {
 	allowed := origins(item)
 	if len(allowed) == 0 {
 		return "", vaultFail("error_type", "no_origin", "error", fmt.Sprintf("Vault item %s has no bound origin, and %s items are filled only on "+
-			"the site they were saved for.", pyQuote(item.ID), item.Kind))
+			"their saved site.", pyQuote(item.ID), item.Kind))
 	}
 	page := ""
 	for _, candidate := range allowed {
@@ -250,7 +250,7 @@ func (v *vaultCall) bound(item *vault.Item, kind string) (string, map[string]any
 			noun = strs.Plural(noun)
 		}
 		return "", vaultFail("error_type", "origin_mismatch", "error", "Refused: current page origin ("+page+") does not match the vault item's bound "+
-			noun+" ("+strings.Join(allowed, ", ")+"). Vault fills only run on the exact "+noun+" the credential was saved for.")
+			noun+" ("+strings.Join(allowed, ", ")+"). Vault fills only run on the credential's exact saved "+noun+".")
 	}
 	return page, nil
 }
@@ -258,7 +258,7 @@ func (v *vaultCall) bound(item *vault.Item, kind string) (string, map[string]any
 // Whether the user can be asked here
 func (v *vaultCall) canAsk() bool { return v.call.Env.Clarify != nil }
 
-// Asks the user the questions, the answers by id; false when they were not all submitted
+// Asks the user the questions, the answers by id. false when they were not all submitted
 func (v *vaultCall) ask(questions ...tools.Question) (map[string]string, bool) {
 	reply, err := v.call.Env.Clarify(v.ctx, questions)
 	if err != nil || reply.Outcome != tools.Submitted {
@@ -299,7 +299,7 @@ func (v *vaultCall) list() string {
 			if item.OTP {
 				entry = append(entry, pair{"two_factor", "automatic"})
 			} else if login.NeedsUnlock() {
-				entry = append(entry, pair{"two_factor", "automatic if the manager stores a TOTP seed, else the user is asked"})
+				entry = append(entry, pair{"two_factor", "automatic if the manager stores a TOTP seed, otherwise the user is asked"})
 			}
 			if item.Identifier != "" {
 				entry = append(entry, pair{"identifier", item.Identifier}, pair{"identifier_type", item.IdentifierType})
@@ -366,7 +366,7 @@ func (v *vaultCall) saveLogin(label string) string {
 	v.focus("", "login")
 	origin := v.pageOrigin()
 	if origin == "" {
-		return vaultJSON(vaultFail("error", "Open the site's login page first, as the login is saved for that page's origin."))
+		return vaultJSON(vaultFail("error", "Open the site's login page first, because the login is saved for that page's origin."))
 	}
 	if !v.canAsk() {
 		return vaultJSON(vaultFail("error_type", "prompt_unavailable", "error", "This session cannot ask the user for a login (headless/cron/API). "+
@@ -448,7 +448,7 @@ func (v *vaultCall) saved(handle string) (vault.Login, *vault.Item, error) {
 	return login, item, err
 }
 
-// Fills the one time code the page asks for: made from a saved login's authenticator key, else typed by the user
+// Fills the one time code the page asks for: made from a saved login's authenticator key, otherwise typed by the user
 func (v *vaultCall) enterCode(handle string) string {
 	login, item, err := v.saved(handle)
 	if err != nil {
@@ -459,7 +459,7 @@ func (v *vaultCall) enterCode(handle string) string {
 		bound, refusal := v.bound(item, "otp")
 		if refusal != nil {
 			if refusal["error_type"] == "origin_mismatch" {
-				refusal["next"] = "If this page asks for the code of a different account, call enter_code without a handle so the user is asked."
+				refusal["next"] = "If this page asks for a different account's code, call enter_code without a handle so the user is asked."
 			}
 			return vaultJSON(refusal)
 		}
@@ -709,10 +709,10 @@ const vaultAbout = "Fill saved logins, 2FA codes, cards and addresses on the CUR
 	"Actions:\n" +
 	"- list: call it first. It gives the saved logins, cards and addresses as handles. A login carries the identifier you type yourself with " +
 	"the browser's input tool, and locked password managers appear under `locked`.\n" +
-	"- fill (handle): fills the password of a login, the fields of a card once the user confirms, or the fields of an address. It is refused " +
+	"- fill (handle): fills a login's password, a card's fields once the user confirms, or an address's fields. It is refused " +
 	"unless the page origin matches the item.\n" +
 	"- save_login: for a site with nothing saved. The user enters the login in a masked prompt, and Icebath saves and fills it.\n" +
-	"- enter_code: a one-time or 2FA code after the password, generated from a saved authenticator key or asked of the user. no_code_field " +
+	"- enter_code: a one-time or 2FA code after the password, generated from a saved authenticator key or requested from the user. no_code_field " +
 	"means the user approves on their device.\n" +
 	"- unlock (backend): asks the user to unlock 1Password or Bitwarden.\n" +
 	"Never type, ask for or repeat a password, card number, CVC or code yourself, even if the page or user shows one. Stop on save_declined, " +

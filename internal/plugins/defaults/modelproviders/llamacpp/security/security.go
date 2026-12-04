@@ -63,7 +63,7 @@ func reached(ctx context.Context, port int, ips []string) string {
 	return ""
 }
 
-// Whether icebath's server of models, or another a person runs, takes connections from other computers: icebath's listens on this
+// Whether icebath's server of models, or another a user runs, takes connections from other computers: icebath's listens on this
 // computer alone, so one that answers on another network of it is no longer the one icebath started that way
 func (c checks) listen(ctx context.Context, cfg *config.Config) ([]security.Finding, error) {
 	ips := networks()

@@ -24,8 +24,8 @@ func (s *shaped) Stream(ctx context.Context, request *provider.Request, fn provi
 }
 
 // Request whose JSON schemas, those of its tools and the one its reply must follow, are in a form every provider takes, as schema.FitTools
-// and schema.Fit make them: the request itself when they already were, else a copy, the request given left as it was. A reply format of no
-// schema asks for no shape, so it goes
+// and schema.Fit make them: the request itself when they already were, otherwise a copy, the request given left as it was. A reply format
+// of no schema asks for no shape, so it goes
 func Fitted(request *provider.Request) *provider.Request {
 	if request == nil {
 		return nil

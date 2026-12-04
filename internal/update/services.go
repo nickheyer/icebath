@@ -17,12 +17,12 @@ const (
 	managerWait = 30 * time.Second
 )
 
-// Runs a program of the system, such as systemctl, for no profile; an error a person reads with what it said when it failed
+// Runs a program of the system, such as systemctl, for no profile. An error a user reads with what it said when it failed
 func system(ctx context.Context, argv ...string) error {
 	return systemWith(ctx, "", argv...)
 }
 
-// Runs a program of the system with what goes on its stdin, such as the password sudo reads there; an error a person reads with what it
+// Runs a program of the system with what goes on its stdin, such as the password sudo reads there. An error a user reads with what it
 // said when it failed
 func systemWith(ctx context.Context, stdin string, argv ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, managerWait)
@@ -40,7 +40,7 @@ func systemWith(ctx context.Context, stdin string, argv ...string) error {
 	return nil
 }
 
-// Waits until a process of the install runs the new program under the supervisor, as its record says; whether one did before the wait
+// Waits until a process of the install runs the new program under the supervisor, as its record says. Whether one did before the wait
 // ran out or the context ended
 func cameBack(ctx context.Context, id string, sup install.Supervisor, built install.Build, since time.Time) bool {
 	deadline := time.Now().Add(restartWait)
@@ -59,7 +59,7 @@ func cameBack(ctx context.Context, id string, sup install.Supervisor, built inst
 	return false
 }
 
-// The command a person runs to start the server again through its supervisor, for the words of a restart that failed
+// The command a user runs to start the server again through its supervisor, for the words of a restart that failed
 func restartCommand(sup install.Supervisor) string {
 	switch sup.Kind {
 	case install.Systemd:

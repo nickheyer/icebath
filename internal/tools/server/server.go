@@ -32,7 +32,7 @@ func (s *service) Mount(services *connect.Server) {
 }
 
 // The groups of the profile's tools, each as the one function that says how a group stands answers, and their tools under them by the names
-// a person reads
+// a user reads
 func (s *service) List(ctx context.Context, request *toolsv1.ListRequest) (*toolsv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -62,7 +62,7 @@ func (s *service) List(ctx context.Context, request *toolsv1.ListRequest) (*tool
 	slices.SortFunc(rows, func(a, b row) int {
 		return cmp.Or(cmp.Compare(a.group, b.group), cmp.Compare(a.label, b.label), cmp.Compare(a.def.Name, b.def.Name))
 	})
-	// The title and the line about each tool in the language of the request, by its structural name, else by its English
+	// The title and the line about each tool in the language of the request, by its structural name, otherwise by its English
 	said := lang.Of(ctx)
 	// Why tool search finds each tool, and how it stands for a new session of the profile
 	assembly := s.tools.Catalog(cfg)

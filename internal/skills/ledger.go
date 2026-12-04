@@ -62,8 +62,8 @@ var wordings = map[string]Wording{
 	"create":       {"created", "created"},
 	"edit":         {"rewrote", "rewritten"},
 	"patch":        {"patched", "patched"},
-	"write_file":   {"wrote a file of", "written"},
-	"remove_file":  {"removed a file of", "removed"},
+	"write_file":   {"wrote a file in", "written"},
+	"remove_file":  {"removed a file from", "removed"},
 	"delete":       {"archived", "archived"},
 	"archive":      {"archived", "archived"},
 	"restore":      {"restored", "restored"},
@@ -75,7 +75,7 @@ var wordings = map[string]Wording{
 	"update":       {"updated", "updated"},
 }
 
-// How the change of the action reads; the action itself with its words spaced, false, for one the skills don't record
+// How the change of the action reads. The action itself with its words spaced, false, for one the skills don't record
 func Worded(action string) (Wording, bool) {
 	if wording, ok := wordings[action]; ok {
 		return wording, true
@@ -200,7 +200,7 @@ func changed(before, after []Item) ([]Item, []Item) {
 	return keep(before), keep(after)
 }
 
-// Captures a folder before it changes, nothing when changes are not logged; a failed capture is told and the change goes ahead
+// Captures a folder before it changes, nothing when changes are not logged. A failed capture is told and the change goes ahead
 func (s *Scope) capture(root, skill string) []Item {
 	if !s.logging() {
 		return nil
@@ -208,7 +208,7 @@ func (s *Scope) capture(root, skill string) []Item {
 	items, err := s.snapshot(root)
 	if err != nil {
 		log.Warn().Str("skill", skill).AnErr("err", err).
-			Msg("skills: the change log could not capture a skill before it changed; the change goes ahead")
+			Msg("skills: the change log could not capture a skill before it changed, and the change proceeds")
 		return nil
 	}
 	return items
@@ -222,7 +222,7 @@ func (s *Scope) log(ctx context.Context, action, skill string, c change) string 
 	id, err := s.record(ctx, action, skill, c)
 	if err != nil {
 		log.Warn().Str("skill", skill).Str("action", action).AnErr("err", err).
-			Msg("skills: the change log could not record a change; the change stands")
+			Msg("skills: the change log could not record a change, and the change is kept")
 	}
 	return id
 }
@@ -283,7 +283,7 @@ func (s *Scope) write(ctx context.Context, action, skill string, before, after [
 	}
 	if limit := int64(s.Config.GetInt(skillsconfig.LedgerMaxBytes)); limit > 0 {
 		if err := s.bound(locked, limit); err != nil {
-			log.Warn().AnErr("err", err).Msg("skills: the change log could not be kept within its size; it is left as it is")
+			log.Warn().AnErr("err", err).Msg("skills: the change log could not be trimmed to its size limit")
 		}
 	}
 	return entry.ID, nil
@@ -337,7 +337,7 @@ func (s *Scope) rewrite(lines []string) (int, error) {
 	return len(data), fsx.Replace(s.LogPath(), []byte(data), 0o644)
 }
 
-// Drops the oldest lines until the log fits, the newest always kept; how many went
+// Drops the oldest lines until the log fits, the newest always kept. How many went
 func (s *Scope) trim(ctx context.Context, limit int64) (int, error) {
 	_, release, err := s.logLock(ctx)
 	if err != nil {
@@ -512,7 +512,7 @@ func (s *Scope) Rollback(ctx context.Context, id string) error {
 	before := entry.Before
 	for _, item := range before {
 		if _, ok := s.Blob(item.SHA256); !ok {
-			return fmt.Errorf("The change log no longer holds what %s was, so nothing was changed.", item.Path)
+			return fmt.Errorf("The change log no longer has the earlier contents for %s, so nothing was changed.", item.Path)
 		}
 	}
 	var touched []string

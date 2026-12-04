@@ -27,7 +27,7 @@ func Register(host *cli.CLI) {
 	host.Register(commands{})
 }
 
-// Profile -p or --profile picks for this run, taken out of the arguments before the command parses them; a value that is no profile name
+// Profile -p or --profile picks for this run, taken out of the arguments before the command parses them. A value that is no profile name
 // given before the command is told on w and ends the run with status 2
 func Pick(args []string, w io.Writer) (string, []string, error) {
 	command := false
@@ -128,12 +128,12 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	}
 	root.AddCommand(&cobra.Command{Use: "list", Short: "List your profiles", Long: "Lists every profile and marks the one in use.", Args: cobra.NoArgs, RunE: c.list},
 		&cobra.Command{Use: "use <profile_name>", Short: "Set the default startup profile",
-			Long: "Makes the profile the one a new icebath terminal opens with when nothing picks another. Terminals open now stay on their " +
+			Long: "Makes the profile the default for new icebath terminals. Open terminals stay on their " +
 				"profile. -p picks a profile for one run only.",
 			Args: cobra.ExactArgs(1), RunE: c.use},
 		c.create(), c.delete(), c.describe(),
-		&cobra.Command{Use: "show <profile_name>", Short: "Show the details of a profile",
-			Long: "Shows the details of one profile, such as where it is kept and the model it uses.", Args: cobra.ExactArgs(1), RunE: c.show},
+		&cobra.Command{Use: "show <profile_name>", Short: "Show a profile's details",
+			Long: "Shows one profile's details, such as its folder and its model.", Args: cobra.ExactArgs(1), RunE: c.show},
 		c.alias(),
 		&cobra.Command{Use: "rename <old_name> <new_name>", Short: "Rename a profile",
 			Long: "Renames the profile and its folder. The default profile keeps its folder, so for it rename only changes the name shown, and an " +
@@ -142,7 +142,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			Args:    cobra.ExactArgs(2), RunE: c.rename},
 		c.export(), c.importArchive(), c.install(), c.update(),
 		&cobra.Command{Use: "info <profile_name>", Short: "Show where an installed profile came from",
-			Long: "Shows the manifest of a profile you installed with install: its version, what it needs and where it came from.",
+			Long: "Shows the manifest for a profile installed with install: its version, its requirements and its source.",
 			Args: cobra.ExactArgs(1), RunE: c.info},
 	)
 	return []*cobra.Command{profiles, root}
@@ -245,7 +245,7 @@ func (c *commandSet) create() *cobra.Command {
 			out := cmd.OutOrStdout()
 			name := args[0]
 			if cmd.Flags().Changed("clone-from") && strings.TrimSpace(from) == "" {
-				return fail(out, errors.New("Name the profile to copy from after --clone-from."))
+				return fail(out, errors.New("Give the profile to copy from after --clone-from."))
 			}
 			cloned := clone || cmd.Flags().Changed("clone-from") || all
 			if (startModel == "") != (startProvider == "") {
@@ -269,7 +269,7 @@ func (c *commandSet) create() *cobra.Command {
 				}
 				if syncImports {
 					if fsx.IsFile(filepath.Join(made.GetPath(), "import-sync.json")) {
-						say(out, "Copied import-sync.json, the record of what %s imported from other agents such as Claude Code and Codex.", made.GetSource())
+						say(out, "Copied import-sync.json, which records the imports %s made from other agents such as Claude Code and Codex.", made.GetSource())
 					} else {
 						say(out, "%s has no import-sync.json, the record of agents it imported from, so there was none to copy.", made.GetSource())
 					}
@@ -290,7 +290,7 @@ func (c *commandSet) create() *cobra.Command {
 				say(out, "⚠ %s", strs.Sentence(warning))
 			}
 			display := fsx.Tilde(made.GetPath())
-			// The alias opens the profile when there is one, else the flag does
+			// The alias opens the profile when there is one, otherwise the flag does
 			command := "icebath -p " + canon
 			if aliased {
 				command = canon
@@ -304,7 +304,7 @@ func (c *commandSet) create() *cobra.Command {
 			} else {
 				say(out, "\n  ⚠ This profile has no API keys yet. Run %s and open /providers first, or it uses the keys set in your shell.",
 					command)
-				say(out, "  To give the agent a personality of its own here, edit %s/SOUL.md.", display)
+				say(out, "  To give this agent its own personality, edit %s/SOUL.md.", display)
 			}
 			say(out, "")
 			return nil
@@ -312,15 +312,15 @@ func (c *commandSet) create() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&startModel, "model", "", "Model the profile starts with, together with --provider")
-	f.StringVar(&startProvider, "provider", "", "Provider that the --model model belongs to")
+	f.StringVar(&startProvider, "provider", "", "Provider for the --model model")
 	f.BoolVar(&clone, "clone", false, "Copy settings, keys, SOUL.md, skills and extensions from the profile in use")
 	f.BoolVar(&all, "clone-all", false, "Copy every file except sessions, scheduled jobs, webhooks, backups and checkpoints")
 	f.StringVar(&from, "clone-from", "", "Profile to copy from, instead of the one in use")
-	f.BoolVar(&channels, "clone-channels", false, "Also copy the chat app channels of the profile copied from")
-	f.BoolVar(&syncImports, "sync-imports", false, "Also copy the record of agents that the copied profile imported from")
+	f.BoolVar(&channels, "clone-channels", false, "Also copy the source profile's chat app channels")
+	f.BoolVar(&syncImports, "sync-imports", false, "Also copy the source profile's record of agent imports")
 	f.BoolVar(&noAlias, "no-alias", false, "Make no alias command for the profile")
-	f.BoolVar(&isolated, "isolated-auth", false, "Copy the sign-ins of the profile in use once, as create always does")
-	f.BoolVar(&noCredentials, "no-credentials", false, "Take no API keys, sign-ins or model from the profile in use or the one copied")
+	f.BoolVar(&isolated, "isolated-auth", false, "Copy the current profile's sign-ins once (create always does this)")
+	f.BoolVar(&noCredentials, "no-credentials", false, "Do not copy API keys, sign-ins or the model from the current or source profile")
 	f.BoolVar(&noSkills, "no-skills", false, "Copy no built-in skills into the profile")
 	f.StringVar(&description, "description", "", "What the profile is for")
 	return cmd
@@ -341,7 +341,7 @@ func clonedExtensions(dir string) []string {
 	return out
 }
 
-// Says what an act did, each line marked done, then what failed, each marked so; empty lines are left out
+// Says what an act did, each line marked done, then what failed, each marked so. Empty lines are left out
 func report(out io.Writer, done, failed []string) {
 	for _, line := range done {
 		if line != "" {
@@ -355,7 +355,7 @@ func report(out io.Writer, done, failed []string) {
 	}
 }
 
-// Writes the alias of a new profile and says where, why none was made, or that its folder is off the PATH; whether the alias opens it now
+// Writes the alias of a new profile and says where, why none was made, or that its folder is off the PATH. Whether the alias opens it now
 func aliasCreated(out io.Writer, name string) bool {
 	collision, err := profile.Collision(name)
 	if err != nil {
@@ -380,7 +380,7 @@ func aliasCreated(out io.Writer, name string) bool {
 	}
 	dir, _ := profile.AliasDir()
 	say(out, "\n⚠ %s is not on your PATH, so the alias does not work yet.", dir)
-	say(out, "  Add this line to the startup file of your shell, such as ~/.bashrc or ~/.zshrc:")
+	say(out, "  Add this line to your shell's startup file, such as ~/.bashrc or ~/.zshrc:")
 	say(out, `    export PATH="$HOME/.local/bin:$PATH"`)
 	return false
 }
@@ -447,7 +447,7 @@ func (c *commandSet) delete() *cobra.Command {
 					return nil
 				}
 			}
-			// The person was told of the windows on it, and agreed
+			// The user was told of the windows on it, and agreed
 			done, err := c.service.Delete(cmd.Context(), &profilev1.DeleteRequest{Name: p.GetName(), Others: true})
 			if err != nil {
 				return fail(out, err)
@@ -545,7 +545,7 @@ func (c *commandSet) describe() *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&text, "text", "", "Description to keep, as written")
 	f.BoolVar(&auto, "auto", false, "Have the helper model write the description")
-	f.BoolVar(&overwrite, "overwrite", false, "Replace a description that a person wrote")
+	f.BoolVar(&overwrite, "overwrite", false, "Replace a description that a user wrote")
 	f.BoolVar(&all, "all", false, "With --auto, describe every profile that has no description from a person")
 	f.BoolVar(&clear, "clear", false, "Take the description away")
 	return cmd
@@ -673,7 +673,7 @@ func (c *commandSet) rename(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fail(out, err)
 	}
-	// Windows that work on it follow it to the new name once the person agrees
+	// Windows that work on it follow it to the new name once the user agrees
 	if windows := done.GetWindows(); windows > 0 {
 		say(out, "%s They follow it to %s.", elsewhere(done.GetName(), windows), args[1])
 		if !cli.NewConsole(cmd).Confirm("Rename it anyway?", false) {
@@ -701,7 +701,7 @@ func (c *commandSet) rename(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// Writes a profile's archive where asked, else in the folder exports go to, and says where
+// Writes a profile's archive where asked, otherwise in the folder exports go to, and says where
 func Export(cmd *cobra.Command, service profilev1connect.ProfileServiceClient, name, output string) (string, string, error) {
 	exported, err := service.Export(cmd.Context(), &profilev1.ExportRequest{Name: name})
 	if err != nil {
@@ -765,7 +765,7 @@ func (c *commandSet) importArchive() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&name, "name", "", "Name of the new profile, instead of the archive's")
+	cmd.Flags().StringVar(&name, "name", "", "Name for the new profile (default: the name in the archive)")
 	return cmd
 }
 
@@ -801,14 +801,14 @@ func PlanLines(plan *profilev1.Plan) []string {
 	}
 	if plan.GetExisting() {
 		if plan.GetDistribution() {
-			lines = append(lines, "  The profile exists already, and only the files the distribution owns are replaced.")
+			lines = append(lines, "  The profile already exists, and only the distribution's files are replaced.")
 		} else {
 			lines = append(lines, "  ⚠ The profile exists already and was not installed from a distribution.",
 				"    Installing here replaces its SOUL.md and mcp.json, and every skill or scheduled job",
 				"    that has the name of one the distribution brings.", "    Your memories, sessions, sign-ins in auth.json and keys file stay,",
 				"    but your own changes to files the distribution owns are lost.")
 		}
-		// An install writes the distribution's settings over the profile's; only an update leaves them
+		// An install writes the distribution's settings over the profile's. Only an update leaves them
 		if !plan.GetPreservesConfig() {
 			lines = append(lines, "  Its settings file config.yaml is replaced with the distribution's when it brings one.")
 		}
@@ -890,7 +890,7 @@ func (c *commandSet) install() *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&name, "name", "", "Name of the profile, instead of the distribution's")
+	f.StringVar(&name, "name", "", "Name for the profile (default: the distribution name)")
 	f.BoolVar(&alias, "alias", false, "Make an alias command for the profile")
 	f.BoolVar(&force, "force", false, "Install over a profile that has this name")
 	f.BoolVarP(&yes, "yes", "y", false, "Install without asking first")
@@ -930,7 +930,7 @@ func (c *commandSet) update() *cobra.Command {
 				if forceConfig {
 					say(out, "  Because you passed --force-config, its settings file config.yaml is replaced.")
 				} else {
-					say(out, "  Its settings file config.yaml stays as it is. --force-config would replace it.")
+					say(out, "  Its settings file config.yaml is not changed. --force-config would replace it.")
 				}
 				say(out, "  Its memories, sessions, sign-ins and keys file are not touched.")
 				if !cli.NewConsole(cmd).Agree(fmt.Sprintf("\nUpdate the profile %s now? [y/N] ", canon), false) {
@@ -955,7 +955,7 @@ func (c *commandSet) update() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&forceConfig, "force-config", false, "Replace the settings file with the distribution's")
+	cmd.Flags().BoolVar(&forceConfig, "force-config", false, "Replace the settings file with the distribution copy")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Update without asking first")
 	return cmd
 }

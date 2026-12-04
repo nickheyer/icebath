@@ -40,7 +40,7 @@ var playedSound = []string{"audio/aac", "audio/mp4", "audio/mpeg", "audio/amr", 
 func target(place gateway.Chat) (types.JID, error) {
 	jid, err := types.ParseJID(place.ID)
 	if err != nil || jid.User == "" {
-		// A chat named by a phone number alone is that person's
+		// A chat named by a phone number alone is that user's
 		if number := digits(place.ID); number != "" && !strings.Contains(place.ID, "@") {
 			return types.NewJID(number, types.DefaultUserServer), nil
 		}
@@ -91,7 +91,7 @@ func (d *device) post(ctx context.Context, to types.JID, message *waE2E.Message,
 }
 
 // A failure to send as the host takes it: refused for good where no later try mends it, such as a number that is not on WhatsApp or a
-// group the account left, offline where the connection is gone, and else one a later try may mend
+// group the account left, offline where the connection is gone, and otherwise one a later try may mend
 func failed(err error) error {
 	_, dropped := errors.AsType[*whatsmeow.DisconnectedError](err)
 	switch {
@@ -111,7 +111,7 @@ func failed(err error) error {
 }
 
 // What ties a message to the message it answers and to the people it calls: the answered message as the device knows it, so the quote
-// shows what it said, and the ids of the people the text calls; nil for a message that does neither
+// shows what it said, and the ids of the people the text calls. nil for a message that does neither
 func (d *device) quoting(reply string, called []string) *waE2E.ContextInfo {
 	var about *waE2E.ContextInfo
 	if len(called) > 0 {
@@ -154,7 +154,7 @@ func quotable(m *waE2E.Message) *waE2E.Message {
 }
 
 // The text as WhatsApp shows it, with the ids of the people it calls: each person the host knows it calls written as an at sign and
-// their number, as WhatsApp writes a mention, and any number written after an at sign; under the heading of answers where the profile
+// their number, as WhatsApp writes a mention, and any number written after an at sign. Under the heading of answers where the profile
 // has one
 func (d *device) written(text string, mentions []gateway.Mention) (string, []string) {
 	text = clean(text)
@@ -213,7 +213,7 @@ func wordy(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
 }
 
-// The id a person is called by in a message: their phone number where it is known, else the id WhatsApp gave them; empty for someone of
+// The id a user is called by in a message: their phone number where it is known, otherwise the id WhatsApp gave them. Empty for someone of
 // no id WhatsApp knows
 func reachable(who gateway.Person) types.JID {
 	var lid types.JID
@@ -280,10 +280,10 @@ func ballotOf(buttons []gateway.Button) ballot {
 	poll := ballot{choices: map[string]string{}}
 	for i, button := range buttons {
 		base := strs.Filled(clean(button.Label), fmt.Sprintf("Choice %d", i+1))
-		label := strs.Fit(base, labelLimit, "…")
+		label := strs.Fit(base, labelLimit, "...")
 		for n := 2; slices.Contains(poll.labels, label); n++ {
 			suffix := fmt.Sprintf(" (%d)", n)
-			label = strs.Fit(base, labelLimit-utf8.RuneCountInString(suffix), "…") + suffix
+			label = strs.Fit(base, labelLimit-utf8.RuneCountInString(suffix), "...") + suffix
 		}
 		digest := sha256.Sum256([]byte(label))
 		poll.choices[string(digest[:])] = button.Data
@@ -442,7 +442,7 @@ func sound(kind, name string) string {
 }
 
 // The moving picture or the video in data as an MP4 that WhatsApp plays, made by the ffmpeg of the computer, without sound for a moving
-// picture; false where the computer has no ffmpeg or it made none
+// picture. false where the computer has no ffmpeg or it made none
 func (d *device) mp4(ctx context.Context, data []byte, name string, quiet bool) ([]byte, bool) {
 	if d.speech == nil {
 		return nil, false
@@ -479,7 +479,7 @@ func (d *device) mp4(ctx context.Context, data []byte, name string, quiet bool) 
 
 // Changes the text of a message the device sent, under the heading it was posted under, with the people it calls and still answering the
 // message it answered. WhatsApp shows a change only within a while of the message being sent, so an older message is left as it is,
-// which has the host post the reply anew
+// which has the host post the reply again
 func (d *device) Edit(ctx context.Context, place gateway.Chat, message string, out gateway.Outgoing) error {
 	to, err := target(place)
 	if err != nil {

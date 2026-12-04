@@ -21,7 +21,7 @@ func Register(registry *status.Registry, g *guidance.Guidance) {
 // Words of each mode, as the report says them
 var modes = map[string]string{guidance.Warn: "Warns", guidance.First: "Refuses the first write", guidance.Block: "Refuses"}
 
-// Security guidance among what keeps the installation safe: on or off and what it does at every depth; the patterns left out, the
+// Security guidance among what keeps the installation safe: on or off and what it does at every depth. The patterns left out, the
 // variables that override the settings and the matches since icebath started in the full report
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config

@@ -1,7 +1,7 @@
 // Ways to sign the accounts of model providers in that the code of the extensions of a profile brings, each offered among the ways to
 // connect the accounts of the providers it names: its flow runs in the extension, in the server, one step at a time, each step relayed to
 // the window that runs it, and what it grants is kept in the account, never in the extension's files. Its accounts are renewed through it
-// before their key expires, checked through it when a person checks them, and signed out at the provider through it as they go
+// before their key expires, checked through it when a user checks them, and signed out at the provider through it as they go
 package signins
 
 import (
@@ -41,7 +41,7 @@ import (
 var kind = extensions.KindOf(&protocolv1.SignInMethod{})
 
 const (
-	// Longest one step of a sign-in may take in the extension, such as a poll of a device code that waits for the person
+	// Longest one step of a sign-in may take in the extension, such as a poll of a device code that waits for the user
 	stepLimit = 2 * time.Minute
 	// Longest a browser may take to come back, and a renewal, a check or a sign-out
 	browserWait = 10 * time.Minute
@@ -164,8 +164,8 @@ func (f *flight) asks(step *signinsv1.Step) *signinsv1.Step {
 	return step
 }
 
-// Listens for the browser of a sign-in at the loopback address the extension named: any free port for one that names none or 0, else the
-// port it names, over TLS for an https one
+// Listens for the browser of a sign-in at the loopback address the extension named: any free port for one that names none or 0, otherwise
+// the port it names, over TLS for an https one
 func listen(address, title, certs string) (*credentials.Callback, error) {
 	parsed, err := url.Parse(strings.TrimSpace(address))
 	if err == nil && parsed.Scheme == "http" && (parsed.Port() == "" || parsed.Port() == "0") {
@@ -299,7 +299,7 @@ type waited struct {
 	err  error
 }
 
-// Waits for the browser to come back with the code of the sign-in, asking the person meanwhile to say when the browser says they are
+// Waits for the browser to come back with the code of the sign-in, asking the user meanwhile to say when the browser says they are
 // signed in, or to paste the address it ended on when that page does not load as the browser can't reach this computer
 func (s *signins) browser(ctx context.Context, stream signinsv1connect.SignInServiceStartServerStream, f *flight, back *credentials.Callback,
 	id, state, title string) (string, error) {
@@ -383,7 +383,7 @@ func (s *signins) Answer(_ context.Context, request *signinsv1.AnswerRequest) (*
 	return &signinsv1.AnswerResponse{}, nil
 }
 
-// Stops a sign-in, which ends its stream as stopped; one no longer under way is left as it is
+// Stops a sign-in, which ends its stream as stopped. One no longer under way is left as it is
 func (s *signins) Cancel(_ context.Context, request *signinsv1.CancelRequest) (*signinsv1.CancelResponse, error) {
 	s.mu.Lock()
 	f := s.flights[request.GetId()]
@@ -406,7 +406,7 @@ type held struct {
 	profile  string
 }
 
-// What the account holds of a sign-in of an extension, false for one signed in some other way; kept for its sign-out
+// What the account holds of a sign-in of an extension, false for one signed in some other way. Kept for its sign-out
 func (s *signins) held(account credentials.Account) (held, bool) {
 	if account.Name == "" {
 		return held{}, false
@@ -455,7 +455,7 @@ func (s *signins) Due(account credentials.Account) bool {
 	return found && m.spec.GetRenews()
 }
 
-// Renews the account's sign-in through its extension, keeping what it gave in the account; a sign-in the extension says must be made
+// Renews the account's sign-in through its extension, keeping what it gave in the account. A sign-in the extension says must be made
 // again leaves the account to sign in again
 func (s *signins) Renew(ctx context.Context, account credentials.Account) (bool, error) {
 	h, ok := s.held(account)
@@ -493,7 +493,7 @@ func (s *signins) Renew(ctx context.Context, account credentials.Account) (bool,
 		providerconfig.SignInKept: cmp.Or(kept, account.Fields.GetString(providerconfig.SignInKept)), providerconfig.SignInExpires: granted.GetExpires()})
 }
 
-// What the account's sign-in is beyond its key: the way it signed in and until when, and, as a person checks it, who it is and whether it
+// What the account's sign-in is beyond its key: the way it signed in and until when, and, as a user checks it, who it is and whether it
 // still holds as the extension says
 func (s *signins) Report(ctx context.Context, account credentials.Account) ([]credentials.Detail, bool) {
 	h, ok := s.held(account)

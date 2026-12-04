@@ -30,7 +30,7 @@ const (
 )
 
 // What the window tells the terminal of itself, in Window: the title of the terminal's window and tab, whether the session in front works
-// or waits on the person, and what it has the terminal show as a notification of the desktop
+// or waits on the user, and what it has the terminal show as a notification of the desktop
 const (
 	TerminalTitle  = Window + ".title"
 	TerminalStatus = Window + ".status"

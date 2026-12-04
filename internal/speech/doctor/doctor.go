@@ -41,7 +41,7 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 	return out
 }
 
-// Whether the voice the profile reads with is one icebath has and can speak now; one not ready matters most where replies are read aloud
+// Whether the voice the profile reads with is one icebath has and can speak now. One not ready matters most where replies are read aloud
 func (c checks) voice(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	name := cfg.GetString(speechconfig.TTSProvider)
 	found, ok := c.speech.Voice(cfg, name)
@@ -102,7 +102,7 @@ func (c checks) wake(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 			Key: "unsupported", Fix: "Pick another wake word engine in /wake."}}, nil
 	case engine.Key && strings.TrimSpace(cfg.Getenv(speechconfig.AccessKeyEnv)) == "":
 		return []doctor.Finding{{Status: doctor.Fail, Text: engine.Title + " has no access key, so the wake word is never heard", Key: "key",
-			Fix: "Set " + speechconfig.AccessKeyEnv + " in /wake; Picovoice gives one free at https://console.picovoice.ai."}}, nil
+			Fix: "Set " + speechconfig.AccessKeyEnv + " in /wake. Picovoice offers a free key at https://console.picovoice.ai."}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Good, Text: engine.Title + " listens for the wake word"}}, nil
 }
@@ -137,7 +137,7 @@ func (c checks) roundtrip(ctx context.Context, cfg *config.Config) ([]doctor.Fin
 	}
 	if 2*found < len(want) {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The recognizer did not hear what the voice said", Detail: "heard “" +
-			strs.Clip(strings.TrimSpace(heard.Text), 120) + "”", Key: "misheard", Fix: "Check the language and the model of the recognizer in /voice."}}, nil
+			strs.Clip(strings.TrimSpace(heard.Text), 120) + "”", Key: "misheard", Fix: "Check the recognizer's language and model in /voice."}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Good, Text: "A sentence spoken by " + spoken.Provider + " was heard back by " + heard.Provider}}, nil
 }

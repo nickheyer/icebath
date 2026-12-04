@@ -24,14 +24,14 @@ type titles struct {
 	read map[string]string
 }
 
-// Most values whose model is kept as read, past which they are all read anew as they come
+// Most values whose model is kept as read, past which they are all read again as they come
 const readKept = 64
 
 func newTitles() *titles {
 	return &titles{seen: map[string]string{}, read: map[string]string{}}
 }
 
-// Model the value held as YAML names, empty for its default, read once while it is kept
+// Model the value held as YAML names, empty for none, read once while it is kept
 func (t *titles) model(value string) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -68,7 +68,7 @@ func (t *titles) of(kind, service, model string) string {
 const typeOwn = "\x00"
 
 // Picker of the model of a service of the kind, the service named after the kind in the setting's Picks: the models the service lists with
-// what each is good at, its default marked as such and picked as no model at all, and a row that types a model the list lacks
+// what each is good at, its default tagged as such, and a row that types a model the list lacks. The model picked is the one kept
 func modelPicker(service generatev1connect.GenerateServiceClient, k kind, names *titles) tui.Picker {
 	return tui.Picker{
 		Open: func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
@@ -80,7 +80,7 @@ func modelPicker(service generatev1connect.GenerateServiceClient, k kind, names 
 	}
 }
 
-// Model the asked setting holds, empty for its default
+// Model the asked setting holds, empty for none
 func held(ask tui.Ask) string {
 	return modelOf(ask.Values[ask.Key])
 }
@@ -105,35 +105,35 @@ func pickModel(kit *tui.Kit, hub *cards.Hub, service generatev1connect.GenerateS
 				names.keep(k.models, ask.Of, response)
 			}
 			keep := func(model string) tea.Cmd {
-				value := "null"
-				if model != "" && model != response.GetDefault() {
-					value = strconv.Quote(model)
-				}
-				return ask.Done(map[string]string{ask.Key: value})
+				return ask.Done(map[string]string{ask.Key: strconv.Quote(strings.TrimSpace(model))})
 			}
+			// The model in force is marked: the one held, otherwise the one the service runs when none is. Only a model held can be emptied
 			current := cmp.Or(held(ask), response.GetDefault())
+			if held(ask) == "" {
+				ask.Empty = nil
+			}
 			var choices []tui.Choice
 			for _, m := range response.GetModels() {
 				var facts []string
 				if m.GetId() == response.GetDefault() {
-					facts = append(facts, "The default")
+					facts = append(facts, "Default")
 				}
 				choices = append(choices, tui.Choice{ID: m.GetId(), Title: cmp.Or(m.GetTitle(), m.GetId()),
 					Detail: strings.Join(filled(append(facts, m.GetStrengths(), m.GetSpeed(), m.GetPrice())...), " · ")})
 			}
-			why := "Other"
+			why := ""
 			switch {
 			case err != nil:
 				why = "The list could not be read. " + strs.Full(tui.Reason(err))
 			case len(choices) == 0:
-				why = "The service lists no models now"
+				why = "The service has no models listed now"
 			}
-			choices = append(choices, tui.Choice{ID: typeOwn, Title: "Another model", Detail: why})
+			choices = append(choices, tui.Choice{ID: typeOwn, Title: "Other model", Detail: why})
 			return kit.PickAsked(hub, ask, ask.Title, ask.Intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
 				if choice.ID != typeOwn {
 					return keep(choice.ID)
 				}
-				field := cards.Field{Label: "Model", Value: held(ask), Select: true, Help: "The name of the model as the service knows it."}
+				field := cards.Field{Label: "Model", Value: held(ask), Select: true, Help: "The service's name for the model."}
 				return kit.Ask(hub, ask.Title, field, "Save", keep)
 			})
 		}

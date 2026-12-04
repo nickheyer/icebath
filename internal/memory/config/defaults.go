@@ -38,7 +38,7 @@ func Register(cfg *config.Config, services func(values *config.Config) []config.
 				Default: 0, Counts: "turns", Empty: true, Least: config.Num(1), Advanced: true, Apply: config.NewSessions},
 			{Key: Notices, Title: "Notices", About: "Detail level for memory update notifications.", Default: NoticesOn, Advanced: true,
 				Options: config.Options(
-					config.Option{Value: NoticesOn, Title: "On", About: "A short note of what changed"},
+					config.Option{Value: NoticesOn, Title: "On", About: "A short note about each change"},
 					config.Option{Value: NoticesVerbose, Title: "Detailed", About: "A note with the text of each change"},
 					config.Option{Value: NoticesOff, Title: "Off", About: "Save without notifying"},
 				)},

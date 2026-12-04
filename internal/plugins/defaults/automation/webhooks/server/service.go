@@ -44,7 +44,7 @@ type Service struct {
 	inbox        *http.Server
 	inboxAddress string
 	boxes        map[string]func()
-	// Whether a stop of icebath holds the work of a profile, whose events are then kept until it is lifted; nil until it is handed over
+	// Whether a stop of icebath holds the work of a profile, whose events are then kept until it is lifted. nil until it is handed over
 	// (held.go)
 	pausing func(profile string) bool
 }
@@ -65,7 +65,7 @@ func Register(registry *server.Registry, cfg *config.Config, host *runner.Runner
 	return hooks
 }
 
-// Adds a registrant; a registry nested in the webhooks reaches them through Host
+// Adds a registrant. A registry nested in the webhooks reaches them through Host
 func (s *Service) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = s
@@ -116,7 +116,8 @@ func invalid(err error) error {
 	return connect.NewError(connect.CodeInvalidArgument, err.Error())
 }
 
-// Where a person is told the webhook takes its events: the place its kind names, else its address at the listener as the settings write it
+// Where a user is told the webhook takes its events: the place its kind names, otherwise its address at the listener as the settings write
+// it
 func (s *Service) where(cfg *config.Config, hook *Hook) string {
 	if kind := s.of(hook); kind.Address != nil {
 		return kind.Address(cfg, hook)
@@ -125,7 +126,7 @@ func (s *Service) where(cfg *config.Config, hook *Hook) string {
 }
 
 // The lines a sender follows to post to the address signed as the webhook takes it: those of the scheme it names, and for a webhook that
-// takes any scheme those of the generic one with a timestamp, which a sender a person writes implements
+// takes any scheme those of the generic one with a timestamp, which a sender a user writes implements
 func senderLines(scheme, address string) []string {
 	named, _ := hooksig.Named(scheme)
 	if named.Name == hooksig.Auto {
@@ -226,7 +227,7 @@ func (s service) check(ctx context.Context, cfg *config.Config, hook *Hook) erro
 	case !schemed:
 		return fmt.Errorf("There is no scheme of signature %s. Pick %s.", hook.Scheme, strs.Or(hooksig.Names()))
 	case !kind.Posted && hook.Scheme != "" && hook.Scheme != hooksig.Icebath:
-		return fmt.Errorf("A webhook of %s takes what icebath signs as its own, so it names no other scheme of signature.", kind.Title)
+		return fmt.Errorf("A %s webhook only accepts icebath's own signatures, so it can't use another signature scheme.", kind.Title)
 	case hook.Unsigned && hook.Scheme != "":
 		return errors.New("A webhook that takes unsigned events checks no scheme of signature. Pick any scheme, or have it check signatures.")
 	}
@@ -235,10 +236,10 @@ func (s service) check(ctx context.Context, cfg *config.Config, hook *Hook) erro
 		return fmt.Errorf("%q can't be a webhook's name. Use lower case letters, digits, hyphens and underscores, starting with a letter or "+
 			"a digit.", hook.Name)
 	case hook.Unsigned && !kind.Posted:
-		return fmt.Errorf("A webhook of %s takes no unsigned events: icebath signs what it carries to it.", kind.Title)
+		return fmt.Errorf("A %s webhook can't accept unsigned events because icebath signs its events.", kind.Title)
 	case hook.Unsigned && !s.hooks.loopback():
-		return errors.New("A webhook takes unsigned events only while the listener takes events from this computer alone. Set its " +
-			"address to 127.0.0.1, or have the webhook check signatures.")
+		return errors.New("A webhook can only accept unsigned events while the listener only accepts local events. Set the listener's " +
+			"address to 127.0.0.1, or turn on signature checks for the webhook.")
 	case !hook.Unsigned && strings.TrimSpace(hook.Secret) == "":
 		return errors.New("A webhook that checks signatures needs a secret.")
 	case hook.DeliverOnly && hook.CronJob != "":
@@ -250,7 +251,7 @@ func (s service) check(ctx context.Context, cfg *config.Config, hook *Hook) erro
 	case hook.Coalesce != nil && strings.TrimSpace(hook.Coalesce.Key) == "":
 		return errors.New("Grouping needs the field that names the thing, such as pull_request.number.")
 	case hook.Coalesce != nil && (hook.Coalesce.Window < 0 || hook.Coalesce.MaxWait < 0):
-		return errors.New("The waits of a group can't be less than zero seconds, and zero leaves them as they usually are.")
+		return errors.New("A group's wait times can't be less than zero seconds, and zero uses the defaults.")
 	}
 	if err := checkFilters(string(hook.Filters)); err != nil {
 		return err
@@ -293,14 +294,14 @@ func (s service) checkDeliver(cfg *config.Config, addresses string) error {
 		case address == runner.FromOrigin:
 			return errors.New("A webhook is made where nothing can be delivered back, so origin reaches nothing. Pick another place.")
 		case strings.ContainsAny(kind, "{}"):
-			return fmt.Errorf("The kind of the place %s can't come from the event. Name it as it is, such as github:{repository.full_name}#1.",
+			return fmt.Errorf("The destination kind in %s can't come from the event. Write it literally, such as github:{repository.full_name}#1.",
 				address)
 		case !strings.Contains(rest, "{"):
 			if err := s.hooks.host.Check(cfg, address); err != nil {
 				return err
 			}
 		case !targets[strings.ToLower(kind)].FromEvent:
-			return fmt.Errorf("What %s delivers to can't come from the event. Name it as it is.", kind)
+			return fmt.Errorf("The %s destination can't come from the event. Write it literally.", kind)
 		}
 	}
 	return nil
@@ -348,21 +349,21 @@ func (s service) Save(ctx context.Context, request *webhooksv1.SaveRequest) (*we
 	err = storeOf(cfg).Change(ctx, func(hooks map[string]*Hook) error {
 		old := hooks[original]
 		if original != "" && old == nil {
-			return fmt.Errorf("There is no webhook %s. Open the list of webhooks to see those there are.", original)
+			return fmt.Errorf("There is no webhook %s. Open the webhook list to see the webhooks.", original)
 		}
 		if hook.Name != original && hooks[hook.Name] != nil {
 			return fmt.Errorf("There is a webhook named %s already. Give this one another name.", hook.Name)
 		}
 		hook.Created = time.Now().UTC()
 		if old != nil {
-			// A webhook a feature keeps stays that feature's, whatever a person changes of it, and the secret before its last rotation is
+			// A webhook a feature keeps stays that feature's, whatever a user changes of it, and the secret before its last rotation is
 			// taken until the overlap ends
 			hook.Created, hook.Secret, hook.Owner = old.Created, old.Secret, old.Owner
 			hook.Previous, hook.PreviousUntil = old.Previous, old.PreviousUntil
 		}
 		kind := s.hooks.of(hook)
 		if old != nil && s.hooks.of(old).Posted != kind.Posted {
-			// A secret a person was shown is never kept to icebath, nor one icebath kept handed out: a webhook that changed how its events
+			// A secret a user was shown is never kept to icebath, nor one icebath kept handed out: a webhook that changed how its events
 			// come gets a new one
 			hook.Secret, hook.Previous, hook.PreviousUntil = "", "", time.Time{}
 		}
@@ -445,7 +446,7 @@ func (s service) Renew(ctx context.Context, request *webhooksv1.NameRequest) (*w
 	}
 	kind := s.hooks.of(hook)
 	if kind.Renew == nil {
-		return nil, invalid(fmt.Errorf("A webhook of %s keeps nothing to renew.", kind.Title))
+		return nil, invalid(fmt.Errorf("A %s webhook has nothing to renew.", kind.Title))
 	}
 	said, err := kind.Renew(ctx, cfg, hook)
 	if err != nil {
@@ -461,8 +462,8 @@ func (s service) Rotate(ctx context.Context, request *webhooksv1.NameRequest) (*
 	}
 	name := normalName(request.GetName())
 	if why := s.hooks.unchangeable(ctx, cfg, name); why != "" {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, why+" Its secret is the one its settings name: change that variable "+
-			"for a new one.")
+		return nil, connect.NewError(connect.CodeFailedPrecondition, why+" Its secret comes from the variable in its settings. Change that variable "+
+			"to rotate it.")
 	}
 	var rotated *Hook
 	secret := strs.Token(32)
@@ -493,8 +494,8 @@ func (s service) Rotate(ctx context.Context, request *webhooksv1.NameRequest) (*
 // Client that posts a test event to the listener of this computer, never through a proxy
 var testClient = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DialContext: httpx.Dial}}
 
-// Sends the webhook a test event signed as a sender of its scheme signs: to the listener when an icebath holds it, else straight to the
-// icebath that runs the profile, else to this one
+// Sends the webhook a test event signed as a sender of its scheme signs: to the listener when an icebath holds it, otherwise straight to
+// the icebath that runs the profile, otherwise to this one
 func (s service) Test(ctx context.Context, request *webhooksv1.TestRequest) (*webhooksv1.TestResponse, error) {
 	cfg, err := server.Profile(ctx, s.hooks.config, request.GetProfile())
 	if err != nil {
@@ -556,7 +557,7 @@ func said(reply map[string]any) string {
 	reason, _ := reply["reason"].(string)
 	switch {
 	case status == "" && reason == "":
-		return "It gave no answer."
+		return "It did not answer."
 	case reason == "":
 		return strs.Capital(status) + "."
 	}

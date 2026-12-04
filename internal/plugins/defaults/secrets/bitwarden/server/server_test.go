@@ -14,7 +14,7 @@ import (
 )
 
 // The Bitwarden service of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes only
-// what it writes; the service, the settings and the path of the file
+// what it writes. The service, the settings and the path of the file
 func bitwardenOf(t *testing.T, text string) (*service, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -111,6 +111,6 @@ func TestSetupKeepsWhatIsWritten(t *testing.T) {
 	want := strings.Replace(before, "project_id: ${BW_TEST_PROJECT}", "project_id: project-two", 1)
 	want = strings.Replace(want, "    server_url: ${BW_TEST_SERVER}\n", "", 1)
 	if got := file(t, path); got != want {
-		t.Fatalf("set up anew, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("set up again, the file reads\n%s\nrather than\n%s", got, want)
 	}
 }

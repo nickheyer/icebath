@@ -23,11 +23,11 @@ import (
 
 // What the files of rooms keep at most
 const (
-	maxRoomFileBytes  = 512 << 20 // committed files of one room
+	maxRoomFileBytes  = 512 << 20 // committed files in one room
 	maxRoomFiles      = 50_000
 	maxStoreFileBytes = 2 << 30 // bytes kept for all rooms
 	maxStoreFiles     = 200_000
-	maxUploadBytes    = 100 << 20 // files of one room not yet part of a message
+	maxUploadBytes    = 100 << 20 // uploaded files in one room that are not in a message yet
 	maxUploads        = 64
 	UploadTTL         = time.Hour // how long a file not part of a written message is kept
 )
@@ -38,16 +38,16 @@ const sweepBatch = 1000
 // Bytes to keep as a file of a room
 type Upload struct {
 	Room string
-	ID   string // client id of the upload: the same bytes again under it give the file kept the first time
+	ID   string // client upload id: uploading the same bytes under it again returns the first file
 	Name string
-	Mime string // what it is said to be, "" to go by its bytes
+	Mime string // declared type, "" to detect it from the bytes
 	Data []byte
 }
 
 // Uploaded files to bind to the event of a message or a reply that will list them
 type Commit struct {
 	Room  string
-	Event string   // id of the event that will list the files
+	Event string   // id for the event that will list the files
 	Files []string // ids
 	To    []string // members they are for, every member when empty
 	Shown bool     // whoever reads the room may read them: true for messages and replies
@@ -146,7 +146,7 @@ func carried(event Event) []File {
 }
 
 // The name a file is kept under: the last part of the name given, each character that is no part of a line of text an underscore, at most
-// the characters a name takes with its ending kept; file when nothing is left
+// the characters a name takes with its ending kept. File when nothing is left
 func bareName(given string) string {
 	name := strings.ToValidUTF8(given, "_")
 	if at := strings.LastIndexAny(name, `/\`); at >= 0 {
@@ -171,20 +171,20 @@ func bareName(given string) string {
 	return name
 }
 
-// The room, the file and the member asked of as the store takes them, a refusal for one that is not well formed; member stays empty for
+// The room, the file and the member asked of as the store takes them, a refusal for one that is not well formed. Member stays empty for
 // whoever reads the room
 func asked(room, file, member string) (string, string, error) {
-	room, err := ident(room, "id of a room")
+	room, err := ident(room, "room id")
 	if err != nil {
 		return "", "", err
 	}
 	if !fileID.MatchString(file) {
-		return "", "", refuse(causeFile, "A file of a room is named by the id the room gave it as it was uploaded, and %q is none.", file)
+		return "", "", refuse(causeFile, "%q is not a room file id. Use the id returned by the upload.", file)
 	}
 	if member == "" {
 		return room, "", nil
 	}
-	member, err = ident(member, "id of a member")
+	member, err = ident(member, "member id")
 	return room, member, err
 }
 
@@ -217,11 +217,11 @@ func uploadOf(ctx context.Context, q sqlitex.Querier, room, upload string) (atta
 
 // Keeps the bytes as a file of the room, state uploaded, expiring after UploadTTL: of the kind and type its bytes and what it was said to
 // be give it, under a bare name, its bytes kept once whatever else lists them. The same bytes again under the same upload id give the file
-// kept the first time; an upload without an id gets one of its own. ErrFileTaken for other bytes under the id, ErrQuota past what the
+// kept the first time. An upload without an id gets one of its own. ErrFileTaken for other bytes under the id, ErrQuota past what the
 // room, its uploads or every room together keep, ErrFile for an empty file or one past the most one file takes, ErrNoRoom for a room that
 // is gone or disbanded
 func (s *Store) Put(ctx context.Context, upload Upload) (File, error) {
-	room, err := ident(upload.Room, "id of a room")
+	room, err := ident(upload.Room, "room id")
 	if err != nil {
 		return File{}, err
 	}
@@ -229,16 +229,16 @@ func (s *Store) Put(ctx context.Context, upload Upload) (File, error) {
 	if id == "" {
 		id = "upload-" + strs.Random(16)
 	}
-	if id, err = ident(id, "id of an upload"); err != nil {
+	if id, err = ident(id, "upload id"); err != nil {
 		return File{}, err
 	}
 	name := bareName(upload.Name)
 	size := int64(len(upload.Data))
 	switch {
 	case size == 0:
-		return File{}, refuse(causeFile, "The file %s is empty, so there is nothing to keep of it.", name)
+		return File{}, refuse(causeFile, "The file %s is empty, so it was not stored.", name)
 	case size > MaxFileBytes:
-		return File{}, refuse(causeFile, "The file %s takes %s, over the %s one file of a room may take.", name, strs.Size(float64(size)),
+		return File{}, refuse(causeFile, "The file %s is %s, over the room's %s limit per file.", name, strs.Size(float64(size)),
 			strs.Size(MaxFileBytes))
 	}
 	kind, media := classify(name, upload.Mime, upload.Data)
@@ -305,8 +305,8 @@ func (s *Store) Put(ctx context.Context, upload Upload) (File, error) {
 		case err != nil:
 			return err
 		case waiting+size > maxUploadBytes || pending+1 > maxUploads:
-			return refuse(causeQuota, "The files of this room that wait to be sent take %s at most, %s of them. Send those first, or wait an "+
-				"hour for them to go, then try again.", strs.Size(maxUploadBytes), strs.Count(maxUploads, "file"))
+			return refuse(causeQuota, "This room's unsent uploads are limited to %s and %s. Send them first, or wait an "+
+				"hour for them to expire, then try again.", strs.Size(maxUploadBytes), strs.Count(maxUploads, "file"))
 		}
 		blob, err := blobOf(ctx, t, digest)
 		if err != nil {
@@ -317,7 +317,7 @@ func (s *Store) Put(ctx context.Context, upload Upload) (File, error) {
 		if err != nil {
 			return err
 		}
-		// Making room may have let go of the bytes looked up, which are then kept anew within the bytes they took
+		// Making room may have let go of the bytes looked up, which are then kept again within the bytes they took
 		if blob, err = blobOf(ctx, t, digest); err != nil {
 			return err
 		}
@@ -361,13 +361,13 @@ func (s *Store) mend(blob string, size int64, digest, staged string, data []byte
 	wrote, err := s.lay(blob, size, digest, staged, data)
 	if err == nil && wrote {
 		log.Warn().Str("blob", blob).Str("folder", s.blobFolder()).
-			Msg("The bytes kept of a file of the rooms were damaged or gone, so they were written again from an upload of the same bytes")
+			Msg("A room file's stored bytes were damaged or missing, so they were rewritten from an identical upload")
 	}
 	return err
 }
 
 // Refusal of one more file of the size when every room together keeps the most files they may, its bytes counted only when they are new.
-// Files past their time go first to make room for it; the blobs whose bytes go once the write is in
+// Files past their time go first to make room for it. The blobs whose bytes go once the write is in
 func (t *tx) roomFor(ctx context.Context, size int64, fresh bool) ([]string, error) {
 	var gone []string
 	for tried := false; ; tried = true {
@@ -385,10 +385,10 @@ func (t *tx) roomFor(ctx context.Context, size int64, fresh bool) ([]string, err
 		case files+1 <= maxStoreFiles && (!fresh || kept+size <= maxStoreFileBytes):
 			return gone, nil
 		case tried && files+1 > maxStoreFiles:
-			return gone, refuse(causeQuota, "The rooms of this computer keep %s at most. Disband a room you no longer need, then try again.",
+			return gone, refuse(causeQuota, "This computer's rooms are limited to %s. Disband a room you no longer need, then try again.",
 				strs.Count(maxStoreFiles, "file"))
 		case tried:
-			return gone, refuse(causeQuota, "The rooms of this computer keep %s of files at most. Disband a room you no longer need, then try "+
+			return gone, refuse(causeQuota, "This computer's rooms are limited to %s in files. Disband a room you no longer need, then try "+
 				"again.", strs.Size(maxStoreFileBytes))
 		}
 		_, dropped, _, err := t.expire(ctx, sweepBatch)
@@ -406,21 +406,21 @@ func (t *tx) roomFor(ctx context.Context, size int64, fresh bool) ([]string, err
 // ErrFileTaken for one bound to another event or bound otherwise, ErrQuota past what the room keeps, ErrDamaged for one whose bytes are
 // not as they were kept, ErrNoRoom for a room that is gone or disbanded
 func (s *Store) Commit(ctx context.Context, commit Commit) ([]File, error) {
-	room, err := ident(commit.Room, "id of a room")
+	room, err := ident(commit.Room, "room id")
 	if err != nil {
 		return nil, err
 	}
-	event, err := ident(commit.Event, "id of an event")
+	event, err := ident(commit.Event, "event id")
 	if err != nil {
 		return nil, err
 	}
 	if len(commit.Files) > MaxMessageFiles {
-		return nil, refuse(causeFile, "A message carries %d files at most.", MaxMessageFiles)
+		return nil, refuse(causeFile, "A message can have %d files at most.", MaxMessageFiles)
 	}
 	listed := map[string]bool{}
 	for _, id := range commit.Files {
 		if !fileID.MatchString(id) {
-			return nil, refuse(causeFile, "A file of a message is named by the id the room gave it as it was uploaded, and %q is none.", id)
+			return nil, refuse(causeFile, "%q is not a room file id. Use the id returned by the upload.", id)
 		}
 		if listed[id] {
 			return nil, refuse(causeFile, "The file %s is listed twice in one message.", id)
@@ -429,7 +429,7 @@ func (s *Store) Commit(ctx context.Context, commit Commit) ([]File, error) {
 	}
 	to := make([]string, 0, len(commit.To))
 	for _, member := range commit.To {
-		id, err := ident(member, "id of a member")
+		id, err := ident(member, "member id")
 		if err != nil {
 			return nil, err
 		}
@@ -491,7 +491,7 @@ func (s *Store) Commit(ctx context.Context, commit Commit) ([]File, error) {
 			rows = append(rows, row)
 		}
 		if total > MaxMessageBytes {
-			return refuse(causeFile, "The files of one message take %s at most together.", strs.Size(MaxMessageBytes))
+			return refuse(causeFile, "One message's files are limited to %s in total.", strs.Size(MaxMessageBytes))
 		}
 		if more > 0 {
 			kept, count, err := t.tally(ctx, `SELECT COALESCE(SUM(size), 0), COUNT(*) FROM attachments WHERE room_id = ? AND state = `+
@@ -500,7 +500,7 @@ func (s *Store) Commit(ctx context.Context, commit Commit) ([]File, error) {
 			case err != nil:
 				return err
 			case kept+adding > maxRoomFileBytes:
-				return refuse(causeQuota, "This room keeps %s of files at most, so the files of this message do not fit. Start a new room to "+
+				return refuse(causeQuota, "This room's files are limited to %s, so this message's files do not fit. Start a new room to "+
 					"share more files.", strs.Size(maxRoomFileBytes))
 			case count+more > maxRoomFiles:
 				return refuse(causeQuota, "This room keeps %s at most. Start a new room to share more files.", strs.Count(maxRoomFiles, "file"))
@@ -535,18 +535,18 @@ func (s *Store) Commit(ctx context.Context, commit Commit) ([]File, error) {
 }
 
 // Lets go of files committed to an event that was never written: each goes back to the uploads of the room for another hour, so the
-// message can be sent with it again. A file the event lists once it is in the log stays where it is; how many went back
+// message can be sent with it again. A file the event lists once it is in the log stays where it is. How many went back
 func (s *Store) Abort(ctx context.Context, room, event string, files []string) (int, error) {
-	room, err := ident(room, "id of a room")
+	room, err := ident(room, "room id")
 	if err != nil {
 		return 0, err
 	}
-	if event, err = ident(event, "id of an event"); err != nil {
+	if event, err = ident(event, "event id"); err != nil {
 		return 0, err
 	}
 	for _, id := range files {
 		if !fileID.MatchString(id) {
-			return 0, refuse(causeFile, "A file of a message is named by the id the room gave it as it was uploaded, and %q is none.", id)
+			return 0, refuse(causeFile, "%q is not a room file id. Use the id returned by the upload.", id)
 		}
 	}
 	if len(files) == 0 {
@@ -585,8 +585,8 @@ func (s *Store) Abort(ctx context.Context, room, event string, files []string) (
 }
 
 // The file of the id as the room keeps it for who asks, at the moment given in milliseconds: whoever reads the room when member is "",
-// which reads only the files shown to it, else the member, which reads only the files sent to it. A file shown to whoever reads the room
-// is read only once the event it is part of is in the log and lists it as it is kept
+// which reads only the files shown to it, otherwise the member, which reads only the files sent to it. A file shown to whoever reads the
+// room is read only once the event it is part of is in the log and lists it as it is kept
 func readable(ctx context.Context, q sqlitex.Querier, room, file, member string, now int64) (attachment, error) {
 	found, err := scanAttachment(q.QueryRowContext(ctx, `SELECT `+attachmentColumns+` FROM attachments WHERE id = ? AND room_id = ?`, file,
 		room))
@@ -598,7 +598,7 @@ func readable(ctx context.Context, q sqlitex.Querier, room, file, member string,
 	case found.state != "committed" || found.past(now):
 		return attachment{}, refuse(causeNoFile, "The file %s is no longer kept in the room.", found.Name)
 	case member == "" && !found.shown:
-		return attachment{}, refuse(causeNoFile, "The file %s is only for the members it was sent to.", found.Name)
+		return attachment{}, refuse(causeNoFile, "The file %s is restricted to its recipients.", found.Name)
 	case member != "" && !slices.Contains(found.recipients, member):
 		return attachment{}, refuse(causeNoFile, "The file %s was not sent to the member %s.", found.Name, member)
 	}
@@ -614,7 +614,7 @@ func readable(ctx context.Context, q sqlitex.Querier, room, file, member string,
 	return found, nil
 }
 
-// The file as the room keeps it and the event it is part of: for whoever reads the room when member is "", else for the member, which
+// The file as the room keeps it and the event it is part of: for whoever reads the room when member is "", otherwise for the member, which
 // must be one it was sent to. ErrNoFile for a file that is not in the room, not part of a message in its log yet, past its time, or not
 // for who asks
 func (s *Store) File(ctx context.Context, room, file, member string) (File, string, error) {
@@ -651,7 +651,7 @@ func (s *Store) FetchRange(ctx context.Context, room, file, member string, offse
 	}
 	return s.fetch(ctx, room, file, member, func(found attachment) ([]byte, error) {
 		if offset >= found.Size {
-			return nil, refuse(causeInvalid, "The file %s holds %d bytes, so no part of it starts at byte %d.", found.Name, found.Size, offset)
+			return nil, refuse(causeInvalid, "The file %s is %d bytes, so the offset %d is out of range.", found.Name, found.Size, offset)
 		}
 		return s.scan(found.blob, found.Size, found.digest, offset, length)
 	})
@@ -765,7 +765,7 @@ func (t *tx) fate(ctx context.Context, row attachment, debts map[string]debt) (w
 	return false, false, held.all || held.files[row.ID], nil
 }
 
-// Unbinds a committed file still held for its event, past its time from now on, so the next sweep removes it; one kept for good stays
+// Unbinds a committed file still held for its event, past its time from now on, so the next sweep removes it. One kept for good stays
 func (t *tx) release(ctx context.Context, id string) (bool, error) {
 	return one(t.ExecContext(ctx, `UPDATE attachments SET event_id = NULL, recipients = '[]', shown = 0, state = 'uploaded', `+
 		`updated_at = ?, expires_at = ? WHERE id = ? AND state = 'committed' AND expires_at IS NOT NULL`, t.stamp(), t.stamp(), id))
@@ -918,7 +918,7 @@ func (t *tx) drop(ctx context.Context, ids []string) (int, []string, error) {
 	return int(removed), gone, nil
 }
 
-// Removes files past their time, bytes nothing lists any more, and files on disk no row knows; how many files went. A committed file whose
+// Removes files past their time, bytes nothing lists any more, and files on disk no row knows. How many files went. A committed file whose
 // event is in the log and lists it is kept for good rather than removed, and one a reply still owes is held two hours on. It goes a
 // thousand files a write, and every icebath may sweep the same rooms at once
 func (s *Store) Sweep(ctx context.Context) (int, error) {

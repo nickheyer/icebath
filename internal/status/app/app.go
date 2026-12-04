@@ -34,7 +34,7 @@ var systemKeys = []keys.Action{
 	{ID: "system.all", Context: systemContext, Label: "all", Doc: "Show every section, or the one screen again", Default: []string{"a"}},
 	{ID: "system.deep", Context: systemContext, Label: "deep", Doc: "Ask services how they answer too, or read this computer alone",
 		Default: []string{"d"}},
-	{ID: "system.copy", Context: systemContext, Label: "copy", Doc: "Copy the report as it shows, as text", Default: []string{"c"}},
+	{ID: "system.copy", Context: systemContext, Label: "copy", Doc: "Copy the report as text", Default: []string{"c"}},
 	{ID: "system.summary", Context: systemContext, Label: "summary", Doc: "Show the setup summary to paste when you ask for help",
 		Default: []string{"s"}},
 	{ID: "system.debug", Context: systemContext, Label: "report", Doc: "Make a debug report to share when you ask for help",
@@ -191,7 +191,7 @@ func (p *page) open(words string) tea.Cmd {
 				if p.report == nil {
 					return nil
 				}
-				return tea.Batch(clip.Copy(text(p.report)), p.hub.Done("Copied the report as it shows."))
+				return tea.Batch(clip.Copy(text(p.report)), p.hub.Done("Copied the report."))
 			},
 			"system.summary": func(*cards.List, int) tea.Cmd { return p.summary(false) },
 			"system.debug": func(*cards.List, int) tea.Cmd {
@@ -216,7 +216,7 @@ func (p *page) open(words string) tea.Cmd {
 }
 
 // The report the words after /system ask for: all for every section, deep for the checks that reach out too, every other word the name
-// or title of one section; and whether they ask for the setup summary, with dump or summary, and for the ends of its keys, with keys
+// or title of one section. And whether they ask for the setup summary, with dump or summary, and for the ends of its keys, with keys
 func asked(profile, words string) (*statusv1.ReportRequest, bool, bool) {
 	request := &statusv1.ReportRequest{Profile: profile}
 	summary, keys := false, false
@@ -246,7 +246,7 @@ func (p *page) again() *statusv1.ReportRequest {
 	return &statusv1.ReportRequest{Profile: p.profile, Depth: p.request.GetDepth(), Section: p.request.GetSection()}
 }
 
-// Reads the report asked for, the reading going on stopped; the rows of the last report stay until this one is read
+// Reads the report asked for, the reading going on stopped. The rows of the last report stay until this one is read
 func (p *page) read(request *statusv1.ReportRequest) tea.Cmd {
 	if p.stop != nil {
 		p.stop()
@@ -256,7 +256,7 @@ func (p *page) read(request *statusv1.ReportRequest) tea.Cmd {
 	p.asks++
 	at := p.asks
 	p.request, p.reading = request, true
-	busy := "Reading how this install stands..."
+	busy := "Reading the install status..."
 	if request.GetDepth() == statusv1.Depth_DEPTH_DEEP {
 		busy = "Asking services how they answer..."
 	}
@@ -294,7 +294,7 @@ func (p *page) read(request *statusv1.ReportRequest) tea.Cmd {
 	})
 }
 
-// Name of the section whose title the request names, in any case, read off the UI loop from every section of the report; empty for none
+// Name of the section whose title the request names, in any case, read off the UI loop from every section of the report. Empty for none
 func (p *page) sectionNamed(ctx context.Context, request *statusv1.ReportRequest) string {
 	every, err := p.service.Report(ctx, &statusv1.ReportRequest{Profile: request.GetProfile(), Depth: statusv1.Depth_DEPTH_FULL})
 	if err != nil {
@@ -308,7 +308,7 @@ func (p *page) sectionNamed(ctx context.Context, request *statusv1.ReportRequest
 	return ""
 }
 
-// Makes the rows anew from the report, each row followed by the rows under it, the cursor kept where it was
+// Makes the rows again from the report, each row followed by the rows under it, the cursor kept where it was
 func (p *page) remake() {
 	var rows []row
 	var add func(section *statusv1.Section, in []*statusv1.Row, depth int)
@@ -370,7 +370,7 @@ func (p *page) intro() []string {
 	if section := p.request.GetSection(); section != "" {
 		said = "The section " + section + " alone."
 	}
-	return []string{"How this install of icebath stands. " + said}
+	return []string{"This icebath install's status. " + said}
 }
 
 // Trailer of the frame: when the report was read

@@ -137,7 +137,7 @@ func (m reached) granted(handle func(w http.ResponseWriter, r *http.Request, cfg
 	return func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 		scheme, grant, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !strings.EqualFold(scheme, link.Scheme) || strings.TrimSpace(grant) == "" {
-			return told(w, &seats.Refused{Code: link.CodeGrant, Err: errors.New("The request carries no grant of a seat.")})
+			return told(w, &seats.Refused{Code: link.CodeGrant, Err: errors.New("The request has no seat grant.")})
 		}
 		if err := handle(w, r, cfg, strings.TrimSpace(grant)); err != nil {
 			return told(w, err)
@@ -230,7 +230,7 @@ func (m reached) chunked(w http.ResponseWriter, r *http.Request, cfg *config.Con
 func (m reached) reading(w http.ResponseWriter, r *http.Request, cfg *config.Config, grant string) error {
 	offset, err := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("offset")), 10, 64)
 	if err != nil && r.URL.Query().Get("offset") != "" {
-		return &coded{status: http.StatusBadRequest, code: "invalid_attachment", message: "The offset is no whole number."}
+		return &coded{status: http.StatusBadRequest, code: "invalid_attachment", message: "The offset is not a whole number."}
 	}
 	data, err := m.seats.Read(r.Context(), cfg, grant, r.PathValue("file_id"), offset)
 	if err != nil {
@@ -282,7 +282,7 @@ func (m reached) standing(w http.ResponseWriter, r *http.Request, cfg *config.Co
 func (m reached) trying(w http.ResponseWriter, r *http.Request, cfg *config.Config, grant string) error {
 	generation, err := strconv.ParseInt(r.PathValue("generation"), 10, 64)
 	if err != nil {
-		return &coded{status: http.StatusBadRequest, code: "invalid_room_request", message: "The try is no whole number."}
+		return &coded{status: http.StatusBadRequest, code: "invalid_room_request", message: "The try is not a whole number."}
 	}
 	run, err := m.seats.Try(r.Context(), cfg, grant, r.PathValue("task_id"), generation)
 	if err != nil {

@@ -27,7 +27,7 @@ func ModelOf(kinds ...string) string {
 	return PickModel + ":" + strings.Join(kinds, ",")
 }
 
-// Kinds of provider or names of providers an ask's Of names, as ModelOf writes them; none for every provider
+// Kinds of provider or names of providers an ask's Of names, as ModelOf writes them. None for every provider
 func Of(of string) []string {
 	var out []string
 	for _, each := range strings.Split(of, ",") {
@@ -48,11 +48,11 @@ const (
 	// Of the switch of a session's model: the model it ran on and the tokens it holds, handed to the guards of the models host
 	AskFrom = "from"
 	AskHeld = "held"
-	// Handed back with a model the guards warned of: the token of the person's confirmation, which what keeps the pick takes
+	// Handed back with a model the guards warned of: the token of the user's confirmation, which what keeps the pick takes
 	AskConfirmed = "confirmed"
 )
 
-// Provider a key of one provider's settings belongs to, such as anthropic for providers.anthropic.default_model; empty for any other key
+// Provider a key of one provider's settings belongs to, such as anthropic for providers.anthropic.default_model. Empty for any other key
 func Owner(key string) string {
 	parts := strings.Split(strings.ToLower(key), ".")
 	if len(parts) < 3 || parts[0] != Key {
@@ -62,8 +62,8 @@ func Owner(key string) string {
 }
 
 // Key of the provider kept with a model or an account at the key, as one choice: beside <prefix>.model, or <prefix>.<word>_model, the key
-// <prefix>.provider, or <prefix>.<word>_provider; the same for an account. The prefix is kept as the key spells it, as it may hold a name
-// a person gave, such as the entry of a table. Empty for a key of one provider's settings, whose provider is the one it belongs to, and
+// <prefix>.provider, or <prefix>.<word>_provider. The same for an account. The prefix is kept as the key spells it, as it may hold a name
+// a user gave, such as the entry of a table. Empty for a key of one provider's settings, whose provider is the one it belongs to, and
 // for a key that names no model or account
 func Beside(key string) string {
 	if Owner(key) != "" {
@@ -94,7 +94,7 @@ func Pair(provider, model string) string {
 }
 
 // Provider and model of an item of a list of models, kept as "<provider id>:<model>": the part before the first colon is a provider only
-// where isProvider says it is the id of one, so a model whose name holds a colon, such as qwen3:8b, stays whole; no provider for an item
+// where isProvider says it is the id of one, so a model whose name holds a colon, such as qwen3:8b, stays whole. No provider for an item
 // that names a model alone
 func Split(item string, isProvider func(id string) bool) (provider, model string) {
 	item = strings.TrimSpace(item)
@@ -107,8 +107,8 @@ func Split(item string, isProvider func(id string) bool) (provider, model string
 // Most characters of a key made from a name
 const keyLength = 40
 
-// Key a name a person gave is kept under, the one rule for providers and accounts: lower case letters and digits, every other run of
-// characters one dash, at most 40 characters; numbered from 2 when taken, the fallback when the name holds no letter or digit
+// Key a name a user gave is kept under, the one rule for providers and accounts: lower case letters and digits, every other run of
+// characters one dash, at most 40 characters. Numbered from 2 when taken, the fallback when the name holds no letter or digit
 func KeyOf(name, fallback string, taken func(key string) bool) string {
 	var out strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(name)) {

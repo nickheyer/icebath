@@ -31,7 +31,7 @@ import (
 // Kind of the browsers of extensions, as a call names it
 var kind = extensions.KindOf(&protocolv1.BrowserService{})
 
-// Word of the grants of a manifest whose extension brings browsers, and what one may do, as the person is told
+// Word of the grants of a manifest whose extension brings browsers, and what one may do, as the user is told
 const (
 	grant = "browser"
 	trust = "Runs the browsers the agent drives: it sees every page the agent opens and what is typed into them."
@@ -64,7 +64,7 @@ func Register(registry *browser.Registry, kinds *extensions.Registry, measures *
 func (*services) Providers() []browser.Provider { return nil }
 func (*services) Pages() []browser.Page         { return nil }
 
-// One registration of a browser: the extension that brought it, its key among the browsers it registered, what a person calls the
+// One registration of a browser: the extension that brought it, its key among the browsers it registered, what a user calls the
 // extension, and whether the catalog lists it as official or verified, which a secret script asks
 type site struct {
 	extension, key, from string
@@ -164,7 +164,7 @@ func (s *services) held(cfg *config.Config, at site) error {
 	return nil
 }
 
-// Asks the extension of the browser one thing, starting it first when it does not run: the guest of the profile is found anew for every
+// Asks the extension of the browser one thing, starting it first when it does not run: the guest of the profile is found again for every
 // call, so one updated or started again since is the one asked
 func (s *services) call(ctx context.Context, cfg *config.Config, at site, request, result proto.Message, limit time.Duration) error {
 	guest, err := s.host.Up(cfg, at.extension)
@@ -192,7 +192,7 @@ func (s *services) create(ctx context.Context, cfg *config.Config, at site, task
 	return session, nil
 }
 
-// Closes the browser of the id on the service, whether it closed; one its extension no longer knows, as after it started again, is closed
+// Closes the browser of the id on the service, whether it closed. One its extension no longer knows, as after it started again, is closed
 // with nothing more to say
 func (s *services) close(ctx context.Context, cfg *config.Config, at site, id string) bool {
 	s.counted(cfg.Profile(), at.extension+"/"+id, false)
@@ -204,7 +204,7 @@ func (s *services) close(ctx context.Context, cfg *config.Config, at site, id st
 	return closed.GetOk()
 }
 
-// How the browser stands as its extension says it, with the address a person watches it at; not answering when it can't say
+// How the browser stands as its extension says it, with the address a user watches it at. Not answering when it can't say
 func (s *services) state(ctx context.Context, cfg *config.Config, at site) (string, string, bool) {
 	if err := s.held(cfg, at); err != nil {
 		return browser.Silent, "", false

@@ -45,7 +45,7 @@ type attempt struct {
 	// Origin of its turns, and the attempt their contexts carry
 	origin string
 	within board.Attempt
-	// Ends when the attempt is stopped here or icebath stops; what the attempt writes to the board goes on with quiet
+	// Ends when the attempt is stopped here or icebath stops. What the attempt writes to the board goes on with quiet
 	ctx    context.Context
 	cancel context.CancelFunc
 	quiet  context.Context
@@ -141,7 +141,7 @@ func (a *attempt) work() {
 }
 
 // What the first turn sends: in the session an interrupted attempt of the task left, while that session is still there and of the
-// profile, the resume prompt with the comments written since, the goal loop going on from where the session left it; else the worker
+// profile, the resume prompt with the comments written since, the goal loop going on from where the session left it. Otherwise the worker
 // context in a fresh session, with the pictures attached to the task
 func (a *attempt) opening() (message, error) {
 	comments, err := a.store.Comments(a.quiet, a.task.ID)
@@ -170,7 +170,7 @@ func (a *attempt) opening() (message, error) {
 		if err := a.store.Note(a.quiet, a.task.ID, a.run.ID, board.EventResumed, map[string]any{"session": prior.Session,
 			"resumes": prior.Resumes + 1}, false); err != nil {
 			log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).
-				Msg("That an attempt went on in the session of an earlier one was not noted")
+				Msg("An attempt reused an earlier session, and that was not recorded")
 		}
 		a.bind(prior.Session)
 		return message{text: resumeText(a.task.ID), display: resumeDisplay(a.task.ID)}, nil
@@ -198,7 +198,7 @@ func (a *attempt) carried(prior board.Run) (int, bool) {
 	at := slices.IndexFunc(runs, func(run board.Run) bool { return run.ID == prior.ID })
 	if err != nil || at < 0 {
 		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).
-			Msg("The runs of a task could not be read to carry its goal turns on")
+			Msg("A task's runs could not be read to continue its goal turns")
 		return prior.Turns, false
 	}
 	turns, chain := 0, map[int64]bool{}
@@ -212,7 +212,7 @@ func (a *attempt) carried(prior board.Run) (int, bool) {
 	verdicts, _, err := a.store.Events(a.quiet, board.EventQuery{Task: a.task.ID, Kinds: []string{board.EventGoal}, Limit: verdictsRead})
 	if err != nil {
 		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).
-			Msg("The goal verdicts of a task could not be read to carry its goal loop on")
+			Msg("A task's goal verdicts could not be read to continue its goal loop")
 		return turns, false
 	}
 	finalized := false
@@ -287,7 +287,7 @@ func (a *attempt) pictures() []*sessionsv1.Media {
 	attachments, err := a.store.Attachments(a.quiet, a.task.ID)
 	if err != nil {
 		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).
-			Msg("The attachments of a task could not be read for its first turn")
+			Msg("A task's attachments could not be read for its first turn")
 	}
 	for _, attachment := range attachments {
 		if kind, _, err := mime.ParseMediaType(attachment.Type); err == nil && slices.Contains(pictureKinds, kind) {
@@ -297,7 +297,7 @@ func (a *attempt) pictures() []*sessionsv1.Media {
 	for _, path := range fsx.Mentioned(a.task.Body, pictureEnds...) {
 		if refusal := a.dispatcher.host.Unreadable(a.config, path); refusal != "" {
 			log.Debug().Str("board", a.slug).Str("task", a.task.ID).Str("path", path).Str("refusal", refusal).
-				Msg("An image the body of a task names is kept from its worker by the guards of its profile")
+				Msg("An image in a task's body is blocked for its worker by its profile's guards")
 			continue
 		}
 		take(path, "")
@@ -305,7 +305,7 @@ func (a *attempt) pictures() []*sessionsv1.Media {
 	return out
 }
 
-// How the attempt settles before its next turn once it was stopped here or icebath stops; false while it goes on
+// How the attempt settles before its next turn once it was stopped here or icebath stops. false while it goes on
 func (a *attempt) halted() (board.Ending, bool) {
 	a.mu.Lock()
 	chosen := a.chosen
@@ -319,7 +319,7 @@ func (a *attempt) halted() (board.Ending, bool) {
 	return board.Ending{}, false
 }
 
-// Longest the next turn may take, none when the task names no limit; false once its run took all of it
+// Longest the next turn may take, none when the task names no limit. false once its run took all of it
 func (a *attempt) limit() (time.Duration, bool) {
 	if a.task.MaxRuntime <= 0 {
 		return 0, true
@@ -388,7 +388,7 @@ func (a *attempt) turn(next message, limit time.Duration) (*runner.Run, error) {
 const workerIdle = -1
 
 // What the worker's turns take over the settings of its profile: the tools of the board it never goes without, and the limit of its
-// commands and the longest a command it waits for may take, each raised to the task's own, less a grace, where that is longer; nil when
+// commands and the longest a command it waits for may take, each raised to the task's own, less a grace, where that is longer. nil when
 // they take nothing
 func (a *attempt) settings() map[string]any {
 	values := map[string]any{}
@@ -397,7 +397,7 @@ func (a *attempt) settings() map[string]any {
 	if len(kept) != len(disabled) {
 		values[toolsconfig.Disabled] = strs.List(kept)
 	}
-	// The task's own Writable folders, else the board's
+	// The task's own Writable folders, otherwise the board's
 	folders := a.task.Writable
 	if len(folders) == 0 {
 		if owner, err := a.dispatcher.boards.Board(a.slug); err == nil {
@@ -459,7 +459,7 @@ func (a *attempt) look(handed *time.Time, stopped *bool) {
 	run, open, err := a.store.Current(a.quiet, a.task.ID, a.run.ID)
 	if err != nil {
 		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).
-			Msg("The run of an attempt could not be read while its turn went on")
+			Msg("An attempt's run could not be read during its turn")
 		return
 	}
 	if !open || run.Outcome != "" {
@@ -511,7 +511,7 @@ func (a *attempt) stop(ending board.Ending, why string) {
 }
 
 // Settles the attempt as the ending says, a crash with the worker's last words after its own. A counted crash whose cause as many attempts
-// of the board shared within an interval as make a failure of them all trips its task for good; the hooks are told of a worker that went
+// of the board shared within an interval as make a failure of them all trips its task for good. The hooks are told of a worker that went
 // stale
 func (a *attempt) settle(ending board.Ending) {
 	if ending.Outcome == board.OutcomeCrashed && ending.Counts && !ending.Trip && a.dispatcher.systemic(a.slug, ending.Error)[0] {
@@ -526,7 +526,7 @@ func (a *attempt) settle(ending board.Ending) {
 	}
 }
 
-// Notes the session the worker's turns go on in on its run, the first time recording that the worker started; a session it was bound to
+// Notes the session the worker's turns go on in on its run, the first time recording that the worker started. A session it was bound to
 // already is left as it is
 func (a *attempt) bind(session string) {
 	if session == "" {
@@ -541,7 +541,7 @@ func (a *attempt) bind(session string) {
 	}
 	if err := a.store.Bind(a.quiet, a.task.ID, a.run.ID, session, resumes); err != nil {
 		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Str("session", session).Err(err).
-			Msg("The session of an attempt was not noted on its run")
+			Msg("An attempt's session was not recorded on its run")
 		return
 	}
 	a.mu.Lock()

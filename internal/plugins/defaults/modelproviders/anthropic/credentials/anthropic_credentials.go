@@ -139,7 +139,7 @@ func SpentRotationSourcePath(env PoolEnv, source string) string {
 // Fingerprints each sidecar holds, by its path, read again once the file changes
 var sidecars credentials.Files[map[string]bool]
 
-// Fingerprints the sidecar of the source holds, as last read while the file is as it was then; the caller only reads them
+// Fingerprints the sidecar of the source holds, as last read while the file is as it was then. The caller only reads them
 func readSpentRotationSidecar(sourcePath string) map[string]bool {
 	if sourcePath == "" {
 		return map[string]bool{}
@@ -358,7 +358,7 @@ func keychainStamp() (string, bool) {
 }
 
 // Raw Keychain payload so a refresh write can merge over the existing metadata, read again once the Keychain changed or the read is past
-// its time; a read of the same item under way is waited for rather than run again
+// its time. A read of the same item under way is waited for rather than run again
 func readClaudeCodeKeychainPayload(env PoolEnv) map[string]any {
 	if runtime.GOOS != "darwin" {
 		return nil
@@ -448,7 +448,7 @@ const (
 )
 
 // Folder Claude Code keeps its sign-in in, found the way Claude Code finds it: CLAUDE_SECURESTORAGE_CONFIG_DIR when set, ~/.claude when it
-// is set empty; else CLAUDE_CONFIG_DIR; else ~/.claude. With the name of a folder of its own, empty for ~/.claude, which the name of its
+// is set empty. Else CLAUDE_CONFIG_DIR; else ~/.claude. With the name of a folder of its own, empty for ~/.claude, which the name of its
 // Keychain item ends in
 func claudeCodeDir(env PoolEnv) (string, string) {
 	userHome, err := os.UserHomeDir()
@@ -581,7 +581,7 @@ func IsTerminalAnthropicRefreshError(err error) bool {
 	return errors.As(err, &oe) && oe.ReloginRequired()
 }
 
-// Client of the token requests: the one given, else one through the proxy and with the authorities of the account's profile
+// Client of the token requests: the one given, otherwise one through the proxy and with the authorities of the account's profile
 func (env PoolEnv) httpClient() *http.Client {
 	if env.HTTP != nil {
 		return env.HTTP
@@ -1039,7 +1039,7 @@ type PoolEnv struct {
 	Log     *zerolog.Logger
 	// Client of the token requests, nil for one through the proxy of the environment
 	HTTP *http.Client
-	// Environment of the computer a sign-in runs on, as its front end gives it, read in place of the account's profile; nil outside a
+	// Environment of the computer a sign-in runs on, as its front end gives it, read in place of the account's profile. nil outside a
 	// sign-in
 	Env httpx.Env
 	// Call context of the token requests and the setup command
@@ -1061,7 +1061,7 @@ func (env PoolEnv) ctx() context.Context {
 	return context.Background()
 }
 
-// Variable of the environment: of the computer a sign-in runs on, an empty one standing for unset, else of the account's profile
+// Variable of the environment: of the computer a sign-in runs on, an empty one standing for unset, otherwise of the account's profile
 func (env PoolEnv) lookup(name string) (string, bool) {
 	if env.Env != nil {
 		value := env.Env(name)
@@ -1081,7 +1081,7 @@ func (env PoolEnv) getenv(name string) string {
 var claudeVariables = []string{claudeConfigEnv, claudeSecureStorageEnv, "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY",
 	"all_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"}
 
-// Environment the claude program runs with: the account's profile's, else, in a sign-in, the machine's own variables, its terminal and
+// Environment the claude program runs with: the account's profile's, otherwise, in a sign-in, the machine's own variables, its terminal and
 // desktop that a browser opens on, and what the computer the sign-in runs on sets of claudeVariables
 func (env PoolEnv) environ() map[string]string {
 	if env.Env == nil {
@@ -1096,7 +1096,7 @@ func (env PoolEnv) environ() map[string]string {
 	return out
 }
 
-// Value of a credential variable: the field of the account it stands for when the account keeps one, else the environment's
+// Value of a credential variable: the field of the account it stands for when the account keeps one, otherwise the environment's
 func (env PoolEnv) secretStr(name string) string {
 	field, bound := map[string]string{
 		anthropicconfig.APIKeyEnv:     anthropicconfig.APIKey,
@@ -1229,8 +1229,8 @@ var anthClaudeCodePrefixes = []string{
 
 var anthClaudeCodeNames = []string{"claude", "claude-code"}
 
-// Path of a bare Claude Code command on the search path of the environment it runs with, else in an install prefix, empty for any other
-// command
+// Path of a bare Claude Code command on the search path of the environment it runs with, otherwise in an install prefix, empty for any
+// other command
 func findClaudeCodeCLI(command string, environ map[string]string) string {
 	if !slices.Contains(anthClaudeCodeNames, command) {
 		return ""

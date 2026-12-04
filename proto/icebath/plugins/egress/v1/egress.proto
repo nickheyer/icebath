@@ -6,7 +6,7 @@ package icebath.plugins.egress.v1;
 service EgressService {
   // How the proxy stands: settings, program, files, process, token mappings and the providers it can't cover
   rpc Status(StatusRequest) returns (StatusResponse);
-  // Turns hiding the keys on, setting the proxy up first when it is not and starting it, or off, stopping it; each step told as it goes
+  // Turns hiding the keys on, setting the proxy up first when it is not and starting it, or off, stopping it. Each step told as it goes
   // and how it ended last
   rpc Turn(TurnRequest) returns (stream TurnEvent);
   // Starts the proxy, refusing when the key source can't give it the keys
@@ -53,7 +53,7 @@ message StatusResponse {
 
 message TurnRequest {
   string profile = 1;
-  // Hide the keys, else stop hiding them
+  // Hide the keys, otherwise stop hiding them
   bool on = 2;
   // Set the proxy up again though it is set up, making tokens for providers added since
   bool again = 3;

@@ -51,11 +51,11 @@ var Transient = map[string]bool{".venv": true, "venv": true, "env": true, ".env"
 // Names of the snapshots' folders: the time they were taken, and a count when two were taken in one second
 var idPattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z(-\d{2})?$`)
 
-// Errors a person reads
+// Errors a user reads
 var (
 	ErrNoTree   = errors.New("There is no skills folder to take a copy of.")
 	ErrGone     = errors.New("That snapshot is no longer kept.")
-	ErrNoFolder = errors.New("The snapshot holds no skill in that folder.")
+	ErrNoFolder = errors.New("The snapshot has no skill in that folder.")
 )
 
 // A restore that put the snapshot back while some of what tools keep of their own, or of what snapshots leave out, could not come back
@@ -257,7 +257,7 @@ func pack(entries map[string]entry, archive string) error {
 	return errors.Join(err, w.Close(), zipped.Close(), f.Close())
 }
 
-// Entries of the snapshot's archive by their paths; an error for a member whose path would leave the tree or is one snapshots leave out,
+// Entries of the snapshot's archive by their paths. An error for a member whose path would leave the tree or is one snapshots leave out,
 // and for one below a link, which writing it would follow
 func unpack(snap Snapshot) (map[string]entry, error) {
 	f, err := os.Open(filepath.Join(snap.Dir, cmpOr(snap.Archive, Archive)))
@@ -282,14 +282,14 @@ func unpack(snap Snapshot) (map[string]entry, error) {
 		}
 		rel := strings.TrimSuffix(header.Name, "/")
 		if !filepath.IsLocal(filepath.FromSlash(rel)) || strings.Contains(rel, `\`) || Left(rel, header.Typeflag == tar.TypeDir) {
-			return nil, fmt.Errorf("The snapshot %s holds %s, which is not of a skills tree, so nothing of it is put back.", snap.ID, header.Name)
+			return nil, fmt.Errorf("The snapshot %s contains %s, which does not belong in a skills tree, so the snapshot was not restored.", snap.ID, header.Name)
 		}
 		switch header.Typeflag {
 		case tar.TypeDir:
 			out[rel] = entry{dir: true, mode: 0o755}
 		case tar.TypeSymlink:
 			if header.Linkname == "" {
-				return nil, fmt.Errorf("The snapshot %s holds a link %s that points nowhere, so nothing of it is put back.", snap.ID, header.Name)
+				return nil, fmt.Errorf("The snapshot %s has a link %s that points nowhere, so the snapshot was not restored.", snap.ID, header.Name)
 			}
 			out[rel] = entry{link: header.Linkname}
 		case tar.TypeReg:
@@ -303,7 +303,7 @@ func unpack(snap Snapshot) (map[string]entry, error) {
 	for rel := range out {
 		for dir := path.Dir(rel); dir != "."; dir = path.Dir(dir) {
 			if out[dir].link != "" {
-				return nil, fmt.Errorf("The snapshot %s holds %s below the link %s, so nothing of it is put back.", snap.ID, rel, dir)
+				return nil, fmt.Errorf("The snapshot %s has %s below the link %s, so the snapshot was not restored.", snap.ID, rel, dir)
 			}
 		}
 	}
@@ -364,7 +364,7 @@ func (s Store) List() ([]Snapshot, error) {
 }
 
 // What the folder of the snapshots holds beside them: the folders failed restores kept, each the only copy of what it could not put back,
-// and the folders named as snapshots that do not read as one, their manifest or archive missing or broken; whole paths, sorted
+// and the folders named as snapshots that do not read as one, their manifest or archive missing or broken. Whole paths, sorted
 func (s Store) Strays() (unrestored, broken []string, err error) {
 	entries, err := os.ReadDir(s.Dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -395,7 +395,7 @@ func (s Store) Remove(id string) error {
 }
 
 // Removes the snapshots past the newest count, and those older than the age when one is given, the newest always kept and the protected
-// ones too, with the staging folders restores left; the ids removed, the oldest first
+// ones too, with the staging folders restores left. The ids removed, the oldest first
 func (s Store) Prune(keep int, age time.Duration, now time.Time, protect map[string]bool) ([]string, error) {
 	snaps, err := s.List()
 	if err != nil {
@@ -482,7 +482,7 @@ func (s Store) strand(staging, id string) (string, error) {
 
 // Puts the snapshot back into the tree: the whole tree, or the one folder of a skill when one is named, the rest of the tree as it is; a
 // folder of the tree the snapshot does not hold is taken out. What it replaces is staged aside first and put back when the restore fails;
-// links are made after every file, as they were; the folders tools keep their own state in and the entries snapshots leave out come back
+// links are made after every file, as they were. The folders tools keep their own state in and the entries snapshots leave out come back
 // from what was replaced, at any depth, where their folder still is. Should what was staged not come back, it is kept and named; a
 // *Stranded error says the snapshot was put back while some of it is kept so
 func (s Store) Restore(snap Snapshot, tree, folder string) error {
@@ -547,7 +547,7 @@ func (s Store) Restore(snap Snapshot, tree, folder string) error {
 		}
 		return errors.Join(failed...)
 	}
-	// Fails the restore, the tree as it was put back; what can't come back is kept beside the snapshots under a name said
+	// Fails the restore, the tree as it was put back. What can't come back is kept beside the snapshots under a name said
 	fail := func(cause error) error {
 		for written := range wrote {
 			os.RemoveAll(filepath.Join(tree, filepath.FromSlash(written)))
@@ -555,8 +555,8 @@ func (s Store) Restore(snap Snapshot, tree, folder string) error {
 		if err := putBack(); err != nil {
 			kept, renamed := s.strand(staging, snap.ID)
 			if renamed != nil {
-				return fmt.Errorf("The snapshot could not be put back (%v), and what it was to replace could not all come back either (%v). "+
-					"It is in %s, which the next prune of snapshots removes, so move it away first.", cause, err, kept)
+				return fmt.Errorf("The snapshot could not be restored (%v), and the skills it was replacing could not all be put back either (%v). "+
+					"They are in %s, which the next snapshot prune removes, so move them away first.", cause, err, kept)
 			}
 			return fmt.Errorf("The snapshot could not be put back (%v), and what it was to replace could not all come back either (%v). It is kept in %s.",
 				cause, err, kept)
@@ -614,7 +614,7 @@ func (s Store) Restore(snap Snapshot, tree, folder string) error {
 	if stranded := carry(staging, tree); len(stranded) > 0 {
 		kept, err := s.strand(staging, snap.ID)
 		if err != nil {
-			kept += ", which the next prune of snapshots removes, so move it away first"
+			kept += ", which the next snapshot prune removes, so move it away first"
 		}
 		return &Stranded{Dir: kept, Paths: stranded}
 	}

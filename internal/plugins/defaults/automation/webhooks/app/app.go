@@ -112,8 +112,8 @@ type page struct {
 }
 
 // Rows of a list as last made and what they were made from: the generation of what they show and the look. Rows that tell how long ago
-// something was are made again once a second; rows made again that read as before are handed back as the rows made before, so the list
-// finds nothing changed, until the minute turns, when they go anew so the lines under the list that tell the time are asked for again
+// something was are made again once a second. Rows made again that read as before are handed back as the rows made before, so the list
+// finds nothing changed, until the minute turns, when they go again so the lines under the list that tell the time are asked for again
 type table struct {
 	ok   bool
 	gen  int
@@ -141,7 +141,7 @@ func (t *table) of(gen int, look theme.ID, clocked bool, build func() [][]string
 }
 
 // Sends what a form asks through the call, the form taking no second send until the answer comes: a failure is said along the bottom with
-// the form kept as it was typed, else then runs with the answer. A change sent from no form passes nil
+// the form kept as it was typed, otherwise then runs with the answer. A change sent from no form passes nil
 func send[R any](hub *cards.Hub, form *cards.Form, call func() (R, error), then func(result R) tea.Cmd) tea.Cmd {
 	if form != nil {
 		form.SetBusy(true)
@@ -180,7 +180,7 @@ func (p *page) open(argument string) tea.Cmd {
 		Intro:   p.intro,
 		Columns: []render.Column{{}, {}, {}},
 		// The rows are made again only once the webhooks or the look changed, and handed back as the very rows while they read the same; a
-		// minute turning makes them anew, so the line under the list that says when a webhook was made is asked for again
+		// minute turning makes them again, so the line under the list that says when a webhook was made is asked for again
 		Rows: func() [][]string {
 			return p.table.of(p.gen, p.kit.Env.Theme.ID(), true, func() [][]string {
 				cells := make([][]string, len(p.rows))
@@ -254,7 +254,7 @@ func (p *page) intro() []string {
 	case l.GetListening() && l.GetHere():
 		lines = append(lines, render.Good("Listening at "+l.GetAddress()+".", t))
 	case l.GetListening():
-		lines = append(lines, "Another icebath of this computer listens at "+l.GetAddress()+" and hands events on.")
+		lines = append(lines, "Another icebath on this computer listens at "+l.GetAddress()+" and forwards events.")
 	case l.GetProblem() != "":
 		lines = append(lines, render.Warm(strs.Full(l.GetProblem()), t))
 	default:
@@ -329,7 +329,7 @@ func (p *page) cells(r row) []string {
 	case r.events:
 		return []string{"Events", opens, render.Dim("What every webhook received", t)}
 	}
-	return []string{"Settings", opens, render.Dim("The listener and the limits of events", t)}
+	return []string{"Settings", opens, render.Dim("Listener and event limits", t)}
 }
 
 // The events a webhook takes, in words: what it subscribes to for a webhook of Microsoft Graph
@@ -382,7 +382,7 @@ func (p *page) detail(r row) []string {
 		}
 		lines := []string{r.hook.GetUrl(), render.Dim(facts, t)}
 		if problem := r.hook.GetProblem(); problem != "" {
-			lines = append(lines, render.Bad("It takes no event until its settings read. "+problem, t))
+			lines = append(lines, render.Bad("It does not accept events until its settings are valid. "+problem, t))
 		}
 		if r.hook.GetDeclared() {
 			lines = append(lines, render.Dim("Declared in the settings at "+r.hook.GetSetting()+", where it changes.", t))
@@ -394,7 +394,7 @@ func (p *page) detail(r row) []string {
 			lines = append(lines, r.hook.GetDescription())
 		}
 		if r.hook.GetCoalesceKey() != "" {
-			lines = append(lines, render.Dim("Events of one "+r.hook.GetCoalesceKey()+" run once they went quiet.", t))
+			lines = append(lines, render.Dim("Events with the same "+r.hook.GetCoalesceKey()+" run together after a quiet period.", t))
 		}
 		for _, detail := range r.hook.GetDetails() {
 			lines = append(lines, render.Dim(detail, t))
@@ -419,7 +419,7 @@ func (p *page) detail(r row) []string {
 		lines = append(lines, render.Dim("Routes can be declared in the settings too, under Webhooks, Declared routes.", t))
 		return lines
 	case r.events:
-		return []string{"Each event received lately, what became of it and why."}
+		return []string{"Recent events, with each outcome and reason."}
 	}
 	return []string{"Whether icebath takes events, where it listens, and how many events a webhook takes."}
 }
@@ -538,7 +538,7 @@ func (p *page) menu(hook *webhooksv1.Hook) tea.Cmd {
 	}
 	lines := []string{hook.GetUrl()}
 	if hook.GetDeclared() {
-		// A route the settings declare changes there, and one an administrator declares not at all; neither is removed or rotated here
+		// A route the settings declare changes there, and one an administrator declares not at all. Neither is removed or rotated here
 		choices = choices[1:3]
 		lines = append(lines, "Declared in the settings at "+hook.GetSetting()+".")
 		if hook.GetManaged() == "" {
@@ -555,7 +555,7 @@ func (p *page) menu(hook *webhooksv1.Hook) tea.Cmd {
 		choices = append(choices, tui.Choice{ID: "sender", Title: "How to sign", Detail: "Headers for custom senders"})
 	case !hook.GetUnsigned():
 		choices = append(choices, tui.Choice{ID: "sender", Title: "How to sign", Detail: "Headers for custom senders"},
-			tui.Choice{ID: "rotate", Title: "Rotate", Detail: "Generate a secret shown once; the old secret remains valid temporarily"})
+			tui.Choice{ID: "rotate", Title: "Rotate", Detail: "Generate a secret shown once. The old secret remains valid temporarily"})
 	}
 	if !hook.GetDeclared() {
 		choices = append(choices, tui.Choice{ID: "remove", Title: "Remove", Detail: "Delete the webhook and its event history", Group: "Danger"})
@@ -613,7 +613,7 @@ func (p *page) edit(hook *webhooksv1.Hook, kindName string) tea.Cmd {
 }
 
 // noToolsets is the choice that holds a webhook's runs to no toolset at all.
-var noToolsets = cards.Choice{Value: "none", Label: "None", Meaning: "Runs use no tool at all."}
+var noToolsets = cards.Choice{Value: "none", Label: "None", Meaning: "Runs can't use any tools."}
 
 // graphChanges lists the change types Microsoft Graph reports.
 var graphChanges = []cards.Choice{{Value: "created", Label: "Created"}, {Value: "updated", Label: "Updated"},
@@ -648,20 +648,20 @@ func (p *page) form(hook *webhooksv1.Hook, kindName string, skills, toolsets []c
 			Help: "Lower case letters, digits, hyphens and underscores. It is the end of the webhook's address."},
 		{ID: "description", Label: "About", Value: hook.GetDescription()},
 		{ID: "events", Label: "Events", Kind: cards.FieldList, Value: cards.ItemsValue(hook.GetEvents()), Adding: "Add an event type",
-			Help: "Event types it takes, as the sender names them. Every one when none is listed."},
+			Help: "Event types to accept, using the sender's names. Leave empty to accept all."},
 	}
 	if !posted {
-		fields[0].Help = "Lower case letters, digits, hyphens and underscores, which the webhook is known by."
+		fields[0].Help = "Lower case letters, digits, hyphens and underscores."
 		fields = append(fields,
 			cards.Field{ID: "resources", Label: "Resources", Kind: cards.FieldList, Value: cards.ItemsValue(hook.GetResources()), Required: true,
-				Adding: "Add a resource", Help: "What it subscribes to in Microsoft Graph, named as Graph names them."},
+				Adding: "Add a resource", Help: "Microsoft Graph resources to subscribe to, using Graph's resource paths."},
 			cards.Field{ID: "changes", Label: "Changes", Kind: cards.FieldList, Value: cards.ItemsValue(hook.GetChanges()), Choices: graphChanges,
-				Help: "Every kind of change when none is picked."},
+				Help: "Leave empty for every change type."},
 			cards.Field{ID: "resource_data", Label: "Content", Kind: cards.FieldBool, Value: strconv.FormatBool(hook.GetResourceData()),
-				More: true, Help: "Each notification brings what changed, encrypted for this computer, where Graph allows it."})
+				More: true, Help: "Include the changed content in each notification, encrypted for this computer, where Graph allows it."})
 	}
 	fields = append(fields, []cards.Field{
-		{ID: "prompt", Label: "Prompt", Value: hook.GetPrompt(), Help: "What the agent is sent, with {fields} of the event filled in."},
+		{ID: "prompt", Label: "Prompt", Value: hook.GetPrompt(), Help: "The agent's prompt. {fields} are filled in from the event."},
 		{ID: "deliver", Label: "Deliver", Kind: cards.FieldChoice, Value: hook.GetDeliver(), Picked: true, Says: said},
 		{ID: "enabled", Label: "On", Kind: cards.FieldBool, Value: strconv.FormatBool(hook.GetEnabled())},
 		{ID: "skills", Label: "Skills", Kind: cards.FieldList, Value: cards.ItemsValue(hook.GetSkills()), Choices: skills, More: true,
@@ -669,31 +669,31 @@ func (p *page) form(hook *webhooksv1.Hook, kindName string, skills, toolsets []c
 		{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Value: cards.ItemsValue(hook.GetWritable()), Path: cards.PathFolder,
 			Adding: "Add a folder", Help: "Folders runs may write to."},
 		{ID: "deliver_only", Label: "Relay", Kind: cards.FieldBool, Value: strconv.FormatBool(hook.GetDeliverOnly()), More: true,
-			Help: "The prompt is delivered as it is, with no agent."},
+			Help: "Deliver the prompt directly, without running the agent."},
 		{ID: "cron_job", Label: "Job", Kind: cards.FieldChoice, Value: hook.GetCronJob(), Choices: p.jobChoices(hook.GetCronJob()), Unset: true,
 			More: true,
-			Help: "A scheduled job each event runs instead of a run of its own, the event told to that run alone."},
+			Help: "Run this scheduled job for each event instead of a separate run. The event is passed to that job run."},
 		{ID: "script", Label: "Script", Value: hook.GetScript(), More: true,
-			Help: "A script of the profile's scripts folder that reads each event and drops it, or writes the event to use instead."},
-		{ID: "filters", Label: "Filters", Value: hook.GetFilters(), More: true, Help: "JSON each event must pass."},
+			Help: "A script from the profile's scripts folder that reads each event and can drop or rewrite it."},
+		{ID: "filters", Label: "Filters", Value: hook.GetFilters(), More: true, Help: "JSON filters that each event must pass."},
 		{ID: "coalesce_key", Label: "Group", Value: hook.GetCoalesceKey(), More: true,
-			Help: "A field naming the thing events are of. A burst of events of one thing runs once."},
+			Help: "An event field to group by. A burst of events with the same value runs once."},
 		{ID: "coalesce_window", Label: "Quiet", Kind: cards.FieldNumber, Value: number(cmp.Or(hook.GetCoalesceWindow(), webhooksconfig.CoalesceWindow)),
-			Unit: "seconds", More: true, Help: "Quiet after the last event of a group before it runs."},
+			Unit: "seconds", More: true, Help: "Quiet time after a group's last event before it runs."},
 		{ID: "coalesce_max_wait", Label: "Longest", Kind: cards.FieldNumber,
 			Value: number(cmp.Or(hook.GetCoalesceMaxWait(), webhooksconfig.CoalesceMaxWait)), Unit: "seconds",
-			More: true, Help: "Longest the first event of a group waits."},
+			More: true, Help: "Maximum wait for a group's first event."},
 		{ID: "toolsets", Label: "Toolsets", Kind: cards.FieldList, Value: held, Choices: append([]cards.Choice{noToolsets}, toolsets...),
 			More: true, Adding: "Add a toolset", Help: "The only toolsets runs may use."},
 	}...)
 	if posted {
 		fields = append(fields, cards.Field{ID: "scheme", Label: "Signature", Kind: cards.FieldChoice, Value: cmp.Or(hook.GetScheme(), "auto"),
 			Choices: p.schemeChoices(), More: true,
-			Help: "How the service signs each event. Any takes every scheme; one named takes that one alone. A sender you write uses the " +
-				"generic one, whose headers How to sign shows."},
+			Help: "How the service signs each event. Any accepts every scheme, and a specific scheme accepts only that scheme. " +
+				"For your own sender, use Generic. How to sign shows its headers."},
 			cards.Field{ID: "unsigned", Label: "Unsigned", Kind: cards.FieldBool,
 				Value: strconv.FormatBool(hook.GetUnsigned()), More: true,
-				Help: "It takes events with no signature, which only a listener of this computer alone may."})
+				Help: "Accept events without a signature. Only allowed when the listener only accepts local events."})
 	}
 	if creating && posted {
 		fields = append(fields, cards.Field{ID: "secret", Label: "Secret", Kind: cards.FieldSecret, More: true,
@@ -781,7 +781,7 @@ func made(values map[string]string, kind string) (*webhooksv1.Hook, string) {
 	return hook, ""
 }
 
-// Saves the webhook, showing its secret when it was given one; the form it was sent from, nil for none, takes no second send meanwhile
+// Saves the webhook, showing its secret when it was given one. The form it was sent from, nil for none, takes no second send meanwhile
 func (p *page) save(form *cards.Form, hook *webhooksv1.Hook, original, secret string) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return send(p.hub, form, func() (*webhooksv1.SaveResponse, error) {
@@ -809,7 +809,7 @@ func (p *page) secret(hook *webhooksv1.Hook, secret string) tea.Cmd {
 		lines = append(lines, "", render.Dim("How a sender signs, as "+p.scheme(hook.GetScheme()).GetTitle(), t))
 		lines = append(lines, sender...)
 	}
-	return p.hub.Push(cards.NewPage(p.kit.Env, cards.PageSpec{Title: "Secret of " + hook.GetName(), Key: "webhooks.secret",
+	return p.hub.Push(cards.NewPage(p.kit.Env, cards.PageSpec{Title: hook.GetName() + " secret", Key: "webhooks.secret",
 		Lines: func(w int) []string {
 			var out []string
 			for _, line := range lines {
@@ -846,7 +846,7 @@ func (p *page) renew(hook *webhooksv1.Hook) tea.Cmd {
 
 // Removes the webhook after the question
 func (p *page) remove(hook *webhooksv1.Hook) tea.Cmd {
-	p.list.Confirm(cards.Question{Text: "Remove " + hook.GetName() + "? Its address refuses events from then on, and the events it received go.",
+	p.list.Confirm(cards.Question{Text: "Remove " + hook.GetName() + "? Its address stops accepting events, and its received events are deleted.",
 		Verb: "Remove", Deletes: true}, func() tea.Cmd {
 		p.hub.Busy("Removing...")
 		return tui.Call(p.hub, func() (*webhooksv1.RemoveResponse, error) {
@@ -867,7 +867,7 @@ func (p *page) test(hook *webhooksv1.Hook) tea.Cmd {
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title: "Test " + hook.GetName(),
 		Fields: []cards.Field{
-			{ID: "payload", Label: "Payload", Help: "JSON of the event."},
+			{ID: "payload", Label: "Payload", Help: "The event's JSON."},
 			{ID: "event", Label: "Type", Value: kind, Help: "The webhook takes only the types it names."},
 		},
 		Submit: "Send",
@@ -901,9 +901,9 @@ func (p *page) events(name string) tea.Cmd {
 	var rows table
 	title := "Events"
 	if name != "" {
-		title = "Events of " + name
+		title = name + " events"
 	}
-	// Reads the events again, beside a spinner along the bottom until they come; a read that answers after one asked later is dropped
+	// Reads the events again, beside a spinner along the bottom until they come. A read that answers after one asked later is dropped
 	read := func() tea.Cmd {
 		asked++
 		at := asked

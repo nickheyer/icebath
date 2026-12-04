@@ -77,15 +77,15 @@ func (d Dispatch) Check(claims Claims) error {
 		d.Member != claims.Member || d.Installation != claims.Installation || d.Profile != claims.Profile:
 		return refused(room.ErrGrant, "The reply was asked for another seat than its grant names.")
 	case !identifier(d.Task) || d.Generation < 1 || d.Source < 1:
-		return refused(room.ErrInvalid, "The reply names no task, try or message of its room.")
+		return refused(room.ErrInvalid, "The reply is missing its room task, try or message.")
 	case d.Prompt == "" || len(d.Prompt) > maxPrompt || !utf8.ValidString(d.Prompt) || PromptDigest(d.Prompt) != d.PromptDigest:
-		return refused(room.ErrInvalid, "The prompt of the reply is empty, too long, or not the one its digest names.")
+		return refused(room.ErrInvalid, "The reply's prompt is empty, too long, or does not match its digest.")
 	case len(d.Instructions) > maxInstructions || !utf8.ValidString(d.Instructions):
-		return refused(room.ErrInvalid, "What the member is told of the room is too long.")
+		return refused(room.ErrInvalid, "The room context for the member is too long.")
 	case !digest(d.Catalog) || !digest(d.Policy):
-		return refused(room.ErrInvalid, "The reply names no catalog or policy its member was seated under.")
+		return refused(room.ErrInvalid, "The reply is missing its member's catalog or policy.")
 	case len(d.Files) > room.MaxTaskFiles:
-		return refused(room.ErrFile, "A reply is handed %d files at most.", room.MaxTaskFiles)
+		return refused(room.ErrFile, "A reply can have %d files at most.", room.MaxTaskFiles)
 	}
 	var total int64
 	for _, file := range d.Files {
@@ -94,12 +94,12 @@ func (d Dispatch) Check(claims Claims) error {
 			return err
 		}
 		if !digest(file.SHA256) {
-			return refused(room.ErrFile, "The file %s of the reply names no sha256 digest.", file.Name)
+			return refused(room.ErrFile, "The reply's file %s has no sha256 digest.", file.Name)
 		}
 		total += file.Size
 	}
 	if total > room.MaxTaskBytes {
-		return refused(room.ErrFile, "The files handed to one reply take %d bytes at most together.", room.MaxTaskBytes)
+		return refused(room.ErrFile, "One reply's files are limited to %d bytes in total.", room.MaxTaskBytes)
 	}
 	return nil
 }

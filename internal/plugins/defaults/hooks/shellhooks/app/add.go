@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// The events as choices under their headings, what each is beside it, in the order they are listed; one nothing fires here says so, as a
+// The events as choices under their headings, what each is beside it, in the order they are listed. One nothing fires here says so, as a
 // hook set on it never runs
 func (p *page) eventChoices(names []string) []tui.Choice {
 	names = slices.Clone(names)
@@ -34,7 +34,7 @@ func (p *page) eventChoices(names []string) []tui.Choice {
 }
 
 // Adds a hook in two steps, each one question: when it runs, from the events under their headings, then its command. Nothing is kept until
-// the last step succeeds; the hook is then allowed, since the person who adds it agrees to it, it is in hand, and the note says what was made
+// the last step succeeds. The hook is then allowed, since the user who adds it agrees to it, it is in hand, and the note says what was made
 func (p *page) addHook() tea.Cmd {
 	f := p.kit.Flow(p.hub, "Add a hook")
 	return f.Pick("When it runs.", p.eventChoices(p.listing.GetEvents()), "", func(choice tui.Choice) tea.Cmd {
@@ -77,7 +77,7 @@ func web(typed string) string {
 }
 
 // Adds a webhook in two steps: its address, then the events it posts, ticked from the events under their headings. Nothing is kept until the
-// last step succeeds; the webhook is then in hand and the note says what was made. Going back keeps what was typed and ticked
+// last step succeeds. The webhook is then in hand and the note says what was made. Going back keeps what was typed and ticked
 func (p *page) addWebhook() tea.Cmd {
 	f := p.kit.Flow(p.hub, "Add a webhook")
 	address := cards.Field{ID: "url", Label: "Address", Check: web,
@@ -101,7 +101,7 @@ func (p *page) addWebhook() tea.Cmd {
 	})
 }
 
-// Step of a flow that ticks the events to post under their headings, enter ticking the one in hand; its last row adds what was ticked, as
+// Step of a flow that ticks the events to post under their headings, enter ticking the one in hand. Its last row adds what was ticked, as
 // alt+n does from any row
 func (p *page) eventTicks(ticked map[string]bool, add func(events []string) tea.Cmd) *cards.List {
 	t := p.kit.Env.Theme

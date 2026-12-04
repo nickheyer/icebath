@@ -210,8 +210,8 @@ func (m *Model) overlayHeld(e *entry) (bool, tea.Cmd) {
 	return true, sheetTick(sheetBurstGap)
 }
 
-// Box of the sheet in view in a card, in the coordinates of the card's face: at the bottom of the part the card gives sheets, else of its content,
-// as tall as the sheet asks
+// Box of the sheet in view in a card, in the coordinates of the card's face: at the bottom of the part the card gives sheets, otherwise of
+// its content, as tall as the sheet asks
 func (m *Model) sheetBox(e *entry, c Box) Box {
 	area := c
 	if h, ok := e.card.(SheetHolder); ok {
@@ -350,7 +350,7 @@ func (m *Model) sheetCursor(e *entry) (*tea.Cursor, bool) {
 }
 
 // Mouse press on the stage point of a card that shows a sheet there: a click on its content or on a key of its bottom edge goes to the sheet, the
-// guard keeping a click as it appears from answering; reports whether the point lies on the sheet
+// guard keeping a click as it appears from answering. Reports whether the point lies on the sheet
 func (m *Model) sheetPress(e *entry, msg tea.MouseClickMsg, sx, sy int) (tea.Cmd, bool) {
 	b, ok := m.sheetScreen(e)
 	if !ok || !b.contains(sx, sy) {
@@ -375,7 +375,7 @@ func (m *Model) sheetPress(e *entry, msg tea.MouseClickMsg, sx, sy int) (tea.Cmd
 	return tea.Batch(focus, m.send(s, tea.MouseClickMsg(mo))), true
 }
 
-// Wheel turned over a sheet, handed to it in its content coordinates; reports whether the point lies on the sheet
+// Wheel turned over a sheet, handed to it in its content coordinates. Reports whether the point lies on the sheet
 func (m *Model) sheetWheel(e *entry, msg tea.MouseWheelMsg, sx, sy int) (tea.Cmd, bool) {
 	b, ok := m.sheetScreen(e)
 	if !ok || !b.contains(sx, sy) {
@@ -431,7 +431,7 @@ func (m *Model) withSheets(st Status) (Status, map[*Workspace]Lane) {
 				if e.closing {
 					continue
 				}
-				// A space flags a card in it that waits on the person; what works and what finished the session entries say
+				// A space flags a card in it that waits on the user. What works and what finished the session entries say
 				if signalOf(st, e.card) == Blocked {
 					lane.Signal, lane.Detail = Blocked, detail
 				}
@@ -481,7 +481,7 @@ func (m *Model) sheetNotice(s *entry) string {
 	return m.sheetNote.text
 }
 
-// Whether a card other than the focused one waits on the person, with a sheet or a glow
+// Whether a card other than the focused one waits on the user, with a sheet or a glow
 func (m *Model) needsYou() bool {
 	focused := m.focused()
 	for _, ws := range m.spaces {

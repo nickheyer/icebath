@@ -222,7 +222,7 @@ func (c *catalog) open(argument string) tea.Cmd {
 
 func (c *catalog) load() tea.Cmd { return c.read(false, nil) }
 
-// Reads the tools and their groups again, then runs then. A read the person asked for shows a spinner under the rows it reads again
+// Reads the tools and their groups again, then runs then. A read the user asked for shows a spinner under the rows it reads again
 func (c *catalog) read(busy bool, then func() tea.Cmd) tea.Cmd {
 	if busy {
 		c.hub.Busy("Reading the tools...")
@@ -267,7 +267,7 @@ func (c *catalog) index() {
 	}
 }
 
-// Rows of the page: the groups, then the options and the row of the advanced ones; while searched, every tool that can be turned on or off
+// Rows of the page: the groups, then the options and the row of the advanced ones. While searched, every tool that can be turned on or off
 // here, each with its switch
 func (c *catalog) order(searching bool) []row {
 	if !c.loaded || c.err != nil {
@@ -302,7 +302,7 @@ func (c *catalog) order(searching bool) []row {
 	return rows
 }
 
-// What is wrong with the toolsets that the row of no toolset says, such as a toolset of the person's own left out for the name of one
+// What is wrong with the toolsets that the row of no toolset says, such as a toolset of the user's own left out for the name of one
 // icebath has, which is listed nowhere else on the page
 func (c *catalog) unlisted() []string {
 	var out []string
@@ -317,7 +317,7 @@ func (c *catalog) unlisted() []string {
 // Group of the title as last read, nil for none
 func (c *catalog) group(title string) *toolsv1.Group { return c.byTitle[title] }
 
-// Tools of a group, by the names a person reads
+// Tools of a group, by the names a user reads
 func (c *catalog) toolsOf(title string) []*toolsv1.Tool { return c.byGroup[title] }
 
 // Cells of rows as made now, or those made before when the rows are the same and their cells read the same: the very slice handed back
@@ -365,7 +365,7 @@ func (c *catalog) cells(r row, searching bool) []string {
 	return cells
 }
 
-// State of a group in the words of the one function that says it: On, Off or how many are on, and how many of those can't run; for a
+// State of a group in the words of the one function that says it: On, Off or how many are on, and how many of those can't run. For a
 // group whose tools are turned on and off elsewhere, how many tools it has
 func (c *catalog) state(group *toolsv1.Group) string {
 	t := c.kit.Env.Theme
@@ -469,7 +469,7 @@ func (c *catalog) hints(i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}}
 }
 
-// What enter does on a row: opens a group, or the area of a group whose tools are turned on and off there; flips a tool; changes an option;
+// What enter does on a row: opens a group, or the area of a group whose tools are turned on and off there. Flips a tool. Changes an option;
 // opens the advanced ones
 func (c *catalog) use(r row) tea.Cmd {
 	switch {
@@ -506,7 +506,7 @@ func (c *catalog) flip(tool *toolsv1.Tool) tea.Cmd {
 	})
 }
 
-// Opens the area a group's options are: the page of that area once one exists, else the settings of its section
+// Opens the area a group's options are: the page of that area once one exists, otherwise the settings of its section
 func (c *catalog) area(group *toolsv1.Group) tea.Cmd {
 	for _, screen := range c.kit.Screens() {
 		if screen.Area == group.GetArea() {
@@ -569,7 +569,7 @@ func toolPages(kit *tui.Kit, service toolsv1connect.ToolServiceClient, name stri
 	}
 	// The page of each place, where the toolsets its sessions get are turned on and off
 	for _, place := range response.GetPlaces() {
-		pages = append(pages, tui.Page{Title: "Tools of " + place.GetTitle(), Trail: []string{placesHeading}, About: place.GetAbout(),
+		pages = append(pages, tui.Page{Title: place.GetTitle() + " tools", Trail: []string{placesHeading}, About: place.GetAbout(),
 			Words: place.GetName() + " toolsets place " + place.GetBase(), Argument: PlaceOf + place.GetName(), Keys: []string{toolsconfig.Places + "."}})
 	}
 	return pages

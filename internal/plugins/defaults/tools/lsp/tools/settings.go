@@ -84,7 +84,7 @@ func (m *Manager) read(cfg *config.Config) settings {
 	return s
 }
 
-// Words of a server's command: a command line split as a shell splits it, or a list of words kept as written; none for any other value or
+// Words of a server's command: a command line split as a shell splits it, or a list of words kept as written. None for any other value or
 // a line that does not split
 func commandOf(v any) []string {
 	switch command := v.(type) {
@@ -136,7 +136,7 @@ func fromSettings(cfg *config.Config) []serverEntry {
 	return entries
 }
 
-// Items of a list of folders or patterns of them, empty ones left out, as tools.Folders reads them; false when the value is anything but a
+// Items of a list of folders or patterns of them, empty ones left out, as tools.Folders reads them. false when the value is anything but a
 // list of text. What the status of the servers shows of such a setting, read as it is written
 func foldersOf(value any) ([]string, bool) {
 	var items []any
@@ -162,7 +162,7 @@ func foldersOf(value any) ([]string, bool) {
 	return out, true
 }
 
-// A server's command line as a person wrote it, every ${NAME} kept: the line itself, or a list of words as a shell line; empty for any
+// A server's command line as a user wrote it, every ${NAME} kept: the line itself, or a list of words as a shell line. Empty for any
 // other value
 func commandLineOf(v any) string {
 	switch command := v.(type) {

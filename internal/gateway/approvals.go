@@ -19,7 +19,7 @@ type shownPrompt struct {
 	seeded        []string
 }
 
-// Words a person answers a waiting approval prompt with in place of a button, each with the answer it stands for
+// Words a user answers a waiting approval prompt with in place of a button, each with the answer it stands for
 var spokenAnswers = map[string]string{"approve": approvals.Once, "approved": approvals.Once, "yes": approvals.Once, "y": approvals.Once,
 	"ok": approvals.Once, "okay": approvals.Once, "confirm": approvals.Once, "allow": approvals.Once, "👍": approvals.Once,
 	"always": approvals.Always, "session": approvals.Session, "deny": approvals.Deny, "denied": approvals.Deny, "no": approvals.Deny,
@@ -32,7 +32,7 @@ var answerWords = map[string]string{approvals.Once: "yes", approvals.Session: "s
 var answerStyles = map[string]string{approvals.Once: ButtonGo, approvals.Always: ButtonMain, approvals.Deny: ButtonStop}
 
 // The emoji that stand for each answer of an approval prompt on an app with no buttons, the one the bot sets under a prompt first and
-// those that say the same after it: the bot sets the first of them the app takes as a reaction, and a person answers with any of them
+// those that say the same after it: the bot sets the first of them the app takes as a reaction, and a user answers with any of them
 var answerEmoji = map[string][]string{
 	approvals.Once:    {"✅", "☑" + selector, "✔" + selector, "👍"},
 	approvals.Session: {"🌀"},
@@ -40,7 +40,7 @@ var answerEmoji = map[string][]string{
 	approvals.Deny:    {"❌", "❎", "👎"},
 }
 
-// Every emoji a person answers a waiting approval prompt with by setting it on the prompt, each with the answer it stands for, written
+// Every emoji a user answers a waiting approval prompt with by setting it on the prompt, each with the answer it stands for, written
 // without the mark that asks for an emoji's coloured form
 var reactionAnswers = func() map[string]string {
 	out := map[string]string{}
@@ -63,8 +63,8 @@ func answerMark(conn Connection, choice string) string {
 	return ""
 }
 
-// Whether the app of the connection takes the emoji as a reaction: any emoji where the connection names none, else those it names, with
-// or without the mark that asks for an emoji's coloured form
+// Whether the app of the connection takes the emoji as a reaction: any emoji where the connection names none, otherwise those it names,
+// with or without the mark that asks for an emoji's coloured form
 func takes(conn Connection, emoji string) bool {
 	marked, ok := conn.(Marked)
 	if !ok {
@@ -218,7 +218,7 @@ func (g *Gateway) spoken(ctx context.Context, link *Link, r *route, agent Agent,
 }
 
 // Gives the agent an answer to the approval prompt of the id and closes the prompt where the chat shows it, saying what was answered
-// and by whom. Why the answer did not count, empty when it did: the prompt waits no more in this chat, such as one of another person's
+// and by whom. Why the answer did not count, empty when it did: the prompt waits no more in this chat, such as one of another user's
 // session in a chat that keeps people apart, or the agent would not take the answer, which leaves the prompt open
 func (g *Gateway) settled(ctx context.Context, link *Link, r *route, agent Agent, session string, from Person, id, choice string) string {
 	// The prompt is this answer's to close from here on, whatever the agent tells of it meanwhile
@@ -227,7 +227,7 @@ func (g *Gateway) settled(ctx context.Context, link *Link, r *route, agent Agent
 	delete(r.prompts, id)
 	r.mu.Unlock()
 	if !waiting {
-		return "That prompt waits for no answer here. It was answered already, or it is someone else's to answer."
+		return "That prompt is not waiting for an answer here. It was already answered, or someone else must answer it."
 	}
 	if err := agent.Approve(ctx, session, id, choice); err != nil {
 		r.mu.Lock()

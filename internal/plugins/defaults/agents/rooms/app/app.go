@@ -39,10 +39,10 @@ const (
 	roomEvery = time.Second
 )
 
-// Events one read of the log of a room asks for: the newest as its window opens, and as many before them each time the person reads back
+// Events one read of the log of a room asks for: the newest as its window opens, and as many before them each time the user reads back
 const logPage = 100
 
-// Standings of a reply and of what waits on the person, as the service names them
+// Standings of a reply and of what waits on the user, as the service names them
 const (
 	queued        = "queued"
 	running       = "running"
@@ -63,7 +63,7 @@ const (
 
 var roomsKeys = []keys.Action{
 	{ID: "rooms.stop", Context: roomsContext, Label: "stop", Doc: "Stop the work in the selected room", Default: []string{"s"}},
-	{ID: "rooms.continue", Context: roomsContext, Label: "continue", Doc: "Let the discussion that paused go on", Default: []string{"c"}},
+	{ID: "rooms.continue", Context: roomsContext, Label: "continue", Doc: "Continue the paused discussion", Default: []string{"c"}},
 	{ID: "rooms.disbanded", Context: roomsContext, Label: "disbanded", Doc: "Show or hide the disbanded rooms", Default: []string{"tab"}},
 	{ID: "rooms.approve", Context: roomsContext, Label: "approve once", Doc: "Let the member run what it asks to, this once",
 		Default: []string{"y"}},
@@ -75,17 +75,17 @@ var roomsKeys = []keys.Action{
 		Default: []string{"w"}},
 	// The room's keys follow the leader, as a macOS terminal types a character for an alt chord
 	{ID: "rooms.room.page", Context: roomContext, Label: "room",
-		Doc: "Open the page of the room: what waits on you, its members, its files and what can be done with it"},
-	{ID: "rooms.room.attach", Context: roomContext, Label: "attach", Doc: "Attach a file of this computer to the next message"},
+		Doc: "Open the room page: pending items, members, files and actions"},
+	{ID: "rooms.room.attach", Context: roomContext, Label: "attach", Doc: "Attach a local file to the next message"},
 	{ID: "rooms.room.detach", Context: roomContext, Label: "drop files", Doc: "Take the files attached to the next message off it"},
-	{ID: "rooms.room.files", Context: roomContext, Label: "files", Doc: "Open or save a file of the messages of the room"},
-	{ID: "rooms.room.continue", Context: roomContext, Label: "continue", Doc: "Let the discussion that paused go on"},
+	{ID: "rooms.room.files", Context: roomContext, Label: "files", Doc: "Open or save a file from the room's messages"},
+	{ID: "rooms.room.continue", Context: roomContext, Label: "continue", Doc: "Continue the paused discussion"},
 	{ID: "rooms.room.stop", Context: roomContext, Label: "stop", Doc: "Stop the work in the room"},
-	keys.Leading("room", "rooms.room.attach", "attach", "Attach a file to the next message of the room", "u"),
+	keys.Leading("room", "rooms.room.attach", "attach", "Attach a file to the room's next message", "u"),
 	keys.Leading("room", "rooms.room.detach", "drop files", "Take the files attached to the next message off it", "U"),
-	keys.Leading("room", "rooms.room.files", "files", "Open or save a file of the messages of the room", "F"),
-	keys.Leading("room", "rooms.room.page", "room", "Open the page of the room: what waits on you, its members and files", "M", "P"),
-	keys.Leading("room", "rooms.room.continue", "continue", "Let the discussion that paused go on", "G"),
+	keys.Leading("room", "rooms.room.files", "files", "Open or save a file from the room's messages", "F"),
+	keys.Leading("room", "rooms.room.page", "room", "Open the room page: pending items, members and files", "M", "P"),
+	keys.Leading("room", "rooms.room.continue", "continue", "Continue the paused discussion", "G"),
 	keys.Leading("room", "rooms.room.stop", "stop", "Stop the work running in the room", "X"),
 }
 
@@ -157,7 +157,7 @@ func (d *desk) limits() tea.Cmd {
 	})
 }
 
-// What a check of a name as typed says of it: nothing for one the rooms take, else how long a name may be
+// What a check of a name as typed says of it: nothing for one the rooms take, otherwise how long a name may be
 func (d *desk) named(value string) string {
 	if most := int(d.caps.GetNameChars()); most > 0 && utf8.RuneCountInString(strings.TrimSpace(value)) > most {
 		return "A name takes " + strs.Count(most, "character") + " at most."
@@ -183,8 +183,8 @@ func (d *desk) openRoom(id, name string) tea.Cmd {
 }
 
 // What the windows of the rooms show on the bar, asked for again only once a room's part of it changed: the signal of each room that
-// waits on the person, stalled, holds a reply the person has not read or works, and the first room outside the window in hand that waits
-// on the person named in the field of the bar, which goes to it
+// waits on the user, stalled, holds a reply the user has not read or works, and the first room outside the window in hand that waits
+// on the user named in the field of the bar, which goes to it
 func (d *desk) report(status *wm.Status) {
 	focused := d.kit.Focused()
 	var first *room
@@ -208,7 +208,7 @@ func (d *desk) report(status *wm.Status) {
 	}
 }
 
-// Session of the window in front as the screen opens, which words of /rooms are run for; empty when no window is open
+// Session of the window in front as the screen opens, which words of /rooms are run for. Empty when no window is open
 func front(kit *tui.Kit) string {
 	if sessions := kit.Sessions(); len(sessions) > 0 {
 		return sessions[0]
@@ -273,7 +273,7 @@ func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	return stamp.AsTime()
 }
 
-// How long ago a time was, short: minutes, hours or days; empty for none
+// How long ago a time was, short: minutes, hours or days. Empty for none
 func ago(stamp *timestamppb.Timestamp) string {
 	at := timeOf(stamp)
 	if at.IsZero() {
@@ -289,7 +289,7 @@ func ago(stamp *timestamppb.Timestamp) string {
 	}
 }
 
-// What a person reads for a member: its name, else its handle, else its id
+// What a user reads for a member: its name, otherwise its handle, otherwise its id
 func label(member *roomsv1.Member) string {
 	for _, text := range []string{member.GetName(), member.GetHandle(), member.GetId()} {
 		if text = strings.TrimSpace(text); text != "" {
@@ -299,7 +299,7 @@ func label(member *roomsv1.Member) string {
 	return ""
 }
 
-// What a person reads for a member with the handle it is addressed by: its name and @handle, or @handle alone for a member with no name
+// What a user reads for a member with the handle it is addressed by: its name and @handle, or @handle alone for a member with no name
 // of its own
 func called(member *roomsv1.Member, t theme.Theme) string {
 	handle, name := member.GetHandle(), label(member)
@@ -312,8 +312,8 @@ func called(member *roomsv1.Member, t theme.Theme) string {
 	return name + render.Dim(" @"+handle, t)
 }
 
-// How the work of a room stands at a glance, in its words: disbanded, else working, blocked, how many things wait on the person and
-// stalled, those that hold; none for a room at rest
+// How the work of a room stands at a glance, in its words: disbanded, otherwise working, blocked, how many things wait on the user and
+// stalled, those that hold. None for a room at rest
 func glance(found *roomsv1.Room) []string {
 	if found.GetDisbanded() != nil {
 		return []string{"disbanded"}
@@ -335,7 +335,7 @@ func glance(found *roomsv1.Room) []string {
 	return parts
 }
 
-// A word of glance in the colour of what it says: cool for work going on, warm for what holds the room up or waits on the person, bad for a
+// A word of glance in the colour of what it says: cool for work going on, warm for what holds the room up or waits on the user, bad for a
 // stalled room, dim for a disbanded one
 func tint(word string, t theme.Theme) string {
 	switch word {

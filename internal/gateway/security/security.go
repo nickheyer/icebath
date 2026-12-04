@@ -40,7 +40,7 @@ func listen(setting config.Setting) bool {
 }
 
 // Every chat app of the profile that is on, walked setting by setting: an address of its service it has by default that is plain on
-// another computer sends what the app sends, its token or key with it where it keeps one, where others on the network read it; a port it
+// another computer sends what the app sends, its token or key with it where it keeps one, where others on the network read it. A port it
 // takes posts on that other computers reach takes them unencrypted
 func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
@@ -60,18 +60,18 @@ func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.F
 			}
 			source, _ := cfg.Source(setting)
 			switch {
-			// An address the person wrote is told by the check of the addresses of every setting; one the app has by default only here,
+			// An address the user wrote is told by the check of the addresses of every setting. One the app has by default only here,
 			// where the app is known to be on
 			case address(setting) && source == config.FromDefault && security.Cleartext(value):
 				finding := security.Finding{Key: setting.Key, Severity: security.Medium,
 					Title: app.Title + " is reached unencrypted at " + security.Shown(value),
-					About: setting.Title + " of " + app.Title + " is plain HTTP or WebSocket on another computer, so the messages of its chats " +
-						"cross the network where others on it read them.",
+					About: "The " + app.Title + " " + setting.Title + " setting uses plain HTTP or WebSocket to another computer, so chat messages " +
+						"cross the network unencrypted.",
 					Fix: "Give " + setting.Title + " an address that starts with https or wss in the settings of " + app.Title + ", or reach " +
 						"the service through an SSH tunnel to its own 127.0.0.1."}
 				if keyed {
 					finding.Severity = security.High
-					finding.About = strings.Replace(finding.About, "so the messages", "so the token or key it is reached with and the messages", 1)
+					finding.About = strings.Replace(finding.About, "so chat messages", "so its token or key and chat messages", 1)
 				}
 				out = append(out, finding)
 			case listen(setting) && security.Listening(value):
@@ -84,8 +84,8 @@ func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.F
 				written := strings.TrimSpace(cast.ToString(cfg.Written(setting.Key)))
 				out = append(out, security.Finding{Key: setting.Key, Severity: security.Medium,
 					Title: app.Title + " takes posts from other computers over plain HTTP",
-					About: title + " of " + app.Title + " is " + written + ", so the posts of its service, and whatever anyone else on the " +
-						"network sends there, arrive unencrypted on a port others reach.",
+					About: "The " + app.Title + " " + title + " setting is " + written + ", so the service's posts, and anything else sent from the " +
+						"network, arrive unencrypted on an exposed port.",
 					Fix: "Set " + title + " to " + local + " in the settings of " + app.Title + ", and forward the posts to it with a tunnel " +
 						"or a proxy that adds HTTPS.",
 					Repairs: "Sets " + title + " to " + local + ".",

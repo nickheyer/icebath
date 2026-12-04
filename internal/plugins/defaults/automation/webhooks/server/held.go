@@ -120,7 +120,7 @@ func (s *Service) runHeldOf(ctx context.Context, cfg *config.Config) {
 			err = json.Unmarshal(data, &event)
 		}
 		if err != nil {
-			log.Warn().Str("path", path).Err(err).Msg("A webhook event kept while icebath was paused does not read, so it is dropped")
+			log.Warn().Str("path", path).Err(err).Msg("A webhook event saved while icebath was paused is unreadable, so it is dropped")
 			os.Remove(path + takingExt)
 			continue
 		}
@@ -139,7 +139,7 @@ func (s *Service) runHeldOf(ctx context.Context, cfg *config.Config) {
 			r.Status, r.Reason, r.Code, r.Run = result.status, result.reason, result.code, result.run
 		})
 		if err := os.Remove(paths[i]); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Warn().Str("path", paths[i]).Err(err).Msg("A webhook event taken up after a stop of icebath could not be removed")
+			log.Warn().Str("path", paths[i]).Err(err).Msg("A webhook event resumed after an icebath stop could not be removed")
 		}
 	}
 }
@@ -157,8 +157,8 @@ func (s *Service) retake(ctx context.Context, cfg *config.Config, event heldEven
 	case hook.Disabled:
 		return answered{code: http.StatusForbidden, status: statusRefused, reason: "The webhook was turned off while icebath was paused."}
 	case hook.Problem != "":
-		return answered{code: http.StatusServiceUnavailable, status: statusFailed, reason: "The route is declared in the settings and does " +
-			"not read: " + hook.Problem}
+		return answered{code: http.StatusServiceUnavailable, status: statusFailed, reason: "The route is declared in the settings and is " +
+			"invalid: " + hook.Problem}
 	}
 	payload, ok := parseBody(event.Body)
 	if !ok {

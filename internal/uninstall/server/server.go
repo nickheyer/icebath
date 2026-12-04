@@ -78,7 +78,7 @@ func done(d uninstall.Done) *uninstallv1.Done {
 	return &uninstallv1.Done{Title: d.Title, Where: d.Where, Profile: d.Profile, Outcome: string(d.Outcome), Why: d.Why}
 }
 
-// Runs the uninstall, each step and what became of each thing sent as it comes, then the account; an uninstall that started runs to its
+// Runs the uninstall, each step and what became of each thing sent as it comes, then the account. An uninstall that started runs to its
 // end when the window stops listening
 func (s *service) Run(ctx context.Context, request *uninstallv1.RunRequest, out uninstallv1connect.UninstallServiceRunServerStream) error {
 	asking := asker(ctx, request.GetPid(), request.GetStart())

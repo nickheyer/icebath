@@ -21,13 +21,13 @@ func Register(registry *slash.Slash, verbs *server.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "logs", Usage: "[list | <log>] [<lines>] [--level <level>] [--component <part>] [--session <id>] [--since <time>] …",
-			Help: "Read the logs of icebath, every secret in them masked", Run: c.logs},
+		{Name: "logs", Usage: "[list | <log>] [<lines>] [--level <level>] [--component <part>] [--session <id>] [--since <time>] ...",
+			Help: "Read icebath's logs with secrets masked", Run: c.logs},
 	}
 }
 
 // Runs the words after /logs as words of the session they were typed in: the terminal app reads every log of the profile and of the
-// icebath folder; anywhere else the command admins read those of the profile alone, as the settings let them. A usage error is the answer
+// icebath folder. Anywhere else the command admins read those of the profile alone, as the settings let them. A usage error is the answer
 // itself
 func (c commands) logs(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.verbs.Run(ctx, server.From{Config: call.Config, Here: call.Platform == app, Limited: call.Commands != nil},

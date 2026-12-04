@@ -245,7 +245,7 @@ func TestYuanbao(t *testing.T) {
 		t.Errorf("Yuanbao was told of %d of the 2 things it sent", len(acks))
 	}
 
-	// A message to the bot alone, in the JSON some of Yuanbao's services send, with a chat record passed on; and a line that only
+	// A message to the bot alone, in the JSON some of Yuanbao's services send, with a chat record passed on. And a line that only
 	// stands for a picture is no message
 	record1 := message{}.number(1, 1).nested(5, message{}.text(1, "Cy").text(3, "plain words").nested(4, message{}.number(1, 1).text(2, "first line")).
 		nested(4, message{}.number(1, 2).nested(3, message{}.text(1, "file").text(2, api.url+"/api/resource/v1/download?resourceId=RES2").text(4, "plan.pdf").number(5, 7))))
@@ -255,7 +255,7 @@ func TestYuanbao(t *testing.T) {
 		base64.StdEncoding.EncodeToString(record1) + `"}}}]}`)
 	direct := heard.Next(t)
 	if direct.ID != "m2" || direct.Chat.ID != "U-CY" || direct.Chat.Kind != gateway.Direct || direct.From.Name != "Cy" || !direct.Mentioned ||
-		direct.Text != "see this [The person passed on these messages of another chat]\nCy: first line  [document: plan.pdf]" {
+		direct.Text != "see this [The user passed on these messages of another chat]\nCy: first line  [document: plan.pdf]" {
 		t.Errorf("the direct message came as %+v, text %q", direct, direct.Text)
 	}
 	if len(direct.Files) != 1 || direct.Files[0].Name != "plan.pdf" || direct.Files[0].Size != 7 {
@@ -302,7 +302,7 @@ func TestYuanbao(t *testing.T) {
 		t.Errorf("Yuanbao was told how the answer stands as %v", beats)
 	}
 
-	// A picture is kept in Yuanbao's store under a signature of the key handed out, and shown with its size; a file goes as one to
+	// A picture is kept in Yuanbao's store under a signature of the key handed out, and shown with its size. A file goes as one to
 	// download, and a sticker by its name
 	dir := t.TempDir()
 	shot := filepath.Join(dir, "shot.png")

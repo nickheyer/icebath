@@ -219,9 +219,9 @@ type Registries struct {
 	// profile keeps to its apps and the chats they talk in
 	Gateway *gateway.Registry
 	// Routes the programs that reach a profile over HTTP are served beside those of the API, such as the scheduled jobs, and what answers
-	// them, such as the agent behind the requests of an OpenAI client; and through the host what the API keeps of each profile
+	// them, such as the agent behind the requests of an OpenAI client. And through the host what the API keeps of each profile
 	API *api.Registry
-	// What a person sets on a session from their code editor, such as the model that answers it, and what answers the editors that
+	// What a user sets on a session from their code editor, such as the model that answers it, and what answers the editors that
 	// follow sessions over the Agent Client Protocol, and through the host what an editor set kept among the settings of a session
 	ACP *acp.Registry
 	// What features count on the peers of a profile for, such as rooms shared with one, and through the host the other icebaths each
@@ -253,7 +253,7 @@ type Registries struct {
 	Trajectories *trajectories.Registry
 	// Which tokenizer each model of a provider counts with, and through the host the one count of tokens every feature reads
 	Tokenizers *tokenizers.Registry
-	// Prefixes a person writes after an @ in a message, such as @file:, and what each attaches, and through the host the one expansion
+	// Prefixes a user writes after an @ in a message, such as @file:, and what each attaches, and through the host the one expansion
 	// every message goes through and the completion of what is typed after an @
 	References *references.Registry
 	// What each feature that starts work on its own holds while icebath is paused and how it takes it up again, and through the host whether a

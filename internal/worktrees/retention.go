@@ -180,7 +180,7 @@ func blobHash(ctx context.Context, tree string, env map[string]string, data []by
 	return strings.TrimSpace(result.Stdout)
 }
 
-// Files git was told to overlook, skip-worktree and assume-unchanged, that differ on disk from the index; a sparse file not checked out
+// Files git was told to overlook, skip-worktree and assume-unchanged, that differ on disk from the index. A sparse file not checked out
 // is no edit
 func hiddenEdits(ctx context.Context, tree string, env map[string]string) ([]string, error) {
 	if env == nil {
@@ -266,7 +266,7 @@ func privateRefs(ctx context.Context, tree string) ([]string, error) {
 }
 
 // Why removing the tree would lose something no branch or archive holds: a submodule's work, a nested repository, a ref of its own, or
-// untracked files too large for its archive; nil when it is safe. Anything that can't be checked keeps the tree, its checks stopped once
+// untracked files too large for its archive. nil when it is safe. Anything that can't be checked keeps the tree, its checks stopped once
 // the context ends among them
 func Blocker(ctx context.Context, tree string, skipped []Skipped, gitlinks bool) *RemovalBlock {
 	unsure := func(err error) *RemovalBlock {

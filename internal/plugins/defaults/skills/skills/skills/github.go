@@ -101,12 +101,12 @@ func within(dir, name string) string {
 }
 
 // Credentials the hub reads GitHub with, tried in turn: a token given outright, a personal token, the gh command's sign in, a GitHub
-// App; anonymous when none works. A credential GitHub refuses is not sent again
+// App. Anonymous when none works. A credential GitHub refuses is not sent again
 type auth struct {
 	// Settings of the profile the personal token and the App are read from, nil outside a profile
 	cfg    *config.Config
 	client *http.Client
-	// Environment the gh command is asked in, the profile's as its commands get it; nil outside a profile, where gh is not asked
+	// Environment the gh command is asked in, the profile's as its commands get it. nil outside a profile, where gh is not asked
 	env func() map[string]string
 	// Token the build of the site's index is given, empty in a profile
 	given string
@@ -146,7 +146,7 @@ func (a *auth) refusals() []string {
 	return slices.Clone(a.rejected)
 }
 
-// The credential in use while it lasts, else the first that yields a token GitHub did not refuse; anonymous kept once found
+// The credential in use while it lasts, otherwise the first that yields a token GitHub did not refuse. Anonymous kept once found
 func (a *auth) resolve(ctx context.Context) string {
 	if a.token != "" && (a.method != "github-app" || time.Now().Before(a.expiry)) {
 		return a.token
@@ -321,7 +321,7 @@ type github struct {
 	trees map[string]*tree
 	// Tree each repository's default branch was at when read
 	revisions map[string]string
-	// Category of each skill by its name, from the skills.sh.json of each repository; nil for none
+	// Category of each skill by its name, from the skills.sh.json of each repository. nil for none
 	groupings map[string]map[string]string
 	// Whether the anonymous rate limit ran out
 	limited bool
@@ -368,7 +368,7 @@ func pause(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// GET of the API, retried with backoff on a rate limit, a server error or a failed connection; a 401 retried once with the next credential
+// GET of the API, retried with backoff on a rate limit, a server error or a failed connection. A 401 retried once with the next credential
 func (g *github) get(ctx context.Context, raw string, query url.Values, header map[string]string, timeout time.Duration) *response {
 	if timeout == 0 {
 		timeout = 15 * time.Second
@@ -445,7 +445,7 @@ func (g *github) json(ctx context.Context, raw string, query url.Values, timeout
 	return resp.ok() && json.Unmarshal(resp.body, v) == nil
 }
 
-// Default branch and entries of a repository, read once per operation; nil when it can't be read or GitHub cut its tree short
+// Default branch and entries of a repository, read once per operation. nil when it can't be read or GitHub cut its tree short
 func (g *github) tree(ctx context.Context, repo string) *tree {
 	g.mu.Lock()
 	t, seen := g.trees[repo]
@@ -496,7 +496,7 @@ func (g *github) revision(ctx context.Context, repo string) string {
 	return g.revisions[repo]
 }
 
-// Bytes of one file of a repository: from raw.githubusercontent.com at a pinned revision when it answers, else from the contents API
+// Bytes of one file of a repository: from raw.githubusercontent.com at a pinned revision when it answers, otherwise from the contents API
 func (g *github) bytes(ctx context.Context, repo, path, ref string) ([]byte, bool) {
 	g.mu.Lock()
 	raw := ref != "" && !g.rawUnusable
@@ -543,7 +543,7 @@ func escapePath(p string) string {
 	return strings.Join(parts, "/")
 }
 
-// Category of each skill a repository's skills.sh.json groups, the first grouping winning; nil when it has none
+// Category of each skill a repository's skills.sh.json groups, the first grouping winning. nil when it has none
 func (g *github) grouped(ctx context.Context, repo string) map[string]string {
 	g.mu.Lock()
 	m, seen := g.groupings[repo]
@@ -630,7 +630,7 @@ func (g *github) list(ctx context.Context, repo, path, bucket string) []Meta {
 	return out
 }
 
-// Skills of the repositories every GitHub search covers, tap by tap, each read from its SKILL.md; whole is false when a tap did not answer
+// Skills of the repositories every GitHub search covers, tap by tap, each read from its SKILL.md. Whole is false when a tap did not answer
 func tapsCatalog(ctx context.Context, g *github, taps []tap) (results []Meta, whole bool) {
 	whole = true
 	for _, t := range taps {
@@ -691,7 +691,7 @@ func tagsOf(v any) []string {
 }
 
 // A skill's folder at the tree its default branch was read at: SKILL.md, then every file of the folder, or the files SKILL.md names when
-// the tree can't be read; nil when SKILL.md is missing or the folder holds an unsafe path or a linked file it names
+// the tree can't be read. nil when SKILL.md is missing or the folder holds an unsafe path or a linked file it names
 func (g *github) fetch(ctx context.Context, identifier string) *Bundle {
 	repo, path, ok := splitRepo(identifier)
 	if !ok {
@@ -752,7 +752,7 @@ func (g *github) support(ctx context.Context, repo, path, rel string, bundle *Bu
 	return true
 }
 
-// Every file of the skill's folder in the tree into the bundle; complete false when one could not be fetched, ok false for an unsafe path
+// Every file of the skill's folder in the tree into the bundle. Complete false when one could not be fetched, ok false for an unsafe path
 // or a file SKILL.md names that is a link
 func (g *github) collect(ctx context.Context, repo, dir string, entries []treeEntry, ref string, named map[string]bool, bundle *Bundle) (bool, bool) {
 	prefix := ""

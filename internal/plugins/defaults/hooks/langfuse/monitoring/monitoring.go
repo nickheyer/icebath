@@ -21,7 +21,7 @@ type measures struct {
 }
 
 // What the traces measure of themselves: the profiles that send them, what Langfuse took, refused and what was dropped, what waits and
-// what is open; and the events of keys refused, sends failed and observations dropped, told as they happen
+// what is open. And the events of keys refused, sends failed and observations dropped, told as they happen
 func Register(registry *monitoring.Registry, cfg *config.Config, traced *traces.Traces) {
 	registry.Register(measures{config: cfg, traces: traced})
 	traced.Telling(func(happened traces.Happened) {

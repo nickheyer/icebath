@@ -144,7 +144,7 @@ func (s *toolStat) object() *jsonx.Object {
 	return jsonx.NewObject("count", s.count, "success", s.success, "failure", s.failure)
 }
 
-// Counts of every tool there is, nothing for one not called, so every row has the same fields; then those of a tool not among them
+// Counts of every tool there is, nothing for one not called, so every row has the same fields. Then those of a tool not among them
 func normalized(stats *toolStats, all []string) *jsonx.Object {
 	out := jsonx.NewObject()
 	for _, name := range all {
@@ -162,7 +162,7 @@ func normalized(stats *toolStats, all []string) *jsonx.Object {
 	return out
 }
 
-// Failures of every tool there is, none for one not called; then those of a tool not among them
+// Failures of every tool there is, none for one not called. Then those of a tool not among them
 func errorCounts(stats *toolStats, all []string) *jsonx.Object {
 	out := jsonx.NewObject()
 	for _, name := range all {

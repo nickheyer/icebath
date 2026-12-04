@@ -82,9 +82,9 @@ func catalogs(_ context.Context, out string) error {
 	}
 	packed := optional.Packed()
 	if n, err := skillsIn(packed); err != nil {
-		return fmt.Errorf("The archive of the optional skills does not read, so it can't be published: %w", err)
+		return fmt.Errorf("The optional skills archive is unreadable, so it can't be published: %w", err)
 	} else if n == 0 {
-		return errors.New("The archive of the optional skills holds no skill, so it can't be published.")
+		return errors.New("The optional skills archive has no skills, so it can't be published.")
 	}
 	for _, document := range []struct {
 		name string
@@ -120,7 +120,7 @@ func skillsIndex(ctx context.Context, out string) error {
 	for _, found := range listed {
 		switch {
 		case found.Whole:
-			fmt.Printf("%s: %d skills, as it lists them now\n", found.Title, found.Skills)
+			fmt.Printf("%s: %d skills currently listed\n", found.Title, found.Skills)
 		case found.Kept == 0:
 			warn("%s did not answer whole, and no index before held more of it, so the index holds the %d skills it listed",
 				found.Title, found.Skills)
@@ -155,12 +155,12 @@ func metadata(_ context.Context, out string) error {
 		Redirects []string `json:"redirect_uris"`
 	}
 	if err := json.Unmarshal(data, &document); err != nil {
-		return fmt.Errorf("The client metadata document of MCP sign-ins does not read: %w", err)
+		return fmt.Errorf("The MCP sign-in client metadata document is unreadable: %w", err)
 	}
 	address, err := url.Parse(document.ClientID)
 	if err != nil || address.Scheme != "https" || address.Host != site || !strings.HasSuffix(address.Path, ".json") ||
 		len(document.Redirects) == 0 {
-		return fmt.Errorf("The client metadata document of MCP sign-ins names %q as itself, which is no address of %s, or no "+
+		return fmt.Errorf("The MCP sign-in client metadata document has the client id %q, which is not an address on %s, or it has no "+
 			"callback, so it can't be published.", document.ClientID, site)
 	}
 	return put(out, strings.TrimPrefix(address.Path, "/"), data)

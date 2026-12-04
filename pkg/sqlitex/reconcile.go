@@ -12,7 +12,7 @@ import (
 	"modernc.org/sqlite"
 )
 
-// What reconciling a database with its schema takes: the tables it lacks, which the store's DDL makes; the columns added, as table.column;
+// What reconciling a database with its schema takes: the tables it lacks, which the store's DDL makes. The columns added, as table.column;
 // the objects dropped for that DDL to make again
 type Plan struct {
 	Missing []string
@@ -111,7 +111,7 @@ func (want *Schema) plan(ctx context.Context, q Querier, have *Schema) (Plan, []
 	for _, name := range slices.Sorted(maps.Keys(want.Objects)) {
 		w := want.Objects[name]
 		if _, ok := have.Tables[name]; ok {
-			reasons = append(reasons, "the table "+name+" stands where the "+noun(w.Type)+" of that name goes")
+			reasons = append(reasons, "the table "+name+" exists where the "+noun(w.Type)+" with that name belongs")
 			continue
 		}
 		if h, ok := have.Objects[name]; ok && (h.Type != w.Type || Normalize(h.SQL) != Normalize(w.SQL)) {
@@ -138,7 +138,7 @@ func noun(kind string) string {
 	return kind
 }
 
-// Why the table the database has can't take the place of the declared one, the columns it lacks and SQLite can add planned
+// Why the table the database has can't replace the declared one, the columns it lacks and SQLite can add planned
 func (w *Table) compare(ctx context.Context, q Querier, h *Table, p *Plan) ([]string, error) {
 	var why []string
 	say := func(format string, args ...any) { why = append(why, fmt.Sprintf(format, args...)) }
@@ -173,7 +173,7 @@ func (w *Table) compare(ctx context.Context, q Querier, h *Table, p *Plan) ([]st
 				p.adds = append(p.adds, "ALTER TABLE "+Quote(w.Name)+" ADD COLUMN "+c.Definition)
 				added = append(added, name)
 			} else {
-				say("the column %s of the table %s is missing and can't be added", c.Name, w.Name)
+				say("the column %s in the table %s is missing and can't be added", c.Name, w.Name)
 			}
 			continue
 		}
@@ -182,7 +182,7 @@ func (w *Table) compare(ctx context.Context, q Querier, h *Table, p *Plan) ([]st
 			return nil, err
 		}
 		if reason != "" {
-			say("the column %s of the table %s %s", c.Name, w.Name, reason)
+			say("the column %s in the table %s %s", c.Name, w.Name, reason)
 		}
 	}
 	for _, hc := range h.Columns {

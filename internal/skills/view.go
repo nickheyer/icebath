@@ -122,7 +122,7 @@ func packageOwned(p, searchRoot string) bool {
 }
 
 // Every place the name can mean across the folders: a folder or flat file at the path, a skill folder or declared name, a flat file
-// of the name; one per file
+// of the name. One per file
 func candidates(name, category string, dirs []string) []location {
 	var out []location
 	seen := map[string]bool{}
@@ -205,7 +205,7 @@ func relative(loc location, dirs []string) string {
 	return filepath.ToSlash(rel)
 }
 
-// The one skill the name means in the roots, else the refusal: none, several of one precedence, or held back
+// The one skill the name means in the roots, otherwise the refusal: none, several of one precedence, or held back
 func (s *Scope) locate(name, category string, roots []root) (location, Result) {
 	if len(roots) == 0 {
 		return location{}, failure("Skills directory does not exist yet. It will be created on first install.", nil)
@@ -273,7 +273,7 @@ func (s *Scope) locate(name, category string, roots []root) (location, Result) {
 	return found[0], nil
 }
 
-// Loads a skill's SKILL.md, or one of its files, with what it needs to be used; preprocess applies the skill variables and shell
+// Loads a skill's SKILL.md, or one of its files, with what it needs to be used. Preprocess applies the skill variables and shell
 // snippets settings
 func (s *Scope) View(ctx context.Context, name, file string, preprocess bool) Result {
 	if problem := lookupError(name); problem != "" {
@@ -732,7 +732,7 @@ func variableKey(name string) string {
 	return skillsconfig.Variables + "." + strings.ToLower(name)
 }
 
-// Value of a variable: the profile's environment's, else the one kept for the profile
+// Value of a variable: the profile's environment's, otherwise the one kept for the profile
 func envValue(cfg *config.Config, name string) string {
 	if value := cfg.Getenv(name); value != "" {
 		return value
@@ -740,7 +740,7 @@ func envValue(cfg *config.Config, name string) string {
 	return cfg.GetString(variableKey(name))
 }
 
-// Settings the user keeps the values of skills' variables in, one secret each, named for the skill that asks; the variable of the name in
+// Settings the user keeps the values of skills' variables in, one secret each, named for the skill that asks. The variable of the name in
 // the profile's environment wins. The about is what the skill's author asks with, the help where to get the value
 func (s *Scope) VariableSettings() []config.Setting {
 	var out []config.Setting

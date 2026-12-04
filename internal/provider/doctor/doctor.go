@@ -40,7 +40,7 @@ func Register(host *doctor.Doctor, service providerv1connect.ProviderServiceHand
 func (c checks) Checks(cfg *config.Config) []doctor.Check {
 	out := []doctor.Check{{Name: "provider.providers", Title: "Providers", Area: doctor.AreaModels, Order: 10, Run: c.standing},
 		{Name: "provider.headers", Title: "Headers providers add", Area: doctor.AreaModels, Order: 12, Run: c.headers},
-		{Name: "provider.speeds", Title: "Prices of each speed", Area: doctor.AreaModels, Order: 13, Run: c.speeds}}
+		{Name: "provider.speeds", Title: "Speed prices", Area: doctor.AreaModels, Order: 13, Run: c.speeds}}
 	for _, instance := range c.providers.Instances(cfg) {
 		if !instance.Known || instance.Spec.Local {
 			continue
@@ -69,7 +69,7 @@ func (c checks) headers(_ context.Context, cfg *config.Config) ([]doctor.Finding
 		}
 		additions, failed := instance.Spec.Additional(instance.Settings, base, keyed, err == nil && route.Sign != nil)
 		if failed != nil {
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: instance.Label() + " sends no request, as a header or parameter it adds can't be sent",
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: instance.Label() + " can't send requests because one of its extra headers or parameters is invalid",
 				Detail: doctor.Said(failed), Key: instance.ID + ":unsendable", Fix: "Correct what the detail names, in /providers or in the variable."})
 			continue
 		}
@@ -131,7 +131,7 @@ func (c checks) standing(ctx context.Context, cfg *config.Config) ([]doctor.Find
 	}
 	if len(listed.GetProviders()) == 0 {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "No provider is set up, so no model can answer", Key: "none",
-			Fix: "Add one in /providers, or put the API key of one in the .env of the profile."}}, nil
+			Fix: "Add one in /providers, or put a provider API key in the profile's .env."}}, nil
 	}
 	var out []doctor.Finding
 	ready := 0
@@ -226,7 +226,7 @@ func (c checks) answers(ctx context.Context, cfg *config.Config, id string) ([]d
 			Key: "status"}}, nil
 	case unlisted.Err != nil:
 		return []doctor.Finding{{Status: doctor.Fail, Text: name + " can't be reached", Detail: doctor.Said(unlisted.Err), Key: "unreached",
-			Fix: "Check the network of this computer and the address of " + name + ": " + route.Shown() + "."}}, nil
+			Fix: "Check this computer's network and the " + name + " address: " + route.Shown() + "."}}, nil
 	}
 	return nil, nil
 }

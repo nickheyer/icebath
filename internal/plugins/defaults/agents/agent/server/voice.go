@@ -15,13 +15,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Told the model before a message that follows a spoken reply the person talked over
+// Told the model before a message that follows a spoken reply the user talked over
 const speechInterrupted = "[Note: the user interrupted your previous spoken reply before it finished.]"
 
 // Weakest effort every reasoning wire takes, sent in place of off to a route that cannot switch reasoning off
 const floorEffort = "low"
 
-// Route and effort of a turn the person spoke. While the voice mode model runs it, the session's fallback state is set aside and put back as
+// Route and effort of a turn the user spoke. While the voice mode model runs it, the session's fallback state is set aside and put back as
 // the turn ends, so nothing the voice mode model met outlives the turn
 type voiceTurn struct {
 	instance provider.Instance
@@ -32,7 +32,7 @@ type voiceTurn struct {
 	refused  refusals
 }
 
-// Message queued for a turn, the model told first when the person cut a spoken reply off; the lock held
+// Message queued for a turn, the model told first when the user cut a spoken reply off. The lock held
 func (r *run) said(text string, voice bool) queued {
 	q := queued{text: text, voice: voice}
 	if r.cut {
@@ -42,7 +42,7 @@ func (r *run) said(text string, voice bool) queued {
 	return q
 }
 
-// Task the session's model calls are kept under: the voice mode helper's while its model runs a turn the person spoke, else none
+// Task the session's model calls are kept under: the voice mode helper's while its model runs a turn the user spoke, otherwise none
 func (r *run) routeTask() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -57,7 +57,7 @@ func voiceKey(name string) string {
 }
 
 // Provider by its id and model the voice mode helper names for the turn, false when it follows the model the session runs on: automatic
-// or the session's provider with a model is that model on the session's provider; a provider with no model takes its model for side jobs
+// or the session's provider with a model is that model on the session's provider. A provider with no model takes its model for side jobs
 func (a *Agent) voiceTarget(settings *config.Config, aux *auxiliary.Client, live provider.Route) (string, string, bool, bool) {
 	name := strings.TrimSpace(settings.GetString(voiceKey(auxiliaryconfig.Provider)))
 	model := strings.TrimSpace(settings.GetString(voiceKey(auxiliaryconfig.Model)))
@@ -95,8 +95,8 @@ func (a *Agent) voiceRoute(ctx context.Context, r *run, settings *config.Config,
 }
 
 // Binds the voice mode route and effort for the turn: the helper's entry when it names one other than the model the session runs on, it
-// resolves and the session stays under the point its context engine compresses at on it, else the session's own with the person told
-// once why; the helper's effort, off lifted to the weakest effort where the route cannot switch reasoning off
+// resolves and the session stays under the point its context engine compresses at on it, otherwise the session's own with the user told
+// once why. The helper's effort, off lifted to the weakest effort where the route cannot switch reasoning off
 func (a *Agent) speakTurn(ctx context.Context, r *run, settings *config.Config, aux *auxiliary.Client, live provider.Route,
 	measure func(provider.Route) int) {
 	turn := &voiceTurn{}
@@ -147,7 +147,7 @@ func (a *Agent) speakTurn(ctx context.Context, r *run, settings *config.Config, 
 }
 
 // Effort a turn asking for no reasoning sends on the route: the weakest effort where its model cannot switch reasoning off, as calls learned
-// or its listing says, or a Responses route's weakest one; off where it can
+// or its listing says, or a Responses route's weakest one. Off where it can
 func (a *Agent) voiceFloor(ctx context.Context, settings *config.Config, route provider.Route) string {
 	thinking, known := a.models.Host().Thinking(ctx, settings, route)
 	host := provider.Hostname(route.BaseURL)
@@ -172,9 +172,9 @@ func (a *Agent) voiceFits(ctx context.Context, r *run, settings *config.Config, 
 	return limit <= 0 || measure(route) < limit
 }
 
-// Logs a voice mode route that went unused, and tells the person once a session
+// Logs a voice mode route that went unused, and tells the user once a session
 func (a *Agent) warnVoice(r *run, name, model string, live provider.Route, reason string) {
-	log.Warn().Msgf("auxiliary.%s route %s/%s not used: %s; the voice turn runs on %s/%s", speechconfig.VoiceChat, name, model, reason,
+	log.Warn().Msgf("auxiliary.%s route %s/%s not used: %s. The voice turn runs on %s/%s", speechconfig.VoiceChat, name, model, reason,
 		live.Provider, live.Model)
 	title := a.providerTitle(a.settings(r), name)
 	r.mu.Lock()
@@ -187,7 +187,7 @@ func (a *Agent) warnVoice(r *run, name, model string, live provider.Route, reaso
 		"with /settings voice mode.", model, title, live.Model, strs.Full(reason)))
 }
 
-// Puts the session's own route, fallback state, effort and what its route refused of reasoning back after a turn the person spoke; the
+// Puts the session's own route, fallback state, effort and what its route refused of reasoning back after a turn the user spoke; the
 // voice mode model found unable to switch reasoning off is remembered, so later calls to it send the weakest effort at once
 func (a *Agent) endVoice(r *run) {
 	settings := a.settings(r)

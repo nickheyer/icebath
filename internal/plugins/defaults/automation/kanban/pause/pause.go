@@ -14,5 +14,5 @@ func Register(registry *pause.Registry) {
 
 func (held) Holds(*config.Config) []pause.Hold {
 	return []pause.Hold{{Title: "Task boards", Waiting: -1,
-		Resume: "Ready tasks keep their lanes and start once the stop is lifted, and attempts cut off go back to wait their turn."}}
+		Resume: "Ready tasks keep their lanes and start when the stop is lifted, and interrupted attempts are queued again."}}
 }

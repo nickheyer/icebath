@@ -13,9 +13,9 @@ import (
 )
 
 // Has the session of a chat follow what the rules of its chat say from now on. The instructions are kept as the session's own setting
-// and added to what the agent is told from the next reply on, and the skills are the ones its prompt loads, each taking the place of what
+// and added to what the agent is told from the next reply on, and the skills are the ones its prompt loads, each replacing what
 // the rules said before. The session is held to the model of the rules when they name another than they last did, and takes the model of
-// new sessions again once they name none, so a model the person picks in the chat holds until the rules change. A model that cannot be
+// new sessions again once they name none, so a model the user picks in the chat holds until the rules change. A model that cannot be
 // used leaves the session's model as it is and is returned as the error, the rest of the rules still followed
 func (c Chats) Tune(ctx context.Context, session string, tuning gateway.Tuning) error {
 	a := c.Agent

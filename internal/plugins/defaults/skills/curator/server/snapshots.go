@@ -76,7 +76,7 @@ func (c *Curator) Snapshots(cfg *config.Config) ([]snapshots.Snapshot, error) {
 }
 
 // Takes a snapshot of the profile's skills by hand for the reason, with the run lock held so no run changes them meanwhile, and removes
-// those past what the profile keeps: what was done, as a sentence a person reads
+// those past what the profile keeps: what was done, as a sentence a user reads
 func (c *Curator) Backup(cfg *config.Config, reason string) (string, error) {
 	release, err := c.hold(cfg)
 	if err != nil {
@@ -115,7 +115,7 @@ func snapshotOf(snap snapshots.Snapshot) *curatorv1.Snapshot {
 		SkillFiles: int32(snap.SkillFiles), Run: snap.Run}
 }
 
-// Error of a snapshot the person asked about, not found for one no longer kept
+// Error of a snapshot the user asked about, not found for one no longer kept
 func unkept(err error) error {
 	if errors.Is(err, snapshots.ErrGone) || errors.Is(err, snapshots.ErrNoFolder) {
 		return connect.NewError(connect.CodeNotFound, err.Error())
@@ -139,8 +139,8 @@ func (s *service) Snapshots(ctx context.Context, request *curatorv1.SnapshotsReq
 	return out, nil
 }
 
-// What a run changed: the files of its snapshot against those of the snapshot taken after it, else against the skills as they are now, with
-// the folders of the skills that changed
+// What a run changed: the files of its snapshot against those of the snapshot taken after it, otherwise against the skills as they are now,
+// with the folders of the skills that changed
 func (s *service) SnapshotDiff(ctx context.Context, request *curatorv1.SnapshotRequest) (*curatorv1.SnapshotDiffResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -184,7 +184,7 @@ func (s *service) SnapshotDiff(ctx context.Context, request *curatorv1.SnapshotR
 	return out, nil
 }
 
-// Folder of the skill a changed file belongs to: the nearest folder above it holding a SKILL.md in either copy; empty for a file of none
+// Folder of the skill a changed file belongs to: the nearest folder above it holding a SKILL.md in either copy. Empty for a file of none
 func skillFolder(file string, copies ...map[string][]byte) string {
 	for dir := path.Dir(file); dir != "." && dir != "/"; dir = path.Dir(dir) {
 		for _, files := range copies {

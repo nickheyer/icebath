@@ -33,7 +33,7 @@ const (
 )
 
 // How the menu of commands is brought in line with the commands of the profile: the commands that differ changed one by one, every
-// command written anew at once, or the menu left as it is
+// command written again at once, or the menu left as it is
 const (
 	SyncSafe = "safe"
 	SyncBulk = "bulk"
@@ -46,7 +46,7 @@ const (
 	// How often the connection is checked, never when zero, and how many checks in a row may fail before it is opened again
 	CheckEvery    = CheckKey + ".interval"
 	CheckFailures = CheckKey + ".failures"
-	// How long Discord may leave a heartbeat unanswered, may take to answer one, and may send nothing, before a check fails; no limit
+	// How long Discord may leave a heartbeat unanswered, may take to answer one, and may send nothing, before a check fails. No limit
 	// when zero
 	CheckAck     = CheckKey + ".ack_age"
 	CheckLatency = CheckKey + ".latency"

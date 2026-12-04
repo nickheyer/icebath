@@ -86,7 +86,7 @@ func (s *Scheduler) observe(ctx context.Context, cfg *config.Config, job *Job) (
 	return strings.ToValidUTF8(string(body), "�"), err
 }
 
-// The section of the prompt of what the monitor saw change, empty when nothing did; the first look gives what it sees as a baseline
+// The section of the prompt of what the monitor saw change, empty when nothing did. The first look gives what it sees as a baseline
 func (s *Scheduler) monitor(ctx context.Context, cfg *config.Config, store *Store, job *Job) (string, bool, error) {
 	output, err := s.observe(ctx, cfg, job)
 	if err != nil {
@@ -106,7 +106,7 @@ func (s *Scheduler) monitor(ctx context.Context, cfg *config.Config, store *Stor
 		shown = strs.Head(shown, maxMonitorShown) + "\n... [output cut]"
 	}
 	current := "### What it gives now\n\n```\n" + shown + "\n```"
-	block := "## First look of the monitor\n\nThis is the first look at the source the job watches, so there is nothing earlier to compare " +
+	block := "## First monitor check\n\nThis is the first check on the job's source, so there is nothing earlier to compare " +
 		"it with.\n\n" + current
 	if last != "" {
 		before, _ := os.ReadFile(store.snapshot(job.ID))

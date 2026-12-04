@@ -14,7 +14,7 @@ import (
 const seatsKey = sessions.SeatsKey
 
 // Accounts the session's record keeps it on, by provider id, as its seat kept them or as it was made on them, such as a subagent on its
-// parent's; none for none. The record's account column is the route its last step ran on, which viewers read, and is no seat
+// parent's. None for none. The record's account column is the route its last step ran on, which viewers read, and is no seat
 func seatsOf(session *sessionsv1.Session) map[string]string {
 	var recorded struct {
 		Seats map[string]string `json:"_seats"`
@@ -39,7 +39,7 @@ func carriedSeats(accounts map[string]string, change provider.Change) (map[strin
 }
 
 // Seat of the session the record is of, kept on the record of the session the run serves at the time, which a compression moves on to the
-// session it continues in; a nil store keeps nothing, for a run made only to read the session by
+// session it continues in. A nil store keeps nothing, for a run made only to read the session by
 func (a *Agent) seatOf(store sessions.Store, session *sessionsv1.Session, serving func() string) *credentials.Seat {
 	if store == nil {
 		return credentials.NewSeat(session.GetId(), seatsOf(session), nil)

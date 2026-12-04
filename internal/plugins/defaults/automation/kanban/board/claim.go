@@ -17,7 +17,7 @@ import (
 // Error of a claim another worker made first
 var ErrClaimed = errors.New("Another worker took the task first.")
 
-// Moves a ready or review task to running for the claim, opening its run; ErrClaimed when another took it first
+// Moves a ready or review task to running for the claim, opening its run. ErrClaimed when another took it first
 func (s *Store) Claim(ctx context.Context, id, claim string) (Run, error) {
 	claim = cmp.Or(claim, Owner())
 	var run Run
@@ -119,7 +119,7 @@ func (s *Store) Current(ctx context.Context, id string, run int64) (Run, bool, e
 	return found, open, err
 }
 
-// Notes the worker session of the run; the first time it records spawned and fires its hook
+// Notes the worker session of the run. The first time it records spawned and fires its hook
 func (s *Store) Bind(ctx context.Context, id string, run int64, session string, resumes int) error {
 	return s.write(ctx, func(t *tx) error {
 		was, err := t.run(run)

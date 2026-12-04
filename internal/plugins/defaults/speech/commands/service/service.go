@@ -54,7 +54,7 @@ type program struct {
 	warm, release                                 string
 }
 
-// Program of one entry over the defaults, false when the entry runs no command; a format not among those given keeps the default, a time
+// Program of one entry over the defaults, false when the entry runs no command. A format not among those given keeps the default, a time
 // limit under a second is ignored
 func parse(name string, raw any, format string, formats map[string]bool, timeout time.Duration) (program, bool) {
 	entry := cast.ToStringMap(raw)
@@ -95,7 +95,7 @@ func parse(name string, raw any, format string, formats map[string]bool, timeout
 }
 
 // Programs of a section by lower case name: those of its providers map, then those sitting directly under it, which the section's own
-// settings never are as they run no command; the reserved names left out
+// settings never are as they run no command. The reserved names left out
 func declared(cfg *config.Config, section, providers, format string, formats map[string]bool, timeout time.Duration, every map[string]any,
 	reserved ...string) []program {
 	found := map[string]program{}
@@ -213,7 +213,7 @@ func pythonFloat(v float64) string {
 	return text
 }
 
-// speedText returns the call's speed, else the program's speed, as the program gets it.
+// speedText returns the call's speed, otherwise the program's speed, as the program gets it.
 func (p program) speedText(request speech.Request) string {
 	if request.Speed > 0 {
 		return pythonFloat(request.Speed)
@@ -224,7 +224,7 @@ func (p program) speedText(request speech.Request) string {
 	return ""
 }
 
-// Format the program writes: that of the path when it can write it, else its own
+// Format the program writes: that of the path when it can write it, otherwise its own
 func (p program) formatFor(path string) string {
 	if suffix := strings.TrimLeft(strings.ToLower(filepath.Ext(path)), "."); audioFormats[suffix] {
 		return suffix

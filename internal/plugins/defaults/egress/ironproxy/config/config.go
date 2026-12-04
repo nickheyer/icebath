@@ -27,7 +27,7 @@ const (
 	FromBitwarden = "bitwarden"
 )
 
-// Port of the tunnel unless the settings name another; the plain http one is after it, the management one after that
+// Port of the tunnel unless the settings name another. The plain http one is after it, the management one after that
 const DefaultTunnelPort = 9090
 
 // Kind of the picker of the key proxy: its page, which sets the proxy up as hiding the keys turns on

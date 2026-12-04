@@ -95,7 +95,7 @@ func (h *Hints) Add(ctx context.Context, def tools.Def, call *tools.Call, _ stri
 	return strings.Join(hints, "\n\n")
 }
 
-// Paths a call works on as its tool says, and as the path arguments name them; and the command line of a tool that runs shell commands
+// Paths a call works on as its tool says, and as the path arguments name them. And the command line of a tool that runs shell commands
 func reached(def tools.Def, call *tools.Call) ([]string, string) {
 	var paths []string
 	if def.Paths != nil && call.Args != nil {
@@ -167,7 +167,7 @@ func commanded(command string) []string {
 }
 
 // The session's visit as its folder stands now: made the first time the session is seen here or after its context was compacted, read back
-// from what its model view shows was hinted; anchored anew at a folder of a project the session moved to, a home it moved to left aside
+// from what its model view shows was hinted. Anchored again at a folder of a project the session moved to, a home it moved to left aside
 func (h *Hints) visiting(ctx context.Context, cfg *config.Config, session, cwd string) *visit {
 	root := fsx.Resolved(cwd)
 	h.mu.Lock()
@@ -180,7 +180,7 @@ func (h *Hints) visiting(ctx context.Context, cfg *config.Config, session, cwd s
 		if same || !fsx.IsDir(root) || homeLike(root) {
 			return v
 		}
-		// The session moved to another project: what it was hinted is seen from there anew
+		// The session moved to another project: what it was hinted is seen from there again
 		moved := h.anchor(ctx, cfg, root)
 		h.mu.Lock()
 		h.visits[session] = moved
@@ -256,7 +256,7 @@ func digest(text string) string {
 }
 
 // Adds the folder a path names and those above it, up to the first tried and at most a few, that lie in the session's folder and none of
-// whose parts below it is a folder broad scans skip; a path that names a file, by its name or as it is on disk, standing for its folder
+// whose parts below it is a folder broad scans skip. A path that names a file, by its name or as it is on disk, standing for its folder
 func (v *visit) candidates(named string, out *[]string, seen map[string]bool) {
 	path := fsx.ExpandHome(strings.TrimSpace(named))
 	if path == "" {
@@ -334,7 +334,7 @@ func (h *Hints) load(ctx context.Context, cfg *config.Config, v *visit, folder s
 	return marker + shownPath(path, v.root) + "]\n" + shown
 }
 
-// Path of a file as a hint names it: from the session's folder, else from the home with ~, else whole
+// Path of a file as a hint names it: from the session's folder, otherwise from the home with ~, otherwise whole
 func shownPath(path, root string) string {
 	if rel, err := filepath.Rel(root, path); err == nil && filepath.IsLocal(rel) {
 		return rel

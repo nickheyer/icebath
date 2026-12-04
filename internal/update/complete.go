@@ -46,7 +46,7 @@ type owed struct {
 	Program string        `json:"program"`
 	From    install.Build `json:"from"`
 	To      install.Build `json:"to"`
-	// Digest of the new program, which tells it from a program put there since; empty when it could not be read, which tells nothing
+	// Digest of the new program, which tells it from a program put there since. Empty when it could not be read, which tells nothing
 	Digest string `json:"digest"`
 	// Channel retired, and the one it sends its followers to, for the step that keeps it
 	Retired     string `json:"retired,omitempty"`
@@ -107,7 +107,7 @@ func (u *Updater) complete(ctx context.Context) {
 	u.settleOwed(ctx, false)
 }
 
-// Settles what is owed now, whatever the waits between tries, as the doctor's repair asks; what is still owed
+// Settles what is owed now, whatever the waits between tries, as the doctor's repair asks. What is still owed
 func (u *Updater) Settle(ctx context.Context) ([]string, error) {
 	return u.settleOwed(ctx, true)
 }
@@ -120,7 +120,7 @@ func (u *Updater) settleOwed(ctx context.Context, now bool) ([]string, error) {
 	}
 	b := install.Running()
 	if b.Version != o.To.Version || b.Commit != o.To.Commit {
-		// This process runs the program from before the update; the new one settles it. A program replaced since owes nothing of it
+		// This process runs the program from before the update. The new one settles it. A program replaced since owes nothing of it
 		if digest, err := fsx.Digest(o.Program); err == nil && o.Digest != "" && digest != o.Digest {
 			os.Remove(u.owedPath(id))
 			u.amend(o.Update, func(r *Receipt) {
@@ -223,7 +223,7 @@ func (u *Updater) settleStep(ctx context.Context, o owed, step string, say func(
 	case stepChannel:
 		adopted, err := u.adopt(o.Install, o.Program, o.Retired, o.Destination)
 		if err != nil {
-			return fmt.Errorf("The channel %s, into which %s is retired, could not be kept as this install's: %w", o.Destination, o.Retired, err)
+			return fmt.Errorf("The channel %s, which replaces the retired %s, could not be saved for this install: %w", o.Destination, o.Retired, err)
 		}
 		if adopted {
 			say("This install follows " + o.Destination + " from now on, as " + o.Retired + " is retired into it.")
@@ -233,7 +233,7 @@ func (u *Updater) settleStep(ctx context.Context, o owed, step string, say func(
 }
 
 // Why a step the update owes waits now, empty when it runs: bringing the programs to their pins fetches them with nobody asking, so it
-// waits for the computer to be plugged in as On battery says of downloads, unless a person asked for it now, as the doctor's repair does
+// waits for the computer to be plugged in as On battery says of downloads, unless a user asked for it now, as the doctor's repair does
 func (u *Updater) held(step string, now bool) string {
 	if step != stepPrograms || !u.config.GetBool(updatesconfig.Programs) || u.packages == nil {
 		return ""
@@ -254,7 +254,7 @@ func profileSaid(profile string) string {
 }
 
 // Brings the programs features installed to the versions this build pins: those installed at another version than their pin, and the
-// Python sets built with older pins, but those the person worked out again for newer packages
+// Python sets built with older pins, but those the user worked out again for newer packages
 func (u *Updater) refreshPrograms(ctx context.Context, say func(string)) error {
 	programs, err := u.packages.List(u.config)
 	if err != nil {
@@ -269,7 +269,7 @@ func (u *Updater) refreshPrograms(ctx context.Context, say func(string)) error {
 	if len(names) == 0 {
 		return nil
 	}
-	say("Bringing " + fmt.Sprint(len(names)) + " programs to the versions this build pins…")
+	say("Bringing " + fmt.Sprint(len(names)) + " programs to the versions this build pins...")
 	ok, err := u.packages.Install(ctx, u.config, packages.InstallArgs{Names: names}, reporter{say: say})
 	if err != nil {
 		return err

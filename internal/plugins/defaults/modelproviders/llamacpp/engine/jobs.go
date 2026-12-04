@@ -56,7 +56,7 @@ const diskMargin = int64(1) << 30
 // One job of this process, as the screens show it
 type Job struct {
 	ID, Kind, Title string
-	// Model it is for, on disk or of the catalog by its id; empty for an engine's install and a download of files of Hugging Face
+	// Model it is for, on disk or of the catalog by its id. Empty for an engine's install and a download of files of Hugging Face
 	Model string
 	// What it does now, and more of it
 	Phase, Detail string
@@ -84,7 +84,7 @@ func (j Job) Pausable() bool {
 	return j.State == Running && (j.Kind == Download || j.Kind == Use || j.Kind == Install)
 }
 
-// Starts a job in the background, its body told how far it goes through the step it is handed; the job as it starts
+// Starts a job in the background, its body told how far it goes through the step it is handed. The job as it starts
 func (e *Engine) start(kind, title, model string, body func(ctx context.Context, step func(func(*Job))) error) Job {
 	ctx, cancel := context.WithCancel(context.Background())
 	j := &Job{ID: strs.Random(10), Kind: kind, Title: title, Model: model, State: Running, Started: time.Now(), cancel: cancel}
@@ -166,7 +166,7 @@ func (j *Job) progress(done, total int64) {
 }
 
 // Installs the engine this computer runs: each backend of the ladder in turn until one is installed and, for a backend of graphics, finds
-// a device to run on; one that does not is kept as having failed here. The engine installed
+// a device to run on. One that does not is kept as having failed here. The engine installed
 func (e *Engine) installEngine(ctx context.Context, cfg *config.Config, step func(func(*Job))) (Pick, error) {
 	var reasons []string
 	for _, s := range e.Ladder() {
@@ -226,7 +226,7 @@ func (e *Engine) installEngine(ctx context.Context, cfg *config.Config, step fun
 	return Pick{}, fmt.Errorf("No engine of llama.cpp runs on this computer. %s", strings.Join(reasons, " "))
 }
 
-// Starts the install of the engine this computer runs; a server running on another engine starts again on the new one
+// Starts the install of the engine this computer runs. A server running on another engine starts again on the new one
 func (e *Engine) Install(cfg *config.Config) Job {
 	return e.start(Install, "The engine of local models", "", func(ctx context.Context, step func(func(*Job))) error {
 		pick, err := e.installEngine(ctx, cfg, step)
@@ -247,7 +247,7 @@ func (e *Engine) Install(cfg *config.Config) Job {
 	})
 }
 
-// Installs the engine this computer runs, down its ladder, waiting for it rather than starting a job; what it did, a sentence
+// Installs the engine this computer runs, down its ladder, waiting for it rather than starting a job. What it did, a sentence
 func (e *Engine) InstallNow(ctx context.Context, cfg *config.Config) (string, error) {
 	pick, err := e.installEngine(ctx, cfg, func(func(*Job)) {})
 	if err != nil {
@@ -263,7 +263,7 @@ type Wanted struct {
 	Paths []string
 }
 
-// One file a download fetches: from where, to where, and the size and sha256 it must have; a draft that only speeds a model up is optional
+// One file a download fetches: from where, to where, and the size and sha256 it must have. A draft that only speeds a model up is optional
 type row struct {
 	url, dest, sha256 string
 	size              int64
@@ -376,7 +376,7 @@ func roomFor(dir string, need int64) error {
 }
 
 // Fetches the files of the download, resumably and checked against their sha256, through the package manager's partials in the environment
-// of the profile; the optional ones after the others, their failure costing the model nothing
+// of the profile. The optional ones after the others, their failure costing the model nothing
 func (e *Engine) fetch(ctx context.Context, cfg *config.Config, rows []row, step func(func(*Job))) error {
 	var needed, optional []packages.Source
 	var need int64
@@ -509,7 +509,7 @@ func (e *Engine) Use(cfg *config.Config, model string) Job {
 	})
 }
 
-// The provider of the profile that reaches icebath's own server, as opposed to a llama.cpp server a person runs; false when it has none
+// The provider of the profile that reaches icebath's own server, as opposed to a llama.cpp server a user runs. false when it has none
 func (e *Engine) Own(cfg *config.Config) (provider.Instance, bool) {
 	for _, instance := range e.providers.Instances(cfg) {
 		if instance.Spec.Name == llamacppconfig.Name && (instance.Spec.BaseURL == "" || e.Managed(instance.Spec.BaseURL)) {

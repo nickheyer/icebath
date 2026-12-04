@@ -39,8 +39,8 @@ func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Lefto
 	return append(out, uninstall.Leftover{Title: "Local models folder", Where: dir, Part: uninstall.Data, Paths: l.ours(dir)})
 }
 
-// What of the models folder icebath put there: the folder itself where it holds nothing else, else the files of the models and the folder
-// of their companions, what a person keeps beside them left as it is
+// What of the models folder icebath put there: the folder itself where it holds nothing else, otherwise the files of the models and the
+// folder of their companions, what a user keeps beside them left as it is
 func (l left) ours(dir string) []string {
 	ours := map[string]bool{l.engine.AssetsDir(): true}
 	for _, m := range l.engine.Models() {

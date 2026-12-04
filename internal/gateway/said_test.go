@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
-// What a connection says of its settings, why it fell and what it tells the person, names each value as the settings write it, ${NAME}
+// What a connection says of its settings, why it fell and what it tells the user, names each value as the settings write it, ${NAME}
 // and all, and masks a secret, while the connection itself reads the values the variables hold
 func TestTheConnectionSaysItsSettingsAsWritten(t *testing.T) {
 	dir := t.TempDir()

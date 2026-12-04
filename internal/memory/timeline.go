@@ -13,9 +13,9 @@ import (
 const (
 	// An entry of the notes written
 	Remembered = "remembered"
-	// A skill made, by the agent or the person
+	// A skill made, by the agent or the user
 	Learned = "learned"
-	// A skill changed by the agent or the person
+	// A skill changed by the agent or the user
 	Changed = "changed"
 	// The curator's work on a skill
 	Curated = "curated"
@@ -32,7 +32,7 @@ type Event struct {
 	Kind string
 	// Node it is of, empty for a skill the journey no longer holds, and the name of the skill or the first line of the entry
 	Node, Name string
-	// What happened, a sentence a person reads, such as "The curator archived it."
+	// What happened, a sentence a user reads, such as "The curator archived it."
 	What string
 }
 
@@ -40,7 +40,7 @@ type Event struct {
 var changers = map[string]string{skills.ActorAgent: "The agent", skills.ActorCurator: "The curator", skills.ActorUser: "You"}
 
 // What happened on the journey, oldest first: each entry of the notes as it was written and each skill it holds as it was learned, then
-// what the skills' change log holds: the changes the agent and the person made and the curator's work, and the skills made that it no
+// what the skills' change log holds: the changes the agent and the user made and the curator's work, and the skills made that it no
 // longer holds, such as those archived since
 func (m *Memory) events(cfg *config.Config, nodes []Node) []Event {
 	var out []Event

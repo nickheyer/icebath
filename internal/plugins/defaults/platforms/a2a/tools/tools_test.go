@@ -139,7 +139,7 @@ func TestA2ATools(t *testing.T) {
 		t.Errorf("the agents are listed as %q", got)
 	}
 
-	// What an agent says of itself, read by its name without asking the person, and by an address only once they allow it
+	// What an agent says of itself, read by its name without asking the user, and by an address only once they allow it
 	card := call("a2a_discover", map[string]any{"url": "scout"})
 	if card != "Agent: Scout\nDescription: Finds things out.\nURL: "+server.URL+"/scout/a2a\nProtocol: JSONRPC v1.0\n"+
 		"Streaming: true  Push: false  Auth required: yes\nSkills (2):\n  - Search: Searches the web.\n  - read: Reads pages." || len(asked) != 0 {
@@ -152,11 +152,11 @@ func TestA2ATools(t *testing.T) {
 	}
 	allow = false
 	if got := call("a2a_discover", map[string]any{"url": server.URL + "/coder"}); !strings.HasPrefix(got, "Error: the user did not allow reaching") {
-		t.Errorf("an address the person refused gave %q", got)
+		t.Errorf("an address the user refused gave %q", got)
 	}
 	if got := call("a2a_call", map[string]any{"agent": server.URL + "/coder", "message": "hello"}); !strings.HasPrefix(got, "Error: the user did not allow reaching") ||
 		len(o.asked("coder")) != 0 {
-		t.Errorf("a task for an address the person refused gave %q", got)
+		t.Errorf("a task for an address the user refused gave %q", got)
 	}
 	allow = true
 	for args, want := range map[string]string{"": `Error: "url" is required`, "nobody": `Error: "nobody" is neither an http(s):// URL nor one of the Other agents`,

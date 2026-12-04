@@ -44,7 +44,7 @@ func stamp(at *timestamppb.Timestamp) any {
 	return float64(at.AsTime().UnixMilli()) / 1000
 }
 
-// A session as programs are told it: the model is the one it is held to, else the one that answered in it last
+// A session as programs are told it: the model is the one it is held to, otherwise the one that answered in it last
 func (a *API) sessionTold(session *sessionsv1.Session) map[string]any {
 	used := session.GetUsage()
 	provider, model, held := session.GetProvider(), session.GetModel(), Hold{}
@@ -157,7 +157,7 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.
 		var value string
 		if json.Unmarshal(raw, &value) != nil {
 			return "", &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: code, Param: name,
-				Message: "The " + name + " of the request is no text. Send it as text."}
+				Message: "The request's " + name + " is not a string. Send it as a string."}
 		}
 		return value, nil
 	}
@@ -345,7 +345,7 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 		var prompt *string
 		if json.Unmarshal(raw, &prompt) != nil {
 			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_system_prompt", Param: "system_prompt",
-				Message: "The system_prompt of the request is no text. Send it as text."}
+				Message: "The request's system_prompt is not a string. Send it as a string."}
 		}
 		var value any
 		if prompt != nil && strings.TrimSpace(*prompt) != "" {
@@ -666,8 +666,8 @@ func (a *API) hold(cfg *config.Config, model, provider string) (modelRoute, stri
 	route := a.route(cfg, model, provider)
 	if route == (modelRoute{}) {
 		return modelRoute{}, "", &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "model_lock_unavailable",
-			Message: "The session can't be held to " + strs.Filled(model, provider) + ": it is no model name of the profile, and the profile " +
-				"lets programs name no other model. Add the name to Other model names in /settings api, or turn on Any model there."}
+			Message: "The session can't be locked to " + strs.Filled(model, provider) + ": it is not one of the profile's model names, and the profile " +
+				"does not allow other models. Add the name to Other model names in /settings api, or turn on Any model there."}
 	}
 	source := "request"
 	if _, routes := modelRoutes(cfg); routes[model] != (modelRoute{}) {
@@ -696,7 +696,7 @@ func (a *API) sessionModel(w http.ResponseWriter, r *http.Request, cfg *config.C
 	}
 	if strings.TrimSpace(body.Model) == "" && strings.TrimSpace(body.Provider) == "" {
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "missing_model", Param: "model",
-			Message: "The request names no model. Send the model the session is held to, or the name the agent goes by to let go of the hold."}
+			Message: "The request has no model. Send the model to lock the session to, or the agent's name to remove the lock."}
 	}
 	held, source, err := a.hold(cfg, body.Model, body.Provider)
 	if err != nil {

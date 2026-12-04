@@ -10,7 +10,7 @@ import (
 
 // What of access IRC has: channels, a nick people call, other bots, and nicks for ids
 var Shape = access.Shape{Env: "IRC", Groups: true, Mentions: true, Bots: true,
-	ID: "a nickname; anyone can claim it unless the network protects it"}
+	ID: "a nickname (anyone can claim it unless the network protects it)"}
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{

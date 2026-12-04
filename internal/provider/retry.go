@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How a request that failed is tried again: the wait before the next try, the retries it may take in all, why it waits as the person reads
+// How a request that failed is tried again: the wait before the next try, the retries it may take in all, why it waits as the user reads
 // it, and the name of the schedule for the log
 type Retry struct {
 	Wait    time.Duration
@@ -23,7 +23,7 @@ const DefaultPolicy = "default"
 
 // Retry n, counted from 1, of a request on the route that the kind refused with the failure, given the caller's own wait and retries: the
 // kind's schedule when its Backoff claims the failure and the provider named no wait of its own, never with fewer retries than the
-// caller's, else the caller's
+// caller's, otherwise the caller's
 func (s Spec) Retry(route Route, model string, failure *APIError, attempt int, wait time.Duration, retries int) Retry {
 	retry := Retry{Wait: wait, Retries: retries, Reason: failure.waiting(wait), Policy: DefaultPolicy}
 	if s.Backoff == nil || failure.RetryAfter > 0 {
@@ -48,8 +48,8 @@ func (r Retry) Line(attempt int) string {
 	return fmt.Sprintf("%s Trying again in %s, retry %d of %d.", r.Reason, strs.About(r.Wait), attempt, r.Retries)
 }
 
-// Why a request that failed waits before it is tried again: the limit the provider set and when it lifts, when that is past the wait, else
-// that it failed
+// Why a request that failed waits before it is tried again: the limit the provider set and when it lifts, when that is past the wait,
+// otherwise that it failed
 func (e *APIError) waiting(wait time.Duration) string {
 	if e.Kind != ErrRateLimit {
 		return "The request to the provider failed."

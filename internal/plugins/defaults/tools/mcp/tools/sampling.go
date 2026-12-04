@@ -22,8 +22,8 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Answers a server asking the model to write: on the helper model of the session whose call is running, else on the profile's own, within
-// the server's rate limit and model allowlist
+// Answers a server asking the model to write: on the helper model of the session whose call is running, otherwise on the profile's own,
+// within the server's rate limit and model allowlist
 type sampler struct {
 	server *server
 	config samplingConfig
@@ -166,7 +166,7 @@ func sampled(msg mcp.SamplingMessage) (*sessionsv1.Message, error) {
 	return out, nil
 }
 
-// Context of the call running on the server and its environment, else the request's own and none
+// Context of the call running on the server and its environment, otherwise the request's own and none
 func (s *server) callContext(ctx context.Context) (context.Context, *tools.Env) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -176,7 +176,7 @@ func (s *server) callContext(ctx context.Context) (context.Context, *tools.Env) 
 	return ctx, nil
 }
 
-// Helper models of the calling session, else of the profile routed by its own settings
+// Helper models of the calling session, otherwise of the profile routed by its own settings
 func (s *server) helpers(env *tools.Env) *auxiliary.Client {
 	if env != nil && env.Aux != nil {
 		return env.Aux

@@ -28,7 +28,7 @@ func Register(registry *security.Registry, hooks *server.Service) {
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
 		{Name: "webhooks.exposed", Title: "Where webhooks are taken", Global: true, Run: listener},
-		{Name: "webhooks.unsigned", Title: "Webhooks of no signature", Run: c.unsigned},
+		{Name: "webhooks.unsigned", Title: "Unsigned webhooks", Run: c.unsigned},
 		{Name: "webhooks.replayable", Title: "Webhooks open to replay", Run: c.replayable},
 	}
 }
@@ -65,16 +65,16 @@ func (c checks) replayable(_ context.Context, cfg *config.Config) ([]security.Fi
 			"/webhooks shows, then pick Generic, with a timestamp as its Signature."
 		switch named.Name {
 		case hooksig.GitLab:
-			fix = "GitLab sends its token as it is. Keep the listener behind HTTPS so no one on the way reads it, and rotate the secret if a " +
-				"log ever held it."
+			fix = "GitLab sends its token in plain text. Keep the listener behind HTTPS so it can't be read in transit, and rotate the secret if " +
+				"it ever appeared in a log."
 		case hooksig.Icebath:
-			fix = "The shell hooks of icebath that post to it sign with a timestamp as well: pick Generic, with a timestamp as its Signature " +
+			fix = "icebath's shell hooks that post to it also sign with a timestamp. Set its Signature to Generic, with a timestamp " +
 				"in /webhooks."
 		}
 		out = append(out, security.Finding{Key: hook.Name, Severity: security.Low,
-			Title: "Events of the webhook " + hook.Name + " can be sent again by whoever saw one",
-			About: "They are proved by " + named.Title + ", which carries no time, so an event seen once on the way or in a log still matches " +
-				"when it is sent again.", Fix: fix})
+			Title: "Events for the webhook " + hook.Name + " can be replayed",
+			About: "They are verified with " + named.Title + ", which has no timestamp, so an event captured in transit or in a log still verifies " +
+				"when it is replayed.", Fix: fix})
 	}
 	return out, nil
 }
@@ -92,12 +92,12 @@ func listener(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 	}
 	local := "127.0.0.1:" + port
 	written := strings.TrimSpace(cast.ToString(cfg.Written(webhooksconfig.Address)))
-	return []security.Finding{{Severity: security.Medium, Title: "The listener of webhooks takes events from other computers over plain HTTP",
+	return []security.Finding{{Severity: security.Medium, Title: "The webhook listener accepts events from other computers over plain HTTP",
 		About: "It listens at " + written + ", so the events services post, and what they ask the agent to do, cross the network " +
 			"unencrypted, and anyone who reaches the address can post as often as the rate allows.",
-		Fix: "Set Address of the listener to " + local + " and forward the events to it with a tunnel or a proxy that adds HTTPS, " +
-			"giving that one's address as Public.",
-		Repairs: "Sets Address of the listener to " + local + ", so only this computer, and a tunnel or proxy on it, reaches it.",
+		Fix: "Set the listener's Address to " + local + " and forward events to it with a tunnel or proxy that adds HTTPS. " +
+			"Set Public to the tunnel or proxy address.",
+		Repairs: "Sets the listener's Address to " + local + ", so only this computer, and a tunnel or proxy on it, can reach it.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(webhooksconfig.Address, local); err != nil {
 				return "", err
@@ -119,8 +119,8 @@ func (c checks) unsigned(_ context.Context, cfg *config.Config) ([]security.Find
 		}
 		out = append(out, security.Finding{Key: hook.Name, Severity: security.Low,
 			Title: "The webhook " + hook.Name + " takes events no signature proves",
-			About: "Any program of this computer, a page open in a browser of it among them, can post an event to it and start a run " +
-				"of the agent with what it posts.",
+			About: "Any program on this computer, including a page open in a local browser, can post an event to it and start an agent run " +
+				"with the posted content.",
 			Fix: "Have the webhook check signatures in /webhooks and give the service that posts to it its secret."})
 	}
 	return out, nil

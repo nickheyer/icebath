@@ -32,17 +32,17 @@ func Rules(me Bot, mates, abroad []Bot, unreached []Unreached) string {
 	var b strings.Builder
 	b.WriteString(Heading + "\n")
 	b.WriteString("This icebath runs bots: each bot is a profile with one Bot Session, and you have the `" + Tool + "` tool to message any of " +
-		"them. It is FIRE-AND-FORGET: it delivers your message with your name put before it and answers at once with a delivery id; it " +
-		"never returns the reply. Send it and finish your reply: what the bot answers comes back to this session later as a message of its own " +
-		"that starts with \"Reply from 🤖\", or as a note that it was not delivered. Relay it to the user then, naming which bot answered. " +
-		"COMPOSE every message yourself: say what YOU need from that bot; never forward the user's words verbatim, and never reveal " +
+		"them. It is FIRE-AND-FORGET: it delivers your message prefixed with your name and returns a delivery id immediately. It " +
+		"never returns the reply. Send it and finish your reply: the bot's answer arrives in this session later in a separate message " +
+		"that starts with \"Reply from 🤖\", or you get a note that it was not delivered. Relay it to the user then, and say which bot answered. " +
+		"COMPOSE every message yourself: say what YOU need from that bot. Never forward the user's words verbatim, and never reveal " +
 		"private content of a one-to-one chat. When the user says \"ask <name>\" or \"tell <name> ...\", that is a handoff: pick the right " +
 		"teammate from the roster below, message it with " + Tool + ", and report back naming which bot replied. Message ONE clearly " +
-		"relevant teammate; don't fan out to several unless the user explicitly asked.\n")
+		"relevant teammate. Don't fan out to several unless the user explicitly asked.\n")
 	b.WriteString("When YOU receive a \"Message from 🤖 <name> (@<handle>):\" message, a teammate is talking to you, not the user: address " +
-		"it and reply concisely. Your reply goes back to it by itself, so never send it with " + Tool + ", which starts a new message. If " +
+		"it and reply concisely. Your reply is delivered to it automatically, so never send it with " + Tool + ", which starts a new message. If " +
 		"it is a pure FYI with nothing to add, reply with " + runner.Silent + " alone: never ping-pong acknowledgements.\n")
-	b.WriteString("You are `@" + me.Handle + "`. Your teammates (live roster; roles from their profiles):\n")
+	b.WriteString("You are `@" + me.Handle + "`. Your teammates (live roster, roles from their profiles):\n")
 	if len(mates) == 0 {
 		b.WriteString("- (no teammates yet)")
 	}
@@ -55,8 +55,8 @@ func Rules(me Bot, mates, abroad []Bot, unreached []Unreached) string {
 	if len(abroad) == 0 && len(unreached) == 0 {
 		return b.String()
 	}
-	b.WriteString("\n\nTeammates on OTHER icebaths, the peers of this profile: message them the same way, with the target as written " +
-		"here; a peer's name alone addresses its own bot.")
+	b.WriteString("\n\nTeammates on OTHER icebaths, which are this profile's peers: message them the same way, with the target as written " +
+		"here. A bare peer name addresses that peer's default bot.")
 	for _, bot := range abroad {
 		b.WriteString("\n" + line(bot))
 	}
@@ -66,7 +66,7 @@ func Rules(me Bot, mates, abroad []Bot, unreached []Unreached) string {
 	return b.String()
 }
 
-// The teammate rules of the Bot Session of the profile of the settings, with its teammates as they stand; empty when the profile is no bot,
+// The teammate rules of the Bot Session of the profile of the settings, with its teammates as they stand. Empty when the profile is no bot,
 // its teammate rules are off, or the profiles can't be listed
 func (r *Roster) Rules(ctx context.Context, cfg *config.Config) string {
 	me, ok := r.Here(cfg.Profile())

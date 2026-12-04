@@ -24,7 +24,7 @@ type Provider struct {
 	Section string
 	// Variables it reads its keys from, and where to get them
 	Keys []Key
-	// Picked by its keys alone when the profile chose no service, the lowest first; zero never
+	// Picked by its keys alone when the profile chose no service, the lowest first. Zero never
 	Detect int
 	// Whether the profile has what it needs, such as its keys
 	Available func(cfg *config.Config) bool
@@ -32,11 +32,11 @@ type Provider struct {
 	Create func(ctx context.Context, cfg *config.Config, task string) (*Session, error)
 	// Closes the browser of the id, false when it could not
 	Close func(ctx context.Context, cfg *config.Config, id string) bool
-	// What a person pays for its browsers, whole sentences, such as "Browsers cost about $0.10 for each hour they run."; empty when it says
+	// What a user pays for its browsers, whole sentences, such as "Browsers cost about $0.10 for each hour they run.". Empty when it says
 	// nothing
 	Cost string
-	// How it stands in the state words, whether browsers can open there now, and the address a person watches its browser at, such as the
-	// live view of the session open now; Ready as its keys have it when nil
+	// How it stands in the state words, whether browsers can open there now, and the address a user watches its browser at, such as the
+	// live view of the session open now. Ready as its keys have it when nil
 	State func(ctx context.Context, cfg *config.Config) (state, watch string, ready bool)
 }
 
@@ -68,9 +68,9 @@ type Page struct {
 	Section string
 	// Whether it holds a live page for the task, never opening one
 	Has func(cfg *config.Config, task string) bool
-	// Runs the script on the task's page and answers its value; a secret script goes only where nothing between can read it
+	// Runs the script on the task's page and answers its value. A secret script goes only where nothing between can read it
 	Evaluate func(ctx context.Context, cfg *config.Config, task, script string, secret bool) (any, error)
-	// How it stands in the state words, whether pages can open there, and the address a person watches its browser at; Ready when nil
+	// How it stands in the state words, whether pages can open there, and the address a user watches its browser at. Ready when nil
 	State func(ctx context.Context, cfg *config.Config) (state, watch string, ready bool)
 }
 
@@ -180,7 +180,7 @@ func New(cfg *config.Config, pm *packages.Packages) *Browser {
 	return b
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (b *Browser) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = b
@@ -197,7 +197,7 @@ func (b *Browser) options(values *config.Config) []config.Option {
 		options = append(options, config.Option{Value: p.Name, Title: p.Title, About: p.About})
 	}
 	for _, p := range pages {
-		options = append(options, config.Option{Value: p.Name, Title: p.Title, About: "Pages open in " + p.Title + ", which brings tools of its own"})
+		options = append(options, config.Option{Value: p.Name, Title: p.Title, About: "Pages open in " + p.Title + ", which has its own tools"})
 	}
 	return options
 }
@@ -225,7 +225,7 @@ func Chosen(cfg *config.Config) (string, bool) {
 type UnknownError struct{ Name string }
 
 func (e *UnknownError) Error() string {
-	return "The browser setting names " + e.Name + ", and no plugin or extension that runs brings a browser of that name. Install its plugin in " +
+	return "The browser setting is " + e.Name + ", but no running plugin or extension provides it. Install its plugin in " +
 		"/plugins or its extension in /extensions, or pick another browser in /browser."
 }
 
@@ -268,7 +268,7 @@ func (b *Browser) Holder(cfg *config.Config, task string) *Page {
 const (
 	Here     = "On this computer"
 	InCloud  = "Cloud services"
-	OwnTools = "Browsers with tools of their own"
+	OwnTools = "Browsers with their own tools"
 )
 
 // A place pages can open as the profile sees it: this computer, a cloud service or a browser holding pages of its own
@@ -281,11 +281,11 @@ type Place struct {
 	Ready bool
 	// Pages open there now
 	Chosen bool
-	// Address a person watches its browser at, empty when it shows none
+	// Address a user watches its browser at, empty when it shows none
 	Watch string
 	// Settings that keep its keys, outside its own section
 	Keys []string
-	// What a person pays for its browsers, whole sentences, empty when it says nothing
+	// What a user pays for its browsers, whole sentences, empty when it says nothing
 	Cost string
 }
 
@@ -340,7 +340,7 @@ func (b *Browser) Places(ctx context.Context, cfg *config.Config) []Place {
 		if p.State != nil {
 			states[len(places)] = p.State
 		}
-		places = append(places, Place{Name: p.Name, Title: p.Title, About: "Pages open in " + p.Title + ", which brings tools of its own",
+		places = append(places, Place{Name: p.Name, Title: p.Title, About: "Pages open in " + p.Title + ", which has its own tools",
 			Section: p.Section, Group: OwnTools, State: Ready, Ready: true, Chosen: inUse(p.Name)})
 	}
 	return stand(ctx, cfg, places, states)

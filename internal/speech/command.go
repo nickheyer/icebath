@@ -48,7 +48,7 @@ func (e *ExitError) Error() string {
 	return fmt.Sprintf("Command '%s' returned non-zero exit status %d.", e.Command, e.Code)
 }
 
-// What a failed program said, its error output and output labelled, else that it said nothing
+// What a failed program said, its error output and output labelled, otherwise that it said nothing
 func (e *ExitError) Detail() string {
 	var parts []string
 	for _, s := range [][2]string{{"stderr", e.Stderr}, {"stdout", e.Stdout}} {
@@ -203,7 +203,7 @@ func (o *output) text() string {
 }
 
 // Runs a command line of yours through the shell, in a group of its own that dies with icebath, without the credentials programs may not
-// see but with the variables it passes through; its whole tree killed once it writes nothing for the timeout
+// see but with the variables it passes through. Its whole tree killed once it writes nothing for the timeout
 func (j *Job) Shell(ctx context.Context, command string, timeout time.Duration, passthrough []string, purpose string) (string, string, error) {
 	extra := map[string]string{}
 	for _, name := range passthrough {

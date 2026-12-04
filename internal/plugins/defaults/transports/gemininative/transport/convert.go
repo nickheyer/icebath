@@ -194,7 +194,7 @@ func schemaLike(node any) bool {
 	return false
 }
 
-// functionResponse part of a tool result, a result that isn't an object, or reads as a schema, sent as text; Gemini 3 gets its pictures
+// functionResponse part of a tool result, a result that isn't an object, or reads as a schema, sent as text. Gemini 3 gets its pictures
 func functionResponse(message map[string]any, names map[string]string, ids, gemini3 bool) map[string]any {
 	id := transport.Text(message["tool_call_id"])
 	name := names[id]
@@ -681,7 +681,7 @@ func (s *slots) set(key string, sl *slot) {
 	s.slots[key] = sl
 }
 
-// Slot of a streamed function call: the provider's id, else its place, name and signature, a resend extending its own slot
+// Slot of a streamed function call: the provider's id, otherwise its place, name and signature, a resend extending its own slot
 func (s *slots) of(fc, part map[string]any, at int, args string) (string, *slot) {
 	if id := transport.Text(fc["id"]); id != "" {
 		key := "id:" + id

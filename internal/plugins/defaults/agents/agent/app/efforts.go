@@ -8,7 +8,7 @@ import (
 )
 
 // Lines of the pane of the session's effort that say what sets it when neither the session's pick nor its start does: Reasoning by model,
-// a subagent's task or a run; and that the model decides when no effort is sent
+// a subagent's task or a run. And that the model decides when no effort is sent
 func effortNotes(h *agentv1.ChatResponse) []string {
 	switch h.GetEffortFrom() {
 	case "model":
@@ -23,15 +23,17 @@ func effortNotes(h *agentv1.ChatResponse) []string {
 	return nil
 }
 
-// How hard the session's model thinks in every session of the profile, picked from the efforts that model has, the effort the profile's
-// Reasoning effort gives first
+// How hard the session's model thinks in every session of the profile, picked from the efforts that model has. While Reasoning by model
+// holds an effort for the model the empty key lets go of it, and the model thinks as Reasoning effort says
 func (p *agentPage) chooseModelEffort() tea.Cmd {
 	h := p.held
-	first := []tui.Choice{{Title: p.profileEffort()}}
-	return p.d.chooseEffort(p.kit, p.hub, tui.Ask{Profile: p.profile, First: first}, h.GetProvider(), h.GetModel(), h.GetModel(), h.GetModelEffort(),
-		func(effort string) tea.Cmd {
-			return p.keep(func() (string, error) { return p.setModelEffort(effort, effort == "") })
-		})
+	ask := tui.Ask{Profile: p.profile}
+	if h.GetModelEffort() != "" {
+		ask.Empty = func() tea.Cmd { return p.keep(func() (string, error) { return p.setModelEffort("", true) }) }
+	}
+	return p.d.chooseEffort(p.kit, p.hub, ask, h.GetProvider(), h.GetModel(), h.GetModel(), h.GetModelEffort(), func(effort string) tea.Cmd {
+		return p.keep(func() (string, error) { return p.setModelEffort(effort, false) })
+	})
 }
 
 // Sets how hard the session's model thinks in every session of the profile, kept in Reasoning by model, or with clear lets it think as

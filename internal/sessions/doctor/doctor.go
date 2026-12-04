@@ -34,11 +34,11 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 }
 
 // Whether the store of the profile opens cleanly, its layout and its search index whole, as a repair of it that only looks finds it. One
-// that does not is repaired, a backup of it made first; a repair refused while other processes hold the store says so
+// that does not is repaired, a backup of it made first. A repair refused while other processes hold the store says so
 func (c checks) store(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	store, err := c.sessions.Of(cfg)
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The session store of the profile can't be opened", Detail: doctor.Said(err),
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The profile's session store can't be opened", Detail: doctor.Said(err),
 			Fix: strs.Full(err.Error()), Key: "unopened"}}, nil
 	}
 	var bad []string
@@ -62,7 +62,7 @@ func (c checks) store(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 		detail = strs.Line(bad[0])
 	}
 	return []doctor.Finding{{Status: doctor.Fail, Text: "The session store does not open cleanly", Detail: detail, Key: "damaged",
-		Fix: "Stop every other icebath of this computer, then let the doctor repair the store, or use Repair in /storage. A backup of it is " +
+		Fix: "Stop every other icebath on this computer, then let the doctor repair the store, or use Repair in /storage. A backup is " +
 			"made first.",
 		Repair: func(ctx context.Context) (string, error) {
 			var said []string

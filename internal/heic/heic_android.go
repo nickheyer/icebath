@@ -19,7 +19,7 @@ var (
 	ErrDecode   = errors.New("heic: decode failed")
 )
 
-// Decode reads a HEIC image from r; for an image sequence it returns the first frame.
+// Decode reads a HEIC image from r. For an image sequence it returns the first frame.
 func Decode(r io.Reader) (image.Image, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
@@ -50,7 +50,7 @@ type HEIC struct {
 	Delay []float64
 }
 
-// DecodeAll reads a HEIC image sequence from r and returns all frames; a still image yields one frame.
+// DecodeAll reads a HEIC image sequence from r and returns all frames. A still image yields one frame.
 func DecodeAll(r io.Reader) (*HEIC, error) {
 	if dynamic && !ForceWasmMode {
 		return decodeDynamicAll(r)

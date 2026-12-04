@@ -67,7 +67,7 @@ message Skill {
   string provenance = 10;
   // The curator may manage it, so it can be pinned, adopted or archived
   bool eligible = 11;
-  // The curator tends it: one the agent wrote or the person adopted, or a bundled one the curator may archive
+  // The curator tends it: one the agent wrote or the user adopted, or a bundled one the curator may archive
   bool tended = 12;
   // A scheduled job, a bundle or every session loads it by name, so the curator never archives or merges it
   bool needed = 13;
@@ -163,7 +163,7 @@ message RestoreSnapshotRequest {
 
 message TakeSnapshotRequest {
   string profile = 1;
-  // Why it is taken, kept with it; taken by hand when empty
+  // Why it is taken, kept with it. Taken by hand when empty
   string reason = 2;
 }
 
@@ -200,7 +200,7 @@ enum Tone {
   TONE_BAD = 3;
 }
 
-// A step a run took, as a person reads it
+// A step a run took, as a user reads it
 message Line {
   string text = 1;
   Tone tone = 2;
@@ -295,6 +295,6 @@ message RevertRequest {
 }
 
 message ChangeResponse {
-  // What became of it, as a person reads it
+  // What became of it, as a user reads it
   string message = 1;
 }

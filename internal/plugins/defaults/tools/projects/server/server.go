@@ -50,7 +50,7 @@ type sighting struct {
 	at    time.Time
 }
 
-// Whether the folder is there as looked at within presence, else as a look at it finds it
+// Whether the folder is there as looked at within presence, otherwise as a look at it finds it
 func (f *folders) there(path string) bool {
 	now := time.Now()
 	f.mu.Lock()
@@ -126,7 +126,7 @@ func shown(project projects.Project, boards []projects.Board, there func(path st
 }
 
 // The projects as the screen lists them, archived ones too when asked, with the one the profile works in, the folder the session works in
-// and its project, and the boards of tasks there are; the boards that could not be read are left out, and whether each folder is there is
+// and its project, and the boards of tasks there are. The boards that could not be read are left out, and whether each folder is there is
 // as there tells. A projects file or a store of sessions that can't be read answers its error as it is, which is no refusal of the request
 func (s *service) listed(ctx context.Context, cfg *config.Config, archived bool, session string,
 	there func(path string) bool) (*projectsv1.ListResponse, error) {
@@ -147,7 +147,7 @@ func (s *service) listed(ctx context.Context, cfg *config.Config, archived bool,
 	}
 	boards, err := s.projects.Hooks().Boards()
 	if err != nil {
-		log.Debug().Err(err).Msg("The boards of tasks were not all read for the projects")
+		log.Debug().Err(err).Msg("Some task boards could not be read for the projects")
 	}
 	for _, board := range boards {
 		response.Boards = append(response.Boards, &projectsv1.Board{Slug: board.Slug, Name: board.Name, Project: board.Project})
@@ -158,7 +158,7 @@ func (s *service) listed(ctx context.Context, cfg *config.Config, archived bool,
 	return response, nil
 }
 
-// The projects as List answers them after a change, every folder looked at afresh, with the project made or changed, what the change did
+// The projects as List answers them after a change, every folder looked at again, with the project made or changed, what the change did
 // besides and the folder the session moved to. A session gone since the change was made, such as deleted from another terminal, answers
 // the projects with no session, so a change made is never answered as refused
 func (s *service) changed(ctx context.Context, cfg *config.Config, archived bool, session, id, message,
@@ -173,8 +173,8 @@ func (s *service) changed(ctx context.Context, cfg *config.Config, archived bool
 	return &projectsv1.ChangeResponse{List: list, Project: id, Message: message, Folder: folder}, nil
 }
 
-// Settings of the profile a request names, else of the terminal it came from, else the one in use, once the session it names, when it names
-// one, is found to be one of that profile's
+// Settings of the profile a request names, otherwise of the terminal it came from, otherwise the one in use, once the session it names,
+// when it names one, is found to be one of that profile's
 func (s *service) profile(ctx context.Context, name, session string) (*config.Config, error) {
 	cfg, err := server.Profile(ctx, s.config, name)
 	if err != nil {
@@ -391,7 +391,7 @@ func (s *service) Use(ctx context.Context, request *projectsv1.UseRequest) (*pro
 
 func (s *service) Enter(ctx context.Context, request *projectsv1.EnterRequest) (*projectsv1.ChangeResponse, error) {
 	if strings.TrimSpace(request.GetSession()) == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Name the session that moves into the project.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Give the session to move into the project.")
 	}
 	cfg, err := s.profile(ctx, request.GetProfile(), request.GetSession())
 	if err != nil {

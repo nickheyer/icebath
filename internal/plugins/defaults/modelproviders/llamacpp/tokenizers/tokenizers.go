@@ -22,7 +22,7 @@ type files struct {
 	engine *engine.Engine
 
 	mu sync.Mutex
-	// What a server a person runs on this computer said of the file of each of its models, by address and model
+	// What a server a user runs on this computer said of the file of each of its models, by address and model
 	served map[string]served
 	// Addresses and models being asked now
 	asking map[string]bool
@@ -41,8 +41,8 @@ func Register(registry *tokenizers.Registry, e *engine.Engine) {
 	registry.Register(&files{engine: e, served: map[string]served{}, asking: map[string]bool{}})
 }
 
-// The model file of the route: of the folder for icebath's own server, the one a llama.cpp server a person runs on this computer says it
-// loaded, learned in the background so a count never waits on the server; nothing for a server of another computer, whose files are
+// The model file of the route: of the folder for icebath's own server, the one a llama.cpp server a user runs on this computer says it
+// loaded, learned in the background so a count never waits on the server. Nothing for a server of another computer, whose files are
 // not here
 func (f *files) Tokenizers(_ context.Context, cfg *config.Config, route provider.Route) []tokenizers.Source {
 	if route.Spec != llamacppconfig.Name {
@@ -72,7 +72,7 @@ func (f *files) Tokenizers(_ context.Context, cfg *config.Config, route provider
 	return []tokenizers.Source{{Path: known.path, Chat: tokenizers.Template}}
 }
 
-// Asks a server a person runs which file the route's model is loaded from, as llama.cpp's /props tells it
+// Asks a server a user runs which file the route's model is loaded from, as llama.cpp's /props tells it
 func (f *files) ask(cfg *config.Config, route provider.Route, key string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

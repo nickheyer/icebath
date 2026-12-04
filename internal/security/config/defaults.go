@@ -22,9 +22,9 @@ func Register(cfg *config.Config, checks func(values *config.Config) []config.Op
 				Help:    "Alerts appear in the active session, or as a notification if none is open. View all findings in /security.",
 				Default: "high", Options: config.Options(
 					config.Option{Value: "critical", Title: "Critical", About: "Unrestricted access or known malware"},
-					config.Option{Value: "high", Title: "High and up", About: "Also key exposure or unauthorized command execution"},
-					config.Option{Value: "medium", Title: "Medium and up", About: "Also moderate security risks"},
-					config.Option{Value: "low", Title: "Everything"},
+					config.Option{Value: "high", Title: "High", About: "Also key exposure or unauthorized command execution"},
+					config.Option{Value: "medium", Title: "Medium", About: "Also moderate security risks"},
+					config.Option{Value: "low", Title: "Low", About: "Every finding"},
 					config.Option{Value: Never, Title: "Never", About: "View findings manually in /security"},
 				)},
 			{Key: Skip, Title: "Skipped checks", About: "Checks the audit never runs.",

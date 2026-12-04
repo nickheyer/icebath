@@ -106,7 +106,7 @@ func (p *page) open() tea.Cmd {
 	return tea.Batch(p.kit.WM.ShowOverlay(p.hub), p.read())
 }
 
-// What a session here is sent in all: its instructions in bytes and characters, and the descriptions of its tools; why it could not be
+// What a session here is sent in all: its instructions in bytes and characters, and the descriptions of its tools. Why it could not be
 // read, and nothing while it is read, whose spinner shows in place of the rows
 func (p *page) intro() []string {
 	size := p.size
@@ -122,8 +122,8 @@ func (p *page) intro() []string {
 		strs.Count(int(size.GetTools()), "tool") + "."}
 }
 
-// Cells of the rows, made again only once the size read, the surface or the style changed; else the very cells made before, which the list
-// takes as rows that did not change
+// Cells of the rows, made again only once the size read, the surface or the style changed. Otherwise the very cells made before, which the
+// list takes as rows that did not change
 func (p *page) table() [][]string {
 	look, d := p.kit.Env.Theme.ID(), &p.drawn
 	if d.ok && d.size == p.size && d.failed == (p.failure != nil) && d.surface == p.surface && d.look == look {
@@ -180,7 +180,7 @@ func (p *page) choose() tea.Cmd {
 }
 
 // Reads the size of the prompt a session in the folder starts with on the surface, off the UI thread, the list turning its spinner in
-// place of the rows meanwhile. An answer to a read that a newer one took the place of is dropped
+// place of the rows meanwhile. An answer to a read that a newer one replaced is dropped
 func (p *page) read() tea.Cmd {
 	surface := p.surface
 	p.asked++

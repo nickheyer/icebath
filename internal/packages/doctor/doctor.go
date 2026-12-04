@@ -36,8 +36,8 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 }
 
 // On a phone, each program installed from Termux's repository: whether its closure still holds (every library it needs in its entry, linked
-// from the phone's Termux or among Android's), installed again on repair; the packages of Termux its Depends name that the phone lacks, with
-// the line that installs them; and the files of it built with no library path
+// from the phone's Termux or among Android's), installed again on repair. The packages of Termux its Depends name that the phone lacks,
+// with the line that installs them. And the files of it built with no library path
 func (c checks) termux(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	good := 0
@@ -62,7 +62,7 @@ func (c checks) termux(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 		}
 		if len(closure.Wanted) > 0 {
 			fine = false
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + " needs packages of Termux this phone lacks",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + " needs Termux packages that are missing on this phone",
 				Detail: strs.And(closure.Wanted), Fix: "Install them in Termux with " + termux.Install(closure.Wanted...) + ".",
 				Key: "termux-wanted:" + name})
 		}
@@ -84,7 +84,7 @@ func (c checks) termux(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 }
 
 // In the image, or wherever the commands of the programs are to be on PATH: a program of the image missing from its store, and a command
-// that is not linked as it should be; the links are made again on repair
+// that is not linked as it should be. The links are made again on repair
 func (c checks) path(context.Context, *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	lost := map[string]bool{}
@@ -102,16 +102,16 @@ func (c checks) path(context.Context, *config.Config) ([]doctor.Finding, error) 
 		if problems := c.packages.Upkeep(ctx); len(problems) > 0 {
 			return "", errors.New(strings.Join(problems, " "))
 		}
-		return "Linked the commands of the programs into " + packages.LinkFolder(), nil
+		return "Linked the program commands into " + packages.LinkFolder(), nil
 	}
 	problems := slices.DeleteFunc(c.packages.Unlinked(), func(problem string) bool { return lost[problem] })
 	for _, problem := range problems {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A command of the programs is not on PATH", Detail: problem,
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A program command is not on PATH", Detail: problem,
 			Fix: "Remove what is in its place if icebath did not put it there, then let the doctor link it again.", Repair: repair,
 			Key: "unlinked:" + problem})
 	}
 	if len(problems) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The commands of the programs are linked into " + packages.LinkFolder()})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The program commands are linked into " + packages.LinkFolder()})
 	}
 	return out, nil
 }
@@ -166,7 +166,7 @@ func (c checks) programs(_ context.Context, cfg *config.Config) ([]doctor.Findin
 		}
 	}
 	if good > 0 && len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The programs the profile uses are installed and run"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The profile's programs are installed and working"})
 	}
 	return out, nil
 }

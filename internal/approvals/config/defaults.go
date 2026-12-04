@@ -19,7 +19,7 @@ func Register(cfg *config.Config, transports func(values *config.Config) []confi
 	unattended := config.Options(
 		config.Option{Value: Refuse, Title: "Deny", About: "Block every command that needs approval"},
 		config.Option{Value: Allow, Title: "Approve", About: "Allow commands in unattended runs"},
-		config.Option{Value: AskChannel, Title: "Ask the channel", About: "Use the approval channel; deny if unavailable"},
+		config.Option{Value: AskChannel, Title: "Channel", About: "Use the approval channel, or deny if it is unavailable"},
 	)
 	cfg.Register(config.Sections{{
 		Key:   Key,
@@ -63,7 +63,7 @@ func Register(cfg *config.Config, transports func(values *config.Config) []confi
 					config.Option{Value: Refuse, Title: "Deny", About: "Block the command"},
 					config.Option{Value: Builtin, Title: "Session", About: "Ask in the session instead"},
 				)},
-			{Key: TransportBeside, Title: "Session too", About: "Ask in both the session and the channel; use the first answer.",
+			{Key: TransportBeside, Title: "Session too", About: "Ask in both the session and the channel. The first answer wins.",
 				Help: "Unattended runs ask the channel only.", Default: false, Advanced: true},
 			{Key: TransportKinds, Title: "Through the channel", About: "Approval types routed to the channel. Others stay in the session.",
 				Default: []string{Commands, Code, Actions}, Advanced: true, Options: config.Options(

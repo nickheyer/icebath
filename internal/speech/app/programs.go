@@ -292,7 +292,7 @@ func (p *page) changeField(k kind, name string, field *configv1.Setting) tea.Cmd
 	return p.typeField(k, name, field)
 }
 
-// Form that types a field of a program, empty putting its default back unless the program can't do without it; a refusal of the server
+// Form that types a field of a program, empty putting its default back unless the program can't do without it. A refusal of the server
 // shown under the field
 func (p *page) typeField(k kind, name string, field *configv1.Setting) tea.Cmd {
 	help := field.GetHelp()
@@ -415,7 +415,7 @@ func (p *page) namesList(k kind, name string, field *configv1.Setting) tea.Cmd {
 		}, func(*speechv1.ProgramReply) tea.Cmd { return tea.Batch(p.hub.Done(note), p.load(nil)) })
 	}
 	ask := func(title, was, verb string, done func(item string) tea.Cmd) tea.Cmd {
-		help := "The name of a variable of your environment."
+		help := "An environment variable name."
 		return p.kit.Ask(p.hub, title, cards.Field{Label: label, Value: was, Help: help, Select: was != ""}, verb, func(item string) tea.Cmd {
 			return done(strings.ToUpper(item))
 		})

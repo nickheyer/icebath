@@ -54,8 +54,8 @@ func (f finding) at() string { return f.file + ":" + strconv.Itoa(f.line) }
 func (f finding) String() string { return f.at() + ": " + f.why }
 
 // What the tree says, read once for every test, each Go file typed in the first build that builds it: its messages and registry copy;
-// the messages whose English is not constant or that are handed on as values; the calls by the name of a message on something no build
-// types; the sentences handed to a person outside a message in whole folders
+// the messages whose English is not constant or that are handed on as values. The calls by the name of a message on something no build
+// types. The sentences handed to a person outside a message in whole folders
 type tree struct {
 	root    string
 	domains []domain
@@ -68,7 +68,7 @@ type tree struct {
 	unread []string
 }
 
-// A folder and the domain file its texts are kept in, and whether every text a person reads in it is a message or registry copy
+// A folder and the domain file its texts are kept in, and whether every text a user reads in it is a message or registry copy
 type domain struct {
 	Folder string
 	Domain string `yaml:"domain"`
@@ -147,7 +147,7 @@ type file struct {
 
 // The Go files below a folder of the module, all of the module when folder is empty, as the go command sees them: test files, files and
 // folders named with a leading dot or underscore, testdata, vendor and other modules left out, and of the whole module dev and the
-// generated pkg/gen; with the files that do not parse, each with where and why
+// generated pkg/gen. With the files that do not parse, each with where and why
 func parseTree(fset *token.FileSet, root, folder string) ([]*file, []string, error) {
 	start := filepath.Join(root, filepath.FromSlash(folder))
 	var (
@@ -455,7 +455,7 @@ func (r *reading) callee(fun ast.Expr) (verdict, string, int) {
 		if !methodNames[e.Sel.Name] {
 			return noMessage, "", 0
 		}
-		// A receiver typed without the method is no language, which has it; one without a type may be one
+		// A receiver typed without the method is no language, which has it. One without a type may be one
 		if typed, ok := r.info.Types[e.X]; ok && typed.Type != nil && !invalid(typed.Type) {
 			return noMessage, "", 0
 		}
@@ -541,7 +541,7 @@ func isLanguage(t types.Type) bool {
 	return obj.Pkg() != nil && obj.Pkg().Path() == langPath && obj.Name() == "Language"
 }
 
-// A call: a message with its key when its build types it as one, else a call that may be one, which can't be told
+// A call: a message with its key when its build types it as one, otherwise a call that may be one, which can't be told
 func (r *reading) call(call *ast.CallExpr) {
 	v, name, skip := r.callee(call.Fun)
 	switch v {
@@ -627,7 +627,7 @@ func (r *reading) handedOn(expr ast.Expr) {
 	}
 }
 
-// An expression as text: a constant string as it is, strings joined by + joined, any other part a %s hole; whether it holds a hole
+// An expression as text: a constant string as it is, strings joined by + joined, any other part a %s hole. Whether it holds a hole
 func (r *reading) text(expr ast.Expr) (string, bool) {
 	expr = ast.Unparen(expr)
 	if typed, ok := r.info.Types[expr]; ok && typed.Value != nil && typed.Value.Kind() == constant.String {
@@ -804,7 +804,7 @@ func readCatalogs(t *testing.T, root string) files {
 	return catalogs
 }
 
-// The tree as the tests read it, the test failing when it does not read; a test skipped while a file of the tree does not parse, which
+// The tree as the tests read it, the test failing when it does not read. A test skipped while a file of the tree does not parse, which
 // TestEveryGoFileParses alone names, so one broken file is one failure
 func readTree(t *testing.T) *tree {
 	t.Helper()

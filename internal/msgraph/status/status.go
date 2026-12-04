@@ -19,7 +19,7 @@ func Register(host *status.Status, graph *msgraph.Graph) {
 	host.Register(report{graph: graph})
 }
 
-// Microsoft Graph of the profile: how many of the subscriptions its features keep are live at every depth; the app, where Microsoft posts,
+// Microsoft Graph of the profile: how many of the subscriptions its features keep are live at every depth. The app, where Microsoft posts,
 // the sources it is taken from, each subscription and what the receiver took in the full one. Nothing for a profile that keeps none
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
@@ -59,7 +59,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if creds.Secret != "" {
 		app.Rows = append(app.Rows, status.Row{Label: "Client secret", Secret: creds.Secret, Value: "from " + creds.From})
 	}
-	row.Rows = append(row.Rows, app, status.Row{Label: "Posts to", Value: strs.Filled(r.graph.Address(cfg), "No address")})
+	row.Rows = append(row.Rows, app, status.Row{Label: "Posts to", Value: r.graph.Address(cfg)})
 	if sources, _ := msgraph.Sources(cfg); len(sources) > 0 {
 		var said []string
 		for _, source := range sources {
@@ -86,7 +86,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		said := strconv.FormatInt(counts.Accepted, 10) + " taken, " + strconv.FormatInt(counts.Duplicates, 10) + " known before, " +
 			strconv.FormatInt(counts.Refused, 10) + " refused"
 		if counts.Undecrypted > 0 {
-			said += ", " + strconv.FormatInt(counts.Undecrypted, 10) + " whose resource data did not read"
+			said += ", " + strconv.FormatInt(counts.Undecrypted, 10) + " with unreadable resource data"
 		}
 		row.Rows = append(row.Rows, status.Row{Label: "Notifications", Value: said + " since icebath started"})
 	}

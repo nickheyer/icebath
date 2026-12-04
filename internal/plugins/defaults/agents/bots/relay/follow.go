@@ -19,7 +19,7 @@ import (
 // Words of why this icebath stops the run of a delivery itself
 const (
 	lostWhy = "Another icebath took the message up, so this one stopped answering it."
-	heldWhy = "The folder of the profile moves, so the message waits until it is back."
+	heldWhy = "The profile's folder is being moved, so the message waits until the move finishes."
 )
 
 // One delivery followed here, from its claim to its end: its run, whether the reply began, and why this icebath stopped it when it did
@@ -91,7 +91,7 @@ func (f *follow) leave() {
 	f.left.Do(func() { close(f.leaving) })
 }
 
-// Stops the run of the delivery, saying why, once; a run not there yet is stopped as soon as it is
+// Stops the run of the delivery, saying why, once. A run not there yet is stopped as soon as it is
 func (f *follow) stop(why string, busy, asked bool) {
 	f.mu.Lock()
 	if f.why == "" {
@@ -108,7 +108,7 @@ func (f *follow) stop(why string, busy, asked bool) {
 }
 
 // Has the bot answer the delivery here: in the session it goes into, the Bot Session of its bot unless it is an answer going back to the
-// session a message was sent from, as a run of the runner host, or as a note in that session; then follows the run to its end and settles
+// session a message was sent from, as a run of the runner host, or as a note in that session. Then follows the run to its end and settles
 // the delivery by what came of it
 func (f *follow) answer(ctx context.Context) {
 	r := f.relay
@@ -155,7 +155,7 @@ func (f *follow) answer(ctx context.Context) {
 	launched, err := r.store.Launch(context.WithoutCancel(ctx), d.ID, r.process, session, run.ID)
 	if err != nil {
 		// Taken up elsewhere meanwhile, or the file of the bots could not be written: the run stops and whoever holds it settles it
-		log.Warn().Str("delivery", d.ID).Err(err).Msg("The run answering a message of a bot could not be noted, so it was stopped")
+		log.Warn().Str("delivery", d.ID).Err(err).Msg("The run answering a bot message could not be recorded, so it was stopped")
 		f.mu.Lock()
 		f.lost = true
 		f.mu.Unlock()
@@ -170,8 +170,8 @@ func (f *follow) answer(ctx context.Context) {
 	f.conclude(ctx, run.Reply)
 }
 
-// Session the delivery goes into: the one it names, at its newest continuation, while it is a session of its profile; else the Bot Session
-// of its bot, made when it has none
+// Session the delivery goes into: the one it names, at its newest continuation, while it is a session of its profile. Otherwise the Bot
+// Session of its bot, made when it has none
 func (f *follow) session(ctx context.Context) (string, error) {
 	r := f.relay
 	d := f.delivery
@@ -205,7 +205,7 @@ func (f *follow) note(ctx context.Context, session string) {
 	f.end(ctx, mail.End{Status: mail.Settled, Silent: true})
 }
 
-// What a person reads of the run of the delivery in the list of runs
+// What a user reads of the run of the delivery in the list of runs
 func (f *follow) title() string {
 	d := f.delivery
 	name := strs.Filled(d.Author.Name, d.Author.Handle, "a bot")
@@ -237,7 +237,7 @@ func (f *follow) follow(ctx context.Context) {
 		case <-begun:
 			begun = nil
 			if _, err := r.store.Begin(context.WithoutCancel(ctx), d.ID, r.process); err != nil {
-				log.Warn().Str("delivery", d.ID).Err(err).Msg("That the reply to a message of a bot began could not be noted")
+				log.Warn().Str("delivery", d.ID).Err(err).Msg("The start of a reply to a bot message could not be recorded")
 			}
 			continue
 		case <-tick.C:
@@ -256,7 +256,7 @@ func (f *follow) follow(ctx context.Context) {
 					f.stop(found.Stop, false, true)
 				}
 			default:
-				log.Warn().Str("delivery", d.ID).Err(err).Msg("The claim on a message of a bot could not be renewed")
+				log.Warn().Str("delivery", d.ID).Err(err).Msg("The claim on a bot message could not be renewed")
 			}
 		}
 		f.mu.Lock()
@@ -268,7 +268,7 @@ func (f *follow) follow(ctx context.Context) {
 	}
 }
 
-// Settles the delivery by what came of its run, or puts it back to wait for another; nothing is written of one whose claim was lost
+// Settles the delivery by what came of its run, or puts it back to wait for another. Nothing is written of one whose claim was lost
 func (f *follow) conclude(ctx context.Context, reply runner.Reply) {
 	f.mu.Lock()
 	lost, began := f.lost, f.began
@@ -288,21 +288,21 @@ func (f *follow) conclude(ctx context.Context, reply runner.Reply) {
 // relay looks again at once
 func (f *follow) requeue(ctx context.Context, cut bool) {
 	if _, err := f.relay.store.Requeue(context.WithoutCancel(ctx), f.delivery.ID, f.relay.process, cut); err != nil {
-		log.Warn().Str("delivery", f.delivery.ID).Err(err).Msg("A message of a bot could not be put back to wait")
+		log.Warn().Str("delivery", f.delivery.ID).Err(err).Msg("A bot message could not be requeued")
 	}
 }
 
-// Settles the delivery as the end says, with the answer that goes back to the bot that sent it, and tells a person who sent it
+// Settles the delivery as the end says, with the answer that goes back to the bot that sent it, and tells a user who sent it
 func (f *follow) end(ctx context.Context, end mail.End) {
 	d := f.delivery
 	end.Answer = f.answerOf(end)
 	done, err := f.relay.store.Finish(context.WithoutCancel(ctx), d.ID, f.relay.process, end)
 	if err != nil {
 		log.Warn().Str("delivery", d.ID).Err(err).
-			Msg("How a message of a bot ended could not be written; the next icebath that looks settles it")
+			Msg("A bot message's outcome could not be written. The next icebath to check it records the outcome")
 		return
 	}
 	log.Info().Str("delivery", d.ID).Str("to", strs.Filled(d.Target, d.Peer+"/"+d.Bot)).Str("status", done.Status).Str("reason", done.Reason).
-		Msg("A message of a bot ended")
+		Msg("A bot message finished")
 	f.tell(done)
 }

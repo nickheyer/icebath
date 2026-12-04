@@ -15,7 +15,7 @@ type scoping struct {
 
 // Scope of the provider's caches the requests of the session the run serves share, its helper calls' too: the first session of the chain of
 // summaries it goes on from, read from the store once for each session the run serves, so a summary that continues the conversation in a
-// new session keeps the provider's cache of the system prompt and the tools; the session itself while the store can't say. A subagent's
+// new session keeps the provider's cache of the system prompt and the tools. The session itself while the store can't say. A subagent's
 // session starts a chain of its own, as a chat reset does
 func (a *Agent) cacheScope(ctx context.Context, r *run) string {
 	session := r.sessionID()

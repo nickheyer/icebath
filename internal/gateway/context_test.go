@@ -146,7 +146,7 @@ func TestTheAppIsAskedWhatWasWrittenBefore(t *testing.T) {
 	if got := agent.heard(); got != want {
 		t.Fatalf("sent %q", got)
 	}
-	// The app is asked once while the connection stands, and again once it was made anew, which shows only what was missed
+	// The app is asked once while the connection stands, and again once it was made again, which shows only what was missed
 	next := wrote(group, "u1", "and now")
 	next.ID = "now2"
 	talk(t, g, link, next)

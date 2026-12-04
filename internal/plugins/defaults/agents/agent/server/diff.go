@@ -58,7 +58,7 @@ func gitFailure(err error) string {
 }
 
 // Changes of the git checkout the folder is in: of the working tree against the index, of the index against HEAD (staged), or of both
-// (all); the paths given alone when there are any, else with the files git does not track rendered as new ones
+// (all). The paths given alone when there are any, otherwise with the files git does not track rendered as new ones
 func collect(ctx context.Context, dir, mode string, paths []string) workingDiff {
 	env := git.Env(ctx, nil)
 	inside, err := git.Run(ctx, dir, env, 5*time.Second, nil, "rev-parse", "--is-inside-work-tree")

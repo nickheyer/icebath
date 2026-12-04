@@ -485,7 +485,7 @@ func runTone(tone curatorv1.Tone) tui.Tone {
 	return tui.TonePlain
 }
 
-// Lines of what a run did, skill by skill, as the page of the run and the end of its job show them; its summary and its failure are left
+// Lines of what a run did, skill by skill, as the page of the run and the end of its job show them. Its summary and its failure are left
 // to each to show in its own place
 func report(run *curatorv1.Run) []string {
 	verb := func(done, would string) string {
@@ -681,7 +681,7 @@ func (p *page) skills() tea.Cmd {
 	t := p.kit.Env.Theme
 	order := map[string]int{skills.StateActive: 0, skills.StateStale: 1, skills.StateArchived: 2}
 	// The skills in the order of the headings of their state and then of their names, what a search reads of each and its detail, made once
-	// for each reading of the state and each theme; the rows as last handed to the list, the rows whose cell of use follows the clock, and
+	// for each reading of the state and each theme. The rows as last handed to the list, the rows whose cell of use follows the clock, and
 	// the second those cells were last made at
 	var (
 		shown   []*curatorv1.Skill
@@ -717,7 +717,10 @@ func (p *page) skills() tea.Cmd {
 				for i, s := range shown {
 					rows[i] = []string{s.GetName(), marks(s), usedWords(s)}
 					words[i] = s.GetDescription() + " " + s.GetProvenance()
-					details[i] = []string{strs.Full(cmp.Or(s.GetDescription(), "No description.")), render.Dim(provenanceWords(s), t)}
+					details[i] = []string{render.Dim(provenanceWords(s), t)}
+					if about := strs.Full(s.GetDescription()); about != "" {
+						details[i] = []string{about, render.Dim(provenanceWords(s), t)}
+					}
 					// A use a day ago or more reads as its day, which the clock never changes
 					if last := s.GetLastActive(); last != nil && now.Sub(last.AsTime()) < 24*time.Hour {
 						moving = append(moving, i)
@@ -781,7 +784,10 @@ func (p *page) skillPage(name string) tea.Cmd {
 			if s == nil {
 				return []string{render.Warm(name+" is no longer there.", t)}
 			}
-			lines := []string{strs.Full(cmp.Or(s.GetDescription(), "No description."))}
+			var lines []string
+			if about := strs.Full(s.GetDescription()); about != "" {
+				lines = append(lines, about)
+			}
 			lines = append(lines, render.Dim(stateTitle(s.GetState())+". "+strs.Capital(activity(s))+". "+provenanceWords(s), t))
 			if s.GetPinned() {
 				lines = append(lines, "Pinned: the curator leaves it as it is.")

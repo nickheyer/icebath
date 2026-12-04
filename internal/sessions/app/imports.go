@@ -34,7 +34,7 @@ func (s *storage) importJobs() []*job {
 		jobs = append(jobs, &job{title: "File", about: "Copy the conversation in a session file of " + strs.Or(titles) + " you name",
 			verb: "choose", run: func(*cards.List) tea.Cmd { return s.fromFile() }})
 	}
-	return append(jobs, &job{title: "Backup", about: "Bring back the sessions of a JSONL export of icebath into this profile", verb: "choose",
+	return append(jobs, &job{title: "Backup", about: "Restore sessions from an icebath JSONL export into this profile", verb: "choose",
 		run: func(*cards.List) tea.Cmd { return s.fromBackup() }})
 }
 
@@ -68,13 +68,13 @@ func (s *storage) discover(importer *sessionsv1.Importer) tea.Cmd {
 
 // Asks for the path of a session file of another agent and imports it, asking which agent made it when its path does not say
 func (s *storage) fromFile() tea.Cmd {
-	field := cards.Field{ID: "path", Label: "File", Required: true, Path: cards.PathFile, Help: "A session file of another agent."}
+	field := cards.Field{ID: "path", Label: "File", Required: true, Path: cards.PathFile, Help: "A session file from another agent."}
 	return s.kit.Ask(s.hub, "Import a file", field, "Import", func(text string) tea.Cmd {
 		return s.adopt(s.path(text), "")
 	})
 }
 
-// Stores the conversation of the file as a new session of the profile, unless the profile imported it before, then opens it; a file whose
+// Stores the conversation of the file as a new session of the profile, unless the profile imported it before, then opens it. A file whose
 // path names no agent, or several, asks which made it first
 func (s *storage) adopt(path, importer string) tea.Cmd {
 	s.hub.Busy("Importing...")
@@ -101,7 +101,7 @@ func (s *storage) adopt(path, importer string) tea.Cmd {
 // Asks for a JSONL export of icebath, then brings back on a job page the sessions of it the store does not hold yet, into the profile of
 // the page
 func (s *storage) fromBackup() tea.Cmd {
-	field := cards.Field{ID: "path", Label: "File", Required: true, Path: cards.PathFile, Help: "A JSONL export of icebath."}
+	field := cards.Field{ID: "path", Label: "File", Required: true, Path: cards.PathFile, Help: "An icebath JSONL export."}
 	return s.kit.Ask(s.hub, "Restore a backup", field, "Restore", func(text string) tea.Cmd {
 		request := &sessionsv1.RestoreRequest{Path: s.path(text), Profile: s.profile}
 		return s.kit.Job(s.hub, "Restoring", func(out tui.Output) tui.Outcome {

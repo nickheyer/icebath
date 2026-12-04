@@ -52,7 +52,7 @@ func Running() bool {
 	case "linux", "android":
 		entries, err := os.ReadDir("/proc")
 		if err != nil {
-			log.Debug().Err(err).Msg("git process scan failed; assuming git may be running")
+			log.Debug().Err(err).Msg("git process scan failed, assuming git may be running")
 			return true
 		}
 		for _, entry := range entries {
@@ -69,7 +69,7 @@ func Running() bool {
 		defer cancel()
 		out, err := proc.Helper(ctx, nil, "tasklist", "/FO", "CSV", "/NH").Output()
 		if err != nil {
-			log.Debug().Err(err).Msg("git process probe failed; assuming git may be running")
+			log.Debug().Err(err).Msg("git process probe failed, assuming git may be running")
 			return true
 		}
 		records, err := csv.NewReader(strings.NewReader(strings.ToValidUTF8(string(out), "�"))).ReadAll()
@@ -85,12 +85,12 @@ func Running() bool {
 		return false
 	}
 	if err != nil {
-		log.Debug().Err(err).Msg("git process probe failed; assuming git may be running")
+		log.Debug().Err(err).Msg("git process probe failed, assuming git may be running")
 	}
 	return true
 }
 
-// Removes the files the candidates name that are older than the age, skipping all of them while any git runs; the paths removed
+// Removes the files the candidates name that are older than the age, skipping all of them while any git runs. The paths removed
 func sweep(dir string, age time.Duration, skip string, candidates func() []string) []string {
 	if !fsx.IsDir(dir) {
 		return nil
@@ -134,11 +134,11 @@ func packDir(repo string) string {
 }
 
 // Removes the temp packs of aborted transfers and the temps of killed commit graph writes, older than the age, of a checkout or a bare
-// repository while no git runs; the paths removed
+// repository while no git runs. The paths removed
 func SweepTemp(repo string, age time.Duration) []string {
 	packs := packDir(repo)
 	graphs := filepath.Join(filepath.Dir(packs), "info", "commit-graphs")
-	return sweep(packs, age, "git process running; skipping tmp-pack sweep", func() []string {
+	return sweep(packs, age, "git process running, skipping tmp-pack sweep", func() []string {
 		var found []string
 		for _, spec := range []struct {
 			dir      string
@@ -155,9 +155,9 @@ func SweepTemp(repo string, age time.Duration) []string {
 	})
 }
 
-// Removes the stale index locks of the object store under a git folder while no git runs; the paths removed
+// Removes the stale index locks of the object store under a git folder while no git runs. The paths removed
 func SweepObjectLocks(gitDir string) []string {
-	return sweep(gitDir, StaleAge, "git process running; skipping stale-lock sweep", func() []string {
+	return sweep(gitDir, StaleAge, "git process running, skipping stale-lock sweep", func() []string {
 		paths := make([]string, len(objectLocks))
 		for i, name := range objectLocks {
 			paths[i] = filepath.Join(gitDir, filepath.FromSlash(name))
@@ -166,7 +166,7 @@ func SweepObjectLocks(gitDir string) []string {
 	})
 }
 
-// Gives every pack of a partial clone without a promisor marker one, so git fetches the objects it lacks rather than failing; how many
+// Gives every pack of a partial clone without a promisor marker one, so git fetches the objects it lacks rather than failing. How many
 // were marked
 func MarkPromisor(repo string) int {
 	packs, _ := filepath.Glob(filepath.Join(packDir(repo), "pack-*.pack"))

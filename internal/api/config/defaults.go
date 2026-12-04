@@ -55,7 +55,7 @@ func Register(cfg *config.Config) {
 				Help: "Longer results are truncated with a note about the omitted content.", Default: 20000, Empty: true, Counts: "characters",
 				Least: config.Num(1), Advanced: true},
 			{Key: StoredResponses, Title: "Stored responses", About: "Maximum responses to retain for follow-up requests.",
-				Help: "Discards the oldest responses when the limit is reached.", Default: 100, Counts: "answers", Least: config.Num(1), Advanced: true},
+				Help: "Older responses are discarded first.", Default: 100, Counts: "answers", Least: config.Num(1), Advanced: true},
 		},
 	}})
 }

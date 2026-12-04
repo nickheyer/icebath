@@ -21,7 +21,7 @@ import (
 )
 
 // Commands that stop, restart or kill the server the agent runs in are refused there, since it would kill the command and every running
-// agent with it; scripts the command runs are read and checked too
+// agent with it. Scripts the command runs are read and checked too
 
 // Shapes of a command that targets the gateway's lifecycle, each anchored on a name of its own
 var lifecyclePattern = regexp2.MustCompile(
@@ -104,7 +104,7 @@ const maxPeels = 8
 
 // Text every surface shows for a kill aimed at the program hosting the server
 const hostKillRefusal = "Blocked: this command kills every process whose image/name matches the interpreter hosting this gateway (and this command). " +
-	"Stop only the process you own instead: process(action=\"kill\", session_id=\"proc_…\") for a background job icebath started, or kill/taskkill " +
+	"Stop only the process you own instead: process(action=\"kill\", session_id=\"proc_...\") for a background job icebath started, or kill/taskkill " +
 	"by its explicit PID."
 
 // Whether a process or image name is the program hosting the server, a prefix of it counting when substring is set
@@ -247,7 +247,7 @@ func containsHostKill(text string) bool {
 	return false
 }
 
-// Whether the text holds a command that stops, restarts or uninstalls the gateway, or kills the program hosting it; a profile flag counts
+// Whether the text holds a command that stops, restarts or uninstalls the gateway, or kills the program hosting it. A profile flag counts
 // only when it names the profile given
 func containsLifecycle(text, profile string) bool {
 	if text == "" {
@@ -748,7 +748,7 @@ func readScript(path string, limit int) (string, bool, bool) {
 	return terminal.Decode(bytes.ReplaceAll(data, []byte{0}, nil)), true, false
 }
 
-// Walk over the command, the shell text it carries and the scripts it runs; true when any of them stops or restarts the gateway, or when
+// Walk over the command, the shell text it carries and the scripts it runs. true when any of them stops or restarts the gateway, or when
 // one that runs can't be read
 func (b *budget) walk(command, cwd, profile string, depth int, visited map[string]bool, read func(string) (string, bool), runs bool) bool {
 	if !b.text(command) {
@@ -851,7 +851,7 @@ func (b *budget) walk(command, cwd, profile string, depth int, visited map[strin
 	return false
 }
 
-// Whether the command, or a script it runs, stops or restarts the gateway, and why the walk gave up when it failed closed; read fetches a
+// Whether the command, or a script it runs, stops or restarts the gateway, and why the walk gave up when it failed closed. Read fetches a
 // script through the session's backend when it is not on this machine
 func scanLifecycle(command, cwd, profile string, read func(string) (string, bool)) (unsafe bool, refusal string) {
 	b := newBudget()

@@ -14,7 +14,7 @@ type Mode int
 const (
 	// No reply is sent back for promising work
 	Off Mode = iota
-	// A reply is sent back only when the person's message or the reply names the workspace: a folder, a file, the code, a path. What
+	// A reply is sent back only when the user's message or the reply names the workspace: a folder, a file, the code, a path. What
 	// Automatic gives a model on the Codex request format
 	Workspace
 	// Every reply that promises work is sent back
@@ -24,8 +24,8 @@ const (
 // Words a setting may hold besides Automatic, and whether each turns it on
 var words = map[string]bool{"true": true, "always": true, "yes": true, "on": true, "false": false, "never": false, "no": false, "off": false}
 
-// Mode the setting gives the model: on or off by a toggle or a word; for a list of parts of model names, on for a model whose name holds
-// one and off for the others; else Automatic, which is Workspace on the Codex request format and Off on any other
+// Mode the setting gives the model: on or off by a toggle or a word. For a list of parts of model names, on for a model whose name holds
+// one and off for the others. Else Automatic, which is Workspace on the Codex request format and Off on any other
 func ModeOf(setting any, model string, codex bool) Mode {
 	switch value := setting.(type) {
 	case bool:
@@ -57,7 +57,7 @@ func ModeOf(setting any, model string, codex bool) Mode {
 	return Off
 }
 
-// All for a model whose name holds one of the parts, a blank part naming none, else Off
+// All for a model whose name holds one of the parts, a blank part naming none, otherwise Off
 func listed(parts []string, model string) Mode {
 	model = strings.ToLower(model)
 	for _, part := range parts {
@@ -82,7 +82,7 @@ var (
 		"filesystem", "file tree", "files", "path"}
 
 	// An action announced in the present at the start of a sentence, after a list mark or after ", then"
-	actionClause = regexp2.MustCompile(`(?:^|[.!…—–]\s+|\n+\s*|,\s+then\s+)` +
+	actionClause = regexp2.MustCompile(`(?:^|[.!\u2026—–]\s+|\n+\s*|,\s+then\s+)` +
 		`(?:(?<transition>then)\s+)?` +
 		`(?<action>(?:re)?launching|(?:re)?starting|creating|` +
 		`checking|running|writing|opening|reading|inspecting|reviewing|` +
@@ -96,13 +96,13 @@ var (
 	// A question mark that ends a sentence
 	question = regexp2.MustCompile(`\?(?=\s|$|["''”)\\])`)
 	// The end of a sentence
-	boundary = regexp2.MustCompile(`(?:[.!…](?=\s|$)|\?(?=\s|$|["''”)\\])|\n+)`)
+	boundary = regexp2.MustCompile(`(?:[.!\u2026](?=\s|$)|\?(?=\s|$|["''”)\\])|\n+)`)
 	// A sentence that may follow an announced action without making it a report
 	allowedTrailing = whole(`\s*(?:will\s+report\s+back|` +
 		`then\s+(?:launching|relaunching|starting|restarting|creating)\s+` +
 		`(?:it|(?:the\s+)?(?:session|worker|agent|job|process))|` +
 		`(?:checking|reading|opening|inspecting)\s+(?:the\s+)?(?:log|output))` +
-		`\s*[.!…]?\s*$`)
+		`\s*[.!\u2026]?\s*$`)
 	// Cues that an announced action starts now, each the whole rest of its sentence
 	launchNow = whole(`\s+(?:(?:it|(?:the\s+)?(?:session|worker|agent|job|process)|` +
 		`(?:the\s+)?migration\s+file\s+in\s+the\s+repo)\s+)?` +
@@ -158,7 +158,7 @@ func last(text string, n int) string {
 	return string(runes[len(runes)-n:])
 }
 
-// Cue of an action started on one of the agents that run as providers here, the whole rest of its sentence; one that matches nothing for
+// Cue of an action started on one of the agents that run as providers here, the whole rest of its sentence. One that matches nothing for
 // none
 func onAgent(agents []string) *regexp2.Regexp {
 	var names []string
@@ -225,8 +225,8 @@ func announced(text string, agents []string) bool {
 
 // Whether a reply that calls no tool only acknowledges the task and says what it will do, so nothing of what it promises was done: a reply
 // of at most 1,200 characters, before any tool gave a result to the request it answers, that promises in the future tense an action ("I'll
-// look into…", "Let me check…"), or that ends on an action announced with a cue that it starts now; never one that asks the person
-// anything. Reply is the text the person reads, asked what the person sent, results the tool results since; with workspace, only when the
+// look into...", "Let me check..."), or that ends on an action announced with a cue that it starts now. Never one that asks the user
+// anything. Reply is the text the user reads, asked what the user sent, results the tool results since. With workspace, only when the
 // message or the reply names the workspace. Agents are the names, aliases and programs of the agents that run as providers here, which a
 // launch on one names
 func Ack(reply, asked string, results int, workspace bool, agents []string) bool {
@@ -265,16 +265,16 @@ var (
 	// A next step announced at the very end of a reply
 	trailing = regexp2.MustCompile(`(?:\blet me now\b|\bi(?:[''])?ll now\b|\bi will now\b`+
 		`|\bnow i(?:['']ll| will)\b|\bnext[,:] i\b)`+
-		`[^.!?\n]{0,100}[.:…]?\s*$`, regexp2.IgnoreCase)
+		`[^.!?\n]{0,100}[.:\u2026]?\s*$`, regexp2.IgnoreCase)
 	// A first person plan to act at the end of reasoning, in English and in Thai
-	plan = regexp2.MustCompile(`(?:^|[.!?:。！？—–\n]\s*|…\s*)`+
+	plan = regexp2.MustCompile(`(?:^|[.!?:。！？—–\n]\s*|\u2026\s*)`+
 		`(?:let(?:['']s| me)\b|i(?:['']ll| will| need to| should| am going to|['']m going to)\b`+
 		`|next[,:]? i\b|now i(?:['']ll| will| need to)\b|first[,:]? i(?:['']ll| will| need to)\b`+
 		`|จะให้ผม|ผมจะ`+
 		`|ต่อไป(?:จะ|ผมจะ)`+
 		`|ขอ(?:เริ่ม|ลอง|ตรวจ|แก้|ส่ง|ทำ|ดู)`+
 		`|จะ(?:เริ่ม|ลอง|ตรวจ|แก้|ส่ง|ทำ|ดู|รัน|ยิง))`+
-		`[^.!?\n。！？]{0,160}(?:[.:…]+)?\s*$`, regexp2.IgnoreCase)
+		`[^.!?\n。！？]{0,160}(?:[.:\u2026]+)?\s*$`, regexp2.IgnoreCase)
 	// Marks that end a sentence, in Latin and in CJK punctuation
 	terminals = []string{".", "!", "?", "。", "！", "？"}
 )
@@ -302,8 +302,8 @@ func Planned(reasoning string) bool {
 }
 
 // Whether a reply that ends the work reads as a fragment the model collapsed into rather than a terse answer: at most 24 characters with
-// no end of a sentence, either a stray mark before a letter ("?warming up", ",and") or words of a script other than Latin while the person
-// wrote in Latin letters alone ("пар" to an English request). Asked is what the person sent
+// no end of a sentence, either a stray mark before a letter ("?warming up", ",and") or words of a script other than Latin while the user
+// wrote in Latin letters alone ("пар" to an English request). Asked is what the user sent
 func Fragment(reply, asked string) bool {
 	text := strings.TrimSpace(reply)
 	runes := []rune(text)

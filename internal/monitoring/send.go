@@ -41,7 +41,7 @@ import (
 // How one signal goes to the collector, as the screen, the doctor and the report of the install say it
 type Send struct {
 	Signal string
-	// Where it goes and by what protocol, as a person reads them
+	// Where it goes and by what protocol, as a user reads them
 	Where, Protocol string
 	// When the collector last took a send of it, and when one was last tried
 	Last, Tried time.Time
@@ -98,7 +98,7 @@ func (m *Monitoring) noted(target Target, items int, refused int64, err error) {
 	}
 }
 
-// What one try of a request came to when it did not go: why, a sentence a person reads, whether a later try may go, and the wait the
+// What one try of a request came to when it did not go: why, a sentence a user reads, whether a later try may go, and the wait the
 // collector asked for, none when it asked none
 type failure struct {
 	err   error
@@ -196,7 +196,7 @@ func (t *transport) posted(ctx context.Context, target Target, request proto.Mes
 	}
 	post, err := http.NewRequestWithContext(ctx, http.MethodPost, target.Address, bytes.NewReader(body))
 	if err != nil {
-		return 0, &failure{err: fmt.Errorf("The address of the collector, %s, is not one a request can go to.", target.Shown)}
+		return 0, &failure{err: fmt.Errorf("The collector address %s is not a valid request URL.", target.Shown)}
 	}
 	post.Header.Set("Content-Type", "application/x-protobuf")
 	if asJSON {
@@ -245,7 +245,7 @@ func (t *transport) client(target Target) *http.Client {
 	return &http.Client{Transport: custom}
 }
 
-// What the collector answered as a person reads it: the status and the message it gave, read as OTLP gives it (a status of Google's RPC in
+// What the collector answered as a user reads it: the status and the message it gave, read as OTLP gives it (a status of Google's RPC in
 // the protocol's form) or as JSON in any other shape
 func answered(answer *http.Response, data []byte) string {
 	said := answer.Status
@@ -301,7 +301,7 @@ func refusedOf(signal string, data []byte, asJSON bool) int64 {
 	return 0
 }
 
-// Codes of gRPC a later try may go after, as OTLP lists them; a refusal for being out of resources only when the collector says when to try
+// Codes of gRPC a later try may go after, as OTLP lists them. A refusal for being out of resources only when the collector says when to try
 var retried = []codes.Code{codes.Canceled, codes.DeadlineExceeded, codes.Aborted, codes.OutOfRange, codes.Unavailable, codes.DataLoss}
 
 // The request called over gRPC, on the connection of its target

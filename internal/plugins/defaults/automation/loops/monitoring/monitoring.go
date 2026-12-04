@@ -21,7 +21,7 @@ func Register(registry *monitoring.Registry, cfg *config.Config, loops *server.L
 
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.loops", About: "Loops and heartbeats of the sessions of each profile", Unit: "{loop}", Kind: monitoring.Gauge,
+		{Name: "icebath.loops", About: "Session loops and heartbeats per profile", Unit: "{loop}", Kind: monitoring.Gauge,
 			Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "kind", Values: []string{"loop", "heartbeat"}}},
 			Read: func(ctx context.Context) []monitoring.Point {
 				names, err := profile.Names(m.config)

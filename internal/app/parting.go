@@ -16,7 +16,7 @@ const partingWait = 5 * time.Second
 
 // Registrant with something to say once the window is gone, such as how to come back to the sessions written to and the work left running
 type Parter interface {
-	// Lines to print below the app in the terminal, none for nothing to say; own is whether the server the window ran on was this process's
+	// Lines to print below the app in the terminal, none for nothing to say. Own is whether the server the window ran on was this process's
 	// own, which ends with it. Honour ctx, which ends at the wait
 	Parting(ctx context.Context, own bool) []string
 }
@@ -42,7 +42,7 @@ func (r *Registry) Parting(ctx context.Context, own bool) []string {
 }
 
 // Prints the goodbye of the style the window wore last, then what the registrants have to say unless the setting is off, once the window
-// is gone, after the terminal is given back so it stays in the scrollback; a blank line above it, nothing when none has a word
+// is gone, after the terminal is given back so it stays in the scrollback. A blank line above it, nothing when none has a word
 func (a *App) part(ctx context.Context, settings configv1connect.ConfigServiceClient, out io.Writer) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), partingWait)
 	defer cancel()

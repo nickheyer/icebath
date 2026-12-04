@@ -1,7 +1,7 @@
 package hooks
 
 // What one point is declared with beyond how its callbacks run: an event of its own type as a hook receives it, and what a hook's answer
-// may do there, each a line a person reads with the JSON a command prints for it; none for a point that only tells
+// may do there, each a line a user reads with the JSON a command prints for it. None for a point that only tells
 type declaration struct {
 	example Event
 	answers []string
@@ -29,7 +29,7 @@ var replaces = []string{`{"replace": "the new text"} puts the text in place of w
 var declared = map[string]declaration{
 	PreToolCall: {example: ToolCall{Call: exampleToolCall(), Trace: []any{}}, answers: []string{
 		`{"action": "block", "message": "why"} refuses the call, as an exit code of 2 does.`,
-		`{"action": "modify", "args": {"command": "ls -la"}} lays those arguments over the call's.`,
+		`{"action": "modify", "args": {"command": "ls -la"}} merges those arguments into the call.`,
 		`{"action": "approve", "message": "what to ask"} asks you before the call runs.`}},
 	PostToolCall: {example: ToolDone{Outcome: exampleOutcome(), Trace: []any{}}},
 	TransformTerminalOutput: {example: TerminalOutput{Command: "ls", Output: "notes.md\nreport.txt\n", ReturnCode: sampleInt(0), Task: exampleTask,
@@ -86,11 +86,11 @@ var declared = map[string]declaration{
 	PreGatewayDispatch: {example: Arriving{Platform: "telegram", Profile: "default", Text: "What is on my calendar today?", Message: "4211",
 		Kind: "text", Media: []string{}, Mentioned: true, Source: exampleChat()}, answers: []string{
 		`{"action": "skip", "reason": "why"} drops the message: nothing answers it.`,
-		`{"action": "rewrite", "text": "new words"} puts the words in place of the message's.`,
-		`{"action": "allow"} lets it on as it is, and no later hook is asked.`}},
+		`{"action": "rewrite", "text": "new words"} replaces the message text.`,
+		`{"action": "allow"} passes it unchanged, and later hooks are skipped.`}},
 	PostGatewayAdmission: {example: Admitted{SessionKey: "agent:main:telegram:dm:6308981865", Session: exampleSession, Platform: "telegram",
 		Message: "4211", Text: "What is on my calendar today?", Source: exampleChat()}, answers: []string{
-		`{"action": "handled", "reply": "what to say"} takes the message over: no reply starts, and the chat is told the reply when there is one.`}},
+		`{"action": "handled", "reply": "what to say"} takes the message over: no reply starts, and the chat gets the reply when there is one.`}},
 	AgentLoopStopped: {example: LoopStopped{SessionKey: "agent:main:telegram:dm:6308981865", Session: exampleSession, Platform: "telegram",
 		Turn: exampleTurn, Task: exampleTask, Reason: StopReason(StopAsked), Invalidation: StopAsked}},
 	PreApprovalRequest:   {example: exampleApproval()},
@@ -101,7 +101,7 @@ var declared = map[string]declaration{
 		Kind: "tool.started", Seq: 3, Text: `{"path": "notes/report.txt"}`, Tool: "read_file"}},
 	PreTranscription: {example: Transcription{File: "/home/user/.icebath/cache/audio/voice-01.ogg", Provider: "openai", Model: Optional("whisper-1"),
 		Source: Optional("gateway")}, answers: []string{
-		`{"model": "whisper-1", "language": "de", "prompt": "names to expect"} sets the model, language and prompt of the transcription.`}},
+		`{"model": "whisper-1", "language": "de", "prompt": "names to expect"} sets the transcription model, language and prompt.`}},
 	KanbanTaskClaimed:   {example: BoardTaskClaimed{Board: exampleBoard(), Assignee: "researcher", Run: 12}},
 	KanbanTaskCompleted: {example: BoardTaskCompleted{Board: exampleBoard(), Assignee: "researcher", Run: 12, Summary: "Wrote the notes to docs/2.4.md."}},
 	KanbanTaskBlocked:   {example: BoardTaskBlocked{Board: exampleBoard(), Assignee: "researcher", Run: 12, Reason: "The release branch is not pushed yet."}},
@@ -179,7 +179,7 @@ func Exemplar(point string) (Event, bool) {
 }
 
 // The payload a hook of the point receives, as plain JSON data made from the example of its event, every field the event has with a value
-// of the kind it holds; false for a name that is no point
+// of the kind it holds. false for a name that is no point
 func Example(point string) (map[string]any, bool) {
 	event, ok := Exemplar(point)
 	if !ok {
@@ -189,7 +189,7 @@ func Example(point string) (map[string]any, bool) {
 	return payload, payload != nil
 }
 
-// What a hook's answer may do at the point, each a line a person reads with the JSON a command prints for it; none for a point that only
+// What a hook's answer may do at the point, each a line a user reads with the JSON a command prints for it. None for a point that only
 // tells of what happened
 func Answers(point string) []string {
 	return declared[point].answers

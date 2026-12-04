@@ -231,7 +231,7 @@ func TestRenameRespellsWhereNamesIgnoreCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := own(t, dir), strings.Replace(before, "        Authorization:", "        authorization:", 1); got != want {
-		t.Fatalf("spelled anew, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("spelled again, the file reads\n%s\nrather than\n%s", got, want)
 	}
 }
 
@@ -334,7 +334,7 @@ func TestPlanWritesWhatChanged(t *testing.T) {
 	if got := own(t, dir); got != want {
 		t.Fatalf("renamed and changed, the file reads\n%s\nrather than\n%s", got, want)
 	}
-	// A header spelled anew where names ignore case keeps its place and its comment-free neighbours, its secret as the file holds it
+	// A header spelled again where names ignore case keeps its place and its comment-free neighbours, its secret as the file holds it
 	before = own(t, dir)
 	listed, _ = cfg.Listed(servers).(map[string]any)
 	headers := listed["four"].(map[string]any)["headers"].(map[string]any)
@@ -342,9 +342,9 @@ func TestPlanWritesWhatChanged(t *testing.T) {
 	delete(headers, "X-Secret")
 	keep(listed)
 	if got, want := own(t, dir), strings.Replace(before, "X-Secret: plain-secret", "x-secret: plain-secret", 1); got != want {
-		t.Fatalf("spelled anew, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("spelled again, the file reads\n%s\nrather than\n%s", got, want)
 	}
-	// A reference typed for a field is kept as typed, and a secret typed anew is kept as typed too
+	// A reference typed for a field is kept as typed, and a secret typed again is kept as typed too
 	before = own(t, dir)
 	listed, _ = cfg.Listed(servers).(map[string]any)
 	listed["two"].(map[string]any)["command"] = "${KIT_COMMAND}"

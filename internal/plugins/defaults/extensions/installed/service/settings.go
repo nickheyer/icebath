@@ -12,7 +12,7 @@ import (
 )
 
 // Sections of what the voices and recognizers of a profile's extensions speak and hear with, under the settings of each extension that has
-// any to pick: a section of each voice holding the voice and the model a person picked, and of each recognizer holding its model and
+// any to pick: a section of each voice holding the voice and the model a user picked, and of each recognizer holding its model and
 // language. They are made while settings are read, so only the extensions running already are asked
 type settings struct {
 	host *extensions.Extensions

@@ -225,7 +225,7 @@ func unsupportedImage(u string) string {
 	return media
 }
 
-// PNG data URL of an SVG data URL, rendered by rsvg-convert or Inkscape; empty when neither is there or both fail
+// PNG data URL of an SVG data URL, rendered by rsvg-convert or Inkscape. Empty when neither is there or both fail
 func rasterize(u string) string {
 	header, payload, found := strings.Cut(u, ",")
 	if !found {
@@ -271,7 +271,7 @@ func rasterize(u string) string {
 	return ""
 }
 
-// Image block of an image URL: a remote one by its URL, an inline one by its data, an SVG rendered first; a note for a format the API
+// Image block of an image URL: a remote one by its URL, an inline one by its data, an SVG rendered first. A note for a format the API
 // refuses
 func imageBlock(u string) map[string]any {
 	u = strings.TrimSpace(u)
@@ -553,7 +553,7 @@ func convertAssistant(message map[string]any) map[string]any {
 	return map[string]any{"role": "assistant", "content": blocks}
 }
 
-// Content of a tool result: its images with its text, else its text, "(no output)" for nothing
+// Content of a tool result: its images with its text, otherwise its text, "(no output)" for nothing
 func resultContent(message map[string]any) any {
 	if list, ok := message["content"].([]any); ok {
 		if converted := resultBlocks(list); hasKind(converted, []string{"image"}) {
@@ -616,7 +616,7 @@ func ids(blocks []any, kind, field string) map[string]bool {
 	return out
 }
 
-// Takes out tool uses no tool result follows, and tool results whose tool use is gone; a turn that lost a block next to signed thinking
+// Takes out tool uses no tool result follows, and tool results whose tool use is gone. A turn that lost a block next to signed thinking
 // is marked so its thinking is no longer replayed as signed
 func dropOrphans(result []map[string]any) {
 	for i, message := range result {
@@ -711,7 +711,7 @@ func mergeRoles(result []map[string]any) []map[string]any {
 	return fixed
 }
 
-// Signed thinking kept as it is; readable thinking without a signature, or whose signature a dropped block voided, kept as text
+// Signed thinking kept as it is. Readable thinking without a signature, or whose signature a dropped block voided, kept as text
 func validThinking(content []any, voided bool) []any {
 	var out []any
 	for _, b := range content {

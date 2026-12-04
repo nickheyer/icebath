@@ -21,7 +21,7 @@ func Register(host *migrate.Migrate, ap *approvals.Approvals) {
 	host.Register(migrate.Landers{{Kind: migrate.Rule{}.Kind(), Plan: l.plan, Land: l.land, Undo: l.undo}})
 }
 
-// Key of the list a rule goes in, and the list as a person finds it
+// Key of the list a rule goes in, and the list as a user finds it
 func list(v migrate.Rule) (string, string) {
 	if v.Deny {
 		return approvalsconfig.Deny, "Approvals › Blocked always"
@@ -33,7 +33,7 @@ func (l landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing
 	v, _ := thing.Value.(migrate.Rule)
 	pattern := strings.TrimSpace(v.Pattern)
 	if pattern == "" {
-		return migrate.Fit{State: migrate.Refused, Why: "It names no command."}
+		return migrate.Fit{State: migrate.Refused, Why: "It has no command."}
 	}
 	key, where := list(v)
 	fit := migrate.Fit{To: where}

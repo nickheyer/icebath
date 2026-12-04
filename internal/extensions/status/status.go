@@ -19,7 +19,7 @@ func Register(host *status.Status, ex *extensions.Extensions) {
 	host.Register(projects{extensions: ex})
 }
 
-// The extensions the profile installed: how many are on in the brief report; each with its version, whether it runs and why not, and the
+// The extensions the profile installed: how many are on in the brief report. Each with its version, whether it runs and why not, and the
 // update its last check found in the full one
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
@@ -46,22 +46,28 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if manifest := extension.Manifest; manifest != nil {
 			title, version = strs.Filled(manifest.Title, extension.Name), manifest.Version
 		}
-		item := status.Row{Label: title, Value: strs.Filled(version, "No version")}
+		item := status.Row{Label: title}
 		_, runs := r.extensions.Runs(cfg.Profile(), extension.Name)
 		failed := stopped(r.extensions, cfg.Profile(), extension.Name)
+		state := ""
 		switch {
 		case extension.Problem != "":
 			item.Mark = status.Bad
 			item.Notes = append(item.Notes, strs.Full(extension.Problem))
 		case !extension.On:
-			item.Value, item.Mark = item.Value+", turned off", status.Off
+			state, item.Mark = "turned off", status.Off
 		case runs:
-			item.Value, item.Mark = item.Value+", running", status.Good
+			state, item.Mark = "running", status.Good
 		case failed != nil:
-			item.Value, item.Mark = item.Value+", stopped", status.Bad
+			state, item.Mark = "stopped", status.Bad
 			item.Notes = append(item.Notes, strs.Full(failed.Error()))
 		default:
-			item.Value += ", on"
+			state = "on"
+		}
+		// An extension that gives no version says how it stands alone
+		item.Value = strs.Filled(version, strs.Capital(state))
+		if version != "" && state != "" {
+			item.Value = version + ", " + state
 		}
 		if available, ok := updates[extension.Name]; ok {
 			item.Rows = append(item.Rows, status.Row{Label: "Update", Value: short(available.From) + " to " + short(available.To), Mark: status.Warn})
@@ -102,7 +108,7 @@ func (r report) Logs(cfg *config.Config) []status.Log {
 	return logs
 }
 
-// Where the extension was installed from, a person reads it
+// Where the extension was installed from, a user reads it
 func source(record extensions.Record) string {
 	switch {
 	case record.URL != "" && record.Ref != "":

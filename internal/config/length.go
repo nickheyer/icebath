@@ -227,7 +227,7 @@ func numeric(value any) (float64, bool) {
 	return 0, false
 }
 
-// Length of time a value spells: a number counting the unit, or text of one or of a length such as 500ms, 30s or 2m; false for any other
+// Length of time a value spells: a number counting the unit, or text of one or of a length such as 500ms, 30s or 2m. false for any other
 // value. A number past the longest length there is comes to that length
 func Length(value any, unit time.Duration) (time.Duration, bool) {
 	if text, ok := value.(string); ok {

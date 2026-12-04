@@ -48,7 +48,7 @@ var serviceHosts = []string{"smba.trafficmanager.net", "smba.infra.gov.teams.mic
 
 const hint = "You are in Microsoft Teams. Markdown is shown: bold, italic, struck text, links, lists, quotes, code and blocks of code; " +
 	"headings become bold lines and tables are shown as a block of plain text. To send a file, put MEDIA:/absolute/path on a line of " +
-	"its own: images show in the chat, and other files are offered to the person in a chat with one person and put into the files of " +
+	"its own: images show in the chat, and other files are offered to the user in a chat with one person and put into the files of " +
 	"a channel."
 
 // Markdown as Teams shows it, which reads Markdown itself and has neither headings nor tables: a heading is a bold line, a table a
@@ -59,7 +59,7 @@ func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:    teamsconfig.Name,
 		Title:   "Teams",
-		About:   "A bot of yours in Microsoft Teams",
+		About:   "Your Microsoft Teams bot",
 		Limit:   messageLimit,
 		Measure: markup.Bytes,
 		Render:  func(markdown string) string { return markup.Render(markdown, dialect) },
@@ -100,7 +100,7 @@ type conversation struct {
 	// Organisation the chat is in, and for a channel the team it belongs to
 	Tenant string `json:"tenant,omitempty"`
 	Team   string `json:"team,omitempty"`
-	// For a person named by the id of their organisation's, the chat that was opened with them
+	// For a user named by the id of their organisation's, the chat that was opened with them
 	Opened string `json:"opened,omitempty"`
 }
 
@@ -368,7 +368,7 @@ func (b *bot) Posted(w http.ResponseWriter, r *http.Request) {
 	}
 	b.learn(a)
 	answer := b.arrived(a)
-	// A pressed choice of a card waits for a line to show the person; every other post only for word that it arrived
+	// A pressed choice of a card waits for a line to show the user. Every other post only for word that it arrived
 	if a.Type != "invoke" || a.Name != "adaptiveCard/action" {
 		w.WriteHeader(http.StatusOK)
 		return
@@ -431,8 +431,8 @@ type pressed struct {
 	} `json:"action"`
 }
 
-// Hands a post to the host: a message as what the person wrote and sent, a pressed choice as a press, and a yes or no to a file the bot
-// offered as the file sent or taken back. What it gives is the line Teams shows the person for a post that waits for an answer
+// Hands a post to the host: a message as what the user wrote and sent, a pressed choice as a press, and a yes or no to a file the bot
+// offered as the file sent or taken back. What it gives is the line Teams shows the user for a post that waits for an answer
 func (b *bot) arrived(a activity) string {
 	chat := place(a)
 	from := gateway.Person{ID: strs.Filled(a.From.Object, a.From.ID), Name: a.From.Name, Aliases: []string{a.From.ID}, Bot: a.From.Role == "bot"}
@@ -473,7 +473,7 @@ func (b *bot) arrived(a activity) string {
 		}
 		if own[entity.Mentioned.ID] {
 			out.Mentioned = true
-			// The name that calls the bot is no part of what the person asks
+			// The name that calls the bot is no part of what the user asks
 			text = strings.ReplaceAll(text, entity.Text, "")
 		} else if strings.HasPrefix(entity.Mentioned.ID, "28:") {
 			out.Others = true
@@ -527,7 +527,7 @@ func (b *bot) arrived(a activity) string {
 	return ""
 }
 
-// Reads the bytes of a file a person sent that the service keeps, which hands it out for the bot's token
+// Reads the bytes of a file a user sent that the service keeps, which hands it out for the bot's token
 func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	if !b.trusted(file.ID) {
 		return nil, errors.New("The file is kept somewhere the bot's token may not be sent.")
@@ -552,7 +552,7 @@ func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 	return response.Body, nil
 }
 
-// What the bot knows of a chat it heard from, or of the person the id of their organisation's names
+// What the bot knows of a chat it heard from, or of the user the id of their organisation's names
 func (b *bot) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	b.mu.Lock()
 	known, ok := b.chats[id]

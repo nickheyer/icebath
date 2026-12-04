@@ -42,7 +42,7 @@ func show(cmd *cobra.Command, st *camofoxv1.StatusResponse) error {
 	}
 	c.Pairs("Camofox", rows)
 	if !st.GetReachable() {
-		c.Failure("The server does not answer. Start it, and check Address on the Camofox page of /browser.")
+		c.Failure("The server does not answer. Start it, and check Address on the Camofox page in /browser.")
 		for _, line := range serverHelp {
 			c.Say(line)
 		}
@@ -59,7 +59,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "camofox",
 		GroupID: cli.GroupAbilities,
 		Short:   "Set up and check the Camofox browser server",
-		Long: "Camofox is a browser server you run yourself, which the agent can browse with. Use setup to give icebath its address, and " +
+		Long: "Camofox is a browser server you run yourself for the agent's browsing. Use setup to give icebath its address, and " +
 			"status to check that it answers. With no subcommand, camofox shows the status.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -74,36 +74,36 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	var address string
 	setup := &cobra.Command{
 		Use:   "setup",
-		Short: "Save the address of your Camofox server",
-		Long: "Saves the address of your Camofox server, and an API key when it needs one, in this profile. icebath does not install or " +
+		Short: "Save your Camofox server's address",
+		Long: "Saves your Camofox server's address, and an API key when it needs one, in this profile. icebath does not install or " +
 			"start Camofox. The agent can use the Camofox browser tools from its next reply.",
 		Example: "  icebath camofox setup --url http://localhost:9377",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			console := cli.NewConsole(cmd)
-			console.Say("Camofox is a server you run yourself, as icebath does not install or start it.")
+			console.Say("Camofox is a server you run yourself. icebath does not install or start it.")
 			chosen := address
 			if !cmd.Flags().Changed("url") {
 				current, err := service.Status(cmd.Context(), &camofoxv1.StatusRequest{Profile: named(cmd, profile)})
 				if err != nil {
 					return err
 				}
-				chosen = console.Prompt("Address of your Camofox server", cmp.Or(current.GetUrl(), camofoxconfig.DefaultURL), false)
+				chosen = console.Prompt("Camofox server address", cmp.Or(current.GetUrl(), camofoxconfig.DefaultURL), false)
 			}
-			key := console.Prompt("API key of your Camofox server, or press enter if it needs none", "", true)
+			key := console.Prompt("Camofox server API key (press enter to skip)", "", true)
 			reply, err := service.Setup(cmd.Context(), &camofoxv1.SetupRequest{Profile: named(cmd, profile), Url: chosen, ApiKey: key})
 			if err != nil {
 				return err
 			}
-			console.Success("Saved it as Address on the Camofox page of /browser. The agent can use the Camofox tools from its next reply.")
+			console.Success("Saved it as Address on the Camofox page in /browser. The agent can use the Camofox tools from its next reply.")
 			return show(cmd, reply.GetStatus())
 		},
 	}
-	setup.Flags().StringVar(&address, "url", "", "Address of the Camofox server, instead of asking for it")
+	setup.Flags().StringVar(&address, "url", "", "Camofox server address, instead of asking for it")
 	status := &cobra.Command{
 		Use:   "status",
 		Short: "Show Camofox server status",
-		Long:  "Shows the address of your Camofox server and whether it answers.",
+		Long:  "Shows your Camofox server's address and whether it answers.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			st, err := service.Status(cmd.Context(), &camofoxv1.StatusRequest{Profile: named(cmd, profile)})
@@ -117,7 +117,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Profile a command acts for: the one its --profile names, else none, which the server takes as the profile of the window the command
+// Profile a command acts for: the one its --profile names, otherwise none, which the server takes as the profile of the window the command
 // comes from, the one -p picked
 func named(_ *cobra.Command, flag string) string {
 	return flag

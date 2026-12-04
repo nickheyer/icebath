@@ -24,12 +24,12 @@ type handing struct {
 	// Device of the folder handed and the mount points below it, neither of which a hand-over enters
 	dev    uint64
 	mounts map[string]bool
-	// How many entries changed hands, and what was left with why, each a line a person reads
+	// How many entries changed hands, and what was left with why, each a line a user reads
 	changed int
 	left    []string
 }
 
-// Most of what a hand-over left that it names in the log; the count says the rest
+// Most of what a hand-over left that it names in the log. The count says the rest
 const leftNamed = 10
 
 // Opens the folder at the path from the root of the system, one component at a time and never through a link: a component that is a link is
@@ -46,7 +46,7 @@ func openPath(path string, made uint32, whole bool) (int, error) {
 func openTrusting(path string, made uint32, whole bool, owner int) (int, error) {
 	path = filepath.Clean(path)
 	if !filepath.IsAbs(path) {
-		return -1, fmt.Errorf("%s is not a whole path.", path)
+		return -1, fmt.Errorf("%s is not an absolute path.", path)
 	}
 	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -79,9 +79,9 @@ func openTrusting(path string, made uint32, whole bool, owner int) (int, error) 
 		at = filepath.Join(at, part)
 		switch {
 		case errors.Is(err, errLink):
-			return -1, fmt.Errorf("%s goes through the link %s, which icebath never follows here. Name the folder by its own path.", path, at)
+			return -1, fmt.Errorf("%s goes through the link %s, which icebath never follows here. Use the folder's real path.", path, at)
 		case errors.Is(err, errNoFolder):
-			return -1, fmt.Errorf("%s is no folder.", at)
+			return -1, fmt.Errorf("%s is not a folder.", at)
 		case errors.Is(err, errGone):
 			return -1, fmt.Errorf("%s is not there.", at)
 		case err != nil:
@@ -101,14 +101,14 @@ func openTrusting(path string, made uint32, whole bool, owner int) (int, error) 
 // What stands at a name that could not be opened as a folder, as a look at the name itself tells it
 var (
 	errLink     = errors.New("it is a link, which icebath never follows here")
-	errNoFolder = errors.New("it is no folder")
+	errNoFolder = errors.New("it is not a folder")
 	errGone     = errors.New("it is not there")
 )
 
 // Opens the entry of the folder as a folder of its own, never through a link. Linux refuses a link opened with O_DIRECTORY and O_NOFOLLOW
 // with ENOTDIR, as it refuses a file, and ELOOP only without O_DIRECTORY, so a refusal is told by a look at the name itself, not followed:
-// errLink for a link, errNoFolder for anything else that is no folder, errGone for a name that is not there or went away meanwhile; a folder
-// found there by that look was swapped in after the open, and is refused as no folder too
+// errLink for a link, errNoFolder for anything else that is no folder, errGone for a name that is not there or went away meanwhile. A
+// folder found there by that look was swapped in after the open, and is refused as no folder too
 func openFolder(dir int, name string) (int, error) {
 	fd, err := unix.Openat(dir, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	switch {
@@ -223,7 +223,7 @@ func (h *handing) folder(fd int, path string) {
 			}
 			continue
 		}
-		// What is mounted below the folder is the person's, its own root among it
+		// What is mounted below the folder is the user's, its own root among it
 		if st.Dev != h.dev || h.mounts[at] {
 			unix.Close(entry)
 			continue
@@ -277,14 +277,14 @@ func descend(dir int, name string, looked *unix.Stat_t) (int, error) {
 	}
 	if st.Dev != looked.Dev || st.Ino != looked.Ino {
 		unix.Close(fd)
-		return -1, errors.New("it was swapped for another folder while it was handed over")
+		return -1, errors.New("it was swapped for another folder while its owner was being changed")
 	}
 	return fd, nil
 }
 
 // Ids an entry of what it is takes, -1 for one it keeps, and why it is left when it is: one of another owner takes both ids, unless it is no
 // folder and has more names than one while it is neither the account's nor was before, as it may be another name of a file outside the
-// folder; one of the account whose group is the gid the account had before takes the new one; every other keeps its ids
+// folder. One of the account whose group is the gid the account had before takes the new one. Every other keeps its ids
 func (h *handing) judge(st *unix.Stat_t) (int, int, string) {
 	switch {
 	case int(st.Uid) != h.uid:
@@ -321,13 +321,13 @@ func (h *handing) leave(path string, err error) {
 	h.left = append(h.left, path+": "+err.Error())
 }
 
-// What the hand-over left, as one line a person reads, empty when it left nothing
+// What the hand-over left, as one line a user reads, empty when it left nothing
 func (h *handing) leftover() string {
 	if len(h.left) == 0 {
 		return ""
 	}
 	named := h.left[:min(len(h.left), leftNamed)]
-	line := strconv.Itoa(len(h.left)) + " entries were left as they are: " + strings.Join(named, "; ")
+	line := strconv.Itoa(len(h.left)) + " entries were not changed: " + strings.Join(named, ", ")
 	if len(h.left) > leftNamed {
 		line += "; and " + strconv.Itoa(len(h.left)-leftNamed) + " more"
 	}

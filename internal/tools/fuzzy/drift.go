@@ -108,7 +108,7 @@ func correctQuotes(old, new, content string) (string, string, error) {
 	}
 	if len(unproven) > 0 {
 		return old, new, errors.New("Escape-drift detected: removing the spurious quote escapes in old_string matches the file, but new_string also " +
-			"contains " + strings.Join(unproven, " and ") + ", which old_string gives no evidence for. Re-read the file and resend " +
+			"contains " + strings.Join(unproven, " and ") + ", and old_string has no evidence for that. Re-read the file and resend " +
 			"old_string/new_string with their intended escaping.")
 	}
 	return stripped, unescapeQuotes.Replace(new), nil

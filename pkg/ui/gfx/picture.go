@@ -27,8 +27,8 @@ const (
 	layoutsKept, sleepersKept = 48, 1024
 	// Pictures of bytes kept to be found again by their bytes
 	picturesKept = 64
-	// Most pixels a picture is handed at to a terminal that scales it, kitty taking more than iTerm2 keeps up with (alpha's); sixel is drawn
-	// at the pixels of its cells
+	// Most pixels a picture is handed at to a terminal that scales it, kitty taking more than iTerm2 keeps up with (alpha's). Sixel is
+	// drawn at the pixels of its cells
 	pixelsKitty, pixelsITerm = 1.0e6, 0.3e6
 	// Most of the bytes of a picture handed as base64 text read on the UI loop for its size
 	headRead = 256 << 10
@@ -66,9 +66,9 @@ type Picture struct {
 	text   string
 	frames [][]byte
 	fw, fh int
-	// Below, guarded by the terminal's lock: the mode of its own, empty for the setting's; the pixels across and down it shows upright once
-	// they were read, and whether the head of its text did not tell them, which the whole text tells off the UI loop; why it can't be drawn;
-	// the frame shown; the layouts made of it; and whether it was let go of
+	// Below, guarded by the terminal's lock: the mode of its own, empty for the setting's. The pixels across and down it shows upright once
+	// they were read, and whether the head of its text did not tell them, which the whole text tells off the UI loop. Why it can't be
+	// drawn; the frame shown. The layouts made of it. And whether it was let go of
 	mode     string
 	w, h     int
 	sized    bool
@@ -130,7 +130,7 @@ type Spot struct {
 type ReadyMsg struct{}
 
 // Writes what pictures hand the terminal to out, ahead of the next frame in the order written, and has post tell the program they came
-// ready; post is called off the UI loop
+// ready. Post is called off the UI loop
 func (t *Terminal) Writing(out io.Writer, post func(tea.Msg)) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -160,7 +160,7 @@ func (t *Terminal) tell() {
 	}
 }
 
-// Sets the mode pictures with none of their own are drawn in, as the setting's value names it; the cards are drawn again once it changed
+// Sets the mode pictures with none of their own are drawn in, as the setting's value names it. The cards are drawn again once it changed
 func (t *Terminal) SetMode(mode string) {
 	mode = Mode(mode)
 	t.mu.Lock()
@@ -214,7 +214,7 @@ func (t *Terminal) interned(key pictureKey, fill func(p *Picture)) *Picture {
 		g.pictures = map[pictureKey]*Picture{}
 	}
 	g.pictures[key] = p
-	// A picture forgotten here keeps being drawn by the cards that hold it, and is made anew for whoever asks by its bytes next
+	// A picture forgotten here keeps being drawn by the cards that hold it, and is made again for whoever asks by its bytes next
 	for len(g.asked) > picturesKept {
 		delete(g.pictures, g.asked[0])
 		g.asked = g.asked[1:]
@@ -222,8 +222,8 @@ func (t *Terminal) interned(key pictureKey, fill func(p *Picture)) *Picture {
 	return p
 }
 
-// Picture of frames shown in turn, four bytes a pixel with straight alpha, w by h each, such as the moves of a sprite; the card lets go of it
-// with Close
+// Picture of frames shown in turn, four bytes a pixel with straight alpha, w by h each, such as the moves of a sprite. The card lets go of
+// it with Close
 func (t *Terminal) Frames(frames [][]byte, w, h int) *Picture {
 	p := &Picture{t: t, frames: frames, fw: w, fh: h, w: w, h: h, sized: true, layouts: map[layoutKey]*layout{}}
 	if len(frames) == 0 || w <= 0 || h <= 0 {
@@ -237,7 +237,7 @@ func (t *Terminal) Frames(frames [][]byte, w, h int) *Picture {
 	return p
 }
 
-// Has the picture drawn as the mode says whatever the setting of the app says, as the pet's own setting has it; empty follows the setting
+// Has the picture drawn as the mode says whatever the setting of the app says, as the pet's own setting has it. Empty follows the setting
 func (p *Picture) Draw(mode string) {
 	if mode != "" {
 		mode = Mode(mode)
@@ -286,7 +286,7 @@ func (p *Picture) Inline(width int) (int, int) {
 	return max(min(width, pixelCols), 1), pixelRows
 }
 
-// Mode the picture is drawn in, its own else the setting's
+// Mode the picture is drawn in, its own otherwise the setting's
 func (p *Picture) modeLocked() string {
 	if p.mode != "" {
 		return p.mode
@@ -294,7 +294,7 @@ func (p *Picture) modeLocked() string {
 	return p.t.gallery.mode
 }
 
-// Reads the pixels across and down the picture shows from its head, with the lock held; a picture of text whose head does not tell is
+// Reads the pixels across and down the picture shows from its head, with the lock held. A picture of text whose head does not tell is
 // sized off the UI loop as it is laid out
 func (p *Picture) sizeLocked() {
 	if p.sized || p.err != nil || p.headless {
@@ -321,7 +321,7 @@ func (p *Picture) sizeLocked() {
 
 // Rows of the picture laid out at most cols by rows cells over a surface of the color, as a card draws them, and whether they are the
 // picture: kitty placeholder cells, blank cells marked for the terminal to place the picture over, or block glyphs. A picture laid out off
-// the UI loop the first time stands in meanwhile with blank rows of its size, false; none when pictures are off or it can't be drawn
+// the UI loop the first time stands in meanwhile with blank rows of its size, false. None when pictures are off or it can't be drawn
 func (p *Picture) Rows(cols, rows int, surface color.Color) ([]string, bool) {
 	t := p.t
 	if cols <= 0 || rows <= 0 {
@@ -411,7 +411,7 @@ func (l *layout) lying(frame int, surface color.Color, rows func() []string) []s
 	return out
 }
 
-// Lets go of the picture: the terminal lets go of every image of it and every layout of it goes; it draws nothing more
+// Lets go of the picture: the terminal lets go of every image of it and every layout of it goes. It draws nothing more
 func (p *Picture) Close() {
 	t := p.t
 	t.mu.Lock()
@@ -563,7 +563,7 @@ func (t *Terminal) release(reels []*Reel) {
 }
 
 // Puts the layouts past those kept awake to sleep, the least recently shown first, and forgets the sleeping ones past those kept asleep,
-// with the lock held; the reels whose images the terminal is to let go of
+// with the lock held. The reels whose images the terminal is to let go of
 func (t *Terminal) tidyLocked() []*Reel {
 	g := &t.gallery
 	awake, asleep := 0, 0
@@ -601,7 +601,7 @@ func (t *Terminal) tidyLocked() []*Reel {
 	return gone
 }
 
-// Forgets a layout wholly, with the lock held; its reel, whose images the terminal is to let go of
+// Forgets a layout wholly, with the lock held. Its reel, whose images the terminal is to let go of
 func (t *Terminal) dropLocked(l *layout) []*Reel {
 	g := &t.gallery
 	if i := slices.Index(g.layouts, l); i >= 0 {
@@ -684,7 +684,7 @@ func (t *Terminal) build(l *layout, sized bool) made {
 }
 
 // Pixels a box of w by h pixels is handed at in the way: kitty and iTerm2 within the pixels they take, the box shrunk with its proportions
-// kept; sixel and text blocks at the box itself
+// kept. Sixel and text blocks at the box itself
 func target(w, h int, proto Protocol) (int, int) {
 	w, h = max(w, 1), max(h, 1)
 	limit := 0.0
@@ -712,7 +712,7 @@ func within(img *image.NRGBA, w, h int) *image.NRGBA {
 }
 
 // Four bytes a pixel of a box of w by h pixels with the picture at its top left: the rest clear for kitty, which shows the cells under it
-// there; for sixel and iTerm2 the picture laid over the surface and the rest the surface, opaque, so a frame drawn over another leaves
+// there. For sixel and iTerm2 the picture laid over the surface and the rest the surface, opaque, so a frame drawn over another leaves
 // nothing of it
 func canvas(img *image.NRGBA, w, h int, proto Protocol, surface color.RGBA) []byte {
 	out := make([]byte, w*h*4)
@@ -781,7 +781,7 @@ func channels(c color.RGBA) string {
 }
 
 // Rows of blank cells marked by the underline color the mark names, which no underline shows: the cells a picture is placed over by
-// position, found on the screen by Spots. Under sixel and iTerm2 they are of the surface the layout is made for; under kitty, whose
+// position, found on the screen by Spots. Under sixel and iTerm2 they are of the surface the layout is made for. Under kitty, whose
 // layout is the same on every surface, of no color, the surface each card draws them on given them as it asks for them (lying)
 func markedRows(mark uint32, cols, rows int, surface color.RGBA, filled bool) []string {
 	open := "\x1b[58;2;" + strconv.Itoa(int(mark>>16&0xff)) + ";" + strconv.Itoa(int(mark>>8&0xff)) + ";" + strconv.Itoa(int(mark&0xff))
@@ -897,7 +897,7 @@ func (t *Terminal) TakeDown(s Spot) {
 }
 
 // Lets go of what pictures keep, as the memory of the process nears what it may use: the least recently shown half of the layouts awake
-// sleeps, or all of them, the terminal letting go of their images; the rows cards kept of them wake them as they show again
+// sleeps, or all of them, the terminal letting go of their images. The rows cards kept of them wake them as they show again
 func (t *Terminal) Shed(all bool) {
 	t.mu.Lock()
 	g := &t.gallery

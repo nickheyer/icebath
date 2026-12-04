@@ -31,7 +31,7 @@ const (
 )
 
 // A mail of more bytes than one may be, which was read past and left out
-var errTooLarge = errors.New("the mail is larger than the largest file a chat app's message may carry")
+var errTooLarge = errors.New("the mail is over the file size limit for chat app messages")
 
 // A connection to the server mail is read from, signed in with the inbox selected. It speaks only what reading new mail takes
 type imap struct {
@@ -86,7 +86,7 @@ func dialIMAP(ctx context.Context, host string, port int, security string, secur
 	conn.SetDeadline(time.Now().Add(commandLimit))
 	if greeting, err := c.reader.ReadString('\n'); err != nil || !strings.HasPrefix(greeting, "* OK") {
 		conn.Close()
-		return nil, fmt.Errorf("the server did not greet as a mail server does: %s", strings.TrimSpace(greeting))
+		return nil, fmt.Errorf("the server did not send a mail server greeting: %s", strings.TrimSpace(greeting))
 	}
 	if !encrypted && (security == emailconfig.StartTLS || security != emailconfig.Unencrypted && !local(host)) {
 		if _, err := c.command("STARTTLS"); err != nil {
@@ -194,7 +194,7 @@ func (c *imap) next() (uint32, error) {
 
 // Numbers of the mail in the inbox from the number given on, lowest first
 func (c *imap) since(from uint32) ([]uint32, error) {
-	// Asking so the inbox is looked at anew, as some servers tell of new mail only then
+	// Asking so the inbox is looked at again, as some servers tell of new mail only then
 	if _, err := c.command("NOOP"); err != nil {
 		return nil, err
 	}
@@ -231,7 +231,7 @@ func (c *imap) headers(number uint32) ([]byte, bool, error) {
 	return answer.literals[0], true, nil
 }
 
-// The whole mail of the number as the server keeps it, read without marking it as read; errTooLarge for one of more bytes than a mail
+// The whole mail of the number as the server keeps it, read without marking it as read. errTooLarge for one of more bytes than a mail
 // may be
 func (c *imap) fetch(number uint32) ([]byte, error) {
 	answer, err := c.command(fmt.Sprintf("UID FETCH %d (BODY.PEEK[])", number))
@@ -242,7 +242,7 @@ func (c *imap) fetch(number uint32) ([]byte, error) {
 		return nil, errTooLarge
 	}
 	if len(answer.literals) == 0 {
-		return nil, fmt.Errorf("the server sent no mail for number %d", number)
+		return nil, fmt.Errorf("the server did not send a mail for number %d", number)
 	}
 	return answer.literals[0], nil
 }

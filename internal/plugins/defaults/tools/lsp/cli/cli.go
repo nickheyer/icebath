@@ -40,8 +40,8 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		GroupID: cli.GroupAbilities,
 		Short:   "Install and check the language servers",
 		Long: "After the agent writes a file, a language server for that language checks it and tells the agent what is wrong. Use these " +
-			"commands to see how the language servers stand, install them, add your own, turn them off or on and stop the running ones. With " +
-			"no command after it, lsp shows how they stand.",
+			"commands to see language server status, install them, add your own, turn them off or on and stop the running ones. With " +
+			"no command after it, lsp shows the status.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
@@ -55,7 +55,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	statusCmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show language server status",
-		Long:  "Shows whether code is checked, how each language server stands, and the folders servers were kept out of.",
+		Long:  "Shows whether code is checked, each language server's status, and the folders blocked for servers.",
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return status(cmd, service, asJSON) },
 	}
@@ -63,7 +63,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List supported language servers",
-		Long:  "Lists every language server icebath knows and those you added, how each stands and the files it checks.",
+		Long:  "Lists every built-in and added language server with its status and file types.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			response, err := service.Status(cmd.Context(), &lspv1.StatusRequest{})
@@ -89,7 +89,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	install := &cobra.Command{
 		Use:     "install <server>",
 		Short:   "Install a language server",
-		Long:    "Installs the language server you name, as lsp list names it.",
+		Long:    "Installs a language server by its name from lsp list.",
 		Example: "  icebath lsp install gopls",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -99,8 +99,8 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	all := &cobra.Command{
 		Use:   "install-all",
 		Short: "Install available language servers and report missing dependencies",
-		Long: "Installs each language server that is not installed and that icebath can install, then says for every one it could not install " +
-			"what that server needs.",
+		Long: "Installs each missing language server that icebath can install, then lists what each remaining server needs.",
+			
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return installed(cmd, service, &lspv1.InstallRequest{All: true})
@@ -110,13 +110,13 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "stop",
 		Aliases: []string{"restart"},
 		Short:   "Stop the running language servers",
-		Long:    "Stops the language servers that run for the profile. The next edit of a file starts them again.",
+		Long:    "Stops the profile's running language servers. The next file edit starts them again.",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
 			// Language servers run inside the icebath that started them, which a command on its own is not
 			if cli.OwnServer(cmd.Context()) {
-				return c.Fail("✗ Language servers run inside the icebath that started them, and this command runs on its own, so it has none " +
+				return c.Fail("✗ Language servers run inside the icebath that started them, and this command runs separately, so it has nothing " +
 					"to stop. Stop them in the app with /lsp, or reach your server with icebath connect first.")
 			}
 			response, err := service.Stop(cmd.Context(), &lspv1.StopRequest{})
@@ -134,7 +134,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	which := &cobra.Command{
 		Use:     "which <server>",
 		Short:   "Print where a language server is installed",
-		Long:    "Prints the path of the language server's program, or says that it is not installed.",
+		Long:    "Prints the language server program's path, or says that it is not installed.",
 		Example: "  icebath lsp which gopls",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -175,7 +175,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "remove <server>",
 		Aliases: []string{"rm"},
 		Short:   "Remove a language server you added",
-		Long:    "Removes a language server you added. For a server icebath knows, it puts back what you changed of it.",
+		Long:    "Removes a language server you added. For a built-in server, it resets your changes.",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if _, err := service.Remove(cmd.Context(), &lspv1.RemoveRequest{Server: args[0]}); err != nil {
@@ -186,15 +186,15 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		},
 	}
 	turn := func(on bool) *cobra.Command {
-		use, short, long, done := "off <server>", "Turn a language server off", "Turns a language server off, so it never starts.", " is now off."
+		use, short, long, done := "off <server>", "Turn a language server off", "Turns a language server off, so it never starts.", "Turned off "
 		if on {
-			use, short, long, done = "on <server>", "Turn a language server on", "Turns a language server on again after it was turned off.", " is now on."
+			use, short, long, done = "on <server>", "Turn a language server on", "Turns a language server on again after it was turned off.", "Turned on "
 		}
 		return &cobra.Command{Use: use, Short: short, Long: long, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			if _, err := service.Turn(cmd.Context(), &lspv1.TurnRequest{Server: args[0], On: on}); err != nil {
 				return refused(cmd, err)
 			}
-			cli.NewConsole(cmd).Success(args[0] + done)
+			cli.NewConsole(cmd).Success(done + args[0] + ".")
 			return nil
 		}}
 	}
@@ -207,7 +207,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// The folders servers were kept out of are known to the icebath that runs the servers, which a command on its own is not
 			if cli.OwnServer(cmd.Context()) {
-				return cli.NewConsole(cmd).Fail("✗ This command runs on its own, so it knows no folder a language server was kept out of. Trust " +
+				return cli.NewConsole(cmd).Fail("✗ This command runs separately, so it can't see the folders blocked for language servers. Trust " +
 					"them in the app with /lsp, or reach your server with icebath connect first.")
 			}
 			response, err := service.Trust(cmd.Context(), &lspv1.TrustRequest{})
@@ -225,7 +225,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Whether a character separates file types a person typed
+// Whether a character separates file types a user typed
 func separator(r rune) bool { return r == ',' || r == ' ' || r == '\t' }
 
 // Says why the service refused a change and ends with status 1
@@ -237,7 +237,7 @@ func refused(cmd *cobra.Command, err error) error {
 	return err
 }
 
-// Ends with status 130 once the person interrupted the command, as a shell does
+// Ends with status 130 once the user interrupted the command, as a shell does
 func interruptible(run func(cmd *cobra.Command, args []string) error) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		err := run(cmd, args)
@@ -293,7 +293,7 @@ func outcome(c *cli.Console, told *lspv1.Outcome) {
 		}
 	}
 	for _, need := range told.GetNeeds() {
-		// A server a person installs themselves did not fail: the line says how
+		// A server a user installs themselves did not fail: the line says how
 		if need.GetByHand() {
 			c.Say(need.GetText())
 			continue
@@ -403,7 +403,7 @@ func status(cmd *cobra.Command, service lspv1connect.LspServiceClient, asJSON bo
 	// A command on its own sees what is installed, never what another icebath runs
 	if cli.OwnServer(cmd.Context()) {
 		c.Blank()
-		c.Info("This command runs on its own, so it shows what is installed and none of the servers a running icebath has started.")
+		c.Info("This command runs separately, so it shows installed servers but not servers started by a running icebath.")
 	}
 	return nil
 }

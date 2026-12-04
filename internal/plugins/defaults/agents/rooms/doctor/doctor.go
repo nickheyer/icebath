@@ -24,7 +24,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
 		{Name: "rooms.members", Title: "Members of other icebaths", Area: doctor.AreaNetwork, Order: 70, Reach: doctor.Local, Run: c.members},
 		{Name: "rooms.shares", Title: "Rooms shared with peers", Area: doctor.AreaNetwork, Order: 71, Reach: doctor.Local, Run: c.shares},
-		{Name: "rooms.seats", Title: "Seats in rooms of other icebaths", Area: doctor.AreaNetwork, Order: 72, Reach: doctor.Local,
+		{Name: "rooms.seats", Title: "Seats in rooms on other icebaths", Area: doctor.AreaNetwork, Order: 72, Reach: doctor.Local,
 			Run: c.seats},
 	}
 }
@@ -56,12 +56,12 @@ func (c checks) members(ctx context.Context, _ *config.Config) ([]doctor.Finding
 				switch kept.Status {
 				case room.LinkUnavailable:
 					out = append(out, doctor.Finding{Status: doctor.Warn, Text: fmt.Sprintf("%s of %s can't be reached", member.Answers(),
-						found.Name), Detail: kept.Error, Fix: "Check that the icebath of the member runs and answers at " + kept.URL + ".",
+						found.Name), Detail: kept.Error, Fix: "Check that the member's icebath is running and reachable at " + kept.URL + ".",
 						Key: "unreachable." + found.ID + "." + kept.Member})
 				case room.LinkReauthorize:
 					out = append(out, doctor.Finding{Status: doctor.Warn, Text: fmt.Sprintf("%s of %s has to be seated again", member.Answers(),
-						found.Name), Detail: kept.Error, Fix: "Keep its icebath as a peer of a profile here, with its key: the room seats it " +
-						"again by itself at its next reply.", Key: "unseated." + found.ID + "." + kept.Member})
+						found.Name), Detail: kept.Error, Fix: "Add its icebath as a peer in a profile here, with its key. The room seats it " +
+						"again automatically at its next reply.", Key: "unseated." + found.ID + "." + kept.Member})
 				}
 			}
 		}

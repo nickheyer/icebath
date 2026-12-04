@@ -14,7 +14,7 @@ service AccessService {
   rpc Deny(DenyRequest) returns (DenyResponse);
   // Lets a person in on an app by their id there, without a pairing code
   rpc Add(PersonRequest) returns (PersonResponse);
-  // Takes a person's leave to write on an app away, out of the people approved and out of the app's own lists in the settings
+  // Takes a user's leave to write on an app away, out of the people approved and out of the app's own lists in the settings
   rpc Revoke(PersonRequest) returns (RevokeResponse);
   // Shuts a person out on an app, whatever else lets them in
   rpc Block(PersonRequest) returns (PersonResponse);
@@ -26,7 +26,7 @@ service AccessService {
 
 // A chat app as the list of people groups them
 message App {
-  // Name its settings sit under, such as telegram, and what a person calls it
+  // Name its settings sit under, such as telegram, and what a user calls it
   string name = 1;
   string title = 2;
   // Who may write to it directly, as one sentence
@@ -35,7 +35,7 @@ message App {
   bool on = 4;
 }
 
-// A stranger who was given a pairing code and waits to be approved; the code itself is never shown
+// A stranger who was given a pairing code and waits to be approved. The code itself is never shown
 message Pairing {
   // Id the request is approved or denied by
   string id = 1;
@@ -116,17 +116,17 @@ message DenyResponse {
 message PersonRequest {
   string profile = 1;
   string platform = 2;
-  // Id of the person on the app
+  // Id of the user on the app
   string user = 3;
-  // What to call them, for a person added or shut out by hand
+  // What to call them, for a user added or shut out by hand
   string name = 4;
 }
 
 message RevokeResponse {
   Person person = 1;
-  // Titles of the settings the person was taken out of
+  // Titles of the settings the user was taken out of
   repeated string settings = 2;
-  // Why the person is still let in after all, as a sentence, empty when nothing names them any more
+  // Why the user is still let in after all, as a sentence, empty when nothing names them any more
   string still = 3;
 }
 

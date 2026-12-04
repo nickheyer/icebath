@@ -102,7 +102,7 @@ func (b bitwarden) setup() *cobra.Command {
 			}
 			binary, version := state.GetBinary(), state.GetVersion()
 			if binary == "" {
-				c.Info("bws is not installed, so icebath downloads it now…")
+				c.Info("bws is not installed, so icebath downloads it now...")
 				if err := packagescli.Install(c, b.packages, "", bitwardenpackages.Bws); err != nil {
 					c.Failure(strs.Sentence(tui.Reason(err)))
 					c.Info("To install bws yourself, download it from https://github.com/bitwarden/sdk-sm/releases.")
@@ -227,7 +227,7 @@ func (b bitwarden) region(c *cli.Console, given, existing string) (string, bool)
 		rows = append(rows, []string{c.Paint(strs.Number(float64(i+1)), cli.Cyan), region[0], region[1]})
 	}
 	custom := len(regions) + 1
-	rows = append(rows, []string{c.Paint(strs.Number(float64(custom)), cli.Cyan), "Your own server", "The address you type next"})
+	rows = append(rows, []string{c.Paint(strs.Number(float64(custom)), cli.Cyan), "Self-hosted", "The address you type next"})
 	c.Table([]string{"Number", "Region", "Address"}, rows)
 	prompt := "  Pick a region from 1 to " + strs.Number(float64(custom))
 	if existing != "" {
@@ -390,7 +390,7 @@ func (b bitwarden) token() *cobra.Command {
 				c.Warning(oddToken)
 			}
 			if !noVerify {
-				c.Say("Checking the token with Bitwarden…")
+				c.Say("Checking the token with Bitwarden...")
 			}
 			rotated, err := b.service.Token(ctx, &bitwardenv1.TokenRequest{Token: token, Verify: !noVerify})
 			if err != nil {

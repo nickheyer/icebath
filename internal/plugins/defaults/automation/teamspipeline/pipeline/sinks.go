@@ -131,7 +131,7 @@ func richText(content string) map[string]any {
 func notion(ctx context.Context, cfg *config.Config, summary *Summary, meeting, database string, existing map[string]any) (map[string]any, error) {
 	key := strings.TrimSpace(cfg.Getenv(pipelineconfig.NotionKey))
 	if key == "" {
-		return nil, errors.New("Notion takes no summary without NOTION_API_KEY among the secrets of the profile.")
+		return nil, errors.New("Notion needs NOTION_API_KEY in the profile's secrets to receive summaries.")
 	}
 	header := map[string]string{"Authorization": "Bearer " + key, "Notion-Version": notionVersion}
 	properties := map[string]any{strs.Filled(cfg.GetString(pipelineconfig.NotionTitle), "Name"): map[string]any{
@@ -178,7 +178,7 @@ func notion(ctx context.Context, cfg *config.Config, summary *Summary, meeting, 
 func linear(ctx context.Context, cfg *config.Config, summary *Summary, meeting, team string, existing map[string]any) (map[string]any, error) {
 	key := strings.TrimSpace(cfg.Getenv(pipelineconfig.LinearKey))
 	if key == "" {
-		return nil, errors.New("Linear takes no summary without LINEAR_API_KEY among the secrets of the profile.")
+		return nil, errors.New("Linear needs LINEAR_API_KEY in the profile's secrets to receive summaries.")
 	}
 	title := summary.Title
 	if strings.TrimSpace(title) == "" {
@@ -220,13 +220,13 @@ func linear(ctx context.Context, cfg *config.Config, summary *Summary, meeting, 
 		if len(answer.Errors) > 0 {
 			reason = answer.Errors[0].Message
 		}
-		return nil, fmt.Errorf("Linear took no summary: %s", strs.Line(reason))
+		return nil, fmt.Errorf("Linear rejected the summary: %s", strs.Line(reason))
 	}
 	return map[string]any{"issue_id": found.ID, "identifier": found.Identifier, "url": found.URL}, nil
 }
 
 // Hands the summary to the places of the profile's deliveries, each once: the Teams chat app posts to teams:<chat>, any other chat app,
-// a file, a webhook; with none named, a notice of the profile's windows. What each said is noted on the job as it settles
+// a file, a webhook. With none named, a notice of the profile's windows. What each said is noted on the job as it settles
 func (p *Pipeline) deliver(ctx context.Context, cfg *config.Config, job *Job, force bool) {
 	places := strings.TrimSpace(cfg.GetString(pipelineconfig.Deliver))
 	if places == "" {
@@ -266,7 +266,7 @@ func (p *Pipeline) deliver(ctx context.Context, cfg *config.Config, job *Job, fo
 				}
 				return nil
 			}); err != nil {
-				log.Warn().Err(err).Str("job", job.ID).Str("place", place).Msg("What a place said of a Teams meeting's summary could not be kept")
+				log.Warn().Err(err).Str("job", job.ID).Str("place", place).Msg("A destination's response to a Teams meeting summary could not be saved")
 			}
 			p.tell(Happened{Kind: HappenedDelivered, Profile: cfg.Profile(), Failed: problems != ""})
 		})

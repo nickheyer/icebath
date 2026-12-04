@@ -79,7 +79,7 @@ func (a *attempt) told(step runner.Step) {
 	}
 }
 
-// Tells the hooks that the member stopped for the person, once for each prompt
+// Tells the hooks that the member stopped for the user, once for each prompt
 func (a *attempt) open(id, text string) {
 	a.mu.Lock()
 	again := a.opened == id
@@ -90,7 +90,7 @@ func (a *attempt) open(id, text string) {
 	}
 }
 
-// Queues one event of what the member does for the hooks of its profile, counted from 1 within the try; nothing when none listens
+// Queues one event of what the member does for the hooks of its profile, counted from 1 within the try. Nothing when none listens
 func (a *attempt) tell(kind, text, tool string) {
 	if !a.observed {
 		return
@@ -119,7 +119,7 @@ func choices(prompt runner.Approval) []string {
 }
 
 // Takes the approvals of a running try to the room and their answers back: the oldest prompt its session waits on is what the room
-// shows, in place of the one before, nothing once it waits on none; and an answer given in the room, from whichever icebath, is given
+// shows, in place of the one before, nothing once it waits on none. And an answer given in the room, from whichever icebath, is given
 // to the session that asked, here where it runs, and the prompt let go
 func (w *worker) asks(ctx context.Context, a *attempt) {
 	r := w.runtime
@@ -156,7 +156,7 @@ func (w *worker) asks(ctx context.Context, a *attempt) {
 	}
 }
 
-// Has the room show what the try waits on now; false when that could not be written
+// Has the room show what the try waits on now. false when that could not be written
 func (w *worker) shown(ctx context.Context, a *attempt, prompts []runner.Approval) bool {
 	if len(prompts) == 0 {
 		if a.asked == "" || w.took(ctx, a.ask(runner.Approval{ID: a.asked})) {
@@ -193,11 +193,11 @@ func (a *attempt) ask(prompt runner.Approval) room.Ask {
 		Request: prompt.ID, Command: prompt.Command, Reason: prompt.Reason, Title: prompt.Title, Choices: choices(prompt), Deadline: until}
 }
 
-// Lets go of the prompt in the room, as long as the reply of its member still waits on it for this try; false when that failed
+// Lets go of the prompt in the room, as long as the reply of its member still waits on it for this try. false when that failed
 func (w *worker) took(ctx context.Context, ask room.Ask) bool {
 	err := w.runtime.store.Unwait(ctx, ask)
 	if err != nil && !w.fenced(err) {
-		w.runtime.troubled(ctx, err, "An approval of a room could not be let go")
+		w.runtime.troubled(ctx, err, "A room approval could not be released")
 	}
 	return err == nil
 }

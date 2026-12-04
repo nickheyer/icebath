@@ -14,7 +14,7 @@ import (
 // How a group of tools stands for a profile, the one answer every page, command and message gives
 type Standing struct {
 	Group Group
-	// Its tools by the names a person reads
+	// Its tools by the names a user reads
 	Tools []Def
 	// How many of its tools there are and how many are on
 	Total, On int
@@ -22,11 +22,11 @@ type Standing struct {
 	Blocked []Blocked
 	// On, Off, or how many of how many are on, such as 3 of 4 on
 	State string
-	// How many that are on can't run, such as 1 can't run; empty for none
+	// How many that are on can't run, such as 1 can't run. Empty for none
 	Note string
 }
 
-// A tool that is on and can't run, and what it lacks in a person's words
+// A tool that is on and can't run, and what it lacks in a user's words
 type Blocked struct {
 	Tool Def
 	Why  string
@@ -102,7 +102,7 @@ func disabledSet(cfg *config.Config) map[string]bool {
 	return off
 }
 
-// Group of the title among the profile's: the one the plugins declare for it, else one of the title alone
+// Group of the title among the profile's: the one the plugins declare for it, otherwise one of the title alone
 func (t *Tools) declared(cfg *config.Config) func(title string) Group {
 	declared, profile := t.Groups(), cfg.Profile()
 	return func(title string) Group {
@@ -183,7 +183,7 @@ func place(group Group) int {
 }
 
 // What turning tools on or off came to: the tools turned, the words that named none, the groups named whose tools are turned on and off on
-// the page of their area, and what to tell the person
+// the page of their area, and what to tell the user
 type Turned struct {
 	Tools     []Def
 	Unknown   []string
@@ -241,7 +241,7 @@ func (t *Tools) Turn(cfg *config.Config, words []string, on bool) (Turned, error
 	return out, nil
 }
 
-// What a turn tells the person: the tool or how many tools were turned, the groups left to the page of their area, then the words that named
+// What a turn tells the user: the tool or how many tools were turned, the groups left to the page of their area, then the words that named
 // none
 func said(out Turned, on bool) string {
 	state := "off"
@@ -288,7 +288,7 @@ func anyList(values []string) []any {
 	return out
 }
 
-// Takes every write a person asks for of the tools that are off, so it ends in the one function that keeps them
+// Takes every write a user asks for of the tools that are off, so it ends in the one function that keeps them
 func guardDisabled(cfg *config.Config) {
 	cfg.Guard(toolsconfig.Disabled, config.Guard{Write: func(cfg *config.Config, key string, value any) (bool, error) {
 		if value == nil || key != toolsconfig.Disabled {

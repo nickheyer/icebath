@@ -42,15 +42,15 @@ const (
 	choicesFor = 24 * time.Hour
 )
 
-const hint = "You are in DingTalk. Markdown is shown: headings, bold, italic, links, lists and quotes; tables are shown as a block of " +
-	"plain text. Keep replies short. To send a file, put MEDIA:/absolute/path on a line of its own: images show in the chat and other " +
+const hint = "You are in DingTalk. Markdown is shown: headings, bold, italic, links, lists and quotes. Tables are shown as a block of " +
+	"plain text. Keep replies short. To send a file, put MEDIA:/absolute/path on its own line: images show in the chat and other " +
 	"files arrive as documents."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:         dingconfig.Name,
 		Title:        "DingTalk",
-		About:        "A robot of yours in DingTalk",
+		About:        "Your DingTalk robot",
 		VoiceFormat:  "ogg",
 		VoiceLongest: time.Minute,
 		Limit:        messageLimit,
@@ -96,7 +96,7 @@ type conversation struct {
 	Staff string `json:"staff,omitempty"`
 }
 
-// The choices under a message, which a person answers by tapping one: the tap writes the label of the choice into the chat
+// The choices under a message, which a user answers by tapping one: the tap writes the label of the choice into the chat
 type choices struct {
 	message string
 	// What each label sends back
@@ -248,7 +248,7 @@ func (r *robot) dial(ctx context.Context) (*websocket.Conn, error) {
 		return nil, fmt.Errorf("DingTalk can't be asked for a connection: %w. It is asked again after a wait.", err)
 	}
 	if opened.Endpoint == "" {
-		return nil, errors.New("DingTalk named no address for the robot's connection.")
+		return nil, errors.New("DingTalk did not return an address for the robot's connection.")
 	}
 	conn, err := wire.Dial(ctx, r.link.Env(), opened.Endpoint+"?ticket="+url.QueryEscape(opened.Ticket), nil)
 	if err != nil {
@@ -267,7 +267,7 @@ func (r *robot) listen(ctx context.Context, conn *websocket.Conn) {
 			return
 		}
 		for tries := 1; ; tries++ {
-			// A socket DingTalk asked to be opened anew, or one that held for a while, is opened again at once
+			// A socket DingTalk asked to be opened again, or one that held for a while, is opened again at once
 			wait := wire.Backoff(tries, 2*time.Minute)
 			if tries == 1 && (err == nil || time.Since(began) > time.Minute) {
 				wait = time.Second
@@ -299,7 +299,7 @@ type frame struct {
 	Data string `json:"data"`
 }
 
-// Reads one socket until it fails, nil when DingTalk asked for it to be opened anew. Every frame is answered, as DingTalk sends
+// Reads one socket until it fails, nil when DingTalk asked for it to be opened again. Every frame is answered, as DingTalk sends
 // again what it got no answer for
 func (r *robot) serve(ctx context.Context, conn *websocket.Conn) error {
 	var writing sync.Mutex
@@ -356,7 +356,7 @@ func (r *robot) serve(ctx context.Context, conn *websocket.Conn) error {
 	}
 }
 
-// A message a person wrote to the robot, as DingTalk tells of it
+// A message a user wrote to the robot, as DingTalk tells of it
 type incoming struct {
 	ID           string `json:"msgId"`
 	Type         string `json:"msgtype"`
@@ -423,7 +423,7 @@ func piece(kind string) (string, string) {
 	return gateway.Image, "image.png"
 }
 
-// Hands a message a person wrote to the host. A message that is the label of a choice that waits in the chat is the tap of that choice
+// Hands a message a user wrote to the host. A message that is the label of a choice that waits in the chat is the tap of that choice
 func (r *robot) arrived(data []byte) {
 	var m incoming
 	if json.Unmarshal(data, &m) != nil || m.Conversation == "" {
@@ -460,11 +460,11 @@ func (r *robot) arrived(data []byte) {
 			break
 		}
 		if shared := strings.TrimSpace(m.Card.Title + " " + opens(m.Card.Content)); shared != "" {
-			out.Text = "[The person shared a document: " + shared + "]"
+			out.Text = "[The user shared a document: " + shared + "]"
 		}
 	case "interactiveCard":
 		if shared := strings.TrimSpace(m.Content.Title + " " + m.Content.Action); shared != "" {
-			out.Text = "[The person shared the card of a document: " + shared + "]"
+			out.Text = "[The user shared a document card: " + shared + "]"
 		}
 	case "audio":
 		out.Files = []gateway.File{{Kind: gateway.Voice, Name: "voice.amr", Seconds: m.Content.Duration / 1000, ID: m.Content.Code}}
@@ -477,7 +477,7 @@ func (r *robot) arrived(data []byte) {
 	case "file":
 		out.Files = []gateway.File{{Kind: gateway.KindOf(m.Content.Name), Name: m.Content.Name, ID: m.Content.Code}}
 	default:
-		out.Text = "[The person sent a message of the kind " + m.Type + ", which can't be read here]"
+		out.Text = "[The user sent a " + m.Type + " message, which can't be read here]"
 	}
 	if out.Text == "" && len(out.Files) == 0 {
 		return
@@ -513,28 +513,28 @@ func (r *robot) learn(chat gateway.Chat, staff string) {
 	r.mu.Unlock()
 	if changed {
 		if err := fsx.Write(r.chatsPath(), data, 0o600); err != nil {
-			r.link.Log().Warn().Err(err).Msg("The chats of DingTalk could not be kept")
+			r.link.Log().Warn().Err(err).Msg("The DingTalk chats could not be saved")
 		}
 	}
 }
 
-// Reads the bytes of a file a person sent, which DingTalk hands out an address for by the code the message carried
+// Reads the bytes of a file a user sent, which DingTalk hands out an address for by the code the message carried
 func (r *robot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	var found struct {
 		URL string `json:"downloadUrl"`
 	}
 	if err := r.call(ctx, http.MethodPost, "/v1.0/robot/messageFiles/download", map[string]string{"downloadCode": file.ID,
 		"robotCode": r.code}, &found); err != nil {
-		return nil, fmt.Errorf("DingTalk would not hand the file out: %w.", err)
+		return nil, fmt.Errorf("DingTalk refused the file download: %w.", err)
 	}
 	if found.URL == "" {
-		return nil, errors.New("DingTalk named no address for the file.")
+		return nil, errors.New("DingTalk did not return an address for the file.")
 	}
 	body, _, err := r.link.Open(ctx, gateway.File{URL: found.URL})
 	return body, err
 }
 
-// What the robot knows of a chat: the one it heard from, else a group by its id or the person a staff id names
+// What the robot knows of a chat: the one it heard from, otherwise a group by its id or the user a staff id names
 func (r *robot) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	r.mu.Lock()
 	known, ok := r.chats[id]

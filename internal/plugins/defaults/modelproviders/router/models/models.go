@@ -21,8 +21,8 @@ import (
 // File of the profile's cache the efforts of Router's models are kept in
 const effortsCache = "router_catalog.json"
 
-// Router's catalog: its models, and the reasoning efforts each publishes, by the cache file of the profile it was read for; with when a read
-// of the efforts in the background last started for each, which runs once at a time and again a minute after one that found none
+// Router's catalog: its models, and the reasoning efforts each publishes, by the cache file of the profile it was read for. With when a
+// read of the efforts in the background last started for each, which runs once at a time and again a minute after one that found none
 type catalog struct {
 	mu      sync.Mutex
 	efforts map[string]map[string][]string
@@ -76,7 +76,7 @@ func fetch(ctx context.Context, cfg *config.Config, route provider.Route) ([]any
 	return list, ok
 }
 
-// Efforts each model of the listing publishes, empty for one that takes no reasoning; levels off the ladder left out
+// Efforts each model of the listing publishes, empty for one that takes no reasoning. Levels off the ladder left out
 func efforts(items []any) map[string][]string {
 	out := map[string][]string{}
 	for _, item := range items {
@@ -115,8 +115,8 @@ func efforts(items []any) map[string][]string {
 	return out
 }
 
-// Efforts the route's model publishes in Router's catalog, as last read: from memory, else the profile's cache, else unknown while the
-// catalog is read in the background
+// Efforts the route's model publishes in Router's catalog, as last read: from memory, otherwise the profile's cache, otherwise unknown
+// while the catalog is read in the background
 func (c *catalog) Thinking(ctx context.Context, env *models.Env) (provider.Thinking, bool) {
 	if env.Route.Spec != routerconfig.Name || strings.TrimSpace(env.Route.Model) == "" {
 		return provider.Thinking{}, false
@@ -142,7 +142,7 @@ func (c *catalog) Thinking(ctx context.Context, env *models.Env) (provider.Think
 	return provider.Thinking{Takes: len(levels) > 0, Efforts: slices.Clone(levels), Known: true}, true
 }
 
-// Reads Router's catalog in the background for the profile, keeping its efforts in memory and in the profile's cache; once at a time, and
+// Reads Router's catalog in the background for the profile, keeping its efforts in memory and in the profile's cache. Once at a time, and
 // again only a minute after a read that found none
 func (c *catalog) warm(ctx context.Context, cfg *config.Config, route provider.Route, path string) {
 	c.mu.Lock()

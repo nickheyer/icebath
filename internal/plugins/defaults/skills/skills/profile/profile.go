@@ -47,7 +47,7 @@ func (s seeder) Use(name string) error {
 	return s.registry.Scope(cfg, "").Seed(context.Background())
 }
 
-// Seeds the bundled skills of a fresh profile, a clone having copied those of its source; a seeding that failed is a warning of the create,
+// Seeds the bundled skills of a fresh profile, a clone having copied those of its source. A seeding that failed is a warning of the create,
 // since the bundled skills are seeded again the next time the profile is used
 func (s seeder) Seed(making profile.Making) ([]string, error) {
 	if making.Source != "" {

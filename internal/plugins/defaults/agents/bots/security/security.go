@@ -34,8 +34,8 @@ func (c checks) unguarded(_ context.Context, cfg *config.Config) ([]security.Fin
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.Medium, Title: "Other bots can have @" + bot.Handle + " run commands nobody approves",
-		About: "The profile is a bot, so every other bot of this icebath and every icebath that holds a key of it may message it, and " +
-			"its approvals are off, so what such a message asks it to run runs at once.",
+		About: "The profile is a bot, so every other local bot and every icebath with its key may message it, and " +
+			"its approvals are off, so commands requested in those messages run immediately.",
 		Fix: "Turn approvals back on for the profile in /settings, or take it off the roster with /bots remove " + bot.Handle + "."}}, nil
 }
 
@@ -47,7 +47,7 @@ func (c checks) loops(_ context.Context, cfg *config.Config) ([]security.Finding
 	}
 	return []security.Finding{{Severity: security.Low, Title: "The loop guard of @" + bot.Handle + " is off",
 		About: "Bots that keep answering each other can keep it busy, and spend its model's credit, without end.",
-		Fix:   "Turn on Loop guard under Bots in /settings.", Repairs: "Turns on the loop guard of the profile.",
+		Fix:   "Turn on Loop guard under Bots in /settings.", Repairs: "Turns on the profile's loop guard.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(botsconfig.LoopGuard, true); err != nil {
 				return "", err

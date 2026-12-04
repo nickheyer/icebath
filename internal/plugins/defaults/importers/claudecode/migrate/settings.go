@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Your instructions of every session and your rules, as the agent's notes; a rule that holds for some files alone said so
+// Your instructions of every session and your rules, as the agent's notes. A rule that holds for some files alone said so
 func (r *reading) memory() {
 	path := filepath.Join(r.root, "CLAUDE.md")
 	if text, err := migrate.ReadText(path); err == nil {
@@ -76,7 +76,7 @@ func (r *reading) env() map[string]string {
 }
 
 // Tells which provider its model goes through: Bedrock or Vertex when its settings turn them on, an endpoint of its own when they give
-// one, else Anthropic
+// one, otherwise Anthropic
 func (r *reading) provider() string {
 	env := r.env()
 	switch {
@@ -91,7 +91,7 @@ func (r *reading) provider() string {
 }
 
 // Reads the model it answered with, a short name such as opus read as the newest of its family, and how hard it thought: the budget of
-// its thinking, else thinking always on
+// its thinking, otherwise thinking always on
 func (r *reading) model() {
 	env := r.env()
 	name, from := migrate.Text(r.settings["model"]), r.from("model")
@@ -263,7 +263,7 @@ func domain(rule string) (string, bool) {
 }
 
 // Rules of the commands it ran without asking and of those it never ran, the sites it never fetched as the web blocklist, rules of MCP
-// servers and tools with the servers; what it asked before running, which icebath asks too, said
+// servers and tools with the servers. What it asked before running, which icebath asks too, said
 func (r *reading) permissions() {
 	permissions := migrate.Table(r.settings, "permissions")
 	var other, asked []string
@@ -322,7 +322,7 @@ func (r *reading) permissions() {
 	}
 }
 
-// Its permission mode as the approval mode: every command at once when it skipped asking, else asking before risky commands; its plan
+// Its permission mode as the approval mode: every command at once when it skipped asking, otherwise asking before risky commands. Its plan
 // mode, which only reads, has no mode here
 func (r *reading) approvals() {
 	mode := migrate.Text(migrate.Table(r.settings, "permissions")["defaultMode"])
@@ -404,7 +404,7 @@ func short(digest string) string {
 }
 
 // Reads the hooks of a table of them, as Claude Code's settings and its plugins write them: each event a list of matchers, each with its
-// hooks; for a plugin's, nil for your own, the plugin's folders in place of the variables that name them and its name in the key of each
+// hooks. For a plugin's, nil for your own, the plugin's folders in place of the variables that name them and its name in the key of each
 func (r *reading) hooks(holder map[string]any, from, option string, plugin *installed) {
 	table := migrate.Table(holder, "hooks")
 	if len(table) == 0 {

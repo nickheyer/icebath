@@ -39,7 +39,7 @@ func Aside(program string) []string {
 	return found
 }
 
-// Removes the programs moved aside beside the program that no process runs any more, which the system then lets go; those removed
+// Removes the programs moved aside beside the program that no process runs any more, which the system then lets go. Those removed
 func Sweep(program string) []string {
 	var removed []string
 	for _, path := range Aside(program) {

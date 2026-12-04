@@ -10,7 +10,7 @@ func defaultReasoning(*provider.Call) provider.Ask {
 	return *provider.Effort("high")
 }
 
-// Effort at the top clamped onto low, medium and high, high when unasked; nothing when thinking is off
+// Effort at the top clamped onto low, medium and high, high when unasked. Nothing when thinking is off
 func shape(call *provider.Call) (map[string]any, map[string]any) {
 	if !call.Ask.Set || call.Ask.Off {
 		return nil, nil

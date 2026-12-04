@@ -81,7 +81,7 @@ func (s *Session) Busy() bool {
 	return s.Emu.AltScreen() || s.Emu.Running() || len(Descendants(s.Pid())) > 0
 }
 
-// Working directory of the program, what it announced over OSC 7, else what the kernel reports
+// Working directory of the program, what it announced over OSC 7, otherwise what the kernel reports
 func (s *Session) Cwd() string {
 	if dir := s.Emu.Cwd(); dir != "" {
 		return dir

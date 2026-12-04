@@ -63,7 +63,7 @@ func (c *compressor) headSize(messages []*sessionsv1.Message) int {
 	return min(c.s.protectFirst, len(messages))
 }
 
-// Newest message of the person at or after the head, -1 when there is none
+// Newest message of the user at or after the head, -1 when there is none
 func lastUser(messages []*sessionsv1.Message, headEnd int) int {
 	for i := len(messages) - 1; i >= max(headEnd, 0); i-- {
 		if contexts.RealUser(messages[i]) {
@@ -73,7 +73,7 @@ func lastUser(messages []*sessionsv1.Message, headEnd int) int {
 	return -1
 }
 
-// Newest reply at or after the head that says something, else the newest reply, summaries left out; -1 when there is none
+// Newest reply at or after the head that says something, otherwise the newest reply, summaries left out; -1 when there is none
 func lastReply(messages []*sessionsv1.Message, headEnd int) int {
 	found := -1
 	for i := len(messages) - 1; i >= max(headEnd, 0); i-- {
@@ -91,7 +91,7 @@ func lastReply(messages []*sessionsv1.Message, headEnd int) int {
 	return found
 }
 
-// Index after the person's message at the index, the reply to it and that reply's tool results
+// Index after the user's message at the index, the reply to it and that reply's tool results
 func pairEnd(messages []*sessionsv1.Message, user int) int {
 	i := user + 1
 	if i >= len(messages) || !isAssistant(messages[i]) {
@@ -112,7 +112,7 @@ func (c *compressor) keepReply(messages []*sessionsv1.Message, cut, headEnd int)
 	return max(moved, headEnd+1)
 }
 
-// Cut moved so the newest message of the person stays in the tail, pushed past its reply when the head would split them
+// Cut moved so the newest message of the user stays in the tail, pushed past its reply when the head would split them
 func (c *compressor) keepUser(messages []*sessionsv1.Message, cut, headEnd int) int {
 	last := lastUser(messages, headEnd)
 	if last < 0 || last >= cut {
@@ -129,7 +129,7 @@ func (c *compressor) keepUser(messages []*sessionsv1.Message, cut, headEnd int) 
 	return last
 }
 
-// Cut moved so the newest n messages of the person stay in the tail
+// Cut moved so the newest n messages of the user stay in the tail
 func (c *compressor) keepUsers(messages []*sessionsv1.Message, cut, headEnd, n int) int {
 	if n <= 1 {
 		return c.keepUser(messages, cut, headEnd)
@@ -178,13 +178,14 @@ func (c *compressor) counter() contexts.Counter {
 	return held.counter
 }
 
-// Tokens of messages as the provider is sent them, counted with the main model's own tokenizer where the counter has it, else estimated
+// Tokens of messages as the provider is sent them, counted with the main model's own tokenizer where the counter has it, otherwise
+// estimated
 func (c *compressor) messageTokens(messages []*sessionsv1.Message) int {
 	n, _ := contexts.Count(c.counter(), messages)
 	return n
 }
 
-// Tokens of a text, counted with the main model's own tokenizer where the counter has it, else estimated
+// Tokens of a text, counted with the main model's own tokenizer where the counter has it, otherwise estimated
 func (c *compressor) textTokens(text string) int {
 	if counter := c.counter(); counter != nil {
 		if n, exact := counter.Text(text); exact {
@@ -272,7 +273,7 @@ func (c *compressor) softCeiling(budget int) int {
 	return max(ceiling, budget)
 }
 
-// Walks back from the newest message adding prices until the ceiling: the first index kept and what was counted; with cutAtBreak the
+// Walks back from the newest message adding prices until the ceiling: the first index kept and what was counted. With cutAtBreak the
 // index that broke the ceiling
 func walk(messages []*sessionsv1.Message, headEnd, ceiling, minTail int, cutAtBreak bool, price func(int) int) (int, int) {
 	n := len(messages)
@@ -292,7 +293,7 @@ func walk(messages []*sessionsv1.Message, headEnd, ceiling, minTail int, cutAtBr
 }
 
 // First index of the protected tail: a walk back under the token budget, aligned so no tool round is split, holding the newest message
-// of the person and the newest reply, and the newest few messages of the person when asked; a turn too large for the tail may be split
+// of the user and the newest reply, and the newest few messages of the user when asked. A turn too large for the tail may be split
 // at a tool round when allowed
 func (c *compressor) tailCut(messages []*sessionsv1.Message, headEnd, budget int, allowSplit bool) int {
 	n := len(messages)
@@ -364,7 +365,7 @@ func callsBetween(messages []*sessionsv1.Message, lo, hi int) bool {
 	return false
 }
 
-// Bounds of the middle to summarise: past the head, up to the tail, a reply or tool round before the newest message of the person moved
+// Bounds of the middle to summarise: past the head, up to the tail, a reply or tool round before the newest message of the user moved
 // out of the middle's last place so that message is not merged into the summary
 func (c *compressor) middle(messages []*sessionsv1.Message) (int, int) {
 	start := alignForward(messages, c.headSize(messages))
@@ -385,7 +386,7 @@ func (c *compressor) middle(messages []*sessionsv1.Message) (int, int) {
 	return start, end
 }
 
-// Blank messages of the person right after their newest one, dropped when a reply follows them
+// Blank messages of the user right after their newest one, dropped when a reply follows them
 func dropBlankEchoes(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	user := lastUser(messages, 0)
 	if user < 0 {

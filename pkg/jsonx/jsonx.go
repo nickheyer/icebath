@@ -219,7 +219,7 @@ func (w *writer) value(v any) error {
 		w.text(x)
 	case json.Number:
 		if _, err := strconv.ParseFloat(string(x), 64); err != nil {
-			return errors.New("jsonx: " + strconv.Quote(string(x)) + " is no number")
+			return errors.New("jsonx: " + strconv.Quote(string(x)) + " is not a number")
 		}
 		w.b.WriteString(string(x))
 	case int:

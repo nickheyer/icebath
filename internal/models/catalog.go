@@ -206,8 +206,8 @@ const (
 )
 
 // Models the route's provider offers, kept on disk for the credential it was read with: a fresh copy as it is, a stale one while a refresh
-// runs in the background, else read now. Refresh reads it now whatever is kept. Two callers that read the same list at once read it once,
-// and a read that gave no models stands a minute, so the callers after it in that minute do not ask the provider again
+// runs in the background, otherwise read now. Refresh reads it now whatever is kept. Two callers that read the same list at once read it
+// once, and a read that gave no models stands a minute, so the callers after it in that minute do not ask the provider again
 func (m *Models) Catalog(ctx context.Context, cfg *config.Config, route provider.Route, refresh bool) Catalog {
 	s := m.of(cfg)
 	key, fp := route.Provider, catalogPrint(route)
@@ -316,8 +316,9 @@ func (s *state) keepCatalog(key, fp string, catalog Catalog) {
 	}
 }
 
-// Models the route's provider offers now: what its plugin makes of them, else what it lists merged with its curated models, else the
-// curated ones with what models.dev knows of the kind and why the provider listed none, as its requests met it; generation models left out
+// Models the route's provider offers now: what its plugin makes of them, otherwise what it lists merged with its curated models, otherwise
+// the curated ones with what models.dev knows of the kind and why the provider listed none, as its requests met it. Generation models left
+// out
 func (m *Models) live(ctx context.Context, cfg *config.Config, route provider.Route, refresh bool) Catalog {
 	spec := m.Spec(route)
 	unlisted := &Unlisted{}
@@ -387,9 +388,9 @@ func delisted(spec provider.Spec, ids []string) []string {
 	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(spec.Delisted, strings.ToLower(id)) })
 }
 
-// Model the provider uses when nothing names one, the one rule every screen and every route takes: the one its settings write, else the
-// one its kind starts with, else the online catalog's default for its kind, else its kind's catalog default, else the first model its kind
-// curates
+// Model the provider uses when nothing names one, the one rule every screen and every route takes: the one its settings write, otherwise
+// the one its kind starts with, otherwise the online catalog's default for its kind, otherwise its kind's catalog default, otherwise the
+// first model its kind curates
 func (m *Models) DefaultModel(cfg *config.Config, instance provider.Instance) string {
 	spec := instance.Spec
 	if model := strings.TrimSpace(spec.DefaultModel); model != "" {

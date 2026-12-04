@@ -14,33 +14,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The words of /doctor as a session or a chat app runs them, answered in text a person reads
+// The words of /doctor as a session or a chat app runs them, answered in text a user reads
 type Verbs struct {
 	doctor *doctor.Doctor
 }
 
 // What /doctor takes
-const Usage = "[fix|live|offline|all|list] [area|check…] | fix <finding> | dismiss <finding> | restore <finding> | help"
+const Usage = "[fix|live|offline|all|list] [area|check...] | fix <finding> | dismiss <finding> | restore <finding> | help"
 
 // What /doctor help answers
 const guide = "**/doctor** — diagnose and repair your icebath installation.\n" +
 	"\n" +
 	"  `/doctor`                    Run checks and show problems with suggested fixes\n" +
-	"  `/doctor <area|check>…`      Run selected checks, such as models, cron or sessions.store\n" +
+	"  `/doctor <area|check>...`      Run selected checks, such as models, cron or sessions.store\n" +
 	"  `/doctor fix`                Apply available repairs, then check again\n" +
 	"  `/doctor fix <finding>`      Repair a finding by its report ID, such as sessions.store/index\n" +
 	"  `/doctor live`               Include live calls, such as a short reply from each fallback model\n" +
 	"  `/doctor offline`            Skip network checks\n" +
 	"  `/doctor all`                Include successful checks in the report\n" +
 	"  `/doctor list`               List checks without running them\n" +
-	"  `/doctor dismiss <finding>` Exclude an accepted finding from the count; restore includes it again\n" +
+	"  `/doctor dismiss <finding>` Exclude an accepted finding from the count (restore undoes it)\n" +
 	"\n" +
 	"Areas: %s."
 
 // Marks of the statuses in a report of text
 var marks = map[doctor.Status]string{doctor.Good: "✓", doctor.Note: "·", doctor.Warn: "⚠", doctor.Fail: "✗"}
 
-// Runs the words after /doctor on the profile of the settings; what they answered, or an error the person reads
+// Runs the words after /doctor on the profile of the settings. What they answered, or an error the user reads
 func (v *Verbs) Run(ctx context.Context, cfg *config.Config, line string) (string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -63,7 +63,7 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, line string) (strin
 		return fmt.Sprintf(guide, strings.Join(areas, ", ")), nil
 	case first == "dismiss" || first == "restore":
 		if len(given.Words) != 2 {
-			return "", slash.Wrong("doctor", Usage, "Name the one finding as the report names it, such as sessions.store/index.")
+			return "", slash.Wrong("doctor", Usage, "Give one finding the way the report lists it, such as sessions.store/index.")
 		}
 		ref := given.Words[1]
 		if err := v.doctor.Dismiss(cfg, ref, first == "restore"); err != nil {
@@ -95,12 +95,12 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, line string) (strin
 			ask.Only = append(ask.Only, word)
 		}
 	}
-	// A finding named with fix is repaired alone; named without it, its check runs
+	// A finding named with fix is repaired alone. Named without it, its check runs
 	switch {
 	case ask.Repair && len(refs) == 1 && len(ask.Only) == 0:
 		ask.Finding = refs[0]
 	case ask.Repair && len(refs) > 0:
-		return "", slash.Wrong("doctor", Usage, "Repair one finding at a time, or every one with /doctor fix alone.")
+		return "", slash.Wrong("doctor", Usage, "Repair one finding at a time, or run /doctor fix with no finding to repair all.")
 	default:
 		for _, ref := range refs {
 			name, _, _ := strings.Cut(ref, "/")
@@ -125,7 +125,7 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, line string) (strin
 // The checks of a plan by area, each with its name, as /doctor list answers them
 func listed(plan []doctor.Check) string {
 	if len(plan) == 0 {
-		return "No check of the doctor matches."
+		return "No doctor check matches."
 	}
 	var out strings.Builder
 	area := doctor.Area("")
@@ -146,8 +146,8 @@ func listed(plan []doctor.Check) string {
 	return strings.TrimSpace(out.String())
 }
 
-// The report of a run as text a person reads, the results in the order of the report: each area with the findings that are not fine, those
-// that are counted beside them, and every finding when every is set; then what to do. The profile is named when it is not the default
+// The report of a run as text a user reads, the results in the order of the report: each area with the findings that are not fine, those
+// that are counted beside them, and every finding when every is set. Then what to do. The profile is named when it is not the default
 func report(profile string, ask doctor.Ask, results []doctor.Result, summary doctor.Summary, every bool) string {
 	slices.SortStableFunc(results, func(a, b doctor.Result) int { return order(a.Check, b.Check) })
 	var out strings.Builder
@@ -207,7 +207,7 @@ func report(profile string, ask doctor.Ask, results []doctor.Result, summary doc
 	}
 	flush()
 	if len(results) == 0 {
-		out.WriteString("\nNo check of the doctor matches.\n")
+		out.WriteString("\nNo doctor check matches.\n")
 	}
 	if len(summary.Fixes) > 0 {
 		out.WriteString("\n**What to do**\n")
@@ -224,7 +224,7 @@ func report(profile string, ask doctor.Ask, results []doctor.Result, summary doc
 		out.WriteString("\nEverything checked is fine.\n")
 	}
 	if !ask.Live {
-		out.WriteString("Live checks make real calls, such as a short reply of each model: /doctor live\n")
+		out.WriteString("Live checks make real calls, such as a short reply from each model: /doctor live\n")
 	}
 	return strings.TrimSpace(out.String())
 }

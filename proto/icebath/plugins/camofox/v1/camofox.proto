@@ -21,7 +21,7 @@ message StatusResponse {
   // How the sessions pick their Camofox user
   string identity = 2;
   bool reachable = 3;
-  // Address a person watches the browser at, empty when the server shows none
+  // Address a user watches the browser at, empty when the server shows none
   string vnc = 4;
 }
 

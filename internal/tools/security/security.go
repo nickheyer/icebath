@@ -20,7 +20,7 @@ type checks struct {
 }
 
 // What the agent's tools let out or run that they should not: keys left in what they show the model, folders so wide that the code
-// checkers run the programs of any project in them, and tools that run code while a person turned the terminal off
+// checkers run the programs of any project in them, and tools that run code while a user turned the terminal off
 func Register(host *security.Security, tl *tools.Tools) {
 	host.Register(checks{tools: tl})
 }
@@ -51,7 +51,7 @@ func looksRunning(def tools.Def) bool {
 	return running.MatchString(description)
 }
 
-// Tools that run code the agent writes while a person turned every tool that runs commands off: one that says it runs code is held back
+// Tools that run code the agent writes while a user turned every tool that runs commands off: one that says it runs code is held back
 // now and offered again unasked the moment the terminal is turned on, and one of an MCP server or an extension that looks like it runs
 // commands and does not say so is offered as it is, so the agent runs commands through it with the terminal off
 func (c checks) code(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
@@ -99,10 +99,10 @@ func redact(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if cfg.GetBool(toolsconfig.RedactSecrets) {
 		return nil, nil
 	}
-	finding := security.Finding{Severity: security.Medium, Title: "Keys in what the tools read go to the model as they are",
-		About: "Redact is off, so a key in a file, a command's output or a page the agent reads is sent to the provider of the model, kept " +
+	finding := security.Finding{Severity: security.Medium, Title: "Keys in tool output are sent to the model unmasked",
+		About: "Redact is off, so a key in a file, a command's output or a web page is sent to the model's provider, stored " +
 			"in the transcript and may be repeated in a reply or a chat.",
-		Fix: "Turn Redact on in the settings of the tools."}
+		Fix: "Turn Redact on in the tools settings."}
 	_, setting, _ := cfg.Setting(toolsconfig.RedactSecrets)
 	if source, variable := cfg.Source(setting); source == config.FromEnvironment {
 		finding.Fix = "Take " + variable + " out of the environment icebath starts in, or set it to true."
@@ -136,10 +136,10 @@ func trusted(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 	if len(wide) == 0 {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "Code checkers run the programs of every project in " + strings.Join(wide, ", "),
-		About: "Trusted in the settings of the tools holds a folder as wide as your home folder or a whole drive, so the programs any " +
-			"project there names, one you only downloaded too, run when the agent checks its code.",
-		Fix:     "Trust the folders of your own projects one by one in Trusted.",
+	return []security.Finding{{Severity: security.Medium, Title: "Code checkers run programs from every project in " + strings.Join(wide, ", "),
+		About: "Trusted in the tools settings includes a folder as broad as your home folder or a whole drive, so the programs that any " +
+			"project there configures, even a project you only downloaded, run when the agent checks its code.",
+		Fix:     "List each project folder separately in Trusted.",
 		Repairs: "Takes " + strings.Join(wide, ", ") + " out of Trusted.",
 		Repair: func(context.Context) (string, error) {
 			kept := slices.DeleteFunc(slices.Clone(listed), func(folder string) bool { return slices.Contains(wide, folder) })

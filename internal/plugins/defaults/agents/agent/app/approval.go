@@ -26,8 +26,8 @@ var approvalKeys = []keys.Action{
 	{ID: "agent.deny", Context: approvalContext, Label: "deny", Doc: "Deny this command", Default: []string{"n"}},
 	{ID: "agent.approve.session", Context: approvalContext, Label: "allow session", Doc: "Allow commands like this for the rest of the session", Default: []string{"s"}},
 	{ID: "agent.approve.always", Context: approvalContext, Label: "always allow", Doc: "Allow commands like this from now on, without asking", Default: []string{"a"}},
-	{ID: "agent.approval.page", Context: approvalContext, Label: "expand", Doc: "Show the next page of a long command, then the first again", Default: []string{"v", "V"}},
-	{ID: "agent.approval.top", Context: approvalContext, Label: "top", Doc: "Show the first page of a long command", Default: []string{"g", "home"}, Quiet: true},
+	{ID: "agent.approval.page", Context: approvalContext, Label: "expand", Doc: "Page through a long command", Default: []string{"v", "V"}},
+	{ID: "agent.approval.top", Context: approvalContext, Label: "top", Doc: "Jump to a long command's first page", Default: []string{"g", "home"}, Quiet: true},
 	{ID: "agent.approval.down", Context: approvalContext, Label: "move down", Doc: "Move to the next answer", Default: []string{"j"}, Quiet: true},
 	{ID: "agent.approval.up", Context: approvalContext, Label: "move up", Doc: "Move to the answer before", Default: []string{"k"}, Quiet: true},
 	{ID: "agent.approval.scroll.down", Context: approvalContext, Label: "scroll down", Doc: "Scroll the session behind the question down a page", Default: []string{"pgdown"}, Quiet: true},
@@ -354,7 +354,7 @@ func (c *chat) ask() tea.Cmd {
 	return tea.Batch(append(cmds, c.kit.WM.Attach(c, c.sheet))...)
 }
 
-// Moves to the prompt to deny the command shown and tell the agent what to do instead; sending the words denies, an empty prompt comes back
+// Moves to the prompt to deny the command shown and tell the agent what to do instead. Sending the words denies, an empty prompt comes back
 func (c *chat) reply() tea.Cmd {
 	sheet := c.sheet
 	if sheet == nil {
@@ -395,7 +395,7 @@ func (c *chat) decide(request string, scope agentv1.ApprovalScope, reason string
 	})
 }
 
-// Asks in the window before a command that deletes or resets something, unless confirmations are off, then runs it; a cancel says so
+// Asks in the window before a command that deletes or resets something, unless confirmations are off, then runs it. A cancel says so
 func (c *chat) confirm(command, detail string, then func() tea.Cmd) tea.Cmd {
 	if c.readOnly() {
 		return nil

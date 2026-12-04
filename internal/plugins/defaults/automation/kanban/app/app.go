@@ -62,7 +62,7 @@ var kanbanKeys = []keys.Action{
 	{ID: "kanban.archived", Context: boardContext, Label: "archived", Doc: "Show or hide the archived tasks", Default: []string{"tab"}},
 	{ID: "kanban.events", Context: boardContext, Label: "events", Doc: "Follow the board's events as they happen", Default: []string{"w"}},
 	{ID: "kanban.done", Context: boardContext, Label: "done", Doc: "Mark the selected task done, or reopen it", Default: []string{"d"}},
-	{ID: "kanban.session", Context: boardContext, Label: "session", Doc: "Open the worker session of the selected task", Default: []string{"s"}},
+	{ID: "kanban.session", Context: boardContext, Label: "session", Doc: "Open the selected task's worker session", Default: []string{"s"}},
 }
 
 type screens struct{}
@@ -93,7 +93,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// Session of the window in front as the screen opens, which follows the tasks made from it; empty when no window is open
+// Session of the window in front as the screen opens, which follows the tasks made from it. Empty when no window is open
 func front(kit *tui.Kit) string {
 	if sessions := kit.Sessions(); len(sessions) > 0 {
 		return sessions[0]
@@ -109,7 +109,7 @@ type page struct {
 	skills skillsv1connect.SkillsServiceClient
 	// Profile the screen was opened on, the one in use when empty
 	profile string
-	// Session of the window in front as the screen opened, which follows the tasks made here; empty for none
+	// Session of the window in front as the screen opened, which follows the tasks made here. Empty for none
 	chat string
 	hub  *cards.Hub
 	list *cards.List
@@ -117,7 +117,7 @@ type page struct {
 	board string
 	view  *kanbanv1.TasksResponse
 	// Tasks in the order the list shows them, each column's under its heading, the heading of each and what a search reads of each besides
-	// its cells; the look the headings were made in, and the count of the times the tasks were put in order
+	// its cells. The look the headings were made in, and the count of the times the tasks were put in order
 	rows     []*kanbanv1.Row
 	groups   []string
 	words    []string
@@ -283,7 +283,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Reads the board again as the person asked, saying so along the bottom until the newest read asked answers
+// Reads the board again as the user asked, saying so along the bottom until the newest read asked answers
 func (p *page) reread() tea.Cmd {
 	p.hub.Busy("Reading the board...")
 	asked := 0
@@ -320,7 +320,7 @@ func (p *page) tick() tea.Cmd {
 				return p.tick()
 			}
 			cmds := []tea.Cmd{p.tick()}
-			// The board is read while it is the view on top; one covered by another view is read once it is back on top
+			// The board is read while it is the view on top. One covered by another view is read once it is back on top
 			if p.hub.Top() == wm.Card(p.list) {
 				cmds = append(cmds, p.load(nil))
 			} else {
@@ -347,7 +347,7 @@ func (p *page) columns() []*kanbanv1.Column {
 }
 
 // Puts the tasks under their columns in board order, the highest priority first as the service lists them, and a task of a status no
-// column names after them under its status; the heading of each and what a search reads of each made once here, in the look of now
+// column names after them under its status. The heading of each and what a search reads of each made once here, in the look of now
 func (p *page) order() {
 	tasks := p.view.GetTasks()
 	known := map[string]bool{}
@@ -388,8 +388,8 @@ func (p *page) made() [][]string {
 }
 
 // Rows of a list as last made and what they were made from: the generation of what they show and the look. Rows that tell how long ago
-// something was are made again once a second; rows made again that read as before are handed back as the rows made before, so the list
-// finds nothing changed, until the minute turns, when they go anew so the lines under the list that tell the time are asked for again
+// something was are made again once a second. Rows made again that read as before are handed back as the rows made before, so the list
+// finds nothing changed, until the minute turns, when they go again so the lines under the list that tell the time are asked for again
 type table struct {
 	ok   bool
 	gen  int
@@ -448,7 +448,7 @@ func (p *page) taught(read *kanbanv1.TaskResponse) {
 	}
 }
 
-// Done or reopen, whichever a task of the status can make, as the screen learned its moves; empty when it can make neither or the moves
+// Done or reopen, whichever a task of the status can make, as the screen learned its moves. Empty when it can make neither or the moves
 // are not learned yet
 func (p *page) toggled(status string) string {
 	if move := toggleOf(p.moves[status]); move != nil {
@@ -457,7 +457,7 @@ func (p *page) toggled(status string) string {
 	return ""
 }
 
-// The move to done or the reopen, whichever of the moves offers; nil for neither
+// The move to done or the reopen, whichever of the moves offers. nil for neither
 func toggleOf(moves []*kanbanv1.Move) *kanbanv1.Move {
 	for _, verb := range []string{complete, reopen} {
 		if at := slices.IndexFunc(moves, func(move *kanbanv1.Move) bool { return move.GetVerb() == verb }); at >= 0 {
@@ -554,7 +554,7 @@ func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	return stamp.AsTime()
 }
 
-// How long ago a time was, short: minutes, hours or days; empty for none
+// How long ago a time was, short: minutes, hours or days. Empty for none
 func ago(stamp *timestamppb.Timestamp) string {
 	at := timeOf(stamp)
 	if at.IsZero() {
@@ -604,7 +604,7 @@ func (p *page) mark(task *kanbanv1.Row) string {
 }
 
 // Lines that say what a task is: its title with its column and id, who takes it and how, who made it and when, how many tasks it waits on
-// and how many wait on it, its details, its result and its last error; the details cut short and the links left to the rows where the lines
+// and how many wait on it, its details, its result and its last error. The details cut short and the links left to the rows where the lines
 // lead a page of their own
 func (p *page) about(task *kanbanv1.Row, short bool) []string {
 	t := p.kit.Env.Theme
@@ -662,9 +662,9 @@ func (p *page) about(task *kanbanv1.Row, short bool) []string {
 	switch {
 	case task.GetStatus() != running:
 	case task.GetHere():
-		lines = append(lines, render.Cool("A worker of this icebath works on it.", t))
+		lines = append(lines, render.Cool("A worker in this icebath is working on it.", t))
 	case task.GetLive():
-		lines = append(lines, render.Cool("A worker of another icebath of this computer works on it.", t))
+		lines = append(lines, render.Cool("A worker in another icebath on this computer is working on it.", t))
 	default:
 		lines = append(lines, render.Warm("No worker holds it now. The board puts it back once it passes over it again.", t))
 	}
@@ -727,7 +727,7 @@ func (p *page) read(id string, then func(read *kanbanv1.TaskResponse) tea.Cmd) t
 }
 
 // Changes a task through the call, saying what goes on meanwhile and then what was done, as said makes it of the task as it is now, with
-// what more the board said of it, back on the view given; the board is read again and every page of the task shows it as it is now
+// what more the board said of it, back on the view given. The board is read again and every page of the task shows it as it is now
 func (p *page) change(on wm.Card, busy string, call func() (*kanbanv1.TaskResponse, error),
 	said func(changed *kanbanv1.TaskResponse) string) tea.Cmd {
 	p.hub.Busy(busy)

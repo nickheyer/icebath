@@ -19,7 +19,7 @@ service MeetService {
   rpc Calls(NodeRequest) returns (CallsResponse);
   // Opens the bot's own browser at Google's sign-in page for a person to sign in to the account the bot joins as
   rpc SignIn(ProfileRequest) returns (SignInResponse);
-  // Closes the browser a person signed in with, noting whether it holds a Google sign-in now
+  // Closes the browser a user signed in with, noting whether it holds a Google sign-in now
   rpc SignedIn(ProfileRequest) returns (SignInResponse);
   // Forgets the Google sign-in of the bot, which joins as a guest from then on
   rpc SignOut(ProfileRequest) returns (SignInResponse);
@@ -58,7 +58,7 @@ message JoinRequest {
   string mode = 4;
   // Name the bot joins under, the setting when empty
   string name = 5;
-  // Longest the bot stays, such as 30m; none for no limit, the setting when empty
+  // Longest the bot stays, such as 30m. None for no limit, the setting when empty
   string duration = 6;
   // The window of the bot's browser shows, and a summary is made, the settings when unset
   optional bool headed = 7;
@@ -80,7 +80,7 @@ message TranscriptRequest {
   string node = 2;
   // Call to read, the current or last one when empty
   string id = 3;
-  // Only the last lines, this many; every line when zero
+  // Only the last lines, this many. Every line when zero
   int32 last = 4;
 }
 
@@ -161,7 +161,7 @@ message Standing {
   bool launches = 5;
   // What keeps this computer from giving the bot a virtual microphone, empty when nothing does
   string device_missing = 6;
-  // Words for the person when nothing of this computer drives calls now, empty when something does
+  // Words for the user when nothing of this computer drives calls now, empty when something does
   string unserved = 7;
   // This icebath drives the profile's call now
   bool driving = 8;

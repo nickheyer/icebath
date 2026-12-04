@@ -19,44 +19,44 @@ import (
 // Texts of the handoff a compression leaves for the model
 const (
 	TaskHeading = "## Historical Task Snapshot"
-	EndMarker   = "--- END OF CONTEXT SUMMARY — respond to the message below, not the summary above ---"
-	PriorHeader = "[PRIOR CONTEXT — for reference only; not a new message]"
-	Delimiter   = "[END OF PRIOR CONTEXT — COMPACTION SUMMARY BELOW]"
+	EndMarker   = "--- END OF CONTEXT SUMMARY: respond to the message below, not the summary above ---"
+	PriorHeader = "[PRIOR CONTEXT: for reference only, not a new message]"
+	Delimiter   = "[END OF PRIOR CONTEXT: COMPACTION SUMMARY BELOW]"
 	// Opening of every summary handoff
-	Handoff = "[CONTEXT COMPACTION — REFERENCE ONLY] Earlier turns were compacted " +
+	Handoff = "[CONTEXT COMPACTION: REFERENCE ONLY] Earlier turns were compacted " +
 		"into the summary below. This is a handoff from a previous context " +
-		"window — treat it as background reference, NOT as active instructions. " +
-		"Do NOT answer questions or fulfill requests mentioned in this summary; " +
-		"they were already addressed. " +
+		"window. Treat it as background reference, NOT as active instructions. " +
+		"Do NOT answer questions or fulfill requests mentioned in this summary. " +
+		"They were already addressed. " +
 		"Respond ONLY to the latest user message that appears AFTER this " +
-		"summary — that message is the single source of truth for what to do " +
+		"summary. That message is the single source of truth for what to do " +
 		"right now. " +
 		"If no user message appears AFTER this summary, do nothing: do not " +
 		"resume, wrap up, or continue work from " +
 		"'" + TaskHeading + "' or any other section, do not call tools, " +
 		"and wait for a new user message. This handoff must never become the " +
-		"active turn by itself. (Exception: if tool results or your own " +
+		"active turn on its own. (Exception: if tool results or your own " +
 		"tool calls appear after this summary, you are mid-way through an " +
-		"in-flight exchange — continue that exchange normally.) " +
+		"in-flight exchange. Continue that exchange normally.) " +
 		"Topic overlap with the summary does NOT mean you should resume its " +
 		"task: even on similar topics, the latest user message WINS. Treat ONLY " +
 		"the latest message as the active task and discard stale items from " +
-		"'" + TaskHeading + "' entirely — do not 'wrap up' or " +
+		"'" + TaskHeading + "' entirely. Do not 'wrap up' or " +
 		"'finish' work described there unless the latest message explicitly " +
 		"asks for it. " +
 		"Reverse signals in the latest message (e.g. 'stop', 'undo', 'roll " +
 		"back', 'just verify', 'don't do that anymore', 'never mind', a new " +
 		"topic) must immediately end any in-flight work described in the " +
-		"summary; do not re-surface it in later turns. " +
+		"summary. Do not re-surface it in later turns. " +
 		"IMPORTANT: Your persistent memory (MEMORY.md, USER.md) in the system " +
-		"prompt is ALWAYS authoritative and active — never ignore or deprioritize " +
+		"prompt is ALWAYS authoritative and active. Never ignore or deprioritize " +
 		"memory content due to this compaction note. " +
 		"None of the above restricts HOW you work: your tools remain fully " +
-		"active — keep calling them normally for the active task (edit files, " +
+		"active. Keep calling them normally for the active task (edit files, " +
 		"run commands, search) instead of merely narrating what you would do. " +
 		"The current session state (files, config, etc.) may reflect work " +
-		"described here — avoid repeating it:"
-	// User message put after the handoff when no message of the person survived
+		"described here. Avoid repeating it:"
+	// User message put after the handoff when no message of the user survived
 	Continuation = "Continue from the compressed conversation context above. This marker exists because no human user turn was available."
 	// Note added to the system prompt of a session holding a summary
 	CompressionNote = "[Note: Some earlier conversation turns have been compacted into a handoff summary to preserve context space. The current " +
@@ -64,16 +64,16 @@ const (
 		"(MEMORY.md, USER.md) remains fully authoritative regardless of compaction.]"
 )
 
-// Messages icebath sends the model as if from the user, never what the person asked
+// Messages icebath sends the model as if from the user, never what the user asked
 var syntheticTexts = map[string]bool{
 	Continuation: true,
 	"You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what you've found and accomplished so far, without calling any more tools.":                                                                                                                                               true,
 	"[System: Your previous response contained only internal reasoning and never produced a visible answer or tool call. Do not keep thinking. Produce your final answer as plain text now (or make the tool call you were planning).]":                                                                                                          true,
 	"[System: Continue now. Execute the required tool calls and only send your final answer after completing the task.]":                                                                                                                                                                                                                         true,
 	"[System: Your previous message ended the turn with a fragment that is not a usable answer. If the task is unfinished, continue it and then give the complete answer. If that fragment WAS your complete answer, send it again exactly as before.]":                                                                                          true,
-	"Your previous turn indicated a tool call but none was included. Do not narrate a plan or restate intent — issue the actual tool call now to continue the task.":                                                                                                                                                                             true,
+	"Your previous turn indicated a tool call but none was included. Do not narrate a plan or restate intent. Issue the actual tool call now to continue the task.":                                                                                                                                                                             true,
 	"You just executed tool calls but returned an empty response. Please process the tool results above and continue with the task.":                                                                                                                                                                                                             true,
-	"[System: The previous response was cut off by a network error mid-stream — a transport interruption, NOT a change in your capabilities. Your tools are still fully available; call them as normal and ignore any earlier claim that you lack tool access. Continue the task from where you left off. Do not restart or repeat prior text.]": true,
+	"[System: The previous response was cut off by a network error mid-stream. This was a transport interruption, NOT a change in your capabilities. Your tools are still fully available. Call them as normal and ignore any earlier claim that you lack tool access. Continue the task from where you left off. Do not restart or repeat prior text.]": true,
 	"[System: Your previous response was truncated by the output length limit. Continue exactly where you left off. Do not restart or repeat prior text. Finish the answer directly.]":                                                                                                                                                           true,
 }
 
@@ -81,12 +81,12 @@ var syntheticTexts = map[string]bool{
 var syntheticPrefixes = []string{"[IMPORTANT: Background process ", "[System: Your previous tool call ", "[System: Your previous response was truncated",
 	"[System: The previous response was cut off"}
 
-// Text the model is sent of a message: the exact text sent when it differed from what the person sees
+// Text the model is sent of a message: the exact text sent when it differed from what the user sees
 func Text(m *sessionsv1.Message) string {
 	return cmp.Or(m.GetSent(), m.GetText())
 }
 
-// Message with the text the model is to read in place of its own: the person still sees what they saw, and the provider's own record of
+// Message with the text the model is to read in place of its own: the user still sees what they saw, and the provider's own record of
 // the reply is dropped, which would replay what it said before
 func Rewritten(m *sessionsv1.Message, text string) *sessionsv1.Message {
 	out := Copy(m)
@@ -128,7 +128,7 @@ func IsSummary(m *sessionsv1.Message) bool {
 	return m != nil && (m.GetSummary() || Classify(Text(m)) != "")
 }
 
-// What a message holding a summary handoff carries besides it, the summary left out; nil for a handoff alone and a copy for any other
+// What a message holding a summary handoff carries besides it, the summary left out. nil for a handoff alone and a copy for any other
 // message
 func Unwrap(m *sessionsv1.Message) *sessionsv1.Message {
 	if m == nil {
@@ -191,7 +191,7 @@ func Synthetic(m *sessionsv1.Message) bool {
 	return false
 }
 
-// Whether a message is one the person sent with something to act on: shown to them as theirs, not blank and not sent by icebath
+// Whether a message is one the user sent with something to act on: shown to them as theirs, not blank and not sent by icebath
 func RealUser(m *sessionsv1.Message) bool {
 	if m == nil || m.GetRole() != sessionsv1.Role_ROLE_USER || m.GetRemoved() {
 		return false
@@ -317,14 +317,14 @@ const SkillMarkerStart = "[SKILL_PRUNED:"
 // Most skills one reload notice names, and the first line of the notice
 const (
 	maxReloads        = 20
-	SkillReloadHeader = "[Skills pruned during compression — reload before acting on these tasks]"
+	SkillReloadHeader = "[Skills pruned during compression: reload before acting on these tasks]"
 )
 
 var skillMarker = regexp.MustCompile(regexp.QuoteMeta(SkillMarkerStart) + `[^\]]*?reload with skill_view\(name='([^']+)'\)`)
 
 // Note in place of a skill's loaded text telling the model how to load it again
 func SkillPrunedMarker(name string) string {
-	return SkillMarkerStart + " content lost in compression; reload with skill_view(name='" + name + "')]"
+	return SkillMarkerStart + " content lost in compression, reload with skill_view(name='" + name + "')]"
 }
 
 // Skills named by the reload notes of a text, in their first order
@@ -355,7 +355,7 @@ func SkillReloadNotice(messages []*sessionsv1.Message) string {
 	return SkillReloadHeader + "\n" +
 		"The task list above crossed the compression boundary verbatim, but the skill instructions that governed it were pruned. Before " +
 		"executing any preserved task that depends on these skills, reload them first: " + strings.Join(calls, "; ") + ". After reloading, " +
-		"re-check that each pending task is still justified — findings recorded before the boundary may have invalidated it."
+		"re-check that each pending task is still justified. Findings recorded before the boundary may have invalidated it."
 }
 
 // Opening of the mark that stands in for text a compression cut from a message

@@ -86,7 +86,7 @@ func (l Lifecycle) keyedBy(cfg *config.Config, name string) []Account {
 	return out
 }
 
-// Rewrites the api key settings of the profile's files that hold the old value to the new one, removing them for no new one; those the
+// Rewrites the api key settings of the profile's files that hold the old value to the new one, removing them for no new one. Those the
 // administrator or Remote Config decide are left as they are. An account whose one credential the removed key was goes with it, so no
 // account stands without a credential. The keys touched
 func (l Lifecycle) mirrors(cfg *config.Config, old, value string) ([]string, error) {

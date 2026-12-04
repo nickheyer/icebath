@@ -81,7 +81,7 @@ func open(ctx context.Context, address string) (*sql.Conn, func(), error) {
 // Copies the database at src into a new file at dst through SQLite, as it stands at one moment while other connections go on writing it:
 // a write-ahead log database at once, a rollback journal one in steps that let go of its read lock between them, refused when copying it
 // whole would hold its writers up for longer than a moment. Only SQLite reads the file, so a database this process holds open keeps its
-// locks. dst is made for its owner alone and removed when the copy fails; wait is how long a step waits for writers holding the database
+// locks. dst is made for its owner alone and removed when the copy fails. Wait is how long a step waits for writers holding the database
 func Copy(ctx context.Context, src, dst string, wait time.Duration) error {
 	made, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -116,7 +116,7 @@ func copyInto(ctx context.Context, src, dst string, wait time.Duration) error {
 	return conn.Raw(func(driverConn any) error {
 		raw, ok := driverConn.(backups)
 		if !ok {
-			return errors.New("The SQLite driver of icebath offers no online backups.")
+			return errors.New("icebath's SQLite driver does not support online backups.")
 		}
 		b, err := raw.NewBackup(to)
 		if err != nil {
@@ -130,7 +130,7 @@ func copyInto(ctx context.Context, src, dst string, wait time.Duration) error {
 }
 
 // Steps the backup to its end, each step of the pages given, waiting out a database another connection holds until wait passed without a
-// step getting through; the backup is finished whatever happens
+// step getting through. The backup is finished whatever happens
 func steps(ctx context.Context, b *sqlite.Backup, pages int32, wait time.Duration) error {
 	since := time.Now()
 	for {
@@ -158,7 +158,7 @@ func steps(ctx context.Context, b *sqlite.Backup, pages int32, wait time.Duratio
 }
 
 // Copy of a rollback journal database in steps that let go of its read lock between them. A write of another connection between two steps
-// starts the copy over, SQLite's own doing; after that happened too often, the copy is taken in one go when that holds the writers up for
+// starts the copy over, SQLite's own doing. After that happened too often, the copy is taken in one go when that holds the writers up for
 // no longer than a moment at the speed the steps went, and refused otherwise
 func stepped(ctx context.Context, src string, b *sqlite.Backup, wait time.Duration) error {
 	pages, started := firstStep, 0
@@ -215,7 +215,7 @@ func stepped(ctx context.Context, src string, b *sqlite.Backup, wait time.Durati
 }
 
 // Why the database at the path can't be used, nil when SQLite finds it whole: a file that holds nothing or no database, or what PRAGMA
-// integrity_check finds in it; PRAGMA quick_check, which leaves out the indexes, for a file larger than limit when limit is above zero.
+// integrity_check finds in it. PRAGMA quick_check, which leaves out the indexes, for a file larger than limit when limit is above zero.
 // Only SQLite reads the file, so a database this process holds open keeps its locks
 func Verify(ctx context.Context, path string, limit int64) error {
 	info, err := os.Stat(path)
@@ -224,11 +224,11 @@ func Verify(ctx context.Context, path string, limit int64) error {
 	}
 	switch {
 	case !info.Mode().IsRegular():
-		return fmt.Errorf("%s is no file.", path)
+		return fmt.Errorf("%s is not a file.", path)
 	case info.Size() == 0:
-		return fmt.Errorf("%s holds nothing.", path)
+		return fmt.Errorf("%s is empty.", path)
 	case info.Size() < leastPage:
-		return fmt.Errorf("%s holds %d bytes, too few for a database.", path, info.Size())
+		return fmt.Errorf("%s is %d bytes, too small for a database.", path, info.Size())
 	}
 	from, err := address(path, "mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -269,7 +269,7 @@ func Verify(ctx context.Context, path string, limit int64) error {
 }
 
 // Writes the database at src over the one at dst through SQLite, page by page into the file in place, so it keeps its identity and the
-// connections other processes hold on it read the new pages; a dst that is not there is made from a copy. Where SQLite can't write the
+// connections other processes hold on it read the new pages. A dst that is not there is made from a copy. Where SQLite can't write the
 // pages, such as over a file that holds no database, the file is replaced, which is refused while another process holds it open. wait is
 // how long the restore waits for connections holding dst
 func Restore(ctx context.Context, src, dst string, wait time.Duration) error {
@@ -285,7 +285,7 @@ func Restore(ctx context.Context, src, dst string, wait time.Duration) error {
 		for i, pid := range holders {
 			pids[i] = strconv.Itoa(pid)
 		}
-		return fmt.Errorf("SQLite could not write over %s (%s), and the processes %s hold it open, so it was left as it was. Close them and "+
+		return fmt.Errorf("SQLite could not overwrite %s (%s) because the processes %s have it open, so it was not changed. Close them and "+
 			"try again.", dst, strings.TrimSuffix(err.Error(), "."), strings.Join(pids, ", "))
 	}
 	return replace(ctx, src, dst, wait)
@@ -306,13 +306,13 @@ func restorePages(ctx context.Context, src, dst string, wait time.Duration) erro
 		return err
 	}
 	defer release()
-	// A log left beside the file is folded into it, so the pages written are the whole of what readers read; one that can't be is told by
+	// A log left beside the file is folded into it, so the pages written are the whole of what readers read. One that can't be is told by
 	// the restore itself
 	conn.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
 	return conn.Raw(func(driverConn any) error {
 		raw, ok := driverConn.(backups)
 		if !ok {
-			return errors.New("The SQLite driver of icebath offers no restores.")
+			return errors.New("icebath's SQLite driver does not support restores.")
 		}
 		b, err := raw.NewRestore(from)
 		if err != nil {

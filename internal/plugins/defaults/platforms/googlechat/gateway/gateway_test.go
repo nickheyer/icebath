@@ -188,7 +188,7 @@ func TestGoogleChatSubscription(t *testing.T) {
 		got.Chat.Title != "Lab" || !got.Mentioned || got.From.ID != "users/111" || got.From.Name != "Ada" || got.From.Aliases[0] != "ada@example.com" {
 		t.Errorf("the space's message came as %+v", got)
 	}
-	if !strings.HasPrefix(got.Text, "what is new\n\n[The person shared sheet from Google Drive") {
+	if !strings.HasPrefix(got.Text, "what is new\n\n[The user shared sheet from Google Drive") {
 		t.Errorf("the message reads %q", got.Text)
 	}
 	if len(got.Files) != 1 || got.Files[0].Name != "plan.pdf" || got.Files[0].Kind != gateway.Document {
@@ -226,7 +226,7 @@ func TestGoogleChatSubscription(t *testing.T) {
 		t.Errorf("Chats = %+v, %v", chats, err)
 	}
 
-	// A file is refused until a person allowed the agent to send files as them, which they do in a chat with the app alone
+	// A file is refused until a user allowed the agent to send files as them, which they do in a chat with the app alone
 	folder := t.TempDir()
 	report := filepath.Join(folder, "report.pdf")
 	os.WriteFile(report, []byte("%PDF"), 0o600)

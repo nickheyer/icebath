@@ -73,7 +73,7 @@ func TestDeclaredRoutesReadOrSayWhyByTheirKey(t *testing.T) {
 		t.Fatalf("a route turned off read %+v", off)
 	}
 
-	// alpha's unusable secrets: blank, of tabs or newlines, a number; none at all with no shared one
+	// alpha's unusable secrets: blank, of tabs or newlines, a number. None at all with no shared one
 	for i, secret := range []any{"   ", "\t", "\n", int64(123)} {
 		r := parse(map[string]any{"hook": map[string]any{"secret": secret}}, "shared-secret")["webhooks.routes.hook"]
 		refused("an unusable secret "+string(rune('0'+i)), r, "webhooks.routes.hook.secret")
@@ -89,11 +89,11 @@ func TestDeclaredRoutesReadOrSayWhyByTheirKey(t *testing.T) {
 	refused("relay with nowhere", parse(map[string]any{"hook": map[string]any{"secret": "s", "deliver_only": true}}, "")["webhooks.routes.hook"],
 		"webhooks.routes.hook.deliver")
 	refused("relay to local", parse(map[string]any{"hook": map[string]any{"secret": "s", "deliver_only": true, "deliver": "local"}},
-		"")["webhooks.routes.hook"], "a place to deliver to")
+		"")["webhooks.routes.hook"], "needs a delivery target")
 	refused("relay and a job", parse(map[string]any{"hook": map[string]any{"secret": "s", "deliver_only": true, "deliver": "telegram",
 		"cron_job": "nightly"}}, "")["webhooks.routes.hook"], "not both")
 	refused("a group of a job", parse(map[string]any{"hook": map[string]any{"secret": "s", "cron_job": "nightly",
-		"coalesce": map[string]any{"key": "x"}}}, "")["webhooks.routes.hook"], "grouping")
+		"coalesce": map[string]any{"key": "x"}}}, "")["webhooks.routes.hook"], "Grouping")
 	refused("waits with no key", parse(map[string]any{"hook": map[string]any{"secret": "s", "coalesce_window": 10}}, "")["webhooks.routes.hook"],
 		"webhooks.routes.hook.coalesce_key")
 	refused("a wait below zero", parse(map[string]any{"hook": map[string]any{"secret": "s", "coalesce_key": "x", "coalesce_window": -5}},
@@ -109,10 +109,10 @@ func TestDeclaredRoutesReadOrSayWhyByTheirKey(t *testing.T) {
 	refused("a name of a slash", parse(map[string]any{"a/b": map[string]any{"secret": "s"}}, "")["webhooks.routes.a/b"], "can't be a webhook's name")
 	twice := parse(map[string]any{"GitHub": map[string]any{"secret": "s"}, "github": map[string]any{"secret": "s"}}, "")
 	reads("the first of two names", twice["webhooks.routes.GitHub"])
-	refused("the second of two names", twice["webhooks.routes.github"], "names the same webhook as webhooks.routes.GitHub")
+	refused("the second of two names", twice["webhooks.routes.github"], "has the same webhook name as webhooks.routes.GitHub")
 	refused("a scheme of no name", parse(map[string]any{"hook": map[string]any{"secret": "s", "scheme": "pigeon"}}, "")["webhooks.routes.hook"],
 		"webhooks.routes.hook.scheme")
 	refused("filters of no JSON", parse(map[string]any{"hook": map[string]any{"secret": "s", "filters": "{action"}}, "")["webhooks.routes.hook"],
 		"webhooks.routes.hook.filters")
-	refused("a route of no table", parse(map[string]any{"hook": "github"}, "s")["webhooks.routes.hook"], "a table of its fields")
+	refused("a route of no table", parse(map[string]any{"hook": "github"}, "s")["webhooks.routes.hook"], "a route must be a table")
 }

@@ -32,7 +32,7 @@ func (s *service) Mount(services *connect.Server) {
 	memoryv1connect.RegisterMemoryServiceHandler(services, s)
 }
 
-// What a change of the notes the person asked for came to: done says it went, a refusal says why in their words
+// What a change of the notes the user asked for came to: done says it went, a refusal says why in their words
 func answer(result memory.Result, done string) (*memoryv1.ChangeResponse, error) {
 	switch {
 	case result.OK() && result.Duplicate:
@@ -45,7 +45,7 @@ func answer(result memory.Result, done string) (*memoryv1.ChangeResponse, error)
 	return nil, connect.NewError(connect.CodeFailedPrecondition, said(result))
 }
 
-// Why a change of the notes was refused, as the person reads it
+// Why a change of the notes was refused, as the user reads it
 func said(result memory.Result) string {
 	switch result.Problem {
 	case memory.Unreadable:
@@ -63,7 +63,7 @@ func said(result memory.Result) string {
 	return "That entry changed since it was read, so nothing was saved. Look at the file again."
 }
 
-// Why a write waiting could not be applied, as the person reads it; it still waits
+// Why a write waiting could not be applied, as the user reads it. It still waits
 func waits(result memory.Result) string {
 	switch result.Problem {
 	case memory.Full:
@@ -72,7 +72,7 @@ func waits(result memory.Result) string {
 	case memory.Flagged, memory.Unreadable:
 		return said(result) + " The change still waits."
 	}
-	return "The entry it changes is no longer as it was, so it still waits. Drop it, or ask the agent again."
+	return "The entry has changed since this edit was proposed, so the edit is still pending. Drop it, or ask the agent again."
 }
 
 func target(name string) (string, error) {

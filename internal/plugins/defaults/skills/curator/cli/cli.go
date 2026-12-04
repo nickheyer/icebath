@@ -56,7 +56,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// The force flag, or a yes to the question; that nothing changed said otherwise
+// The force flag, or a yes to the question. That nothing changed said otherwise
 func confirmed(c *cli.Console, force bool, question string) bool {
 	if force || c.Confirm(question, false) {
 		return true
@@ -188,7 +188,7 @@ func run(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 				}
 				switch kind := event.GetKind().(type) {
 				case *curatorv1.RunEvent_Status:
-					if step := strings.TrimSuffix(strings.Split(kind.Status, ",")[0], "…"); step != said {
+					if step := strings.TrimSuffix(strings.Split(kind.Status, ",")[0], "..."); step != said {
 						said = step
 						c.Info(kind.Status)
 					}

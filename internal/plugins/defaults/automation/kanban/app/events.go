@@ -38,9 +38,9 @@ const eventsKept = 1000
 // shows an event whole and, on the board's page, edit narrows the events by the profile their tasks go to, the tenant and the kind
 func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 	t := p.kit.Env.Theme
-	board, id, title := p.board, "", "Events of "+p.name()
+	board, id, title := p.board, "", p.name()+" events"
 	if task != nil {
-		id, title = task.GetId(), "Events of "+task.GetTitle()
+		id, title = task.GetId(), task.GetTitle()+" events"
 	}
 	var (
 		events []*kanbanv1.Event
@@ -91,7 +91,7 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 			rows[i], details[i] = cells(e), entire(e)
 		}
 	}
-	// Takes the events read after those held, keeping the newest of them all, the row and the lines of each new one made once; the rows go
+	// Takes the events read after those held, keeping the newest of them all, the row and the lines of each new one made once. The rows go
 	// in a slice of their own, so the list tells them from those it held
 	keep := func(fresh []*kanbanv1.Event) {
 		all := slices.Concat(events, fresh)
@@ -242,7 +242,7 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 				// The spinner along the bottom tells of the first read
 				return ""
 			}
-			return tui.Waiting(loaded, failed, "No events yet; new ones show here as they happen.")
+			return tui.Waiting(loaded, failed, "No events yet.")
 		},
 		Free: map[string]bool{"hub.edit": task == nil, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {

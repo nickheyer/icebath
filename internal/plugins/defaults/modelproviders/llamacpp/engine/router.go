@@ -34,7 +34,7 @@ const textShare = 0.85
 // they matter, and a server icebath starts lets no model sleep and downloads none itself
 var resident = map[string]bool{"loaded": true}
 
-// One request to the server's own routes with its key, its JSON answer decoded into the value given; an answer that is no success an error
+// One request to the server's own routes with its key, its JSON answer decoded into the value given. An answer that is no success an error
 // naming its status and what the server said
 func (e *Engine) call(ctx context.Context, r Record, method, path string, body, into any, timeout time.Duration) error {
 	key, err := e.key()
@@ -150,7 +150,7 @@ type Progress struct {
 	Percent int
 }
 
-// The load of the model in a line a person reads while a request waits on it
+// The load of the model in a line a user reads while a request waits on it
 func (p Progress) Line(model string) string {
 	if p.Percent > 0 {
 		return fmt.Sprintf("Loading %s into memory: %d%%.", model, p.Percent)

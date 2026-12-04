@@ -14,7 +14,7 @@ import (
 )
 
 // Words /debug takes
-const usage = "[share | local | pending | delete <address>…]"
+const usage = "[share | local | pending | delete <address>...]"
 
 // Session source of the terminal app, the one place the report is shown whole
 const app = "tui"
@@ -54,7 +54,7 @@ func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	}
 	verb := strings.ToLower(strs.First(given.Words))
 	if verb != "delete" && len(given.Words) > 1 {
-		return slash.Answered("", given.Wrong("/debug "+verb+" takes no additional arguments."))
+		return slash.Answered("", given.Wrong("/debug "+verb+" does not accept more arguments."))
 	}
 	switch verb {
 	case "":
@@ -71,7 +71,7 @@ func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return c.pending(), nil
 	case "delete":
 		if len(given.Words) < 2 {
-			return slash.Answered("", given.Wrong("Provide the URL of each paste to delete."))
+			return slash.Answered("", given.Wrong("Provide the URLs to delete."))
 		}
 		var lines []string
 		for _, deleted := range c.debug.Delete(ctx, call.Config, given.Words[1:]) {

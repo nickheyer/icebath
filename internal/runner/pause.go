@@ -17,7 +17,7 @@ func (r *Runner) Pausing(held func(profile string) string) {
 	r.holding = held
 }
 
-// Why the work of the profile waits now, a sentence; empty while nothing holds it
+// Why the work of the profile waits now, a sentence. Empty while nothing holds it
 func (r *Runner) Held(profile string) string {
 	r.mu.Lock()
 	held := r.holding
@@ -111,7 +111,7 @@ func joinedFiles(lists []func() []string) []string {
 }
 
 // Stops the runs of the profile going on in this icebath, every profile's for an empty one, as a stop of icebath comes into force, why as
-// the stop says it; how many it stopped. Runs waiting for their turn wait on
+// the stop says it. How many it stopped. Runs waiting for their turn wait on
 func (r *Runner) Halt(profile, why string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -149,7 +149,7 @@ func (r *Runner) Awaiting(profile string) map[string]int {
 	return waiting
 }
 
-// Waits until no stop holds the profile, or the context ended; whether it may go on
+// Waits until no stop holds the profile, or the context ended. Whether it may go on
 func (r *Runner) unheld(ctx context.Context, profile string) bool {
 	for r.Held(profile) != "" {
 		r.mu.Lock()

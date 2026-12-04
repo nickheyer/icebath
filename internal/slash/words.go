@@ -43,7 +43,7 @@ func Asked(words []strs.Word, raw int) bool {
 // those that take one each time they are given
 type Options struct {
 	Flags, Values, Lists string
-	// Words of its own after which the rest of the line is its text as typed, options and all; none for zero
+	// Words of its own after which the rest of the line is its text as typed, options and all. None for zero
 	Raw int
 }
 
@@ -62,7 +62,7 @@ type Given struct {
 // Takes the words after the verb of the command apart by the options it takes: --name with its value as the next word or after =, a name
 // that stands alone with none, and every other word in order among the words. -- ends the options, and so do the words of a verb that
 // takes the rest of the line as its text once the words before its text are read. The verb is empty for a command that has none. A usage
-// error the person reads for an option the verb does not take, one given a value it stands without, or one given none it needs
+// error the user reads for an option the verb does not take, one given a value it stands without, or one given none it needs
 func Parse(command, verb, usage string, takes Options, line string, words []strs.Word) (Given, error) {
 	flags, values, lists := strings.Fields(takes.Flags), strings.Fields(takes.Values), strings.Fields(takes.Lists)
 	// Whether the word names an option the verb takes, so it is no value of the option before it
@@ -95,7 +95,7 @@ func Parse(command, verb, usage string, takes Options, line string, words []strs
 		switch {
 		case slices.Contains(flags, name):
 			if valued {
-				return Given{}, Wrong(command, usage, "--"+name+" stands alone and takes no value.")
+				return Given{}, Wrong(command, usage, "--"+name+" does not accept a value.")
 			}
 			given.options[name] = append(given.options[name], "")
 		case slices.Contains(values, name) || slices.Contains(lists, name):
@@ -108,7 +108,7 @@ func Parse(command, verb, usage string, takes Options, line string, words []strs
 			}
 			given.options[name] = append(given.options[name], value)
 		default:
-			return Given{}, Wrong(command, usage, fmt.Sprintf("%s takes no option --%s. Put -- before words that start with -- to keep them "+
+			return Given{}, Wrong(command, usage, fmt.Sprintf("%s has no option --%s. Put -- before words that start with -- to keep them "+
 				"as words.", strings.TrimSpace("/"+command+" "+verb), strs.Typed(name)))
 		}
 	}
@@ -120,7 +120,7 @@ func (g Given) Has(name string) bool {
 	return len(g.options[name]) > 0
 }
 
-// Value the option was given last, trimmed; empty when it was not given
+// Value the option was given last, trimmed. Empty when it was not given
 func (g Given) Value(name string) string {
 	values := g.options[name]
 	if len(values) == 0 {
@@ -129,7 +129,7 @@ func (g Given) Value(name string) string {
 	return strings.TrimSpace(values[len(values)-1])
 }
 
-// Value the option was given last, trimmed; nil when it was not given
+// Value the option was given last, trimmed. nil when it was not given
 func (g Given) Pointer(name string) *string {
 	if !g.Has(name) {
 		return nil
@@ -157,7 +157,7 @@ func (g Given) One(why string) (string, error) {
 	return g.Words[0], nil
 }
 
-// The words from the one at i on as the line holds them, quotes and line breaks as typed; one word alone as it reads
+// The words from the one at i on as the line holds them, quotes and line breaks as typed. One word alone as it reads
 func (g Given) Text(i int) string {
 	switch {
 	case i >= len(g.Words):
@@ -168,7 +168,7 @@ func (g Given) Text(i int) string {
 	return strings.TrimSpace(g.line[g.spans[i][0]:])
 }
 
-// The words from the one at i on joined as they lay apart in the line: by the line breaks that stood between two, else by a space
+// The words from the one at i on joined as they lay apart in the line: by the line breaks that stood between two, otherwise by a space
 func (g Given) Rest(i int) string {
 	var out strings.Builder
 	for j := i; j < len(g.Words); j++ {

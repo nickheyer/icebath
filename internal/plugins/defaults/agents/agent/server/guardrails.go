@@ -59,10 +59,10 @@ var verdictMessages = map[string]string{
 }
 
 const identicalCallNotice = "[icebath note: this is the {ordinal} consecutive identical call to {tool_name} with identical arguments returning the " +
-	"same result. Do not repeat it. Change arguments, use a different tool, or proceed with what you have.]"
+	"same result. Do not repeat it. Change arguments, use a different tool, or proceed with the results you have.]"
 
 const identicalCycleNotice = "[icebath note: the last {count} rounds repeated the same cycle of {period} tool calls (ending with {tool_name}) with " +
-	"identical arguments and identical results. Do not repeat the batch. Change arguments, use a different tool, or proceed with what you have.]"
+	"identical arguments and identical results. Do not repeat the batch. Change arguments, use a different tool, or proceed with the results you have.]"
 
 // Fills the {name} places of a template in one pass, so a value that holds braces of its own is never filled in turn
 func fill(template string, fields map[string]string) string {
@@ -186,7 +186,7 @@ func (g *guardrails) before(tool string, args map[string]any) verdict {
 	return allow
 }
 
-// Blocks a web search or a subagent once the turn's cap is reached, else counts it
+// Blocks a web search or a subagent once the turn's cap is reached, otherwise counts it
 func (g *guardrails) capped(tool string, args map[string]any, sig signature) *verdict {
 	var limit, step int
 	var counter *int
@@ -390,7 +390,7 @@ func guidance(result string, v verdict) string {
 	return result + fmt.Sprintf("\n\n[%s (%s, count=%d): %s]", label, v.code, v.count, v.message)
 }
 
-// What the person is told of a loop that stopped the reply
+// What the user is told of a loop that stopped the reply
 func haltNotice(v verdict, title string) string {
 	why := "kept failing"
 	switch v.code {
@@ -436,7 +436,7 @@ func canonical(args map[string]any) string {
 	return string(data)
 }
 
-// Hash of a result, read as JSON when it is, so key order and spacing don't count; the bookkeeping execute_code adds to every run left out
+// Hash of a result, read as JSON when it is, so key order and spacing don't count. The bookkeeping execute_code adds to every run left out
 func resultHash(result string) string {
 	var parsed any
 	if json.Unmarshal([]byte(result), &parsed) != nil {
@@ -508,7 +508,7 @@ const elisionNotice = "\n[icebath note: this result contains provider-side elisi
 	"shown is INCOMPLETE, so page/fetch the remainder before treating any enumeration as complete.]"
 
 // Result of a tool returning outside content as the model is handed it: a note when a provider cut it short, and wrapped so the model reads
-// it as data; any other result as it is. With it, what the scanner of injected instructions found in it, which the person is told of
+// it as data. Any other result as it is. With it, what the scanner of injected instructions found in it, which the user is told of
 func untrusted(def tools.Def, result string) (string, []string) {
 	if len(result) >= elisionMin {
 		window := result[:min(len(result), elisionMax)]

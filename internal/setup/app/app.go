@@ -37,7 +37,7 @@ var stepKeys = []keys.Action{
 	{ID: "setup.try", Context: stepsContext, Label: "try", Doc: "Try the selected step",
 		Default: []string{"t"}},
 	{ID: "setup.next", Context: stepsContext, Label: "next", Doc: "Go to the next unfinished step", Default: []string{"n"}},
-	{ID: "setup.finish", Context: stepsContext, Label: "finish", Doc: "Finish setup; reopen it with /setup",
+	{ID: "setup.finish", Context: stepsContext, Label: "finish", Doc: "Finish setup (reopen it with /setup)",
 		Default: []string{"f"}},
 }
 
@@ -50,8 +50,8 @@ const (
 // What each way through the first run is called and what it shows
 var wayWords = map[string][2]string{
 	firstrun.Quick:  {"Quick", "Set your language and model, then finish configuring enabled features"},
-	firstrun.Full:   {"Every step", "Review every setup step, including completed ones"},
-	firstrun.Blank:  {"Blank slate", "Set up the essentials and disable optional features"},
+	firstrun.Full:   {"Full", "Review every setup step, including completed steps"},
+	firstrun.Blank:  {"Blank", "Set up the essentials and disable optional features"},
 	firstrun.Import: {"Import", "Set up the essentials and import settings from another agent"},
 }
 
@@ -111,7 +111,7 @@ type firstRun struct {
 	kit  *tui.Kit
 	hub  *cards.Hub
 	list *cards.List
-	// Steps as last read, those of the window's own computer among them, and the steps of the window alone; the progress, and the plan made
+	// Steps as last read, those of the window's own computer among them, and the steps of the window alone. The progress, and the plan made
 	// of both
 	steps, here []firstrun.Step
 	progress    firstrun.Progress
@@ -119,7 +119,7 @@ type firstRun struct {
 	loaded      bool
 	err         error
 	shown       []row
-	// Step whose page is open over the screen, gone through once the person is back; empty for none
+	// Step whose page is open over the screen, gone through once the user is back. Empty for none
 	away string
 	// What the tries made since the window opened found, by the id of the step
 	proofs map[string]proof
@@ -272,7 +272,7 @@ func (f *firstRun) build(kit *tui.Kit) tea.Cmd {
 	return cmd
 }
 
-// Reads the steps and the progress anew, then goes on with what follows on the UI loop
+// Reads the steps and the progress again, then goes on with what follows on the UI loop
 func (f *firstRun) read(then func() tea.Cmd) tea.Cmd {
 	kit := f.kit
 	return tui.Async(func() func() tea.Cmd {
@@ -307,7 +307,7 @@ func (f *firstRun) made() {
 	}
 }
 
-// Records what the person did, then goes on with the plan as it stands after it. A first run whose way has nothing left waiting once the
+// Records what the user did, then goes on with the plan as it stands after it. A first run whose way has nothing left waiting once the
 // person moved is finished, so it opens by itself no more
 func (f *firstRun) mark(mark, about string, then func() tea.Cmd) tea.Cmd {
 	ctx := context.WithoutCancel(f.kit.Env.Ctx)
@@ -475,7 +475,7 @@ func (f *firstRun) hints(_ *cards.List, i int) []wm.Hint {
 	return append(hints, wm.Hint{Action: "setup.next"}, wm.Hint{Action: "setup.finish"})
 }
 
-// Enter on a row: the way picked anew, or the page of the step opened over the screen
+// Enter on a row: the way picked again, or the page of the step opened over the screen
 func (f *firstRun) use(_ *cards.List, i int) tea.Cmd {
 	if i < 0 || i >= len(f.shown) {
 		return nil
@@ -524,8 +524,8 @@ func (f *firstRun) openStep(step firstrun.Step) tea.Cmd {
 	return tea.Batch(view, page)
 }
 
-// Back from the page of the step: tried at once when it proves itself and is now set up but was not tried since, else the cursor on the
-// step in view
+// Back from the page of the step: tried at once when it proves itself and is now set up but was not tried since, otherwise the cursor on
+// the step in view
 func (f *firstRun) back(id string) tea.Cmd {
 	if at := slices.IndexFunc(f.plan.Rows, func(r firstrun.Row) bool { return r.Step.ID == id }); at >= 0 {
 		if r := f.plan.Rows[at]; r.Step.Proves && r.Step.Found.Done && !r.Proved {

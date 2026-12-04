@@ -42,7 +42,7 @@ import (
 )
 
 var (
-	// A png that has not come by then will not; a hidden tab answers jpeg within a few seconds
+	// A png that has not come by then will not. A hidden tab answers jpeg within a few seconds
 	pngDeadline  = 10 * time.Second
 	jpegDeadline = 60 * time.Second
 	// One round trip a helper makes unless it names its own
@@ -389,7 +389,7 @@ func (r *helperRun) evaluate(session, expr string, await bool) (any, error) {
 	return nil, nil
 }
 
-// What a thrown evaluation says: the description, value or class of the exception, else the text of its details
+// What a thrown evaluation says: the description, value or class of the exception, otherwise the text of its details
 func exceptionText(result map[string]json.RawMessage, details map[string]any) string {
 	var description any
 	if raw, ok := result["description"]; ok {
@@ -803,7 +803,7 @@ func (r *helperRun) frontIfHidden() {
 	}
 }
 
-// Saves a screenshot of the tab, a png within its deadline else a jpeg, shrunk to max_dim when asked
+// Saves a screenshot of the tab, a png within its deadline otherwise a jpeg, shrunk to max_dim when asked
 func (r *helperRun) captureScreenshot(path string, full json.RawMessage, maxDim float64) (string, error) {
 	if path == "" {
 		if err := os.MkdirAll(r.shotDir, 0o700); err != nil {
@@ -1203,7 +1203,7 @@ func errorReply(err error) map[string]any {
 	return map[string]any{"error": err.Error(), "type": "RuntimeError"}
 }
 
-// Answers each request line of the child until it closes its end or stops reading the replies; a line it never ended is no request
+// Answers each request line of the child until it closes its end or stops reading the replies. A line it never ended is no request
 func (r *helperRun) serve(requests io.Reader, replies io.Writer) {
 	var failed error
 	split := lines.New(func(line string) {

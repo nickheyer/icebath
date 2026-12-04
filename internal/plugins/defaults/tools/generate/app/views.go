@@ -17,7 +17,7 @@ import (
 type views struct{}
 
 // The image that image_generate made or image_upscale enlarged is drawn in the window as its terminal draws images, under a line naming what
-// made it and above where it is kept; a video, from video_generate or any tool handing back a video's envelope, is that line and where the
+// made it and above where it is kept. A video, from video_generate or any tool handing back a video's envelope, is that line and where the
 // video is
 func (v *views) Views() []toolsapp.View {
 	return []toolsapp.View{
@@ -63,7 +63,7 @@ func head(kind string, r result, look theme.Theme) string {
 	return render.Heading(kind, look) + render.Dim("  "+strings.Join(about, " · "), look)
 }
 
-// The image drawn with where it is kept under it; a result that is no image the tool made reads as its failure
+// The image drawn with where it is kept under it. A result that is no image the tool made reads as its failure
 func (v *views) picture(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r result
 	if !call.Decode(&r) || !r.Success {
@@ -104,7 +104,7 @@ func revised(prompt string) string {
 	return "Revised prompt: " + prompt
 }
 
-// Line of the video and where it is; a result that is no video the tool made reads as its failure
+// Line of the video and where it is. A result that is no video the tool made reads as its failure
 func film(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r result
 	if !call.Decode(&r) || !r.Success {

@@ -73,7 +73,7 @@ func (m *mailbox) dial(ctx context.Context) (*smtp.Client, error) {
 		}
 	case security == emailconfig.StartTLS || !local(host):
 		client.Close()
-		return nil, fmt.Errorf("The mail server %s offers no encryption on port %d, so the password was not sent. Use port 465 or 587, "+
+		return nil, fmt.Errorf("The mail server %s does not offer encryption on port %d, so the password was not sent. Use port 465 or 587, "+
 			"or set Outgoing encryption in /settings email.", host, port)
 	}
 	if signs, _ := client.Extension("AUTH"); signs {
@@ -143,7 +143,7 @@ func signIn(client *smtp.Client, user, password string) error {
 		return err
 	}
 	if refused == nil {
-		return fmt.Errorf("it offers no way of signing in that icebath knows, only %s", offered)
+		return fmt.Errorf("it does not offer a sign-in method that icebath supports, only %s", offered)
 	}
 	return refused
 }

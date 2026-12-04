@@ -28,7 +28,7 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		return nil
 	}
 	cfg := ask.Config
-	files := status.Row{Label: "Settings", Value: "config.yaml of the profile"}
+	files := status.Row{Label: "Settings", Value: "The profile's config.yaml"}
 	shared, own := cfg.Files()
 	if own != "" {
 		files.Rows = append(files.Rows, status.Row{Label: "This profile", Value: kept(own)})

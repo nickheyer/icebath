@@ -39,7 +39,7 @@ const maxPost = 1 << 20
 // not send to
 var final = map[int]bool{21211: true, 21610: true, 21614: true, 21408: true, 21612: true, 21606: true}
 
-const hint = "You are answering by SMS, in plain text: no Markdown, as its marks would show as they are. Keep replies short, a few " +
+const hint = "You are answering by SMS, in plain text: no Markdown, because its markup would show literally. Keep replies short, a few " +
 	"sentences at most, since long ones are carried in several parts. Files of this computer can't be sent by SMS, so name what you " +
 	"found in words, and share a public link when there is one."
 
@@ -176,7 +176,7 @@ func (n *number) signed(r *http.Request, form url.Values) bool {
 			fields.WriteString(name + value)
 		}
 	}
-	// The address Twilio posted to is the public one the profile names, else the one of the request as a proxy before icebath tells it
+	// The address Twilio posted to is the public one the profile names, otherwise the one of the request as a proxy before icebath tells it
 	addresses := []string{n.public}
 	if n.public == "" {
 		host := strs.Filled(r.Header.Get("X-Forwarded-Host"), r.Host)
@@ -197,7 +197,7 @@ func (n *number) signed(r *http.Request, form url.Values) bool {
 	return false
 }
 
-// The address with the port of its scheme written out where it names no port, and left out where it names that port; empty for an
+// The address with the port of its scheme written out where it names no port, and left out where it names that port. Empty for an
 // address with another port or of another scheme
 func toggled(address string) string {
 	parsed, err := url.Parse(address)
@@ -283,7 +283,7 @@ func (n *number) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, e
 	return response.Body, nil
 }
 
-// Sends the message as a text to the person's number. Twilio fetches what a message carries itself, so only a file with a public
+// Sends the message as a text to the user's number. Twilio fetches what a message carries itself, so only a file with a public
 // address goes along, and a file of this computer is refused for good
 func (n *number) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	form := url.Values{"From": {n.from}, "To": {place.ID}}

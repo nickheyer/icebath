@@ -57,13 +57,13 @@ func sharesOf(ctx context.Context, q sqlitex.Querier, query string, args ...any)
 	return out, rows.Err()
 }
 
-// Shares the room this installation hosts with the peer of the profile, the share there already when it is; a share being removed is
+// Shares the room this installation hosts with the peer of the profile, the share there already when it is. A share being removed is
 // kept again
 func (s *Store) Share(ctx context.Context, binding Binding, profile, peer string) (Share, error) {
-	if err := exact(profile, "profile a room is shared through"); err != nil {
+	if err := exact(profile, "sharing profile"); err != nil {
 		return Share{}, err
 	}
-	if err := exact(peer, "peer a room is shared with"); err != nil {
+	if err := exact(peer, "share peer"); err != nil {
 		return Share{}, err
 	}
 	var kept Share
@@ -155,7 +155,7 @@ func (s *Store) Unshared(ctx context.Context, room, profile, peer string) error 
 	})
 }
 
-// Gives the shares of a renamed profile its new name; how many shares it carries
+// Gives the shares of a renamed profile its new name. How many shares it carries
 func (s *Store) Reshare(ctx context.Context, old, renamed string) (int, error) {
 	var moved int
 	err := s.write(ctx, func(t *tx) error {

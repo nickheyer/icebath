@@ -18,7 +18,7 @@ func Register(host *uninstall.Uninstall, bk *backup.Backup) {
 }
 
 // The folder of archives when the settings put it outside the settings folder, which goes only with the data of every profile, listed so
-// the person sees their backups go before they confirm
+// the user sees their backups go before they confirm
 func (l left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	for _, folder := range l.backup.Outside() {

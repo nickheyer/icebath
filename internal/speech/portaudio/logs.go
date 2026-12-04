@@ -20,7 +20,7 @@ var (
 )
 
 // Routes what PortAudio and the libraries under it print into the debug log at its source: PortAudio's print hook where exported, ALSA's
-// log and error handlers, JACK's error and info functions; a hook whose setter or callback is unavailable skipped
+// log and error handlers, JACK's error and info functions. A hook whose setter or callback is unavailable skipped
 func hookLogs(lib *native.Library) {
 	hooksOnce.Do(func() {
 		ownHooked.Store(hook(lib, "PaUtil_SetDebugPrintFunction", portaudioMessage))
@@ -49,7 +49,7 @@ func hook(lib *native.Library, setter string, handler any) bool {
 	return true
 }
 
-// PaUtilLogCallback; every handler returns a uintptr the caller ignores, Windows making callbacks only of one pointer sized result
+// PaUtilLogCallback. Every handler returns a uintptr the caller ignores, Windows making callbacks only of one pointer sized result
 func portaudioMessage(text uintptr) uintptr {
 	logNative("portaudio", native.GoString(text))
 	return 0
@@ -99,7 +99,7 @@ var vsnprintf = sync.OnceValue(func() func(buf *byte, size uintptr, format, args
 	return fn
 })
 
-// C format rendered with its va_list, at most 1 KiB; the bare format where vsnprintf is missing
+// C format rendered with its va_list, at most 1 KiB. The bare format where vsnprintf is missing
 func vformat(format, args uintptr) string {
 	fn := vsnprintf()
 	if fn == nil || format == 0 {
@@ -116,7 +116,7 @@ func vformat(format, args uintptr) string {
 	return string(buf[:n])
 }
 
-// C format rendered with integer, character, pointer and string arguments from the slots in order; from the first conversion not in an
+// C format rendered with integer, character, pointer and string arguments from the slots in order. From the first conversion not in an
 // integer slot, or once the slots run out, the rest kept as written
 func cformat(format string, slots []uintptr) string {
 	var b strings.Builder

@@ -99,7 +99,7 @@ func (s *service) accounts(cfg *config.Config) *accounts {
 	return a
 }
 
-// The provider of the profile whose account a service uses, the first of its kinds the profile has; the kind a person adds when it has none
+// The provider of the profile whose account a service uses, the first of its kinds the profile has. The kind a user adds when it has none
 func (a *accounts) of(svc generation.Service, entry *generatev1.Service) {
 	kinds := svc.Setup.Providers
 	if len(kinds) == 0 {
@@ -166,9 +166,9 @@ func (s *service) Videos(ctx context.Context, request *generatev1.VideosRequest)
 	if err := generation.SetVideos(cfg, request.GetOn()); err != nil {
 		return nil, err
 	}
-	note := "Videos are now off, so the agent makes none."
+	note := "Videos are off now, so the agent can't make them."
 	if request.GetOn() {
-		note = "Videos are now on, so the agent can make them."
+		note = "Videos are on now, so the agent can make them."
 	}
 	return &generatev1.ChooseResponse{Note: note}, nil
 }

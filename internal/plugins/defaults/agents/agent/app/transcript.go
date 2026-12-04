@@ -81,9 +81,9 @@ type transcript struct {
 	latency, rate float64
 	// How far each running tool call got, by call id, until its result comes
 	progress map[string]*agentv1.Progress
-	// What the session does besides the reply, such as compacting its context; empty when nothing
+	// What the session does besides the reply, such as compacting its context. Empty when nothing
 	activity string
-	// Messages the person sent that the agent has not read yet, each with where it is, and why those held wait; nil for none
+	// Messages the user sent that the agent has not read yet, each with where it is, and why those held wait. nil for none
 	queued *agentv1.Queue
 	// Calls without an answer by call id, oldest first: the next tool message of the id answers the first of them
 	waiting map[string][]callAt
@@ -272,7 +272,8 @@ func (t *transcript) add(e entry) {
 	}
 }
 
-// Keeps the call as the newest that succeeded of its tool in its reply, unless a newer one is; the call it replaces shows its line alone now
+// Keeps the call as the newest that succeeded of its tool in its reply, unless a newer one is. The call it replaces shows its line alone
+// now
 func (t *transcript) lead(at callAt) {
 	e := t.entries[at.entry]
 	key := newest{reply: e.reply, tool: tools.Shown(e.message.GetToolCalls()[at.call]).GetName()}
@@ -296,7 +297,7 @@ func (t *transcript) last() int {
 	return t.entries[len(t.entries)-1].reply
 }
 
-// Reads every entry anew, its reply, its calls and their answers, after the entries changed in place
+// Reads every entry again, its reply, its calls and their answers, after the entries changed in place
 func (t *transcript) index() {
 	entries := t.entries
 	t.entries, t.waiting, t.latest, t.ids, t.replyFrom = make([]entry, 0, len(entries)), nil, nil, nil, 0

@@ -3,16 +3,16 @@ package config
 // Settings each profile has for the traces it sends to a Langfuse project
 const (
 	Key = "langfuse"
-	// The profile sends its traces: off until a person turns it on, keys set
+	// The profile sends its traces: off until a user turns it on, keys set
 	Enabled = Key + ".enabled"
 	// Keys of the Langfuse project, the public one and the secret one
 	PublicKey = Key + ".public_key"
 	SecretKey = Key + ".secret_key"
-	// Address of the Langfuse the traces go to, Langfuse Cloud's or a server of the person's own
+	// Address of the Langfuse the traces go to, Langfuse Cloud's or a server of the user's own
 	BaseURL = Key + ".base_url"
 	// How much of what sessions say the traces carry: none of it, masked, or all of it
 	Capture = Key + ".capture"
-	// Traces of a chat app's session name the person who wrote as the user of the trace
+	// Traces of a chat app's session name the user who wrote as the user of the trace
 	EndUser = Key + ".end_user"
 	// Share of the turns traced
 	SampleRate = Key + ".sample_rate"

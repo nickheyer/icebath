@@ -49,7 +49,7 @@ const (
 	querySource   = "cli"
 )
 
-// Exit codes of a run: interrupted; refused or a one-shot run whose turn failed; a turn failed, or a one-shot run answered with nothing;
+// Exit codes of a run: interrupted. Refused or a one-shot run whose turn failed. A turn failed, or a one-shot run answered with nothing;
 // left waiting on input
 const (
 	exitInterrupted = 130
@@ -59,7 +59,7 @@ const (
 )
 
 // Why a run left its reply waiting: the agent asked something no one answers here
-const waitingAnswer = "The agent is waiting for an answer that this run can't give. Open the session in icebath to answer, and the reply goes on."
+const waitingAnswer = "The agent is waiting for an answer that this run can't give. Open the session in icebath to answer, and the reply continues."
 
 // Longest tool output a stream-json event carries
 const streamOutputCap = 5000
@@ -115,12 +115,12 @@ func (c commands) chat(conn *connect.Client) *cobra.Command {
 		Use:     "chat",
 		GroupID: cli.GroupSessions,
 		Short:   "Send the agent one message and print the reply",
-		Long: "Sends one message to the agent and prints the reply as it comes. This is a single-question run: it starts a new session, or " +
+		Long: "Sends one message to the agent and streams the reply. This is a single-question run: it starts a new session, or " +
 			"resumes one with -c or -r, and ends when the reply is done. The message comes from -q, -z, --query-file or standard input. " +
 			"-z prints only the final reply and runs every command without asking.\n\n" +
 			"--safe-mode leaves out your settings file, rule files such as AGENTS.md, memory and MCP servers, so you can tell whether a " +
 			"problem comes from your setup. Without --max-turns, the agent takes as many steps as your settings allow. --run-budget gives " +
-			"each reply a time limit in seconds, and the agent is told once to wrap up when 80% of it has passed.",
+			"each reply a time limit in seconds, and the agent is asked once to wrap up when 80% of it has passed.",
 		Example: "  icebath chat -q \"What does this project do?\"\n  icebath chat -c --query-file notes.md\n  git diff | icebath chat --quiet\n" +
 			"  icebath -z \"Write a commit message for the staged changes\"",
 		Args: cobra.NoArgs,
@@ -168,16 +168,16 @@ func (c commands) chat(conn *connect.Client) *cobra.Command {
 	flags.StringVar(&o.provider, "provider", "", "Provider to use for this run, by its name in the profile")
 	flags.StringVar(&o.reasoning, "reasoning", "", "Reasoning effort for this run, such as low or high")
 	flags.StringVarP(&o.resume, "resume", "r", "", "Session to resume by id, start of an id or title, or latest for the newest")
-	flags.StringVarP(&o.continued, "continue", "c", "", "Resume the newest session of this folder, or the one titled NAME")
+	flags.StringVarP(&o.continued, "continue", "c", "", "Resume the newest session in this folder, or the session titled NAME")
 	flags.Lookup("continue").NoOptDefVal = " "
 	flags.BoolVar(&o.create, "create-if-missing", false, "With -c NAME, start a session with that title when none has it")
 	flags.StringVar(&o.in, "in", "", "Folder to work in, which also decides the sessions that -c and -r find")
-	flags.StringVar(&o.source, "source", "", "Label of where the session came from, and tool hides it from lists")
+	flags.StringVar(&o.source, "source", "", "Source label for the session (tool hides it from lists)")
 	flags.BoolVar(&o.yolo, "yolo", false, "Run every command without asking")
-	flags.BoolVar(&o.listTools, "list-tools", false, "Print the tools a session would have, then exit")
+	flags.BoolVar(&o.listTools, "list-tools", false, "Print the tools available to a session, then exit")
 	flags.BoolVar(&o.listSets, "list-toolsets", false, "Print the groups of tools a session would have, then exit")
 	flags.StringArrayVarP(&o.skills, "skills", "s", nil, "Skills to load at the start, repeatable or separated by commas")
-	flags.IntVar(&o.maxTurns, "max-turns", 0, "Most steps the agent may take for one reply, 0 for no limit")
+	flags.IntVar(&o.maxTurns, "max-turns", 0, "Step limit for one reply, 0 for no limit")
 	flags.Float64Var(&o.runBudget, "run-budget", 0, "Time limit in seconds for each reply, with a warning to the agent at 80%")
 	flags.BoolVar(&o.passSession, "pass-session-id", false, "Put the session id in the agent's system prompt")
 	flags.BoolVar(&o.ignoreConfig, "ignore-user-config", false, "Use the default settings instead of the settings file, keys file still read")
@@ -209,14 +209,14 @@ func (c commands) chat(conn *connect.Client) *cobra.Command {
 func (c commands) around(cmd *cobra.Command, conn *connect.Client, o options, given launch.Given) error {
 	ctx := cmd.Context()
 	if given.Has("-w") && o.in != "" {
-		// The worktree is made of the repository --in names, and the session works in it; the process keeps its own folder
+		// The worktree is made of the repository --in names, and the session works in it. The process keeps its own folder
 		dir, err := folder(ctx, o.in)
 		if err != nil {
 			return err
 		}
 		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 			if err == nil {
-				err = fmt.Errorf("%s is no folder", dir)
+				err = fmt.Errorf("%s is not a folder", dir)
 			}
 			return fmt.Errorf("icebath can't work in %s, the folder --in names. %s", o.in, agentprompt.Cause(err, "open"))
 		}
@@ -243,7 +243,7 @@ func run(ctx context.Context, conn *connect.Client, cmd *cobra.Command, o option
 	}
 	if (o.safeMode || o.ignoreConfig) && o.model == "" && o.resume == "" && o.continued == "" {
 		return exit{code: exitEmpty}.with(cmd, "✗ --safe-mode and --ignore-user-config leave out your settings file, and so do ICEBATH_SAFE_MODE and "+
-			"ICEBATH_IGNORE_USER_CONFIG, so no model is chosen. Name one with --model, such as:\n"+
+			"ICEBATH_IGNORE_USER_CONFIG, so no model is chosen. Set one with --model, such as:\n"+
 			"  icebath chat --safe-mode --provider openrouter --model anthropic/claude-sonnet-4 -q \"hello\"")
 	}
 	if o.safeMode {
@@ -359,7 +359,8 @@ func (e exit) with(cmd *cobra.Command, message string) error {
 	return e
 }
 
-// Folder the session works in: the one --in names, else the one the launch works in, such as the worktree -w made, else this process's
+// Folder the session works in: the one --in names, otherwise the one the launch works in, such as the worktree -w made, otherwise this
+// process's
 func folder(ctx context.Context, in string) (string, error) {
 	if in == "" {
 		if dir := launch.Folder(ctx); dir != "" {
@@ -378,7 +379,7 @@ func folder(ctx context.Context, in string) (string, error) {
 }
 
 // Surface the run shows its session on, which a new session starts on and a resumed one is taken up by as the run writes to it: the one
-// --source names, else oneshot for a one-shot query, else the command line
+// --source names, otherwise oneshot for a one-shot query, otherwise the command line
 func (o *options) surface() string {
 	switch {
 	case o.source != "":
@@ -472,7 +473,7 @@ type runner struct {
 	// What the run asks of its session, sent with the query
 	launch *agentv1.Launch
 	// Profile of the session, and the session the conversation is in as a compression continues it, read by the stop signal's watch while the
-	// run goes on; the run was ended by a stop signal without its turn's end
+	// run goes on. The run was ended by a stop signal without its turn's end
 	profile atomic.Pointer[string]
 	current atomic.Pointer[string]
 	cut     atomic.Bool
@@ -491,7 +492,7 @@ type runner struct {
 }
 
 func (r *runner) run(parent context.Context, conn *connect.Client, query string) error {
-	// A stop signal stops the turn, whose end the run waits for the signal grace at most; a second one ends the process
+	// A stop signal stops the turn, whose end the run waits for the signal grace at most. A second one ends the process
 	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	defer cancel()
 	go r.interrupt(parent, ctx, cancel, conn)
@@ -683,12 +684,12 @@ func (r *runner) subagent(event *agentv1.Subagent) {
 	switch event.GetKind() {
 	case "thinking":
 		if text := strings.TrimSpace(event.GetText()); text != "" {
-			line = "Thinking: “" + strs.Fit(text, 56, "…") + "”"
+			line = "Thinking: “" + strs.Fit(text, 56, "...") + "”"
 		}
 	case "tool":
 		line = "Tool: " + event.GetTool()
 		if preview := strings.TrimSpace(event.GetPreview()); preview != "" {
-			line += "  “" + strs.Fit(preview, 36, "…") + "”"
+			line += "  “" + strs.Fit(preview, 36, "...") + "”"
 		}
 	case "complete":
 		switch event.GetStatus() {
@@ -705,8 +706,8 @@ func (r *runner) subagent(event *agentv1.Subagent) {
 var failureGloss = map[string]string{
 	"timeout": "the provider did not answer in time", "network": "the provider did not answer in time",
 	"rate_limit": "the provider is limiting how many requests you can send", "upstream_rate_limit": "the provider is limiting how many requests you can send",
-	"overloaded": "the provider is overloaded right now", "server": "the provider had a failure of its own",
-	"server_error": "the provider had a failure of its own", "billing": "the account has reached its usage or credit limit",
+	"overloaded": "the provider is overloaded right now", "server": "the provider had an internal error",
+	"server_error": "the provider had an internal error", "billing": "the account has reached its usage or credit limit",
 	"quota": "the account has reached its usage or credit limit", "auth": "the provider did not accept the account",
 	"auth_permanent": "the provider did not accept the account", "upstream_blocked": "a firewall in front of the provider blocked the request",
 	"model_not_found": "the provider does not have the model the subagent uses", "content_filter": "the provider's safety filter refused the request",
@@ -715,9 +716,9 @@ var failureGloss = map[string]string{
 	"context_overflow":        "the subagent's request grew too large for the model", "payload_too_large": "the subagent's request grew too large for the model",
 }
 
-// Line about a subagent that failed or ran out of time, with what the person can do next
+// Line about a subagent that failed or ran out of time, with what the user can do next
 func failureLine(event *agentv1.Subagent) string {
-	goal := strs.Fit(strings.ReplaceAll(strings.TrimSpace(event.GetGoal()), "\n", " "), 60, "…")
+	goal := strs.Fit(strings.ReplaceAll(strings.TrimSpace(event.GetGoal()), "\n", " "), 60, "...")
 	who := "A subagent"
 	if goal != "" {
 		who = "The subagent working on “" + goal + "”"
@@ -800,7 +801,7 @@ func (r *runner) finish(ctx context.Context) error {
 		}
 		return exit{code: exitDetached}
 	}
-	// A one-shot run fails apart from answering with nothing; a query run fails alike for both, a turn that ended with no reply ending well
+	// A one-shot run fails apart from answering with nothing. A query run fails alike for both, a turn that ended with no reply ending well
 	code := 0
 	switch oneshot := r.o.oneshot != ""; {
 	case r.interrupted():
@@ -843,9 +844,9 @@ func (r *runner) finish(ctx context.Context) error {
 	if r.o.format != "stream-json" {
 		switch {
 		case r.interrupted() && r.reply == "":
-			fmt.Fprintln(r.errs, "The reply was stopped before it finished. Resume the session to go on.")
+			fmt.Fprintln(r.errs, "The reply was stopped before it finished. Resume the session to continue.")
 		case r.o.oneshot != "" && code == exitEmpty:
-			fmt.Fprintln(r.errs, "✗ The agent gave no final reply, so this run counts as failed.")
+			fmt.Fprintln(r.errs, "✗ The agent did not produce a final reply, so this run counts as failed.")
 		}
 	}
 	if r.o.oneshot == "" {
@@ -909,7 +910,7 @@ func counters(used *sessionsv1.Usage) map[string]any {
 		"total_tokens": prompt + used.GetOutput()}
 }
 
-// Writes the usage file the run was asked for, its failure included; a report that can't be written leaves the outcome as it is
+// Writes the usage file the run was asked for, its failure included. A report that can't be written leaves the outcome as it is
 func (r *runner) report(ctx context.Context, session *sessionsv1.Session, code int) {
 	if r.o.usageFile == "" {
 		return

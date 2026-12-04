@@ -98,7 +98,7 @@ func Register(registry *tools.Registry, apps *gateway.Registry) {
 func request(ctx context.Context, cfg *config.Config, method, path string, query url.Values, body any, limit time.Duration) (any, error) {
 	token := strings.TrimSpace(cfg.GetString(discordconfig.Token))
 	if strings.ContainsAny(token, "\r\n") {
-		return nil, errors.New("The token of the bot holds a line break, which no token does.")
+		return nil, errors.New("The bot's token has a line break, which is not valid in a token.")
 	}
 	address := base + path
 	if len(query) > 0 {
@@ -281,8 +281,8 @@ type action struct {
 	members bool
 	// What a refusal for lack of permission most likely means
 	forbidden string
-	// What the person is asked to allow for an action that changes a server, with the arguments written in, and what it is flagged as,
-	// which an answer of always lets through from then on; both empty for an action that changes nothing
+	// What the user is asked to allow for an action that changes a server, with the arguments written in, and what it is flagged as,
+	// which an answer of always lets through from then on. Both empty for an action that changes nothing
 	asks, risk string
 	run        func(ctx context.Context, cfg *config.Config, a arguments) (string, error)
 }
@@ -291,7 +291,7 @@ type action struct {
 const (
 	pinRisk    = "pins messages on Discord"
 	deleteRisk = "deletes messages on Discord"
-	roleRisk   = "changes the roles of Discord members"
+	roleRisk   = "changes Discord member roles"
 )
 
 const (
@@ -342,15 +342,15 @@ var actions = []action{
 	{name: "member_info", needs: []string{"guild_id", "user_id"}, about: "lookup a specific member", members: true, run: memberOf,
 		forbidden: "Bot cannot see this guild member (missing Server Members intent or insufficient permissions)."},
 	{name: "search_members", needs: []string{"guild_id", "query"}, about: "find members by name prefix", chat: true, members: true, run: search,
-		forbidden: "Likely missing the Server Members privileged intent — enable it in the Discord Developer Portal under your bot's settings."},
-	{name: "fetch_messages", needs: []string{"channel_id"}, about: "recent messages; optional before/after snowflakes", chat: true, run: messages,
+		forbidden: "Likely missing the Server Members privileged intent. Enable it in the Discord Developer Portal under your bot's settings."},
+	{name: "fetch_messages", needs: []string{"channel_id"}, about: "recent messages, with optional before/after snowflakes", chat: true, run: messages,
 		forbidden: noHistory},
 	{name: "list_pins", needs: []string{"channel_id"}, about: "pinned messages in a channel", run: pins, forbidden: noHistory},
 	{name: "pin_message", needs: []string{"channel_id", "message_id"}, about: "pin a message",
 		asks:      "pin the message {message_id} in the Discord channel {channel_id}",
 		risk:      pinRisk,
 		run:       change(http.MethodPut, "/channels/{channel_id}/pins/{message_id}", "Message {message_id} pinned."),
-		forbidden: noManageMessages + ". Ask the server admin to grant the bot a role that has MANAGE_MESSAGES, or a per-channel overwrite."},
+		forbidden: noManageMessages + ". Ask the server admin to grant the bot a role with MANAGE_MESSAGES, or a per-channel overwrite."},
 	{name: "unpin_message", needs: []string{"channel_id", "message_id"}, about: "unpin a message",
 		asks:      "unpin the message {message_id} in the Discord channel {channel_id}",
 		risk:      pinRisk,
@@ -361,7 +361,7 @@ var actions = []action{
 		risk:      deleteRisk,
 		run:       change(http.MethodDelete, "/channels/{channel_id}/messages/{message_id}", "Message {message_id} deleted."),
 		forbidden: noManageMessages + ", or cannot view the channel/message."},
-	{name: "create_thread", needs: []string{"channel_id", "name"}, about: "create a public thread; optional message_id anchor", chat: true,
+	{name: "create_thread", needs: []string{"channel_id", "name"}, about: "create a public thread, with an optional message_id anchor", chat: true,
 		run: thread, forbidden: "Bot lacks CREATE_PUBLIC_THREADS in this channel, or cannot view it."},
 	{name: "add_role", needs: []string{"guild_id", "user_id", "role_id"}, about: "assign a role",
 		asks:      "give the role {role_id} to the member {user_id} of the Discord server {guild_id}",
@@ -574,7 +574,7 @@ func pins(ctx context.Context, cfg *config.Config, a arguments) (string, error) 
 	return listing("pinned_messages", items), nil
 }
 
-// Starts a thread anyone can read: under a message when one is named, else on its own in the channel
+// Starts a thread anyone can read: under a message when one is named, otherwise on its own in the channel
 func thread(ctx context.Context, cfg *config.Config, a arguments) (string, error) {
 	archive := 1440
 	if given, ok := a["auto_archive_duration"].(float64); ok && slices.Contains([]int{60, 1440, 4320, 10080}, int(given)) {
@@ -637,7 +637,7 @@ func detect(ctx context.Context, cfg *config.Config) (sight, error) {
 	return sight{Members: flags&seesMembers != 0, Content: flags&seesContent != 0, Detected: true}, nil
 }
 
-// What the profile's bot may see, without waiting for Discord: what was found out in this run or kept from one of the last day, else
+// What the profile's bot may see, without waiting for Discord: what was found out in this run or kept from one of the last day, otherwise
 // everything, while Discord is asked in the background for the sessions that come after
 func (r *registrant) sight(cfg *config.Config) sight {
 	token := strings.TrimSpace(cfg.GetString(discordconfig.Token))
@@ -663,7 +663,7 @@ func (r *registrant) sight(cfg *config.Config) sight {
 			if err != nil {
 				// Every action stays offered, and Discord says at the call what the bot may not do
 				log.Info().Str("profile", cfg.Profile()).Err(err).
-					Msg("What the Discord bot may see could not be found out, so every action of its tools is offered")
+					Msg("The Discord bot's permissions could not be read, so every tool action is offered")
 				r.seen[key] = everything
 				return
 			}
@@ -784,7 +784,7 @@ func (r *registrant) run(chat bool) tools.Handler {
 			return failed("Unknown action: "+wanted, object{"available_actions": own})
 		}
 		if only := allowed(cfg); !slices.Contains(only, wanted) {
-			said := fmt.Sprintf("Action %q is not among the Allowed actions of the Discord settings.", wanted)
+			said := fmt.Sprintf("Action %q is not in Allowed actions in the Discord settings.", wanted)
 			if len(only) > 0 {
 				said += " Allowed: " + strings.Join(only, ", ")
 			}
@@ -805,7 +805,7 @@ func (r *registrant) run(chat bool) tools.Handler {
 				return failed(fmt.Sprintf("%s must be a Discord ID, which is digits alone, got %q", name, value), nil)
 			}
 		}
-		// What changes a server is the person's to allow where someone can be asked, as the approvals decide; where nobody can, the
+		// What changes a server is the user's to allow where someone can be asked, as the approvals decide. Where nobody can, the
 		// profile that let the tools manage servers allowed it already
 		if found.asks != "" && call.Env.Approve != nil {
 			if err := call.Env.Approve(ctx, "The agent wants to "+written(found.asks, a, false)+".", found.risk); err != nil {
@@ -832,7 +832,7 @@ func (r *registrant) run(chat bool) tools.Handler {
 }
 
 // The tools are offered where the profile turned them on and has a bot, in a session of Discord or one of no chat app, such as the
-// person's own window: what a stranger writes on another app never reaches into a Discord server
+// user's own window: what a stranger writes on another app never reaches into a Discord server
 func (r *registrant) offered(chat bool) func(env *tools.Env) bool {
 	return func(env *tools.Env) bool {
 		if env == nil || env.Config == nil || strings.TrimSpace(env.Config.GetString(discordconfig.Token)) == "" {

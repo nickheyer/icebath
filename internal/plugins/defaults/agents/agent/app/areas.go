@@ -48,7 +48,7 @@ func (d *desk) subagentArea() tui.Screen {
 	}
 }
 
-// Page of the helper models: the jobs, each with the model it uses, then the options of the area; the page of the job whose section the
+// Page of the helper models: the jobs, each with the model it uses, then the options of the area. The page of the job whose section the
 // argument names opens over it once read
 func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 	name, job := pageArgument(argument)
@@ -59,15 +59,15 @@ func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 	var failed error
 	var hub *cards.Hub
 	var read func(job string) tea.Cmd
-	// Count that moves as what the pages show changes, the settings read or saved, the jobs read; the note under the page says they are
-	// read again at the person's asking until they are in
+	// Count that moves as what the pages show changes, the settings read or saved, the jobs read. The note under the page says they are
+	// read again at the user's asking until they are in
 	var moved uint64
 	made := func() uint64 { return moved + readsOf(options) }
 	noted := false
 	list := pageList(kit, pageSpec{
 		title: "Helper models",
 		key:   helperScreen,
-		intro: func() []string { return []string{"Models for the side jobs of sessions."} },
+		intro: func() []string { return []string{"Models for background session tasks."} },
 		rows: func() []pageRow {
 			if !loaded {
 				return nil
@@ -184,8 +184,8 @@ func (d *desk) openSubagents(kit *tui.Kit, argument string) tea.Cmd {
 	var failed error
 	var read func(job string) tea.Cmd
 	var hub *cards.Hub
-	// Count that moves as what the page shows changes, the settings read or saved; the note under the page says they are read again at
-	// the person's asking until they are in
+	// Count that moves as what the page shows changes, the settings read or saved. The note under the page says they are read again at
+	// the user's asking until they are in
 	var moved uint64
 	noted := false
 	list := pageList(kit, pageSpec{

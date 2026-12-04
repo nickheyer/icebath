@@ -103,7 +103,7 @@ func organizerOf(value any) string {
 }
 
 // The meeting a notification tells of, as alpha read it: its resource, its data's @odata.id and transcript address parsed for the
-// organizer, the meeting, the transcript and the recording; the data's id taken as the meeting unless it names an artifact; the meeting
+// organizer, the meeting, the transcript and the recording. The data's id taken as the meeting unless it names an artifact. The meeting
 // never empty, the receipt key standing in for an id Graph gave none of
 func MeetingOf(n graph.Notification) Meeting {
 	data := n.Data

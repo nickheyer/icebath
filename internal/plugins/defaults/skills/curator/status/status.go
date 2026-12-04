@@ -18,7 +18,7 @@ func Register(registry *status.Registry, curator *server.Curator) {
 	registry.Register(report{curator: curator})
 }
 
-// The curator that tidies the skills of the profile, in the full report: whether it runs now, is paused, and when it last ran; and the
+// The curator that tidies the skills of the profile, in the full report: whether it runs now, is paused, and when it last ran. And the
 // snapshots of the skills it keeps
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {

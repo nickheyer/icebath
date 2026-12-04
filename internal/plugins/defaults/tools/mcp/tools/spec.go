@@ -57,7 +57,7 @@ type spec struct {
 	Lazy        bool
 	IdleTimeout time.Duration
 	MaxLifetime time.Duration
-	// Tools turned on: only those include names when it is set, else all but those exclude names; exact names or globs
+	// Tools turned on: only those include names when it is set, otherwise all but those exclude names. Exact names or globs
 	Include, Exclude []string
 	Included         bool
 	Resources        bool
@@ -117,7 +117,8 @@ func (s *spec) unrendered(text string) string {
 
 type samplingConfig struct {
 	Enabled bool
-	// Model every request runs on, else the first a request hints, and the provider of the profile it runs on, the helper task's when empty
+	// Model every request runs on, otherwise the first a request hints, and the provider of the profile it runs on, the helper task's when
+	// empty
 	Model         string
 	Provider      string
 	Allowed       []string
@@ -458,7 +459,7 @@ func parsed(r *renderer, name string, raw map[string]any) *spec {
 	elicit := table(rendered[mcpconfig.Elicitation])
 	s.Elicitation = elicitConfig{Enabled: toggle(mcpconfig.Elicitation + ".enabled"), Timeout: span(elicit, mcpconfig.Elicitation, "timeout")}
 	s.Events = toggle("events")
-	// A person says the server's tools run commands or code the agent writes, so they go with the terminal
+	// A user says the server's tools run commands or code the agent writes, so they go with the terminal
 	s.RunsCode = toggle("runs_code")
 	s.Protocol = strings.ToLower(strings.TrimSpace(fmt.Sprint(orNil(rendered["protocol"]))))
 	s.SkipPreflight = toggle("skip_preflight")
@@ -641,7 +642,7 @@ func (e *unsetError) Error() string {
 	for i, ref := range e.refs {
 		parts[i] = "${" + ref + "}"
 	}
-	return fmt.Sprintf("The address or headers of the MCP server %s use %s, which has no value. Set it under Values on its page in /mcp.",
+	return fmt.Sprintf("The address or headers for the MCP server %s use %s, which has no value. Set it under Values on its page in /mcp.",
 		e.server, strings.Join(parts, ", "))
 }
 

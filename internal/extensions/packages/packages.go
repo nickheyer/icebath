@@ -26,11 +26,11 @@ func Register(host *packages.Packages) {
 	host.Register(packages.Declared{Tools: []packages.Package{toolchain(packages.Pins(lock)[Go])}})
 }
 
-// Go's own archives for each target, its static toolchain serving musl systems too; Termux's build of Go, with Android's patches, and its
+// Go's own archives for each target, its static toolchain serving musl systems too. Termux's build of Go, with Android's patches, and its
 // closure on Android
 func toolchain(pin packages.Pin) packages.Package {
 	return packages.Package{
-		Name: Go, About: "Builds extensions of Go source", Ecosystem: "Go", Project: "stdlib", Pin: pin, Optional: true, Internal: true,
+		Name: Go, About: "Builds extensions from Go source", Ecosystem: "Go", Project: "stdlib", Pin: pin, Optional: true, Internal: true,
 		Style:  "minor",
 		Binary: map[string]string{"posix": "bin/go", "win32": "bin/go.exe"},
 		Termux: &packages.Termux{Package: "golang", Main: "bin/go"},
@@ -38,7 +38,7 @@ func toolchain(pin packages.Pin) packages.Package {
 		URLs: func(version, target string) ([]string, error) {
 			file, ok := archive(version, target)
 			if !ok {
-				return nil, fmt.Errorf("There is no download of Go for %s.", target)
+				return nil, fmt.Errorf("There is no Go download for %s.", target)
 			}
 			return []string{"https://dl.google.com/go/" + file}, nil
 		},

@@ -44,14 +44,14 @@ func removePath(path string) error {
 // or a folder holding it
 func guarded(path string) error {
 	if !filepath.IsAbs(path) {
-		return fmt.Errorf("%s is no whole path, so it was left as it is.", path)
+		return fmt.Errorf("%s is not an absolute path, so it was not removed.", path)
 	}
 	clean := filepath.Clean(path)
 	if filepath.Dir(clean) == clean {
-		return fmt.Errorf("%s is the root of a disk, so it was left as it is.", clean)
+		return fmt.Errorf("%s is a disk root, so it was not removed.", clean)
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" && (fsx.Within(home, clean) || fsx.Within(fsx.Resolved(home), fsx.Resolved(clean))) {
-		return fmt.Errorf("%s holds your home folder, so it was left as it is.", clean)
+		return fmt.Errorf("%s contains your home folder, so it was not removed.", clean)
 	}
 	return nil
 }
@@ -75,7 +75,7 @@ func ours(name string) bool {
 }
 
 // Folders above the path that an uninstall removes once they are empty: those up to the nearest one named for icebath, which goes too,
-// nearest first; none when no folder above it is named for icebath
+// nearest first. None when no folder above it is named for icebath
 func above(path string) []string {
 	var out []string
 	for dir := filepath.Dir(filepath.Clean(path)); ; dir = filepath.Dir(dir) {

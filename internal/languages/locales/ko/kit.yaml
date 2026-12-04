@@ -96,7 +96,7 @@
 "%[1]s, %[2]s": "%[1]s, %[2]s"
 "%s line ⟨plural⟩ %s lines":
   other: "%s줄"
-"%s message put aside ⟨plural⟩ %s messages put aside":
+"%s stashed message ⟨plural⟩ %s stashed messages":
   other: "보관한 메시지 %s개"
 "just now": "방금"
 "%ss ago": "%s초 전"
@@ -104,12 +104,12 @@
 "%sh ago": "%s시간 전"
 "%s day ago ⟨plural⟩ %s days ago":
   other: "%s일 전"
-"Deleted the message put aside: %s": "보관한 메시지를 삭제했습니다: %s"
-"No message is put aside.": "보관한 메시지가 없습니다."
-"Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
+"Deleted the stashed message: %s": "보관한 메시지를 삭제했습니다: %s"
+"No stashed messages.": "보관한 메시지가 없습니다."
+"Deleted %s stashed message. ⟨plural⟩ Deleted %s stashed messages.":
   other: "보관한 메시지 %s개를 삭제했습니다."
 "%s brings back: %s": "%s로 되살리기: %s"
-"%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
+"%[1]s browses %[2]s stashed message ⟨plural⟩ %[1]s browses %[2]s stashed messages":
   other: "%[1]s 키로 보관한 메시지 %[2]s개 둘러보기"
 "(images only)": "(이미지만)"
 "%s up": "%s 위로"
@@ -149,12 +149,12 @@
 "%s is done.": "%s 작업을 완료했습니다."
 "Press %s again to quit.": "끝내려면 %s 키를 한 번 더 누르세요."
 "icebath has been suspended. Run `fg` to bring icebath back.": "icebath이(가) 일시 중단되었습니다. `fg`를 실행하면 icebath이(가) 돌아옵니다."
-"Replies under way wait until then.": "진행 중인 답변은 그때까지 기다립니다."
+"Replies in progress wait until then.": "진행 중인 답변은 그때까지 기다립니다."
 "Suspending to the shell is not supported on Windows.": "Windows에서는 셸로 일시 중단할 수 없습니다."
 "%s session ⟨plural⟩ %s sessions":
   other: "세션 %s개"
 "The desktop clipboard is unavailable.": "이 터미널에서는 데스크톱 클립보드에 접근할 수 없습니다."
-"The image is %s; the limit is %s.": "크기가 %s로, 이미지에 허용되는 %s보다 큽니다."
+"The image is %s, and the limit is %s.": "크기가 %s로, 이미지에 허용되는 %s보다 큽니다."
 "Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "모델이 읽을 수 있는 이미지(PNG, JPEG, GIF, WebP, BMP, TIFF 등)가 아닙니다."
 "The image is %s by %s pixels and exceeds the pixel limit.": "%s × %s 픽셀로, 이미지에 허용되는 크기보다 큽니다."
 "Could not read the image.": "이미지로 읽을 수 없었습니다."

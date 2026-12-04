@@ -8,7 +8,7 @@ import (
 )
 
 // Names the first thread of the process, the leader of its thread group whose name ps and top show: through prctl PR_SET_NAME run on
-// that thread where Main keeps it apart, else through the leader's comm file, which names it from any thread
+// that thread where Main keeps it apart, otherwise through the leader's comm file, which names it from any thread
 func retitle(name string) bool {
 	set := func() bool {
 		buf, err := unix.BytePtrFromString(name)

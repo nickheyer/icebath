@@ -31,7 +31,7 @@ func unread(err error) string {
 	return strings.TrimSuffix(tui.Reason(err), ".") + "."
 }
 
-// What a page of a provider's models knows: what the provider lists and of each model, and why it gave no list of its own; with the
+// What a page of a provider's models knows: what the provider lists and of each model, and why it gave no list of its own. With the
 // readings asked for and answered so far, so an answer that comes after a later one is dropped and the rows are made again only once
 // another answer came
 type listing struct {
@@ -47,7 +47,7 @@ type listing struct {
 }
 
 // Rows of a page of a provider's models as last made, and what they were made of: the provider as read, the reading of its list and the
-// look. The models in the order they show, then an empty name for the row that asks for one; those ticked; and the cells, the words a
+// look. The models in the order they show, then an empty name for the row that asks for one. Those ticked. And the cells, the words a
 // search reads and the lines under the list of each
 type offered struct {
 	ok     bool
@@ -67,7 +67,7 @@ func chosen(entry *providerv1.Provider) []string {
 	return slices.DeleteFunc(slices.Clone(entry.GetModels()), func(model string) bool { return model == providerconfig.NoModels })
 }
 
-// Models the provider lists, each ticked or not for the model list; with none ticked it offers every model listed. A provider whose own
+// Models the provider lists, each ticked or not for the model list. With none ticked it offers every model listed. A provider whose own
 // list is missing takes a model name typed on purpose. ctrl+r reads the list from the provider again
 func (p *providers) models(name string) tea.Cmd {
 	t := p.kit.Env.Theme
@@ -215,7 +215,7 @@ func (p *providers) models(name string) tea.Cmd {
 				o.said[i] = true
 				switch model := o.ids[i]; {
 				case model == "":
-					o.lines[i] = []string{"Type the name of a model that " + current().GetDisplayName() + " serves, as it names it."}
+					o.lines[i] = []string{"Type the exact model name that " + current().GetDisplayName() + " uses."}
 				default:
 					o.lines[i] = describeModel(l.details[model], p.kit.Env.Theme)
 				}
@@ -232,11 +232,11 @@ func (p *providers) models(name string) tea.Cmd {
 			case l.fallback && l.unlisted != "":
 				return render.Warm(l.unlisted+" These are the models icebath knows for it.", look)
 			case l.fallback:
-				return render.Warm(current().GetDisplayName()+" gave no list, so these are the models icebath knows for it.", look)
+				return render.Warm(current().GetDisplayName()+" did not return a model list, so these are icebath's known models for it.", look)
 			case l.unlisted != "":
 				return render.Warm(l.unlisted, look)
 			case l.loaded && len(l.listed) == 0:
-				return render.Warm(current().GetDisplayName()+" lists no model.", look)
+				return render.Warm(current().GetDisplayName()+" has no models listed.", look)
 			}
 			return ""
 		},
@@ -307,7 +307,7 @@ func describeModel(detail *providerv1.Model, t theme.Theme) []string {
 	case detail.GetMandatoryReasoning():
 		lines = append(lines, render.Dim("It always reasons before it answers.", t))
 	case detail.Reasoning != nil && !detail.GetReasoning():
-		lines = append(lines, render.Dim("It takes no reasoning effort.", t))
+		lines = append(lines, render.Dim("It does not support reasoning effort.", t))
 	case len(detail.GetEfforts()) > 0:
 		lines = append(lines, render.Dim("Reasoning efforts: "+strings.Join(detail.GetEfforts(), ", ")+".", t))
 	}
@@ -367,7 +367,7 @@ func (p *providers) usage(name string) tea.Cmd {
 				answered = at
 				failed, loaded, reading = err, true, response.GetUsage()
 				list.Refresh()
-				// What was read, or why it could not be, takes the place of the rows
+				// What was read, or why it could not be, replaces the rows
 				if again {
 					p.hub.Quiet()
 				}
@@ -433,7 +433,7 @@ func (p *providers) usage(name string) tea.Cmd {
 			case reading.GetUnavailable() != "":
 				return ""
 			}
-			return shown + " said nothing of the limits of this account. " + p.kit.Env.Keys.Display("hub.refresh") + " asks again."
+			return shown + " did not report this account's limits. " + p.kit.Env.Keys.Display("hub.refresh") + " asks again."
 		},
 		Free:    map[string]bool{"hub.refresh": true},
 		Hints:   func(*cards.List, int) []wm.Hint { return []wm.Hint{{Action: "hub.refresh", Label: "refresh"}} },

@@ -21,7 +21,7 @@ type Completion struct {
 	Line string
 }
 
-// Completions of icebath for the families of shells the person uses, as the person's own files: bash through the folder bash-completion
+// Completions of icebath for the families of shells the user uses, as the user's own files: bash through the folder bash-completion
 // reads, zsh through ~/.zfunc and a line of .zshrc that loads it once the completion system runs, fish through its completions folder,
 // PowerShell through a script beside its profiles and a line of each profile there is (on Windows, of those already there, since an
 // execution policy may keep a profile from running)

@@ -25,7 +25,7 @@ func Register(cfg *config.Config, backends func(values *config.Config, capabilit
 				{Key: ProviderTier, Title: "Plans", About: "Service plans to use.", Default: map[string]any{}, Slash: "web", Custom: true,
 					Entry: &config.Entry{Noun: "service", Name: "Service name", Fields: []config.Setting{
 						{Title: "Plan", About: "Plan to use for this service.", Default: Auto, Options: config.Options(
-							config.Option{Value: Auto, Title: "Automatic", About: "Free without an API key; your plan with one"},
+							config.Option{Value: Auto, Title: "Automatic", About: "Free without an API key, your plan with one"},
 							config.Option{Value: Free, Title: "Free", About: "Use the free plan even with an API key"},
 							config.Option{Value: Paid, Title: "Paid", About: "Require your API key"},
 						)},

@@ -25,7 +25,7 @@ func (a *app) Tasks(ctx context.Context, place gateway.Chat, title string, tasks
 		return gateway.ErrNoCard
 	}
 	if a.unstreamed.Load() {
-		return errors.New("Slack streams nothing of the app, which a card of tasks needs.")
+		return errors.New("Slack streaming is unavailable for the app, and task cards need it.")
 	}
 	chunks := []slack.StreamChunk{slack.NewPlanUpdateChunk(strs.Head(strs.Line(title), cardTitle))}
 	for _, task := range tasks {
@@ -75,6 +75,6 @@ func (a *app) TasksDone(ctx context.Context, place gateway.Chat) {
 	}
 	_, _, err := a.at(place).api.StopStreamContext(ctx, place.ID, card)
 	if refused, ok := errors.AsType[slack.SlackErrorResponse](err); err != nil && !(ok && refused.Err == "message_not_in_streaming_state") {
-		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A card of tasks of Slack could not be settled")
+		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A Slack task card could not be finalized")
 	}
 }

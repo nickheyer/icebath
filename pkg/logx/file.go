@@ -17,19 +17,19 @@ import (
 
 // A log file several processes write: each record appended in one write of its own, and the file turned over once it would grow past its
 // size: it moves to .1, the one before to .2 and so on, the oldest past the count kept dropped, or it starts again empty when none are
-// kept. The process that turns it over holds the lock beside it; every other finds the file it wrote to turned over and opens the new one
+// kept. The process that turns it over holds the lock beside it. Every other finds the file it wrote to turned over and opens the new one
 // before its next record. A new file is the owner's alone, given the owner of its folder when this process runs as root
 type File struct {
 	path string
 
 	mu sync.Mutex
-	// Folder below which the folders of the file are made as they are needed; the folder itself never is, so the log of a folder that went,
+	// Folder below which the folders of the file are made as they are needed. The folder itself never is, so the log of a folder that went,
 	// such as one of a profile deleted, is not written rather than the folder made again
 	root string
 	// Size it turns over at, none for zero, and the older files kept
 	size int64
 	keep int
-	// File open now and what it was as it was opened; nil before the first record, after a failure to open it, and between records where a
+	// File open now and what it was as it was opened. nil before the first record, after a failure to open it, and between records where a
 	// file is opened for each
 	f  *os.File
 	at os.FileInfo
@@ -38,13 +38,13 @@ type File struct {
 	since  time.Time
 }
 
-// File of the log at the path, turned over past size bytes with keep older files kept, opened with its first record; its folder is made
+// File of the log at the path, turned over past size bytes with keep older files kept, opened with its first record. Its folder is made
 // when missing, the one above it never
 func NewFile(path string, size int64, keep int) *File {
 	return &File{path: path, root: filepath.Dir(filepath.Dir(path)), size: size, keep: max(keep, 0)}
 }
 
-// Has the folders between root and the file made as they are needed, root itself never; the file, for chaining
+// Has the folders between root and the file made as they are needed, root itself never. The file, for chaining
 func (f *File) Within(root string) *File {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -245,7 +245,7 @@ func copyOut(path, to string) error {
 }
 
 // Makes the folders of dir below root that are missing, owner-only, each given the owner of the folder above it when this process runs as
-// root; root itself must be there. Every missing folder is made where dir is not below root
+// root. Root itself must be there. Every missing folder is made where dir is not below root
 func folders(dir, root string) error {
 	if fsx.IsDir(dir) {
 		return nil

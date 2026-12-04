@@ -38,7 +38,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			row.Rows = append(row.Rows, item)
 		}
 	default:
-		row.Value = "Chromium of this computer"
+		row.Value = "This computer's Chromium"
 		if exe := r.browser.Resolved(cfg); exe != "" {
 			row.Rows = append(row.Rows, status.Row{Label: "Program", Value: exe})
 			if managed := r.browser.Managed(); managed != "" && managed == exe {

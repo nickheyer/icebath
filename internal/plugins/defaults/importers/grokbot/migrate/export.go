@@ -16,7 +16,7 @@ import (
 // What an export names itself by in its format field
 const format = "grok-bot-export"
 
-// The message a person sends a bot of Grok Bot so it writes the export of itself
+// The message a user sends a bot of Grok Bot so it writes the export of itself
 const prompt = "I'm moving to another assistant and need a complete, machine-readable copy of your setup. Do not change, pause or delete " +
 	"anything.\n\n" +
 	"Write one JSON document with exactly this shape, then save it as grok-bot-export-<your name>.json (your name in lowercase, spaces as " +
@@ -47,7 +47,7 @@ const prompt = "I'm moving to another assistant and need a complete, machine-rea
 	"         \"skills\": [\"names of skills this routine uses\"],\n" +
 	"         \"trigger_details\": \"for event triggers: channel, repository, phrase, senders, etc.\"}\n" +
 	"      ],\n" +
-	"      \"apps\": [{\"name\": \"connected app or MCP server name\", \"mcp_url\": \"remote MCP URL if any, else empty\"}]\n" +
+	"      \"apps\": [{\"name\": \"connected app or MCP server name\", \"mcp_url\": \"remote MCP URL if any, otherwise empty\"}]\n" +
 	"    }\n" +
 	"  ]\n" +
 	"}\n\n" +
@@ -117,7 +117,7 @@ func parse(text string) ([]migrate.Bot, error) {
 	return merge(bots), nil
 }
 
-// A candidate as an export document, or, when bare ones count, a list of bots or a bot of its own; nil for none
+// A candidate as an export document, or, when bare ones count, a list of bots or a bot of its own. nil for none
 func load(candidate string, bare bool) map[string]any {
 	for _, attempt := range []string{candidate, trailing(candidate), trailing(quotes.Replace(candidate))} {
 		var data any
@@ -278,7 +278,7 @@ func bot(object map[string]any) migrate.Bot {
 	return out
 }
 
-// Reads a routine of an export: on the schedule its cron expression, else its words, say when that is one a scheduled job reads; on an
+// Reads a routine of an export: on the schedule its cron expression, otherwise its words, say when that is one a scheduled job reads. On an
 // event otherwise, with what starts it
 func routine(object map[string]any) migrate.Routine {
 	out := migrate.Routine{Name: migrate.Text(object["name"]), Instruction: migrate.Text(object["instruction"]),
@@ -363,7 +363,7 @@ func union[T any](held, more []T, key func(T) string) []T {
 	return out
 }
 
-// Masks what reads as a key or a token in every text of a bot; how many it masked
+// Masks what reads as a key or a token in every text of a bot. How many it masked
 func redact(bot *migrate.Bot) int {
 	n := 0
 	masked := func(text string) string {

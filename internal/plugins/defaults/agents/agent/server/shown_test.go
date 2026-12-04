@@ -46,7 +46,7 @@ func TestTheRefusedSubagentModelIsNamedAsWritten(t *testing.T) {
 }
 
 // What a chat says of its reasoning effort and of what enter does while the agent works names a choice written as ${NAME} as it is
-// written, while the session asks for what the variable gives; a choice written as it is is said by its title
+// written, while the session asks for what the variable gives. A choice written as it is is said by its title
 func TestChoicesOfTheChatAreSaidAsWritten(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: agentconfig.Key, Title: "Agent", Settings: []config.Setting{

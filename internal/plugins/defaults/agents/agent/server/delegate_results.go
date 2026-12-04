@@ -155,7 +155,7 @@ func failedEntry(index int, status, reason string, duration float64) *entry {
 }
 
 // Child produced text as the parent reads it: its secrets masked unless the profile turned that off, or always when forced for what is
-// kept on disk; the values the vault filled masked whatever the setting says
+// kept on disk. The values the vault filled masked whatever the setting says
 func childText(cfg *config.Config, text string, force bool) string {
 	text = redact.Filled(cfg.Profile(), text)
 	if force || cfg.GetBool(toolsconfig.RedactSecrets) {
@@ -164,7 +164,7 @@ func childText(cfg *config.Config, text string, force bool) string {
 	return text
 }
 
-// Characters of a summary the parent gets whole, against the room left in its context; never under this
+// Characters of a summary the parent gets whole, against the room left in its context. Never under this
 const (
 	minSummaryChars = 2000
 	// Share of the parent's free context the summaries of one batch may take together
@@ -172,7 +172,7 @@ const (
 )
 
 // Cuts the summaries of a batch so together they fit the parent's context and the profile's ceiling, each one's whole text saved to a file
-// the parent can page through; free is the parent's room in tokens, 0 when not known
+// the parent can page through. Free is the parent's room in tokens, 0 when not known
 func (a *Agent) budgetSummaries(cfg *config.Config, env *tools.Env, results []*entry, free int) {
 	var long []*entry
 	for _, e := range results {
@@ -258,7 +258,7 @@ func headTail(summary string, limit int, path string) string {
 			fmt.Sprintf("To read the omitted middle: read_file path=\"%s\" offset=%d limit=200  (the file is the complete summary, so raise/lower offset to "+
 				"page through it).", path, strings.Count(string(head), "\n")+2))
 	} else {
-		footer = append(footer, "Full output could not be stored to disk, so the head+tail above is all that was preserved.")
+		footer = append(footer, "Full output could not be stored to disk, so only the head+tail above was preserved.")
 	}
 	footer = append(footer, strings.Repeat("─", 37))
 	return string(head) + "\n\n[... middle omitted, see footer ...]\n\n" + string(tail) + strings.Join(footer, "\n")

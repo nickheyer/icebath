@@ -100,7 +100,7 @@ func (l *Loops) storeOf(cfg *config.Config) *Store {
 
 func (s *Store) path() string { return filepath.Join(s.dir, "loops.json") }
 
-// What the sessions set as the file holds it, each set, loop and heartbeat the caller's own; the file read again only once it changed
+// What the sessions set as the file holds it, each set, loop and heartbeat the caller's own. The file read again only once it changed
 func (s *Store) Load() (map[string]*Set, error) {
 	path := s.path()
 	version, settled := fsx.Settled(path)
@@ -136,7 +136,7 @@ func (s *Store) decode(data []byte) (map[string]*Set, error) {
 	return sets, nil
 }
 
-// Changes what the sessions set under the lock of the file, read from the file itself; sessions left with nothing are dropped, and the file
+// Changes what the sessions set under the lock of the file, read from the file itself. Sessions left with nothing are dropped, and the file
 // is written only when what it would hold differs from what it holds
 func (s *Store) Change(ctx context.Context, change func(sets map[string]*Set) error) error {
 	release, err := fsx.Lock(ctx, filepath.Join(s.dir, ".loops.lock"), lockWait)

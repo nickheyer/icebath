@@ -19,7 +19,7 @@ import (
 
 // Batches: the agent run over a dataset of prompts, each row a run of its own through the runner host with toolsets sampled from a
 // distribution, every row's trajectory kept and combined with the statistics of its tools, a batch stopped and continued where it was;
-// /batch, the screen a person starts and follows them on, and the batches programs run over the HTTP API
+// /batch, the screen a user starts and follows them on, and the batches programs run over the HTTP API
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config, server.Choices)
 	batches := server.Register(registries.Server, registries.Config, registries.Runner.Host(), registries.Tools, registries.Terminal.Host(),

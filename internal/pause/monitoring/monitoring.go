@@ -43,7 +43,7 @@ func scope(stop pause.Stop) string {
 
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.pause.paused", About: "Stops in force, by what they hold: all of icebath or one profile", Unit: "{stop}",
+		{Name: "icebath.pause.paused", About: "Active stops by scope: all of icebath or one profile", Unit: "{stop}",
 			Kind: monitoring.Gauge, Labels: []monitoring.Label{{Name: "scope", Values: scopes}},
 			Read: func(context.Context) []monitoring.Point {
 				counts := map[string]int{}
@@ -56,7 +56,7 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return points
 			}},
-		{Name: "icebath.pause.stops", About: "Stops put in force, by what they hold", Unit: "{stop}", Kind: monitoring.Counter,
+		{Name: "icebath.pause.stops", About: "Stops started, by scope", Unit: "{stop}", Kind: monitoring.Counter,
 			Labels: []monitoring.Label{{Name: "scope", Values: scopes}}, From: engaged},
 	}
 }
@@ -64,7 +64,7 @@ func (m measures) Metrics() []monitoring.Metric {
 func (measures) Happenings() []monitoring.Happening {
 	labels := []monitoring.Label{{Name: "scope", Values: scopes}}
 	return []monitoring.Happening{
-		{Name: engaged, About: "A person paused icebath: nothing starts on its own", Severity: monitoring.Warning, Labels: labels},
-		{Name: lifted, About: "A person lifted a stop of icebath", Severity: monitoring.Info, Labels: labels},
+		{Name: engaged, About: "A user paused icebath: nothing starts on its own", Severity: monitoring.Warning, Labels: labels},
+		{Name: lifted, About: "A user lifted an icebath stop", Severity: monitoring.Info, Labels: labels},
 	}
 }

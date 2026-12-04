@@ -91,13 +91,13 @@ type server struct {
 	// Names its program goes by on PATH, and the program a declared server runs as written
 	names   []string
 	program string
-	// How a person installs it themselves, for one icebath can't install
+	// How a user installs it themselves, for one icebath can't install
 	install string
 	// What is shown of a server the settings declare, as it is written
 	shown shown
 }
 
-// What the status of a server a person added shows of its entry, as they wrote it, every ${NAME} kept: the command line that starts it,
+// What the status of a server a user added shows of its entry, as they wrote it, every ${NAME} kept: the command line that starts it,
 // the program that line runs and the file types it checks
 type shown struct {
 	command, program string
@@ -155,7 +155,7 @@ func present(dir string, names []string) bool {
 	return false
 }
 
-// First folder up from the file holding a marker, a package folder of Python never one; empty past the ceiling or once an exclude marker
+// First folder up from the file holding a marker, a package folder of Python never one. Empty past the ceiling or once an exclude marker
 // is met
 func nearestRoot(file string, markers, excludes []string, ceiling string) string {
 	start, err := filepath.Abs(fsx.ExpandHome(file))
@@ -210,7 +210,7 @@ func (m *Manager) which(cfg *config.Config, names ...string) string {
 	return m.fresh(cfg).which(names...)
 }
 
-// Binary of a server: the command the settings give when it is there, else the names on PATH, else an install of the recipe
+// Binary of a server: the command the settings give when it is there, otherwise the names on PATH, otherwise an install of the recipe
 func (b *build) binary(id string, names []string, recipe string) (string, error) {
 	if command := b.s.settings.commands[id]; len(command) > 0 && command[0] != "" {
 		if fsx.Exists(command[0]) {
@@ -233,7 +233,7 @@ func (b *build) spec(id string, command []string, base map[string]any, seeds boo
 	return &spec{command: command, env: maps.Clone(b.s.settings.envs[id]), node: true, init: init, seeds: seeds}
 }
 
-// Spawn of a server that is one binary with fixed arguments; off trust the untrusted options replace the base ones
+// Spawn of a server that is one binary with fixed arguments. Off trust the untrusted options replace the base ones
 func simple(id string, names, args []string, recipe string, base map[string]any, seeds bool, untrusted map[string]any) func(b *build) (*spec, error) {
 	return func(b *build) (*spec, error) {
 		bin, err := b.binary(id, names, recipe)
@@ -300,8 +300,8 @@ func spawnBash(b *build) (*spec, error) {
 		return nil, err
 	}
 	if b.s.m.which(b.s.cfg, "shellcheck") == "" {
-		b.s.m.warnOnce("shellcheck", "bash-language-server finds no shellcheck on PATH, so shell scripts get no checks until shellcheck is installed "+
-			"(apt, brew and scoop all name it shellcheck).")
+		b.s.m.warnOnce("shellcheck", "bash-language-server can't find shellcheck on PATH, so shell scripts are not checked until shellcheck is installed "+
+			"(the apt, brew and scoop package is shellcheck).")
 	}
 	return b.spec("bash-language-server", []string{bin, "start"}, nil, false), nil
 }
@@ -368,13 +368,13 @@ func spawnVue(b *build) (*spec, error) {
 	dir := b.s.m.dir(b.s.cfg)
 	if vueMajor(trees) >= 3 {
 		b.s.m.warnOnce("vue-tunnel", "The installed @vue/language-server is 3.x, which works only behind a tsserver tunnel the client hosts, and "+
-			"icebath hosts none, so Vue files get no checks. To install the 2.x line, which hosts its own, "+vueReinstall(dir)+".")
+			"icebath does not host one, so Vue files are not checked. To install the 2.x line, which hosts its own, "+vueReinstall(dir)+".")
 		return nil, nil
 	}
 	sdk := typescriptSDK(trees)
 	if sdk == "" {
 		b.s.m.warnOnce("vue-tsdk", "vue-language-server has no TypeScript SDK (typescript/lib/typescript.js) next to it or under the project's "+
-			"node_modules, so Vue files get no checks. Its install brings one, so "+vueReinstall(dir)+".")
+			"node_modules, so Vue files are not checked. Its install includes one, so "+vueReinstall(dir)+".")
 		return nil, nil
 	}
 	return b.spec("vue-language-server", []string{bin, "--stdio"}, map[string]any{"typescript": map[string]any{"tsdk": sdk},
@@ -392,7 +392,7 @@ func spawnTypescript(b *build) (*spec, error) {
 		sdk := typescriptSDK(b.s.nodeTrees(bin, ""))
 		if sdk == "" {
 			b.s.m.warnOnce("ts-untrusted", "typescript-language-server has no TypeScript SDK next to it, and this workspace is untrusted, so its own "+
-				"node_modules/typescript is not loaded and its files get no checks. Install typescript-language-server again in /lsp, or trust the "+
+				"node_modules/typescript is not loaded and its files are not checked. Install typescript-language-server again in /lsp, or trust the "+
 				"workspace with Trust there.")
 			return nil, nil
 		}
@@ -515,13 +515,13 @@ var builtins = []*server{
 		install: "Install rust-analyzer with rustup component add rust-analyzer."}),
 	entry("clangd", []string{".c", ".cpp", ".cc", ".cxx", ".h", ".hh", ".hpp", ".hxx"}, "C/C++: clangd", entryOptions{
 		markers: []string{"compile_commands.json", "compile_flags.txt", ".clangd"}, args: []string{"--background-index", "--clang-tidy"}, recipe: "clangd",
-		install: "Install clangd from the packages of your system, such as apt install clangd or brew install llvm."}),
+		install: "Install clangd with your system's package manager, such as apt install clangd or brew install llvm."}),
 	entry("bash-language-server", []string{".sh", ".bash", ".zsh", ".ksh"}, "Bash: bash-language-server", entryOptions{spawn: spawnBash, names: []string{"bash-language-server"}}),
 	entry("yaml-language-server", []string{".yaml", ".yml"}, "YAML: yaml-language-server", entryOptions{args: []string{"--stdio"},
 		recipe: "yaml-language-server"}),
 	entry("lua-language-server", []string{".lua"}, "Lua: lua-language-server", entryOptions{
 		markers: []string{".luarc.json", ".luarc.jsonc", ".luacheckrc", ".stylua.toml", "stylua.toml", "selene.toml", "selene.yml"},
-		recipe:  "lua-language-server", install: "Install lua-language-server from the packages of your system, such as brew install lua-language-server."}),
+		recipe:  "lua-language-server", install: "Install lua-language-server with your system's package manager, such as brew install lua-language-server."}),
 	entry("laravel-lsp", []string{".blade.php"}, "Laravel Blade: laravel-lsp, installed with composer global require laravel/lsp", entryOptions{
 		markers: []string{"artisan", "composer.json", "composer.lock"}, args: []string{"lsp"}, install: "Install laravel-lsp with composer global require laravel/lsp."}),
 	entry("intelephense", []string{".php"}, "PHP: intelephense", entryOptions{markers: []string{"composer.json", "composer.lock", ".php-version"},
@@ -550,7 +550,7 @@ var builtins = []*server{
 		}
 		return workspace
 	}, install: "Install nixd with nix profile install nixpkgs#nixd."}),
-	entry("zls", []string{".zig", ".zon"}, "Zig: zls", entryOptions{markers: []string{"build.zig"}, install: "Install zls from the packages of your system, such as brew install zls."}),
+	entry("zls", []string{".zig", ".zon"}, "Zig: zls", entryOptions{markers: []string{"build.zig"}, install: "Install zls with your system's package manager, such as brew install zls."}),
 	entry("gleam", []string{".gleam"}, "Gleam: its own language server", entryOptions{markers: []string{"gleam.toml"}, args: []string{"lsp"}, install: "Install Gleam, which brings the gleam language server."}),
 	entry("elixir-ls", []string{".ex", ".exs"}, "Elixir: elixir-ls", entryOptions{markers: []string{"mix.exs", "mix.lock"},
 		names: []string{"elixir-ls", "language_server.sh"}, install: "Install elixir-ls with brew install elixir-ls, or from the elixir-ls releases on GitHub."}),
@@ -563,7 +563,7 @@ var builtins = []*server{
 		markers: []string{"pom.xml", "build.gradle", "build.gradle.kts", ".project", ".classpath", "settings.gradle"}, install: "Install jdtls with brew install jdtls."}),
 	entry("powershell", []string{".ps1", ".psm1", ".psd1"}, "PowerShell: PowerShellEditorServices, unzipped by hand", entryOptions{
 		markers: []string{"PSScriptAnalyzerSettings.psd1"}, spawn: spawnPowershell, names: []string{"pwsh", "powershell"},
-		install: "Install PowerShell, then unzip PowerShellEditorServices from GitHub into the lsp folder of the profile."}),
+		install: "Install PowerShell, then unzip PowerShellEditorServices from GitHub into the profile's lsp folder."}),
 }
 
 // First of the servers that takes the file
@@ -590,7 +590,7 @@ func builtin(id string) bool {
 	return slices.ContainsFunc(builtins, func(s *server) bool { return s.id == id })
 }
 
-// Spawn of a server the settings declare, its program a path or a name on PATH; one with no command yet starts nothing. Program is its
+// Spawn of a server the settings declare, its program a path or a name on PATH. One with no command yet starts nothing. Program is its
 // program as written, which a warning names
 func spawnCustom(id string, command []string, program string) func(b *build) (*spec, error) {
 	return func(b *build) (*spec, error) {
@@ -601,7 +601,7 @@ func spawnCustom(id string, command []string, program string) func(b *build) (*s
 		}
 		bin := b.s.m.which(b.s.cfg, fsx.ExpandHome(command[0]))
 		if bin == "" {
-			b.s.m.warnOnce("custom:"+id, fmt.Sprintf("The language server %s does not start, as its program %s is not on PATH.", id, program))
+			b.s.m.warnOnce("custom:"+id, fmt.Sprintf("The language server %s can't start because its program %s is not on PATH.", id, program))
 			return nil, nil
 		}
 		return b.spec(id, append([]string{bin}, command[1:]...), nil, false), nil
@@ -631,7 +631,7 @@ func texts(v any) ([]string, bool) {
 	return out, true
 }
 
-// File types an entry a person wrote by hand names, read as kindly as they can be: a list of them, or one line of them
+// File types an entry a user wrote by hand names, read as kindly as they can be: a list of them, or one line of them
 func endings(v any) []string {
 	switch held := v.(type) {
 	case string:

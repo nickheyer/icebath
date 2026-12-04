@@ -23,7 +23,7 @@ const snapshotsArg = "snapshots"
 // Width the diff of a changed file is wrapped at in the detail of its row
 const diffWidth = 100
 
-// What a snapshot was taken for, as its row reads: before the run of a time the history still holds, else the reason it keeps
+// What a snapshot was taken for, as its row reads: before the run of a time the history still holds, otherwise the reason it keeps
 func (p *page) purpose(snap *curatorv1.Snapshot) string {
 	if id := snap.GetRun(); id != "" {
 		if run := p.find(id); run != nil {
@@ -369,7 +369,7 @@ func changeWord(kind string, t theme.Theme) string {
 	return render.Warm("Changed", t)
 }
 
-// How many lines a diff adds and takes out, as words; empty for a file that is not text. The names of the two copies come before its first
+// How many lines a diff adds and takes out, as words. Empty for a file that is not text. The names of the two copies come before its first
 // part alone, so a line of a part reading "---", such as a frontmatter's fence taken out, is a line taken out
 func lineCount(diff string) string {
 	added, removed, parts := 0, 0, false
@@ -390,7 +390,7 @@ func lineCount(diff string) string {
 	return "+" + strconv.Itoa(added) + " -" + strconv.Itoa(removed)
 }
 
-// Lines of what changed in a file, its diff in color with where each part starts said in words; the names of the two copies, before the
+// Lines of what changed in a file, its diff in color with where each part starts said in words. The names of the two copies, before the
 // first part, dim
 func diffLines(change *curatorv1.FileChange, t theme.Theme) []string {
 	said := []string{render.Heading(change.GetPath(), t)}
@@ -422,7 +422,7 @@ func diffLines(change *curatorv1.FileChange, t theme.Theme) []string {
 	return lines
 }
 
-// Where a part of a unified diff starts in the newer copy, in words, from its @@ line; the line itself when it can't be read
+// Where a part of a unified diff starts in the newer copy, in words, from its @@ line. The line itself when it can't be read
 func hunkStart(line string) string {
 	for field := range strings.FieldsSeq(line) {
 		if at, ok := strings.CutPrefix(field, "+"); ok {

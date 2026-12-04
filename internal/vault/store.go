@@ -150,7 +150,7 @@ type Store struct {
 	dir string
 	// Where a new key goes, file or keychain
 	storage string
-	// Told where a new key was made, so the setting of where the key is follows it; nil tells nobody
+	// Told where a new key was made, so the setting of where the key is follows it. nil tells nobody
 	made func(storage string)
 }
 
@@ -197,7 +197,8 @@ func readKey(path string) ([]byte, error) {
 	return bytes.TrimSpace(data), err
 }
 
-// The vault's key: its file when there is one, else the keychain entry its pointer names, else a new key for a vault with nothing in it
+// The vault's key: its file when there is one, otherwise the keychain entry its pointer names, otherwise a new key for a vault with nothing
+// in it
 func (s *Store) key() ([]byte, error) {
 	if err := s.ensureDir(); err != nil {
 		return nil, err
@@ -220,7 +221,7 @@ func (s *Store) key() ([]byte, error) {
 		var unavailable *KeychainUnavailable
 		switch {
 		case errors.As(err, &unavailable):
-			why = "icebath can't reach the keychain of this computer here. " + strs.Full(unavailable.Msg)
+			why = "icebath can't reach this computer's keychain here. " + strs.Full(unavailable.Msg)
 		case err != nil:
 			return nil, err
 		case len(key) > 0:
@@ -238,18 +239,18 @@ func (s *Store) key() ([]byte, error) {
 }
 
 func (s *Store) missingKey(why string) string {
-	return fmt.Sprintf("icebath can't find the key of the vault. %s The vault file vault.json.enc in %s is untouched.\n", why, s.dir) +
+	return fmt.Sprintf("icebath can't find the vault key. %s The vault file vault.json.enc in %s is untouched.\n", why, s.dir) +
 		"If this profile came from another computer, open Key in /vault there, move the key to a file, and copy that vault.key next to " +
 		"vault.json.enc here. If the keychain entry was deleted, bring it back from a backup of the keychain. Key in /vault says where the " +
 		"key should be. To start over, delete vault.json.enc, which loses the items saved in it."
 }
 
 func (s *Store) conflictingKey() string {
-	return s.keyPath() + " does not open vault.json.enc, so the key was not moved and nothing was deleted. If the key of the vault is in the " +
+	return s.keyPath() + " does not open vault.json.enc, so the key was not moved and nothing was deleted. If the vault key is in the " +
 		"keychain, move this vault.key out of the folder, then look at Key in /vault again."
 }
 
-// New key in the keychain when the settings ask for it and it is reachable, else in the 0600 key file
+// New key in the keychain when the settings ask for it and it is reachable, otherwise in the 0600 key file
 func (s *Store) newKey() ([]byte, error) {
 	key := fernetKey()
 	if s.storage == "keychain" {
@@ -274,7 +275,7 @@ func (s *Store) newKey() ([]byte, error) {
 	return key, nil
 }
 
-// An entry of the vault's own for a vault moved or copied from another folder, never deleting the one it came from; the shared entry
+// An entry of the vault's own for a vault moved or copied from another folder, never deleting the one it came from. The shared entry
 // serves when one of its own can't be made
 func (s *Store) adopt(ref *keyRef) (*keyRef, error) {
 	if ref.owned(s.dir) {
@@ -378,7 +379,7 @@ func (s *Store) toKeychain() error {
 			}
 			var unavailable *KeychainUnavailable
 			if errors.As(err, &unavailable) {
-				return &Error{"icebath can't read the vault key from the keychain of this computer. " + strs.Full(unavailable.Msg)}
+				return &Error{"icebath can't read the vault key from this computer's keychain. " + strs.Full(unavailable.Msg)}
 			}
 			if err != nil {
 				return err
@@ -392,7 +393,7 @@ func (s *Store) toKeychain() error {
 			return &Error{s.missingKey("The file " + filepath.Base(s.keyPath()) + " is missing.")}
 		}
 		if _, err := osKeyring(); err != nil {
-			return &Error{"icebath can't use the keychain of this computer. " + strs.Full(err.Error())}
+			return &Error{"icebath can't use this computer's keychain. " + strs.Full(err.Error())}
 		}
 		return nil
 	}
@@ -454,10 +455,10 @@ func (s *Store) toFile() error {
 	}
 	key, err := loadKey(ref)
 	if err != nil {
-		return &Error{"icebath can't read the vault key from the keychain of this computer. " + strs.Full(err.Error())}
+		return &Error{"icebath can't read the vault key from this computer's keychain. " + strs.Full(err.Error())}
 	}
 	if len(key) == 0 || !s.opens(key) {
-		return &Error{s.missingKey(fmt.Sprintf("The keychain entry %q does not hold the key of this vault.", ref.Account))}
+		return &Error{s.missingKey(fmt.Sprintf("The keychain entry %q does not contain this vault's key.", ref.Account))}
 	}
 	if err := fsx.Write(s.keyPath(), key, 0o600); err != nil {
 		return err
@@ -560,8 +561,8 @@ func (s *Store) kept(files [3]string) ([]Item, bool) {
 	return copied(held.items), true
 }
 
-// Every item, as last read while the vault's files are as they were then, else read, and kept once its files are settled; run holding the
-// vault's lock
+// Every item, as last read while the vault's files are as they were then, otherwise read, and kept once its files are settled. Run holding
+// the vault's lock
 func (s *Store) listed() ([]Item, error) {
 	before, settled := s.stamps()
 	if settled {
@@ -600,7 +601,7 @@ func build(kind, label, origin string, secret map[string]string) (record, error)
 		return record{}, &Error{"Give the item a name."}
 	}
 	if origin = strings.TrimSpace(origin); origin == "" {
-		return record{}, &Error{"An item needs the address of the site it is filled on, such as https://github.com."}
+		return record{}, &Error{"An item needs its site address, such as https://github.com."}
 	}
 	normal, err := NormalizeOrigin(origin)
 	if err != nil {
@@ -735,7 +736,7 @@ func kindName(kind string) string {
 	return kind
 }
 
-// One field of an item as its page shows it: its value when it is no secret, else only whether one is kept
+// One field of an item as its page shows it: its value when it is no secret, otherwise only whether one is kept
 type Shown struct {
 	Field
 	Value string
@@ -767,7 +768,7 @@ func (s *Store) Fields(id string) ([]Shown, error) {
 	return out, err
 }
 
-// Every item, never a secret; the vault is opened, holding its lock, only when one of its files changed since its items were last read
+// Every item, never a secret. The vault is opened, holding its lock, only when one of its files changed since its items were last read
 func (s *Store) Items() ([]Item, error) {
 	if items, ok := s.seen(); ok {
 		return items, nil
@@ -799,7 +800,7 @@ func (s *Store) Remove(id string) (bool, error) {
 	return removed, err
 }
 
-// Metadata of the item, nil when there is none of the id; read as Items reads it
+// Metadata of the item, nil when there is none of the id. Read as Items reads it
 func (s *Store) Item(id string) (*Item, error) {
 	items, err := s.Items()
 	if err != nil {

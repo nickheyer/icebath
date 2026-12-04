@@ -29,7 +29,7 @@ type Plan struct {
 	// Libraries something taken needs that the phone's Termux has from a current package, by file name, with the package owning each (empty
 	// for a file no package owns)
 	Linked map[string]string
-	// Packages the Depends of the packages taken name that they need no library of and that the phone's Termux lacks, as a person installs
+	// Packages the Depends of the packages taken name that they need no library of and that the phone's Termux lacks, as a user installs
 	// them: never taken, as nothing would read them in icebath's folder
 	Wanted []string
 	// ELF files of the packages taken, by package, that need libraries besides Android's and name no folder to find them in, so they run
@@ -39,7 +39,7 @@ type Plan struct {
 	Foreign map[string][]string
 }
 
-// Why a closure can't be had, in words, and the line a person types in Termux to install its own build instead, empty when that would not
+// Why a closure can't be had, in words, and the line a user types in Termux to install its own build instead, empty when that would not
 // help either
 type Refusal struct {
 	Reason  string
@@ -55,11 +55,11 @@ func (r *Refusal) Error() string {
 
 // The closure of the program a package of the repository holds, on a phone as the device describes it. The package's Depends and
 // Pre-Depends are followed to their end first, through the repository where the phone lacks what they name (alternatives: the first the
-// phone has, else the first the repository has; virtual names through Provides; every version relation honoured; a cycle ended where it
-// closes). Then each archive taken is read through open, and every library its ELF files need is found, in order: in an archive taken;
-// among Android's; in the phone's Termux, from a package installed at the repository's version or newer, or from a file no package owns;
-// else in the package of the repository that ships it by the contents index, one the Depends reach first, which is taken and read in turn,
-// until nothing new is needed
+// phone has, otherwise the first the repository has. Virtual names through Provides. Every version relation honoured. A cycle ended where
+// it closes). Then each archive taken is read through open, and every library its ELF files need is found, in order: in an archive taken;
+// among Android's. In the phone's Termux, from a package installed at the repository's version or newer, or from a file no package owns;
+// otherwise in the package of the repository that ships it by the contents index, one the Depends reach first, which is taken and read in
+// turn, until nothing new is needed
 func Close(index *Index, contents Contents, device Device, root string, open Opener) (*Plan, error) {
 	machine, ok := Machine(index.Arch)
 	if !ok {
@@ -75,7 +75,7 @@ func Close(index *Index, contents Contents, device Device, root string, open Ope
 	plan := &Plan{Arch: index.Arch, Take: []Package{first}, For: map[string][]string{}, Linked: map[string]string{},
 		Stranded: map[string][]string{}, Foreign: map[string][]string{}}
 	taken := map[string]bool{first.Name: true}
-	// Libraries the archives read ship, and those a package taken but not read yet is to ship, with that package; the packages read
+	// Libraries the archives read ship, and those a package taken but not read yet is to ship, with that package. The packages read
 	provided, coming, done := map[string]bool{}, map[string]string{}, map[string]bool{}
 	system := map[string]bool{}
 	current := func(owner string) bool {
@@ -167,7 +167,7 @@ func Close(index *Index, contents Contents, device Device, root string, open Ope
 						plan.Linked[name] = owner
 						outside = true
 					default:
-						return nil, &Refusal{Reason: fmt.Sprintf("The library %s, which %s of %s needs, comes in no package of Termux's "+
+						return nil, &Refusal{Reason: fmt.Sprintf("The library %s, needed by %s in %s, is not in any package in Termux's "+
 							"repository for %s, and this phone's Termux does not have it.", name, path, p.Name, index.Arch), Install: install}
 					}
 				}
@@ -224,7 +224,7 @@ func meets(device Device, group []Relation) bool {
 	return false
 }
 
-// Package of the repository that ships a library by the contents index: the first the Depends reach, else, unless only those are asked
+// Package of the repository that ships a library by the contents index: the first the Depends reach, otherwise, unless only those are asked
 // for, the first by name
 func shipping(index *Index, contents Contents, reached []string, library string, reachedOnly bool) (Package, bool) {
 	var candidates []string
@@ -245,7 +245,7 @@ func shipping(index *Index, contents Contents, reached []string, library string,
 	return index.Packages[candidates[0]], true
 }
 
-// What the Depends of the packages taken ask that is neither taken nor on the phone: the package of the repository a person installs for
+// What the Depends of the packages taken ask that is neither taken nor on the phone: the package of the repository a user installs for
 // each such group, in order. A group a package taken meets at another version than its relation takes, or that nothing meets, refuses
 // the closure
 func depends(index *Index, device Device, take []Package, taken map[string]bool) ([]string, error) {

@@ -75,10 +75,10 @@ func console(ctx context.Context, out io.Writer, in io.Reader) *Console {
 		tty: in == os.Stdin && term.IsTerminal(os.Stdin.Fd())}
 }
 
-// Whether a person answers at a terminal
+// Whether a user answers at a terminal
 func (c *Console) Interactive() bool { return c.tty }
 
-// Whether a person answers at a terminal and reads the lines on one
+// Whether a user answers at a terminal and reads the lines on one
 func (c *Console) Attended() bool { return c.tty && c.outTTY }
 
 // Where the console's lines go
@@ -145,7 +145,7 @@ func (c *Console) Step(n int, title string) {
 	fmt.Fprintln(c.out, c.Paint("Step "+strs.Number(float64(n)), Bold)+"  "+title)
 }
 
-// Starts a read of one line, or joins the one already outstanding; a secret line is not echoed
+// Starts a read of one line, or joins the one already outstanding. A secret line is not echoed
 func (c *Console) start(secret bool) chan Line {
 	if c.pending != nil {
 		return c.pending
@@ -169,7 +169,7 @@ func (c *Console) start(secret bool) chan Line {
 }
 
 // Line typed at the terminal with a star shown for each character: backspace takes one back, enter ends it, ctrl+c and ctrl+d on an empty
-// line give up; without raw mode nothing is echoed at all
+// line give up. Without raw mode nothing is echoed at all
 func (c *Console) masked() (string, error) {
 	fd := os.Stdin.Fd()
 	state, err := term.MakeRaw(fd)
@@ -247,7 +247,7 @@ func (c *Console) read(prompt string, secret bool) (string, bool) {
 // Context of the command the console is for
 func (c *Console) Context() context.Context { return c.ctx }
 
-// Line typed after the prompt, read while the caller waits on other things, joining a read already outstanding; Took is called once it
+// Line typed after the prompt, read while the caller waits on other things, joining a read already outstanding. Took is called once it
 // came
 func (c *Console) Await(prompt string) <-chan Line {
 	fmt.Fprint(c.out, prompt)
@@ -308,7 +308,7 @@ func hint(def bool) string {
 	return "y/N"
 }
 
-// Answer of a wizard to the question, indented and in yellow with its default when it is no secret; the default when nothing is typed
+// Answer of a wizard to the question, indented and in yellow with its default when it is no secret. The default when nothing is typed
 func (c *Console) Prompt(question, def string, secret bool) string {
 	shown := "  " + question
 	if def != "" && !secret {
@@ -344,7 +344,7 @@ func (c *Console) Choose(title string, items []string) (int, bool) {
 	}
 }
 
-// Items checked and unchecked by their numbers until the list is accepted; the picked ones, the selection given when cancelled
+// Items checked and unchecked by their numbers until the list is accepted. The picked ones, the selection given when cancelled
 func (c *Console) Checklist(title string, items []string, selected map[int]bool) map[int]bool {
 	picked := map[int]bool{}
 	for i, on := range selected {

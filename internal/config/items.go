@@ -11,7 +11,7 @@ import (
 type Item struct {
 	// Raw is the item as the source holds it, which a change of another item writes back unchanged.
 	Raw any
-	// Written is its text as a person wrote it, every ${NAME} kept. It is empty for an item that is no text.
+	// Written is its text as a user wrote it, every ${NAME} kept. It is empty for an item that is no text.
 	Written string
 	// Used is what the item reads as for use, each as Get gives it: one text, several for a reference that comes to a list, and none
 	// for an item that Get leaves out, such as a reference that stands for nothing.

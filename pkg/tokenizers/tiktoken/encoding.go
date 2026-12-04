@@ -70,7 +70,7 @@ func (e *Encoding) Encode(text string, specials bool) []int {
 	return ids
 }
 
-// Tokens of a text with the byte range of the text each covers; a token of part of a character covers the bytes it holds
+// Tokens of a text with the byte range of the text each covers. A token of part of a character covers the bytes it holds
 func (e *Encoding) Spans(text string, specials bool) ([]int, [][2]int) {
 	return e.encode(text, specials, true)
 }

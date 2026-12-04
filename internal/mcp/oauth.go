@@ -70,10 +70,10 @@ func AuthFailure(err error) bool {
 type OAuthConfig struct {
 	ClientID     string
 	ClientSecret string
-	// Name the client registers under, which a person reads where the server asks them to allow it: icebath when empty
+	// Name the client registers under, which a user reads where the server asks them to allow it: icebath when empty
 	ClientName string
 	Scope      string
-	// Where the browser comes back: a whole URI, else the loopback host and port
+	// Where the browser comes back: a whole URI, otherwise the loopback host and port
 	RedirectURI  string
 	RedirectHost string
 	RedirectPort int
@@ -83,12 +83,12 @@ type OAuthConfig struct {
 	ApplicationType string
 	// User-Agent of token requests, the default one when empty
 	UserAgent string
-	// Client ID metadata document presented in place of registering, the published one when empty; off when CIMD is false
+	// Client ID metadata document presented in place of registering, the published one when empty. Off when CIMD is false
 	MetadataURL string
 	CIMD        bool
 	// browser or device
 	Flow string
-	// Longest a person gets to sign in
+	// Longest a user gets to sign in
 	Timeout time.Duration
 }
 
@@ -402,8 +402,8 @@ func (c *OAuthConfig) defaults(server, serverURL string) {
 	}
 	if c.ClientName == "" {
 		c.ClientName = figmaClientName
-		log.Info().Str("server", server).Msg("MCP OAuth: Figma registers only the client names it allows, so icebath registers as Claude " +
-			"Code. Name in its Sign-in settings in /mcp changes that")
+		log.Info().Str("server", server).Msg("MCP OAuth: Figma only registers client names on its allowlist, so icebath registers as Claude " +
+			"Code. Change this under Name in its Sign-in settings in /mcp")
 	}
 	c.Scope = cmp.Or(c.Scope, figmaScope)
 	if c.AuthMethod == "none" && c.ClientSecret == "" {
@@ -416,7 +416,7 @@ func HumanizeRegistration(server, msg, serverURL string) (string, bool) {
 	lowered := strings.ToLower(msg)
 	registration := strings.Contains(lowered, "regist") || strings.Contains(lowered, "dcr") || strings.Contains(lowered, "dynamic client")
 	if strings.Contains(msg, "404") && (strings.Contains(lowered, "not found") || strings.Contains(lowered, "/register")) && registration {
-		return fmt.Sprintf("%s does not let icebath register itself, as its registration address answered 404, as Google's Gmail and Drive servers do. "+
+		return fmt.Sprintf("%s does not let icebath register itself: its registration address answered 404, like Google's Gmail and Drive servers. "+
 			"Create an OAuth client at the provider and give its ID and secret as Client and Secret under Advanced, then Sign-in, on the page of %s "+
 			"in /mcp. Then sign in to it again there.", server, server), true
 	}
@@ -429,8 +429,8 @@ func HumanizeRegistration(server, msg, serverURL string) (string, bool) {
 			"clear it, then sign in to it again there.", server, figmaClientName, figmaClientName, server), true
 	}
 	return fmt.Sprintf("%s accepts only OAuth clients it approved before and refused to register icebath with 403, so no sign-in can start. "+
-		"Under Advanced, then Sign-in, on the page of %s in /mcp, set Name to a name the provider accepts, or give the Client and Secret of a "+
-		"client you created at the provider. Else use its local server or an API key instead.", server, server), true
+		"Open %s in /mcp, go to Advanced, then Sign-in, and set Name to a name that the provider accepts, or enter the Client and Secret for a "+
+		"client you created at the provider. Otherwise use its local server or an API key.", server, server), true
 }
 
 // Issuers that advertise the iss parameter of RFC 9207 but leave it out of their redirects
@@ -484,8 +484,8 @@ func (p *Provider) Store() *Store { return p.store }
 
 func (p *Provider) Config() OAuthConfig { return p.config }
 
-// Chooses the redirect URI: the configured one, else the loopback port configured, registered before, of the client ID metadata document,
-// or free now; and with a configured client, keeps its registration
+// Chooses the redirect URI: the configured one, otherwise the loopback port configured, registered before, of the client ID metadata
+// document, or free now. And with a configured client, keeps its registration
 func (p *Provider) choose() error {
 	c := p.config
 	cached := p.store.Client()
@@ -516,7 +516,7 @@ func (p *Provider) choose() error {
 		os.Remove(p.store.TokensPath())
 		os.Remove(p.store.metaPath())
 		log.Warn().Str("server", p.server).
-			Msg("The MCP OAuth client changed, so the tokens of the one before were dropped. Sign in again from /mcp")
+			Msg("The MCP OAuth client changed, so the old client's tokens were dropped. Sign in again from /mcp")
 	}
 	p.preloaded = true
 	return p.store.SetClient(&ClientInfo{ClientID: c.ClientID, ClientSecret: c.ClientSecret, AuthMethod: c.AuthMethod, RedirectURIs: []string{p.redirect},
@@ -628,7 +628,7 @@ func (p *Provider) Prepare(ctx context.Context, req *http.Request) error {
 	return nil
 }
 
-// Refreshes the tokens, keeping the refresh token and scope the answer leaves out; a refusal drops them unless another process already
+// Refreshes the tokens, keeping the refresh token and scope the answer leaves out. A refusal drops them unless another process already
 // rotated them
 func (p *Provider) refresh(ctx context.Context) error {
 	if p.info.AuthMethod == "" || p.info.AuthMethod == "none" {
@@ -837,7 +837,7 @@ func challengeField(h http.Header, field string) (string, bool) {
 	return cmp.Or(m[1], m[2]), true
 }
 
-// Discovers, registers and has a person sign in on a 401 or a 403 asking for more scope; true when the request should be sent again
+// Discovers, registers and has a person sign in on a 401 or a 403 asking for more scope. true when the request should be sent again
 func (p *Provider) HandleUnauthorized(ctx context.Context, req *http.Request, resp *http.Response) (bool, error) {
 	if err := p.lock(ctx); err != nil {
 		return false, err
@@ -861,7 +861,7 @@ func (p *Provider) HandleUnauthorized(ctx context.Context, req *http.Request, re
 	return true, nil
 }
 
-// Signs in again from scratch, whatever is held, through the person of the context
+// Signs in again from scratch, whatever is held, through the user of the context
 func (p *Provider) Login(ctx context.Context) error {
 	if err := p.lock(ctx); err != nil {
 		return err
@@ -909,7 +909,7 @@ func (p *Provider) authorize(ctx context.Context, status int, header http.Header
 	if p.info == nil {
 		if err := p.identify(ctx); err != nil {
 			if registration, ok := errors.AsType[*OAuthRegistrationError](err); ok && len(failures) > 0 && p.asm == nil {
-				return &OAuthRegistrationError{"MCP OAuth discovery found no authorization server metadata (" + strings.Join(failures, ", ") + "): " + registration.Msg}
+				return &OAuthRegistrationError{"MCP OAuth discovery did not find authorization server metadata (" + strings.Join(failures, ", ") + "): " + registration.Msg}
 			}
 			return err
 		}
@@ -953,8 +953,8 @@ func (p *Provider) authorize(ctx context.Context, status int, header http.Header
 	return nil
 }
 
-// Scope to ask for: the challenge's, else the resource's, else the authorization server's, with offline_access added when refresh is
-// possible
+// Scope to ask for: the challenge's, otherwise the resource's, otherwise the authorization server's, with offline_access added when refresh
+// is possible
 func (p *Provider) scopes(challenged string) string {
 	selected := challenged
 	switch {
@@ -1084,7 +1084,7 @@ func serverMetadataURLs(authServer, serverURL string) []string {
 	return []string{base + "/.well-known/oauth-authorization-server", base + "/.well-known/openid-configuration"}
 }
 
-// Presents the client ID metadata document when the server takes one, else registers this client dynamically
+// Presents the client ID metadata document when the server takes one, otherwise registers this client dynamically
 func (p *Provider) identify(ctx context.Context) error {
 	issuer := ""
 	if p.asm != nil {
@@ -1098,9 +1098,9 @@ func (p *Provider) identify(ctx context.Context) error {
 	endpoint := root(p.url) + "/register"
 	if p.asm != nil {
 		if p.asm.RegistrationEndpoint == "" {
-			return &OAuthRegistrationError{fmt.Sprintf("%s does not let icebath register itself, as it names no registration address, and a guess at %s "+
-				"would fail as it does for Google's Gmail and Drive servers. Create an OAuth client at the provider and give its ID and secret as Client "+
-				"and Secret under Advanced, then Sign-in, on the page of %s in /mcp. Then sign in to it again there.", p.server, endpoint, p.server)}
+			return &OAuthRegistrationError{fmt.Sprintf("%s does not support client registration: it has no registration endpoint, and guessing %s "+
+				"would fail the way it does for Google's Gmail and Drive servers. Create an OAuth client at the provider, then open %s in /mcp and enter "+
+				"its ID and secret as Client and Secret under Advanced, then Sign-in. Then sign in again there.", p.server, endpoint, p.server)}
 		}
 		endpoint = p.asm.RegistrationEndpoint
 	}
@@ -1154,7 +1154,7 @@ func (p *Provider) identify(ctx context.Context) error {
 		return &OAuthRegistrationError{fmt.Sprintf("The server registered icebath with the sign-in method “%s”, which icebath does not support.", info.AuthMethod)}
 	}
 	if (info.AuthMethod == "client_secret_post" || info.AuthMethod == "client_secret_basic") && info.ClientSecret == "" {
-		return &OAuthRegistrationError{fmt.Sprintf("The server registered icebath for the sign-in method “%s” but gave no client_secret.", info.AuthMethod)}
+		return &OAuthRegistrationError{fmt.Sprintf("The server registered icebath for the sign-in method “%s” but did not return a client_secret.", info.AuthMethod)}
 	}
 	if issuer != "" && (p.asm.RegistrationEndpoint != "" || root(issuer) == root(p.url)) {
 		info.Issuer = issuer
@@ -1166,7 +1166,7 @@ func (p *Provider) identify(ctx context.Context) error {
 	return p.store.SetClient(info)
 }
 
-// Has the person of the context sign in at the authorization endpoint, the code and the PKCE verifier it was asked with
+// Has the user of the context sign in at the authorization endpoint, the code and the PKCE verifier it was asked with
 func (p *Provider) grant(ctx context.Context) (string, string, error) {
 	signer := SignerOf(ctx)
 	if signer == nil {
@@ -1271,7 +1271,7 @@ func SignerOf(ctx context.Context) Signer {
 	return signer
 }
 
-// Sign in on another device: the person opens the verification link anywhere and enters the code shown, while this client asks the token
+// Sign in on another device: the user opens the verification link anywhere and enters the code shown, while this client asks the token
 // endpoint until they approved
 func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)) error {
 	if err := p.lock(ctx); err != nil {
@@ -1427,7 +1427,7 @@ func (p *Provider) registerDevice(ctx context.Context) error {
 	value, err := DecodeExact(resp.body)
 	m, ok := value.(map[string]any)
 	if err != nil || !ok {
-		return errors.New("The server answered the registration of icebath in a way icebath cannot read.")
+		return errors.New("The server's registration response could not be parsed.")
 	}
 	m["issuer"] = issuer
 	info, err := parseClientInfo(m)

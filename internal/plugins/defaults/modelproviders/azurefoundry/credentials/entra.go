@@ -115,7 +115,7 @@ func (c *cache) get(ctx context.Context, scopes []string, request func(ctx conte
 	return cached, nil
 }
 
-// Drops the tokens kept, so the next is minted anew
+// Drops the tokens kept, so the next is minted again
 func (c *cache) forget() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -165,7 +165,7 @@ func (e environment) client(timeout time.Duration) *http.Client {
 	return httpx.Client(e.get, timeout)
 }
 
-// Token of an AAD v2 answer, refresh_on from refresh_in, else half the lifetime of a token that lives two hours or more
+// Token of an AAD v2 answer, refresh_on from refresh_in, otherwise half the lifetime of a token that lives two hours or more
 func parse(data map[string]any, requested int64) (token, error) {
 	value, _ := data["access_token"].(string)
 	if value == "" {
@@ -230,7 +230,7 @@ func request(ctx context.Context, env environment, tenant string, form url.Value
 // ---- service principals ----
 
 // Service principal proving itself with a client secret or a signed assertion: through a confidential client that discovers the token
-// endpoint, else straight to the tenant's token endpoint
+// endpoint, otherwise straight to the tenant's token endpoint
 type principal struct {
 	label, tenant, client string
 	env                   environment
@@ -438,7 +438,7 @@ func (p *password) token(ctx context.Context, scopes []string) (token, error) {
 	})
 }
 
-// Service principal of the AZURE_ variables: a client secret, else a certificate, else a user name and password
+// Service principal of the AZURE_ variables: a client secret, otherwise a certificate, otherwise a user name and password
 type fromEnvironment struct{ inner entra }
 
 func environmentCredential(env environment) (*fromEnvironment, error) {
@@ -1269,7 +1269,7 @@ func (c *chain) token(ctx context.Context, scopes []string) (token, error) {
 	return token{}, errors.New(message + troubleshoot)
 }
 
-// Whether the browser sign-in is among the members, which waits for the person
+// Whether the browser sign-in is among the members, which waits for the user
 func (c *chain) interactive() bool {
 	for _, member := range c.members {
 		if _, ok := member.(*browser); ok {
@@ -1289,8 +1289,8 @@ func (c *chain) answered() string {
 	return c.name()
 }
 
-// Credential an account's own service principal names: its secret, else its certificate, else the federated token file of the variables,
-// else the user-assigned managed identity of its client alone
+// Credential an account's own service principal names: its secret, otherwise its certificate, otherwise the federated token file of the
+// variables, otherwise the user-assigned managed identity of its client alone
 func own(env environment) (entra, error) {
 	tenant, client := env.get("AZURE_TENANT_ID"), env.get("AZURE_CLIENT_ID")
 	secret, certificate, file := env.get("AZURE_CLIENT_SECRET"), env.get("AZURE_CLIENT_CERTIFICATE_PATH"), env.get("AZURE_FEDERATED_TOKEN_FILE")
@@ -1323,7 +1323,7 @@ func sources(env environment) []string {
 	return out
 }
 
-// Words for the Azure sign-in of the name, as a person reads it
+// Words for the Azure sign-in of the name, as a user reads it
 func SignedInBy(name string) string {
 	words := map[string]string{"VisualStudioCodeCredential": "the VS Code sign-in", "BrokerCredential": "the Windows sign-in broker",
 		"InteractiveBrowserBrokerCredential": "the sign-in broker in a browser", "ClientSecretCredential": "a client secret",

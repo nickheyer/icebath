@@ -102,8 +102,8 @@ func (s *service) handles(extension string) bool {
 	return builtinHandles(extension)
 }
 
-// Git worktree a file is checked in: the outermost worktree a session of the profile works in that holds the file, else the file's own;
-// false outside any
+// Git worktree a file is checked in: the outermost worktree a session of the profile works in that holds the file, otherwise the file's
+// own; false outside any
 func (s *service) workspace(path string) (string, bool) {
 	s.mu.Lock()
 	working := slices.Sorted(maps.Keys(s.working))
@@ -285,7 +285,7 @@ func (s *service) budget(path string) time.Duration {
 	return s.settings.warmup
 }
 
-// Marks the file's server and root failed after an error, takes its client out and says so once; the client is shut down within a second
+// Marks the file's server and root failed after an error, takes its client out and says so once. The client is shut down within a second
 func (s *service) breakFor(path string, cause error) {
 	srv := s.serverFor(path)
 	if srv == nil {
@@ -316,7 +316,7 @@ func (s *service) breakFor(path string, cause error) {
 	}
 }
 
-// Running client of a file's root, started once while other checks of the root wait on that start; nil when none can run
+// Running client of a file's root, started once while other checks of the root wait on that start. nil when none can run
 func (s *service) client(ctx context.Context, path string) (*client, error) {
 	srv := s.serverFor(path)
 	if srv == nil {
@@ -499,7 +499,7 @@ func (s *service) shutdownAll(clients []*client) {
 	wg.Wait()
 }
 
-// Stops the clients of a worktree about to be removed, and of every root under it; how many
+// Stops the clients of a worktree about to be removed, and of every root under it. How many
 func (s *service) release(dir string) int {
 	root, err := filepath.Abs(dir)
 	if err != nil {

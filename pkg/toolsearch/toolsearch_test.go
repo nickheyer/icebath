@@ -112,7 +112,7 @@ func TestListingLayout(t *testing.T) {
 	small := Group{Label: "layoutsmall", Tools: []Listed{listed("layoutsmall_render", "Render the current scene to a file."),
 		listed("layoutsmall_inspect", "Summarize the objects in the scene.")}}
 	text, form := Listing([]Group{huge, small}, nil, 1000, nil, false)
-	if form != Mixed || !strings.Contains(text, "layouthuge (800 tools — names not listed") || strings.Contains(text, "layouthuge_op_0000") {
+	if form != Mixed || !strings.Contains(text, "layouthuge (800 tools, names not listed") || strings.Contains(text, "layouthuge_op_0000") {
 		t.Fatalf("form %s\n%s", form, text)
 	}
 	if !strings.Contains("\n"+text+"\n", "\n- layoutsmall_render: Render the current scene to a file.\n") {
@@ -144,7 +144,7 @@ func TestShort(t *testing.T) {
 	if got := Short("Visit example.com/path for details. Next.", 80); got != "Visit example.com/path for details." {
 		t.Fatalf("a host name ends the sentence: %q", got)
 	}
-	if got := Short(strings.Repeat("word ", 40), 80); !strings.HasSuffix(got, "…") || len([]rune(got)) > 81 {
+	if got := Short(strings.Repeat("word ", 40), 80); !strings.HasSuffix(got, "...") || len([]rune(got)) > 83 {
 		t.Fatalf("a long description is %q", got)
 	}
 }

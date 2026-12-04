@@ -31,9 +31,9 @@ const (
 var tidyLadder = []int{1, 3, 9}
 
 // What a chat is told of its cleanup: that the reply starts while it still runs, that it was given up for taking too long, and that it
-// failed, then what the person can do about it, and what to do where it keeps failing
+// failed, then what the user can do about it, and what to do where it keeps failing
 const (
-	tidyRunning = "The older messages of this chat are still being summarized, so this reply starts without the summary."
+	tidyRunning = "This chat's older messages are still being summarized, so this reply starts without the summary."
 	tidyLate    = "⚠ Shortening this chat took too long, so nothing was changed and every message is kept."
 	tidyFailed  = "⚠ Shortening this chat failed, so nothing was changed and every message is kept."
 	tidyDo      = " Send /compress to try again, or /new to start over."
@@ -54,7 +54,7 @@ type Tidier interface {
 type Length struct {
 	// Messages of the session the model is sent
 	Messages int
-	// Tokens they take, and the most the model of the session takes in at once; zero where not known
+	// Tokens they take, and the most the model of the session takes in at once. Zero where not known
 	Tokens, Window int
 	// The session works now: a reply runs in it, or something waits to
 	Busy bool
@@ -72,12 +72,12 @@ type Limits struct {
 
 // What came of the cleanup of a session
 type Tidied struct {
-	// The summary took the place of the older messages
+	// The summary replaced the older messages
 	Stored bool
 	// Messages of the session the model is sent and the tokens they take, before the cleanup, and after it
 	Messages, Tokens int
 	Left, Remaining  int
-	// Why the summary failed, every message kept as it was; empty when it did not
+	// Why the summary failed, every message kept as it was. Empty when it did not
 	Failure string
 	// It was given up: the summary model stayed silent for the limit, or the whole took longer than its limit
 	Stalled, Overran bool
@@ -129,7 +129,7 @@ const (
 	tidyFruitless
 )
 
-// What follows the cleanup as it ended, the failure kept with the session for it, and what the chat is told; within gives the limit of
+// What follows the cleanup as it ended, the failure kept with the session for it, and what the chat is told. Within gives the limit of
 // the whole, which a cleanup that overran names
 func judged(tidied Tidied, within time.Duration) (tidyEnd, string, string) {
 	switch {
@@ -142,10 +142,10 @@ func judged(tidied Tidied, within time.Duration) (tidyEnd, string, string) {
 	case tidied.Stalled:
 		return tidyFailure, sessions.CleanupStalled, tidyLate + tidyDo + tidyAgain
 	case tidied.Overran:
-		return tidyFailure, "The cleanup of this chat before a reply took longer than " + strs.About(within) + ".", tidyLate + tidyDo
+		return tidyFailure, "Summarizing this chat before a reply took longer than " + strs.About(within) + ".", tidyLate + tidyDo
 	case tidied.Failure != "":
 		why := strs.Full(tidied.Failure)
-		return tidyFailure, "The cleanup of this chat before a reply failed. " + why, tidyFailed + " " + why + tidyDo + tidyAgain
+		return tidyFailure, "Summarizing this chat before a reply failed. " + why, tidyFailed + " " + why + tidyDo + tidyAgain
 	}
 	return tidyFruitless, sessions.CleanupFruitless, ""
 }
@@ -170,7 +170,7 @@ func Newest(messages []*sessionsv1.Message, most int) []*sessionsv1.Message {
 }
 
 // Most messages a reply of a session of the app is sent, the newest ones, as the cleanup of long chats bounds a chat it could not
-// shorten; no bound, zero, for what is no chat app of the profile of the settings
+// shorten. No bound, zero, for what is no chat app of the profile of the settings
 func (r *Registry) Most(cfg *config.Config, app string) int {
 	if _, ok := r.Platform(cfg, app); !ok {
 		return 0
@@ -197,7 +197,7 @@ func (g *Gateway) shorten(ctx context.Context, link *Link, r *route, agent Agent
 	cfg := link.Config
 	length, err := tidier.Length(ctx, session)
 	if err != nil {
-		link.Log().Debug().Str("session", session).Err(err).Msg("How long the session of a chat is could not be told")
+		link.Log().Debug().Str("session", session).Err(err).Msg("A chat session's length could not be measured")
 		return
 	}
 	if !length.Shortens || length.Busy || !long(length, cfg.GetInt(gatewayconfig.CleanupLimit)) {
@@ -219,7 +219,7 @@ func (g *Gateway) shorten(ctx context.Context, link *Link, r *route, agent Agent
 	done, err := tidier.Tidy(context.WithoutCancel(ctx), session, limits)
 	if err != nil || done == nil {
 		if err != nil {
-			link.Log().Warn().Str("session", session).Err(err).Msg("The cleanup of a long chat could not begin")
+			link.Log().Warn().Str("session", session).Err(err).Msg("Summarizing a long chat could not start")
 		}
 		return
 	}
@@ -229,7 +229,7 @@ func (g *Gateway) shorten(ctx context.Context, link *Link, r *route, agent Agent
 	case tidied := <-done:
 		g.shortened(ctx, link, r, session, tidied, limits)
 	case <-hold.C:
-		link.Log().Info().Str("session", session).Msg("The cleanup of a long chat goes on while the reply starts without it")
+		link.Log().Info().Str("session", session).Msg("Summarizing a long chat continues while the reply starts without it")
 		g.warned(ctx, link, r, tidyRunning, true)
 		g.background(func() {
 			select {
@@ -250,28 +250,28 @@ func (g *Gateway) shortened(ctx context.Context, link *Link, r *route, session s
 		Int("remaining", tidied.Remaining).Logger()
 	store, err := g.store(link.Config)
 	if err != nil {
-		log.Warn().Err(err).Msg("What came of the cleanup of a long chat could not be kept")
+		log.Warn().Err(err).Msg("The long-chat summary result could not be saved")
 		return
 	}
 	switch end {
 	case tidyNothing:
-		log.Info().Bool("stored", tidied.Stored).Bool("cut", tidied.Cut).Msg("The cleanup of a long chat ended without making it shorter")
+		log.Info().Bool("stored", tidied.Stored).Bool("cut", tidied.Cut).Msg("Summarizing a long chat finished without shortening it")
 	case tidyEased:
-		log.Info().Msg("The cleanup of a long chat shortened it")
+		log.Info().Msg("Summarizing a long chat shortened it")
 		if _, err := store.HygieneFailures(context.WithoutCancel(ctx), r.Key, false); err != nil {
-			log.Warn().Err(err).Msg("The failed cleanups of a chat could not be forgotten")
+			log.Warn().Err(err).Msg("A chat's summary failure count could not be reset")
 		}
 	case tidyFailure:
 		streak, err := store.HygieneFailures(context.WithoutCancel(ctx), r.Key, true)
 		if err != nil {
-			log.Warn().Err(err).Msg("A failed cleanup of a chat could not be counted")
+			log.Warn().Err(err).Msg("A chat's summary failure could not be counted")
 			streak = 1
 		}
 		wait := rest(link.Config.GetDuration(gatewayconfig.CleanupCooldown), streak)
-		log.Warn().Int("failures", streak).Dur("wait", wait).Str("why", why).Msg("The cleanup of a long chat failed")
+		log.Warn().Int("failures", streak).Dur("wait", wait).Str("why", why).Msg("Summarizing a long chat failed")
 		g.heldOff(ctx, link, store, session, wait, why)
 	case tidyFruitless:
-		log.Info().Dur("wait", tidyRetry).Msg("The cleanup of a long chat left it as long as it was")
+		log.Info().Dur("wait", tidyRetry).Msg("Summarizing a long chat did not shorten it")
 		g.heldOff(ctx, link, store, session, tidyRetry, why)
 	}
 	if told != "" {
@@ -296,7 +296,7 @@ func (g *Gateway) heldOff(ctx context.Context, link *Link, store sessions.Store,
 		err = store.SetCompressionCooldown(ctx, session, held)
 	}
 	if err != nil {
-		link.Log().Warn().Str("session", session).Err(err).Msg("The wait after a failed cleanup of a chat could not be kept")
+		link.Log().Warn().Str("session", session).Err(err).Msg("The retry delay after a failed chat summary could not be saved")
 	}
 }
 
@@ -315,11 +315,11 @@ func (g *Gateway) warned(ctx context.Context, link *Link, r *route, text string,
 
 // A chat whose cleanup before a reply failed
 type Untidied struct {
-	// What a person calls the app, and the chat: its title, else who it is with, else its id
+	// What a user calls the app, and the chat: its title, otherwise who it is with, otherwise its id
 	App, Chat string
 	// Cleanups that failed in a row
 	Failures int
-	// Why the last one failed and when the next is tried, as kept with the session of the chat; empty and zero once the wait is over
+	// Why the last one failed and when the next is tried, as kept with the session of the chat. Empty and zero once the wait is over
 	Why   string
 	Until time.Time
 }

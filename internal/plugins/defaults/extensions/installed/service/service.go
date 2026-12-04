@@ -68,7 +68,7 @@ func label(title string, e *extensions.Extension) string {
 	return title + " of the extension " + e.Title()
 }
 
-// Wake engines of the profile's running extensions, which listen where the microphone is; each counts as installed while the profile has
+// Wake engines of the profile's running extensions, which listen where the microphone is. Each counts as installed while the profile has
 // the variables it needs
 func (s services) Engines(cfg *config.Config) []speech.Engine {
 	var out []speech.Engine

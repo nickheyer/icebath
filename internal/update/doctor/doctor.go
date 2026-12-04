@@ -29,8 +29,8 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 		{Name: "update.check", Title: "Newer versions", Area: doctor.AreaInstall, Order: 20, Run: c.check},
 		{Name: "update.interrupted", Title: "Updates cut short", Area: doctor.AreaInstall, Order: 21, Run: c.interrupted},
 		{Name: "update.owed", Title: "What an update owes", Area: doctor.AreaInstall, Order: 22, Run: c.owed},
-		{Name: "update.channels", Title: "Channels of installs", Area: doctor.AreaInstall, Order: 23, Run: c.channels},
-		{Name: "update.folder", Title: "Folder of the program", Area: doctor.AreaInstall, Order: 24, Run: c.folder},
+		{Name: "update.channels", Title: "Install channels", Area: doctor.AreaInstall, Order: 23, Run: c.channels},
+		{Name: "update.folder", Title: "Program folder", Area: doctor.AreaInstall, Order: 24, Run: c.folder},
 	}
 }
 
@@ -61,12 +61,12 @@ func (c checks) interrupted(context.Context, *config.Config) ([]doctor.Finding, 
 	if !ok {
 		return nil, nil
 	}
-	return []doctor.Finding{{Status: doctor.Fail, Text: "An update of icebath ended part way", Detail: what,
+	return []doctor.Finding{{Status: doctor.Fail, Text: "An icebath update stopped partway", Detail: what,
 		Fix: "Repair finishes it or puts the program back, or /update settle does.", Key: "interrupted",
 		Repair: func(context.Context) (string, error) { return c.updater.Recover() }}}, nil
 }
 
-// Whether the last update still owes steps of the new program's first start, or the person's restarts
+// Whether the last update still owes steps of the new program's first start, or the user's restarts
 func (c checks) owed(context.Context, *config.Config) ([]doctor.Finding, error) {
 	var findings []doctor.Finding
 	steps, failures, _ := c.updater.Owed()
@@ -102,13 +102,13 @@ func (c checks) channels(_ context.Context, cfg *config.Config) ([]doctor.Findin
 	var findings []doctor.Finding
 	for _, stale := range update.StaleRecords(cfg) {
 		id := stale.ID
-		findings = append(findings, doctor.Finding{Status: doctor.Note, Text: "The settings keep the channel of an install that is gone",
+		findings = append(findings, doctor.Finding{Status: doctor.Note, Text: "The settings have a channel for a removed install",
 			Detail: stale.Why, Fix: "Repair forgets it.", Key: id,
 			Repair: func(context.Context) (string, error) {
 				if err := update.ForgetRecords(cfg, []string{id}); err != nil {
 					return "", err
 				}
-				return "Forgot the channel of the install " + id + ".", nil
+				return "Removed the channel for the install " + id + ".", nil
 			}})
 	}
 	return findings, nil
@@ -122,8 +122,8 @@ func (c checks) folder(context.Context, *config.Config) ([]doctor.Finding, error
 	}
 	dir := filepath.Dir(st.Install.Program)
 	if st.Unwritable() {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "icebath can't write the folder of its program, so it can't update itself",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "icebath can't write to its program folder, so it can't update itself",
 			Detail: dir, Fix: st.Refusal, Key: "unwritable"}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "icebath can put a new program in the folder of its own", Detail: dir}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "icebath can write to its program folder", Detail: dir}}, nil
 }

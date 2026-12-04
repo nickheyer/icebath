@@ -24,7 +24,7 @@ const typeShell = "\x00"
 // Shells /etc/shells lists that no one types in: those that only refuse a sign-in, the restricted ones, and those that serve one program
 var unusable = []string{"nologin", "false", "true", "rbash", "rzsh", "rksh", "rssh", "scponly"}
 
-// The shells this computer lists in /etc/shells that are there and that a person types in, each once
+// The shells this computer lists in /etc/shells that are there and that a user types in, each once
 func shells() []string {
 	f, err := os.Open("/etc/shells")
 	if err != nil {
@@ -41,8 +41,8 @@ func shells() []string {
 			strings.HasSuffix(name, "-shell") {
 			continue
 		}
-		// One shell listed in two folders that are one, such as /bin and /usr/bin, is listed once; sh is kept apart from the shell it
-		// may be a link to, as the name a person knows it by
+		// One shell listed in two folders that are one, such as /bin and /usr/bin, is listed once. Sh is kept apart from the shell it
+		// may be a link to, as the name a user knows it by
 		if at := filepath.Join(fsx.Resolved(filepath.Dir(line)), name); !seen[at] {
 			seen[at] = true
 			out = append(out, line)
@@ -52,23 +52,15 @@ func shells() []string {
 	return out
 }
 
-// Picker of the shell a terminal window runs: your usual one, a shell this computer lists, or one typed. The shells are read off the UI
-// loop, the hub saying so meanwhile, and the list opens once they are read while the hub still shows
+// Picker of the shell a terminal window runs: a shell this computer lists, or one typed. The empty key leaves it unset, which runs the
+// login shell. The shells are read off the UI loop, the hub saying so meanwhile, and the list opens once they are read while the hub
+// still shows
 func pickShell(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	key := cmp.Or(ask.Key, terminalconfig.Shell)
 	var current string
 	yaml.Unmarshal([]byte(ask.Values[key]), &current)
-	first := "Your usual shell"
-	if len(ask.First) > 0 {
-		first = ask.First[0].Title
-	}
-	keep := func(value string) tea.Cmd {
-		if value == "" {
-			return ask.Done(map[string]string{key: "null"})
-		}
-		return ask.Done(map[string]string{key: strconv.Quote(value)})
-	}
-	hub.Busy("Reading the shells of this computer...")
+	keep := func(value string) tea.Cmd { return ask.Done(map[string]string{key: strconv.Quote(value)}) }
+	hub.Busy("Reading this computer's shells...")
 	return tui.Async(func() func() tea.Cmd {
 		found := shells()
 		return func() tea.Cmd {
@@ -76,7 +68,7 @@ func pickShell(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 			if !hub.Shown() {
 				return nil
 			}
-			choices := []tui.Choice{{ID: "", Title: first, Detail: "The shell your account logs in with"}}
+			var choices []tui.Choice
 			for _, path := range found {
 				choices = append(choices, tui.Choice{ID: path, Title: filepath.Base(path), Detail: path})
 			}

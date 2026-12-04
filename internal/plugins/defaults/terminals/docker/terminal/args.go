@@ -211,7 +211,7 @@ func (r *registrant) storageOpt(ctx context.Context, docker engine) bool {
 	return r.storage[daemon].ok
 }
 
-// Entry points of the s6 overlay's init, which takes the place of --init
+// Entry points of the s6 overlay's init, which replaces --init
 var s6Init = map[string]bool{"/init": true, "/package/admin/s6-overlay/command/init": true}
 
 // Whether the image's entry point is the s6 overlay's init
@@ -311,8 +311,8 @@ func workspaceTaken(args []string) bool {
 	return false
 }
 
-// Where the host folder goes in the container: where a volume mounts it already, else /workspace, else a free /host-cwd when a volume
-// takes /workspace; existing tells the first
+// Where the host folder goes in the container: where a volume mounts it already, otherwise /workspace, otherwise a free /host-cwd when a
+// volume takes /workspace. Existing tells the first
 func bindTarget(args []string, host string) (target string, existing bool) {
 	if mount := existingMount(args, host); mount != "" {
 		return mount, true

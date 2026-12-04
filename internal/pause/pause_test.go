@@ -93,7 +93,7 @@ func standing(p *Pause, profiles []string) ([]string, []string) {
 	return passes, held
 }
 
-// The emergency stop as a table: each step puts stops in force or lifts them, by the scope word a person gives (all, @alpha, beta), and
+// The emergency stop as a table: each step puts stops in force or lifts them, by the scope word a user gives (all, @alpha, beta), and
 // then says whose work passes and whose is held, in this icebath and in another of the same settings folder within a second, which
 // features were told to stop what goes on and which took up what they held. Stop work going on is off for beta, so a stop of beta
 // alone stops nothing going on
@@ -125,7 +125,7 @@ func TestStop(t *testing.T) {
 		passes, held []string
 		// Scope words of the stops the features were told to stop work for, and of those whose held work they took up
 		halted, resumed []string
-		// Words the stop of the first profile held tells a person who writes to it
+		// Words the stop of the first profile held tells a user who writes to it
 		says string
 	}{
 		{what: "nothing paused", passes: profiles},
@@ -155,7 +155,7 @@ func TestStop(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", step.what, err)
 			}
-			// What the person who put the stop in force is told it stopped is what the features here said they stopped
+			// What the user who put the stop in force is told it stopped is what the features here said they stopped
 			if len(step.engage) == 1 && stopped != len(step.halted) {
 				t.Errorf("%s: the stop says it stopped %d things, and the features stopped %d", step.what, stopped, len(step.halted))
 			}
@@ -226,7 +226,7 @@ func TestStop(t *testing.T) {
 	}
 }
 
-// What a person is told as a stop comes into force and is lifted
+// What a user is told as a stop comes into force and is lifted
 func TestSaid(t *testing.T) {
 	at := time.Date(2001, 3, 4, 14, 2, 0, 0, time.Local)
 	stop := Stop{Profile: "alpha", By: "Alice on Telegram", At: at, Reason: "a deploy"}
@@ -234,7 +234,7 @@ func TestSaid(t *testing.T) {
 		t.Errorf("since reads %q, want %q", got, want)
 	}
 	if got := Engaged(stop, false, true); !strings.Contains(got, "The profile alpha is paused, for a deploy") ||
-		!strings.Contains(got, "the replies and runs going on were stopped") {
+		!strings.Contains(got, "running replies and runs were stopped") {
 		t.Errorf("engaging tells %q", got)
 	}
 	if got := Engaged(stop, true, false); !strings.HasPrefix(got, "The profile alpha is paused already, by Alice") {

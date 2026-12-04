@@ -8,7 +8,7 @@ import (
 )
 
 // A setting the setup would write the value it holds already is left as it is written when it names a variable, so the reference is never
-// written over by the value it stands for; any other value is written
+// written over by the value it stands for. Any other value is written
 func TestSetupKeepsReferences(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: ironconfig.Key, Title: "Key proxy", Settings: []config.Setting{

@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Handler of a utility tool of a server: its required argument checked before anything is sent, its answer as JSON, what the person reads
+// Handler of a utility tool of a server: its required argument checked before anything is sent, its answer as JSON, what the user reads
 // of it as the call's Display
 func (p *pool) utilityHandler(server, key string) tools.Handler {
 	return func(ctx context.Context, call *tools.Call) string {
@@ -82,7 +82,7 @@ func present(v any) bool {
 	return true
 }
 
-// Answer of a utility as the model reads it, and as the person is shown it in the content of an MCP tool result
+// Answer of a utility as the model reads it, and as the user is shown it in the content of an MCP tool result
 func utilityCall(ctx context.Context, session *mcp.Session, key string, args map[string]any, r *rendering) (any, *mcp.CallToolResult, error) {
 	shown := &mcp.CallToolResult{}
 	switch key {

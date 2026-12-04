@@ -78,14 +78,14 @@ type Relay struct {
 
 // The relay as a service of this icebath
 func (r *Relay) Service() runner.Service {
-	return runner.Service{Name: "bots", Title: "Bots", About: "Has the messages to the bots of this computer answered and carried to peers",
+	return runner.Service{Name: "bots", Title: "Bots", About: "Delivers messages to this computer's bots and forwards messages to peers",
 		Limit: closeWait + time.Second}
 }
 
-// Why the relay is not ready: nothing runs sessions in this icebath, so no message is taken up; empty once something does
+// Why the relay is not ready: nothing runs sessions in this icebath, so no message is taken up. Empty once something does
 func (r *Relay) Unready() string {
 	if _, ok := r.host.Driver(); !ok {
-		return "Nothing runs sessions in this icebath, so the messages of the bots wait."
+		return "Sessions are unavailable in this icebath, so bot messages are waiting."
 	}
 	return ""
 }
@@ -100,7 +100,7 @@ func (r *Relay) Sources() []runner.Source {
 	return []runner.Source{{Name: Source, Title: "Bots"}}
 }
 
-// Runs the loop of the relay while the service runs; as it stops what is followed here is let go, so what still waits is taken up by
+// Runs the loop of the relay while the service runs. As it stops what is followed here is let go, so what still waits is taken up by
 // the next icebath that looks, or by this one once the service is up again
 func (r *Relay) Start(ctx context.Context, _ *runner.Runner) error {
 	r.loop(ctx)
@@ -158,9 +158,9 @@ func (r *Relay) upkeep(ctx context.Context) {
 	removed, err := r.store.Prune(ctx)
 	switch {
 	case err != nil:
-		log.Warn().Err(err).Msg("What is kept of the messages of the bots could not be pruned")
+		log.Warn().Err(err).Msg("Old bot messages could not be pruned")
 	case removed > 0:
-		log.Info().Int("removed", removed).Msg("Pruned the messages of the bots that ended long ago")
+		log.Info().Int("removed", removed).Msg("Pruned old finished bot messages")
 	}
 }
 
@@ -173,7 +173,7 @@ func (r *Relay) pass(ctx context.Context) {
 	}
 	due, err := r.store.Due(ctx)
 	if err != nil {
-		log.Warn().Err(err).Msg("The messages of the bots that are due could not be read")
+		log.Warn().Err(err).Msg("The due bot messages could not be read")
 		return
 	}
 	now := time.Now()
@@ -194,7 +194,7 @@ func (r *Relay) pass(ctx context.Context) {
 			d, taken, err = r.store.Claim(ctx, id, r.process)
 		}
 		if err != nil {
-			log.Warn().Str("delivery", id).Err(err).Msg("A message of a bot could not be taken up")
+			log.Warn().Str("delivery", id).Err(err).Msg("A bot message could not be claimed")
 			continue
 		}
 		if taken {
@@ -265,7 +265,7 @@ func (r *Relay) Stop(name string) error {
 		select {
 		case <-f.over:
 		case <-wait.C:
-			log.Warn().Str("profile", name).Msg("Messages of the bots of a profile were still followed as its folder moved")
+			log.Warn().Str("profile", name).Msg("A profile's bot messages were still being followed when its folder moved")
 			return nil
 		}
 	}
@@ -302,12 +302,12 @@ func (r *Relay) release() {
 			break
 		}
 		if !time.Now().Before(deadline) {
-			log.Warn().Int("followed", left).Msg("Messages of the bots were still followed as their relay stopped")
+			log.Warn().Int("followed", left).Msg("Bot messages were still being followed when the relay stopped")
 			break
 		}
 	}
 	if err := r.store.Leave(context.Background(), r.process); err != nil {
-		log.Debug().Err(err).Msg("The claims of this icebath on the messages of the bots were not let go as the relay stopped")
+		log.Debug().Err(err).Msg("This icebath's bot message claims were not released when the relay stopped")
 	}
 }
 

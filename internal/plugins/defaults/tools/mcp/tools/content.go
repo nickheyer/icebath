@@ -62,11 +62,11 @@ type rendering struct {
 	server string
 	images []*sessionsv1.Media
 	paths  []string
-	// File each picture block was saved to, which the person's copy of the result names
+	// File each picture block was saved to, which the user's copy of the result names
 	saved map[*mcp.ContentBlock]string
 }
 
-// Copy of the result the person is shown, as the JSON a call's Display carries for the MCP view: small enough to keep, each picture
+// Copy of the result the user is shown, as the JSON a call's Display carries for the MCP view: small enough to keep, each picture
 // naming the file it was saved to
 func (r *rendering) shown(result *mcp.CallToolResult) string {
 	shown := result.Shown()
@@ -126,7 +126,7 @@ func extension(mimeType, fallback string) string {
 	return fallback
 }
 
-// Image or audio of a block saved, its MEDIA tag; an image also attached for a model that sees images; empty when the block is not that
+// Image or audio of a block saved, its MEDIA tag. An image also attached for a model that sees images. Empty when the block is not that
 // media or could not be saved
 func (r *rendering) media(block *mcp.ContentBlock, kind string, attach bool) string {
 	base := mcp.BaseMime(block.MimeType)
@@ -159,8 +159,8 @@ func (r *rendering) media(block *mcp.ContentBlock, kind string, attach bool) str
 	return "MEDIA:" + file
 }
 
-// Name a resource is saved under: its URI's last part without control characters and at most 150 characters long, else resource and the
-// extension of its type
+// Name a resource is saved under: its URI's last part without control characters and at most 150 characters long, otherwise resource and
+// the extension of its type
 func resourceName(uri, mimeType string) string {
 	name := ""
 	if u, err := url.Parse(uri); err == nil {
@@ -286,7 +286,7 @@ func (r *rendering) blocks(content []*mcp.ContentBlock, attach bool) (string, in
 }
 
 // Result a tool call hands the model: the text of its content, its structured content unless a text block already is it, and its _meta of
-// keys the protocol does not reserve; an error result as the error
+// keys the protocol does not reserve. An error result as the error
 func (r *rendering) result(ctx context.Context, env *tools.Env, result *mcp.CallToolResult) string {
 	if result.IsError {
 		var b strings.Builder

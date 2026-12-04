@@ -23,7 +23,7 @@ import (
 const subagentGit = 30 * time.Second
 
 // Tree a subagent works in apart from the checkout of the agent that delegated to it: .worktrees/subagent-<id> of the checkout's repository
-// on a branch icebath-subagent/subagent-<id> off its HEAD; nil outside git or when it could not be made
+// on a branch icebath-subagent/subagent-<id> off its HEAD. nil outside git or when it could not be made
 func (w *Worktrees) Subagent(ctx context.Context, cwd, id string) *Tree {
 	repo := git.Root(ctx, cwd, nil)
 	if repo == "" {
@@ -36,7 +36,7 @@ func (w *Worktrees) Subagent(ctx context.Context, cwd, id string) *Tree {
 	branch := "icebath-subagent/" + name
 	path := filepath.Join(repo, ".worktrees", name)
 	// What a subagent whose tree could not be made does instead
-	const unmade = "The worktree of a subagent could not be made, so it works where its agent does"
+	const unmade = "A subagent's worktree could not be created, so it works in its parent agent's folder"
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		log.Warn().Err(err).Str("path", path).Msg(unmade)
 		return nil
@@ -51,7 +51,7 @@ func (w *Worktrees) Subagent(ctx context.Context, cwd, id string) *Tree {
 	}
 	env := repoEnv(steps, repo)
 	if env == nil {
-		log.Warn().Str("path", path).Str("why", "the filters of the repository could not be read").Msg(unmade)
+		log.Warn().Str("path", path).Str("why", "the repository's filters could not be read").Msg(unmade)
 		return nil
 	}
 	result, err := run(steps, repo, env, subagentGit, "worktree", "add", path, "-b", branch, "HEAD")
@@ -63,7 +63,7 @@ func (w *Worktrees) Subagent(ctx context.Context, cwd, id string) *Tree {
 		log.Warn().Str("path", path).Str("git", strings.TrimSpace(result.Stderr)).Msg(unmade)
 		return nil
 	}
-	log.Info().Str("path", path).Str("branch", branch).Msg("Made the worktree of a subagent")
+	log.Info().Str("path", path).Str("branch", branch).Msg("Created a subagent's worktree")
 	w.Hooks().Recorded(ctx, repo)
 	return &Tree{Path: path, Branch: branch, Repo: repo, Base: base}
 }
@@ -133,7 +133,7 @@ func (w *Worktrees) FinishSubagent(cfg *config.Config, tree Tree) Leftover {
 		if out != "" {
 			n, err := strconv.Atoi(out)
 			if err != nil {
-				return l.unproven(fmt.Sprintf("git rev-list printed %s where a commit count was expected", out), "commits/dirty")
+				return l.unproven(fmt.Sprintf("git rev-list printed %s instead of a commit count", out), "commits/dirty")
 			}
 			l.Commits = n
 		}
@@ -158,18 +158,18 @@ func (w *Worktrees) FinishSubagent(cfg *config.Config, tree Tree) Leftover {
 	}
 	w.Hooks().Release(tree.Path)
 	// What becomes of a tree that could not be removed
-	const kept = "The worktree of a subagent that left no work could not be removed, so it is kept"
+	const kept = "A subagent's unused worktree could not be removed, so it is kept"
 	removed, err := run(ctx, repo, nil, subagentGit, "worktree", "remove", "--force", tree.Path)
 	switch {
 	case err != nil:
 		log.Debug().Err(err).Str("path", tree.Path).Msg(kept)
 	case removed.Code == 0:
 		if _, err := run(ctx, repo, nil, subagentGit, "branch", "-D", tree.Branch); err != nil {
-			log.Debug().Err(err).Str("branch", tree.Branch).Msg("The branch of a subagent that left no work could not be deleted")
+			log.Debug().Err(err).Str("branch", tree.Branch).Msg("A subagent's unused branch could not be deleted")
 			return l
 		}
 		l.Pruned = true
-		log.Info().Str("path", tree.Path).Msg("Removed the worktree of a subagent that left no work")
+		log.Info().Str("path", tree.Path).Msg("Removed a subagent's unused worktree")
 	default:
 		log.Debug().Str("path", tree.Path).Str("git", strings.TrimSpace(removed.Stderr)).Msg(kept)
 	}
@@ -184,12 +184,12 @@ func (w *Worktrees) archiveSubagent(cfg *config.Config, tree Tree, l Leftover) L
 		return l
 	}
 	if len(Live([]string{tree.Path}, os.Getpid())[tree.Path]) > 0 {
-		log.Info().Str("path", tree.Path).Msg("Kept the worktree of a subagent, as a process still works in it")
+		log.Info().Str("path", tree.Path).Msg("Kept a subagent's worktree because a process is still using it")
 		return l
 	}
 	removal, err := w.ArchiveThenRemove(cfg, cmp.Or(tree.Repo, tree.Path), tree.Path, "subagent finished", settings.ArchiveMaxFileMB, false, nil, true, os.Getpid())
 	if err != nil {
-		log.Warn().Err(err).Str("path", tree.Path).Msg("The worktree of a subagent could not be archived, so it is kept")
+		log.Warn().Err(err).Str("path", tree.Path).Msg("A subagent's worktree could not be archived, so it is kept")
 		return l
 	}
 	l.Archive, l.Pruned = removal.Ref, removal.Removed
@@ -198,7 +198,7 @@ func (w *Worktrees) archiveSubagent(cfg *config.Config, tree Tree, l Leftover) L
 		l.Note = fmt.Sprintf("Archived the worktree to %s and removed it, keeping the branch %s. Bring the whole tree back, uncommitted edits "+
 			"too, as %s in /worktree.", removal.Ref, tree.Branch, short)
 	} else {
-		l.Note = fmt.Sprintf("Worktree archived to %s but kept at %s (%s); branch %s kept.", removal.Ref, tree.Path, removal.WhyKept, tree.Branch)
+		l.Note = fmt.Sprintf("Worktree archived to %s but kept at %s (%s). Branch %s kept.", removal.Ref, tree.Path, removal.WhyKept, tree.Branch)
 	}
 	return l
 }
@@ -208,7 +208,7 @@ func (t Tree) SubagentNote() string {
 	return "\n\n[WORKTREE ISOLATION] You are working in an isolated git worktree at: " + t.Path + "\n" +
 		"Your dedicated branch is: " + t.Branch + "\n" +
 		"All file edits and shell commands must happen inside this worktree directory (your terminal already starts there). Do NOT cd to the main " +
-		"repository checkout. Commit your changes to your branch when done. The parent agent will review and merge your branch. If you make no " +
-		"commits and leave the tree clean, the worktree is discarded automatically. Otherwise it is archived, so it can be restored, and removed " +
+		"repository checkout. Commit your changes to your branch when done. The parent agent will review and merge your branch. If you do not " +
+		"commit anything and the tree is clean, the worktree is discarded automatically. Otherwise it is archived, so it can be restored, and removed " +
 		"when you finish."
 }

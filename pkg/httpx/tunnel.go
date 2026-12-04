@@ -19,7 +19,7 @@ const tunnelPort = "443"
 
 // Proxy a connection that is no HTTP request goes through to the address, read from the environment as gRPC reads it for its own
 // connections (http.ProxyFromEnvironment for an https request to the address): HTTPS_PROXY or https_proxy, the hosts NO_PROXY or no_proxy
-// names and this machine's own reached directly, none under CGI; ALL_PROXY not read, as gRPC reads it not. Nil for none
+// names and this machine's own reached directly, none under CGI. ALL_PROXY not read, as gRPC reads it not. Nil for none
 func TunnelProxy(env Env, address string) (*url.URL, error) {
 	settings := &httpproxy.Config{HTTPSProxy: env.first("HTTPS_PROXY", "https_proxy"), NoProxy: env.first("NO_PROXY", "no_proxy"),
 		CGI: env("REQUEST_METHOD") != ""}
@@ -28,7 +28,7 @@ func TunnelProxy(env Env, address string) (*url.URL, error) {
 
 // A connection to the address through the proxy, opened as gRPC opens one through a proxy of the environment: the proxy dialed as every
 // connection of icebath is, on 443 where its address names no port, then an HTTP CONNECT to the address with the user agent given and the
-// proxy's credentials as Basic authorization, an answer other than 200 refused; what the proxy sent past its answer is read first. TLS to
+// proxy's credentials as Basic authorization, an answer other than 200 refused. What the proxy sent past its answer is read first. TLS to
 // the address, where the caller asks for it, is made through the tunnel by the caller
 func DialTunnel(ctx context.Context, dialer *net.Dialer, proxy *url.URL, address, agent string) (net.Conn, error) {
 	at := proxy.Host

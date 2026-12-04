@@ -60,7 +60,7 @@ func (r *run) updateTaps(ctx context.Context, change func(taps []tap) ([]tap, bo
 }
 
 // Adds a repository to the taps with the folder of its skills, skills/ for none, or gives one there already the folder, its own kept for
-// none; false when that changed nothing
+// none. false when that changed nothing
 func (r *run) addTap(ctx context.Context, repo, path string) (bool, error) {
 	return r.updateTaps(ctx, func(taps []tap) ([]tap, bool) {
 		at := slices.IndexFunc(taps, func(t tap) bool { return t.Repo == repo })
@@ -75,7 +75,7 @@ func (r *run) addTap(ctx context.Context, repo, path string) (bool, error) {
 	})
 }
 
-// Folder of a repository's skills a tap reads, with slashes and one at its end, none when none is given; an error for one that leaves the
+// Folder of a repository's skills a tap reads, with slashes and one at its end, none when none is given. An error for one that leaves the
 // repository
 func tapFolder(path string) (string, error) {
 	if strings.TrimSpace(path) == "" {

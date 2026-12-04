@@ -271,7 +271,7 @@ func (r Refused) Stream(err *StreamError) *provider.APIError {
 	return failure
 }
 
-// Error of a request that failed on its way, before or while the answer came; the context's own error when it was cancelled, and a refusal
+// Error of a request that failed on its way, before or while the answer came. The context's own error when it was cancelled, and a refusal
 // of a registrant on the wire as its words say, never sent again
 func (r Refused) Transport(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
@@ -329,7 +329,7 @@ func (r Refused) classify(status int, body string, header http.Header, err error
 	return failure
 }
 
-// Host of the route's address as a person reads it: as the settings it was read from write it, every ${NAME} kept
+// Host of the route's address as a user reads it: as the settings it was read from write it, every ${NAME} kept
 func shownHost(route provider.Route) string {
 	shown := route.Shown()
 	if shown == route.BaseURL {
@@ -358,8 +358,8 @@ func (r Refused) owns() bool {
 	return r.Spec.BaseURL == ""
 }
 
-// Wait a refusal's headers ask for, every vendor's read the one way: the wait it asks for, else the refill of the windows of rate limits it
-// states
+// Wait a refusal's headers ask for, every vendor's read the one way: the wait it asks for, otherwise the refill of the windows of rate
+// limits it states
 func RetryAfter(header http.Header) time.Duration {
 	return provider.RetryWait(header, time.Now())
 }
@@ -411,7 +411,7 @@ func messages(body map[string]any) []string {
 	return out
 }
 
-// Message of the error as the person reads it: the body's own, else the raw text
+// Message of the error as the user reads it: the body's own, otherwise the raw text
 func extracted(raw string, body map[string]any) string {
 	for _, m := range messages(body) {
 		if strings.TrimSpace(m) != "" {
@@ -618,7 +618,7 @@ func (c *classing) special() (provider.ErrorKind, bool) {
 		return provider.ErrInvalidRequest, true
 	case status == 400 && (c.code == "thinking_signature_invalid" || strings.Contains(msg, "thinking_signature_invalid")):
 		return provider.ErrInvalidRequest, true
-	case status == 400 && strings.Contains(msg, "thinking") && (provider.Contains(msg, "signature", "cannot be modified", "must remain as they were") ||
+	case status == 400 && strings.Contains(msg, "thinking") && (provider.Contains(msg, "signature", "cannot be modified", "must remain as") ||
 		strings.Contains(msg, "redacted_thinking") && strings.Contains(msg, "invalid")):
 		return provider.ErrInvalidRequest, true
 	case status == 429 && strings.Contains(msg, "extra usage") && strings.Contains(msg, "long context"):

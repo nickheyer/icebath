@@ -15,8 +15,8 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Scheduler outside icebath that decides when the jobs of the profile run, such as a service of triggers, which a person picks as
-// Scheduler under Jobs. Deciding when jobs run is a matter of trust, so the manifest grants the kind scheduler, which the person agrees to
+// Scheduler outside icebath that decides when the jobs of the profile run, such as a service of triggers, which a user picks as
+// Scheduler under Jobs. Deciding when jobs run is a matter of trust, so the manifest grants the kind scheduler, which the user agrees to
 // as the extension installs:
 //
 //	grants:
@@ -49,25 +49,25 @@ import (
 //
 //	func main() { extensionsdk.Main() }
 type JobScheduler struct {
-	// As Scheduler names it, and as a person knows it
+	// As Scheduler names it, and as a user knows it
 	Name, Title, About string
 	// Variables it needs set before it can decide
 	Needs []string
 	// Decides for the profile until ctx ends: handed the jobs as they stand and fire, which fires one through icebath and waits for what came
 	// of it. Returning is giving up, which leaves the jobs to icebath's own clock until icebath starts it again
 	Run func(ctx context.Context, jobs []ScheduledJob, fire func(ctx context.Context, f JobFire) (JobFired, error)) error
-	// Told the jobs changed, the whole set again; nil for a scheduler that keeps nothing of them
+	// Told the jobs changed, the whole set again. nil for a scheduler that keeps nothing of them
 	Changed func(ctx context.Context, jobs []ScheduledJob) error
-	// Told a job is about to be saved, an error refusing the save in its words; nil for one that keeps no trigger for each job
+	// Told a job is about to be saved, an error refusing the save in its words. nil for one that keeps no trigger for each job
 	Register func(ctx context.Context, job ScheduledJob) error
-	// Closes what fires of a process that ended left half done, answering how many; nil for one that keeps none
+	// Closes what fires of a process that ended left half done, answering how many. nil for one that keeps none
 	Recover func(ctx context.Context) (int, error)
-	// Whether it can decide now, a check that costs nothing; nil for always
+	// Whether it can decide now, a check that costs nothing. nil for always
 	Check func(ctx context.Context) bool
 }
 
 // A job as a scheduler is told of it: how its schedule is written (cron, interval or once, with the expression, the length between runs or
-// the time of its one run), the schedule as a person reads it, the zone it is read in, when it runs next, zero for none, and whether it
+// the time of its one run), the schedule as a user reads it, the zone it is read in, when it runs next, zero for none, and whether it
 // runs at all
 type ScheduledJob struct {
 	ID, Name, Kind, Expr, Schedule, Zone string
@@ -81,7 +81,7 @@ type JobFire struct {
 	Manual, Force bool
 }
 
-// What came of a fire: claimed and running, with the occurrence it fired, zero for one fired by hand; or why not, such as another claim
+// What came of a fire: claimed and running, with the occurrence it fired, zero for one fired by hand. Or why not, such as another claim
 // holding it or its occurrence fired already
 type JobFired struct {
 	Fired bool
@@ -249,7 +249,7 @@ func (c *clockRuns) poll(ctx context.Context, handle string, told []*protocolv1.
 		r.sent[i].reply <- fired
 	}
 	for _, unanswered := range r.sent[min(len(told), len(r.sent)):] {
-		unanswered.reply <- JobFired{Why: "icebath said nothing of what came of it."}
+		unanswered.reply <- JobFired{Why: "icebath did not report the result."}
 	}
 	r.sent = nil
 	empty := len(r.queued) == 0 && !r.ended
@@ -298,7 +298,7 @@ func (r *clockRun) end() {
 	r.sent, r.queued, r.ended = nil, nil, true
 	r.mu.Unlock()
 	for _, pending := range waiting {
-		pending.reply <- JobFired{Why: "The scheduler was stopped before icebath said what came of it."}
+		pending.reply <- JobFired{Why: "The scheduler was stopped before icebath reported the result."}
 	}
 }
 

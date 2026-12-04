@@ -110,7 +110,7 @@ func yamlScalar(n *yaml.Node) any {
 	return v
 }
 
-// Splits YAML frontmatter from a markdown body; YAML that does not parse falls back to key: value lines
+// Splits YAML frontmatter from a markdown body. YAML that does not parse falls back to key: value lines
 func Parse(content string) (Frontmatter, string) {
 	content = strings.TrimPrefix(content, "\uFEFF")
 	if !strings.HasPrefix(content, "---") {
@@ -138,7 +138,7 @@ func Parse(content string) (Frontmatter, string) {
 	return fm, body
 }
 
-// Text of a scalar: a string, a number or a bool as YAML prints it; nothing for null, a list or a mapping
+// Text of a scalar: a string, a number or a bool as YAML prints it. Nothing for null, a list or a mapping
 func text(v any) string {
 	switch t := v.(type) {
 	case string:
@@ -226,7 +226,7 @@ func (fm Frontmatter) Description() string {
 	return strings.Trim(strings.TrimSpace(text(fm["description"])), `'"`)
 }
 
-// Whether the skill is loaded only by a person's slash command and never offered to the model in the index, as disable-model-invocation
+// Whether the skill is loaded only by a user's slash command and never offered to the model in the index, as disable-model-invocation
 // says in the skills Claude reads
 func (fm Frontmatter) Manual() bool {
 	switch v := fm["disable-model-invocation"].(type) {
@@ -241,7 +241,7 @@ func (fm Frontmatter) Manual() bool {
 // Keys of the icebath metadata that make a skill show only when tools are or aren't there, or on some surfaces
 var conditionKeys = []string{"fallback_for_toolsets", "requires_toolsets", "fallback_for_tools", "requires_tools", "session_platforms"}
 
-// A list field of the skill: from its icebath metadata when that names it, else from the top of the frontmatter, as a YAML list or a
+// A list field of the skill: from its icebath metadata when that names it, otherwise from the top of the frontmatter, as a YAML list or a
 // comma separated line
 func (fm Frontmatter) List(key string) []string {
 	if meta := fm.Meta(); config.Truthy(meta[key]) {
@@ -358,7 +358,7 @@ func strictText(data []byte, path string) (string, error) {
 	return "", fmt.Errorf("%s holds bytes that are not UTF-8 text, the first at byte %d", path, at)
 }
 
-// Declared name of a SKILL.md read from its first 4000 characters, the fallback when it has none; the file read again only once its size
+// Declared name of a SKILL.md read from its first 4000 characters, the fallback when it has none. The file read again only once its size
 // or time moved
 func readName(skillMD, fallback string) string {
 	if file, ok := readSkill(skillMD); ok && file.name != "" {

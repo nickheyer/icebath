@@ -11,7 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The profile's vault, kept encrypted, and where its key is; a key kept in a file beside the vault never goes into a backup, so no archive
+// The profile's vault, kept encrypted, and where its key is. A key kept in a file beside the vault never goes into a backup, so no archive
 // carries the vault and what opens it together
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{

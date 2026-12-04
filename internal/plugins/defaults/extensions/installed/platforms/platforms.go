@@ -62,7 +62,7 @@ const (
 // Place of the sections of the chat apps of extensions among those of every chat app, after the apps of icebath's own
 const order = 300
 
-// Word of the grants of a manifest whose extension brings chat apps, and what one may do, as the person is told
+// Word of the grants of a manifest whose extension brings chat apps, and what one may do, as the user is told
 const (
 	grant = "chats"
 	trust = "Connects a chat app to the agent: it reads every reply the agent writes there and says who wrote each message, which decides " +
@@ -126,7 +126,7 @@ func shape(name string, spec *protocolv1.ChatApp) access.Shape {
 		ID: spec.GetId(), Trusted: spec.GetTrusted()}
 }
 
-// What a person calls the app
+// What a user calls the app
 func (r registered) title() string {
 	return cmp.Or(r.spec.GetTitle(), r.name)
 }
@@ -136,7 +136,7 @@ func (r registered) about() string {
 	return cmp.Or(r.spec.GetAbout(), "From the extension "+r.guest.Extension().Title())
 }
 
-// What of the settings every chat app shares the app has. One that needs no variable set stays off until the person turns it on, as
+// What of the settings every chat app shares the app has. One that needs no variable set stays off until the user turns it on, as
 // turning it on is what sets it up
 func (r registered) has() gatewayconfig.Has {
 	spec := r.spec
@@ -304,7 +304,7 @@ func (r registered) platform() gateway.Platform {
 }
 
 // The app's sign-in at its provider as the profile's variables hold it, read only from variables the manifest names, so no key of the
-// profile the person never let the extension read is handed to another feature
+// profile the user never let the extension read is handed to another feature
 func (r registered) signIn(signin *protocolv1.ChatSignIn) func(cfg *config.Config) (gateway.SignIn, bool) {
 	var readable []string
 	if m := r.guest.Extension().Manifest; m != nil {
@@ -385,7 +385,7 @@ type hosted struct {
 	link  *gateway.Link
 	guest asker
 	key   string
-	// What the app said of itself as its extension registered it, and what a person calls that extension
+	// What the app said of itself as its extension registered it, and what a user calls that extension
 	spec     *protocolv1.ChatApp
 	from     string
 	identity gateway.Person
@@ -456,8 +456,8 @@ func (h *hosted) ask(ctx context.Context, request, result proto.Message, limit t
 	return h.guest.Call(ctx, kind, h.key, request, result, limit)
 }
 
-// Asks the extension over and over what arrived, until the connection ends: each message is handed to the host, a chat a person opened
-// is readied, what the connection needs of the person is told, what the app asks is answered with the next ask, and a connection the
+// Asks the extension over and over what arrived, until the connection ends: each message is handed to the host, a chat a user opened
+// is readied, what the connection needs of the user is told, what the app asks is answered with the next ask, and a connection the
 // extension says fell, or one whose extension failed, ends
 func (h *hosted) poll(ctx context.Context) {
 	defer close(h.done)
@@ -472,7 +472,7 @@ func (h *hosted) poll(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		// An extension that failed, or ended and started anew, no longer holds the connection, so it is made anew
+		// An extension that failed, or ended and started again, no longer holds the connection, so it is made again
 		if err != nil {
 			h.link.Lost(h.fell(err))
 			return
@@ -501,7 +501,7 @@ func (h *hosted) poll(ctx context.Context) {
 			return
 		}
 		wait := events.GetWait().AsDuration()
-		// An ask that came back at once with nothing is not asked again at once, whatever the extension says; one that asked something
+		// An ask that came back at once with nothing is not asked again at once, whatever the extension says. One that asked something
 		// is asked again at once with the answers
 		switch {
 		case len(events.GetQueries()) > 0:
@@ -525,7 +525,7 @@ func (h *hosted) fell(err error) error {
 		strs.Full(err.Error()))
 }
 
-// Answers what the app asked: whether the profile lets the person in the chat, or the sessions the person may take up there
+// Answers what the app asked: whether the profile lets the user in the chat, or the sessions the user may take up there
 func (h *hosted) answer(ctx context.Context, query *protocolv1.ChatQuery) *protocolv1.ChatAnswer {
 	out := &protocolv1.ChatAnswer{Id: query.GetId()}
 	chat, from := place(query.GetChat()), person(query.GetPerson())
@@ -550,7 +550,7 @@ func person(p *protocolv1.ChatPerson) gateway.Person {
 		Language: strings.TrimSpace(p.GetLanguage())}
 }
 
-// The person as the extension is told of them
+// The user as the extension is told of them
 func who(p gateway.Person) *protocolv1.ChatPerson {
 	return &protocolv1.ChatPerson{Id: p.ID, Name: p.Name, Aliases: p.Aliases, Bot: p.Bot, Roles: p.Roles, Language: p.Language}
 }
@@ -710,7 +710,7 @@ func (h *hosted) Draft(ctx context.Context, chat gateway.Chat, text string) erro
 }
 
 // Has the app draw the Markdown of a whole reply itself, where it draws Markdown: posted, or in the place of the message into. What came
-// of it is the extension's answer; a call that failed with no answer of the extension's may have posted it with the answer lost, which
+// of it is the extension's answer. A call that failed with no answer of the extension's may have posted it with the answer lost, which
 // is said as done with the failure, so the reply is never posted twice. An app that draws none has nothing of it to show
 func (h *hosted) Rich(ctx context.Context, chat gateway.Chat, into, markdown string, out gateway.Outgoing) (gateway.Sent, bool, error) {
 	if !h.spec.GetRich() {
@@ -806,7 +806,7 @@ func (h *hosted) Finished(ctx context.Context, chat gateway.Chat) {
 	}
 }
 
-// Reads the bytes of a file a person sent: one named by an id through the extension, and one with an address from there where the app
+// Reads the bytes of a file a user sent: one named by an id through the extension, and one with an address from there where the app
 // reads none itself
 func (h *hosted) Fetch(ctx context.Context, f gateway.File) (io.ReadCloser, error) {
 	if !h.spec.GetFetches() {
@@ -852,7 +852,7 @@ func (h *hosted) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	return out, nil
 }
 
-// Starts a thread in the chat, under the message given or on its own, where the app has threads; none where it has not, so the chat is
+// Starts a thread in the chat, under the message given or on its own, where the app has threads. None where it has not, so the chat is
 // answered in place
 func (h *hosted) Thread(ctx context.Context, chat gateway.Chat, under, name string) (gateway.Chat, error) {
 	if !h.spec.GetThreads() {
@@ -878,7 +878,7 @@ func (h *hosted) Rename(ctx context.Context, chat gateway.Chat, from, to string)
 	return h.optional(h.ask(ctx, &protocolv1.ChatRename{Chat: placed(chat), From: from, To: to}, nil, 0))
 }
 
-// The thread a name stands for in the chat, made when the chat has none of that name, where the app knows its threads by name; the chat
+// The thread a name stands for in the chat, made when the chat has none of that name, where the app knows its threads by name. The chat
 // as it is where it does not
 func (h *hosted) Topic(ctx context.Context, chat gateway.Chat, name string) (gateway.Chat, error) {
 	if !h.spec.GetTopics() {
@@ -893,7 +893,7 @@ func (h *hosted) Topic(ctx context.Context, chat gateway.Chat, name string) (gat
 	return found, nil
 }
 
-// Messages written in the chat before, newest last, at most so many and only those before the message given; none where the app reads
+// Messages written in the chat before, newest last, at most so many and only those before the message given. None where the app reads
 // none
 func (h *hosted) History(ctx context.Context, chat gateway.Chat, limit int, before string) ([]gateway.Message, error) {
 	if !h.spec.GetHistory() {
@@ -943,7 +943,7 @@ func (h *hosted) Command(ctx context.Context, message gateway.Message) (string, 
 	return commanded.GetReply(), commanded.GetHandled()
 }
 
-// Hands the app the commands a person may run in its chats, where the app has a menu of commands
+// Hands the app the commands a user may run in its chats, where the app has a menu of commands
 func (h *hosted) Menu(ctx context.Context, commands []gateway.Command) error {
 	if !h.spec.GetMenu() {
 		return nil
@@ -1057,7 +1057,7 @@ func room(r *protocolv1.ChatRoom) gateway.Room {
 	return out
 }
 
-// Has the app join the room the person is in, with what is said there arriving as messages of the chat
+// Has the app join the room the user is in, with what is said there arriving as messages of the chat
 func (h *hosted) Join(ctx context.Context, chat gateway.Chat, person gateway.Person) (gateway.Room, error) {
 	var joined protocolv1.ChatRoom
 	if err := h.ask(ctx, &protocolv1.ChatJoin{Chat: placed(chat), Person: who(person)}, &joined, 0); err != nil {

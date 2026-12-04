@@ -20,7 +20,7 @@ func (g *Gateway) withdrawn(ctx context.Context, link *Link, message Message) {
 		g.event(ctx, link, "message_deleted", map[string]any{"chat_id": message.Chat.ID, "thread_id": message.Chat.Thread,
 			"message_id": message.ID, "user_id": message.From.ID})
 	}
-	// The same message told again later is one the person wrote anew
+	// The same message told again later is one the user wrote again
 	link.mu.Lock()
 	link.seen = slices.DeleteFunc(link.seen, func(id string) bool { return id == message.Chat.ID+"\x00"+message.ID })
 	link.taken = slices.DeleteFunc(link.taken, func(id string) bool { return id == message.Chat.ID+"\x00"+message.ID })

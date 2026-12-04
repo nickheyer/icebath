@@ -1,6 +1,6 @@
 package runner
 
-// Automation a person fills in and schedules: a job's schedule and prompt with slots in braces, such as {time} or {topic}, that the person
+// Automation a user fills in and schedules: a job's schedule and prompt with slots in braces, such as {time} or {topic}, that the user
 // gives values for
 type Blueprint struct {
 	Key, Title, Description string
@@ -9,7 +9,7 @@ type Blueprint struct {
 	// Schedule and prompt of the job, with the slots in braces
 	Schedule, Prompt string
 	Slots            []Slot
-	// Where the job delivers when the person picks nothing else, and the skills it loads
+	// Where the job delivers when the user picks nothing else, and the skills it loads
 	Deliver string
 	Skills  []string
 	// Plugin that offers it, empty for icebath's own
@@ -28,7 +28,7 @@ const (
 	SlotDays = "weekdays"
 )
 
-// One value a person gives a blueprint
+// One value a user gives a blueprint
 type Slot struct {
 	Name, Kind, Label string
 	Default           string

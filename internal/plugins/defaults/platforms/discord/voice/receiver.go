@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// How what people say in a call is cut into recordings: a person who was quiet this long has said their piece, a piece shorter than
+// How what people say in a call is cut into recordings: a user who was quiet this long has said their piece, a piece shorter than
 // half a second is no speech, and one that goes on past two minutes is handed on in parts
 const (
 	pause    = 1500 * time.Millisecond
@@ -18,7 +18,7 @@ const (
 	longest  = 120.0
 )
 
-// After this many packets in a row that would not decrypt, what decrypts them is read anew from the call
+// After this many packets in a row that would not decrypt, what decrypts them is read again from the call
 const rekeyAfter = 25
 
 // How long frames that are not encrypted from end to end are taken from people nobody announced, while the call moves off the protocol
@@ -30,7 +30,7 @@ const (
 
 // What one person said in a call, as 48 kHz stereo sound
 type Utterance struct {
-	// Id of the person on Discord
+	// Id of the user on Discord
 	User string
 	PCM  []byte
 }
@@ -100,7 +100,7 @@ func (r *Receiver) resolve() error {
 	conn.mu.Lock()
 	if conn.secret == nil {
 		conn.mu.Unlock()
-		return errors.New("the secret of the call has not arrived yet")
+		return errors.New("the call's secret has not arrived yet")
 	}
 	mode, secret := conn.mode, append([]byte(nil), conn.secret...)
 	fresh := &creds{keys: conn.e2ee, version: conn.daveVersion, downgraded: conn.downgraded}
@@ -133,13 +133,13 @@ func (r *Receiver) open(length time.Duration) {
 	r.windowed.Unlock()
 }
 
-// Reads what decrypts the call anew, such as after someone joined or left the channel
+// Reads what decrypts the call again, such as after someone joined or left the channel
 func (r *Receiver) Refresh(reason string) {
 	if !r.running.Load() {
 		return
 	}
 	if err := r.resolve(); err != nil {
-		r.call.log.Warn().Str("reason", reason).Err(err).Msg("What decrypts the call could not be read anew")
+		r.call.log.Warn().Str("reason", reason).Err(err).Msg("What decrypts the call could not be read again")
 		return
 	}
 	r.mu.Lock()
@@ -184,11 +184,11 @@ func (r *Receiver) watch(f frame) {
 	}
 }
 
-// A frame of the voice gateway after the call took note of it: what decrypts the call is read anew whenever it changed
+// A frame of the voice gateway after the call took note of it: what decrypts the call is read again whenever it changed
 func (r *Receiver) after(f frame) {
 	switch f.Op {
 	case opSessionDescription, opPrepareEpoch:
-		r.Refresh("the keys of the call changed")
+		r.Refresh("the call's keys changed")
 	case opPrepareTransition:
 		if version, ok := number(f.D["protocol_version"]); ok && version == 0 {
 			r.open(plainOff)
@@ -243,7 +243,7 @@ func (r *Receiver) packet(data []byte) {
 		failing := r.failing
 		r.mu.Unlock()
 		if failing%250 == 1 {
-			r.call.log.Debug().Err(err).Int("in a row", failing).Msg("Sound of the call would not decrypt")
+			r.call.log.Debug().Err(err).Int("in a row", failing).Msg("Call audio could not be decrypted")
 		}
 		if failing >= rekeyAfter {
 			r.Refresh("sound would not decrypt")

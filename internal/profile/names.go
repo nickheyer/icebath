@@ -102,7 +102,7 @@ func Validate(name string) error {
 		return Invalid(name)
 	}
 	if reserved[name] {
-		return &ValueError{fmt.Sprintf("%s can't be the name of a profile, because it is the name of icebath itself or of a common system "+
+		return &ValueError{fmt.Sprintf("%s can't be a profile name because it is icebath's own name or the name for a common system "+
 			"program. Pick another name.", strconv.Quote(name))}
 	}
 	return nil

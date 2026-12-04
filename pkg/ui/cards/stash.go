@@ -99,7 +99,7 @@ func (s *Stash) Push(entry Stashed) bool {
 	return true
 }
 
-// Takes the prompt at the place, 0 the newest, false for none there; the panel closes once nothing is left
+// Takes the prompt at the place, 0 the newest, false for none there. The panel closes once nothing is left
 func (s *Stash) Pop(i int) (Stashed, bool) {
 	if i < 0 || i >= len(s.entries) {
 		return Stashed{}, false
@@ -165,7 +165,7 @@ func (s *Stash) Move(delta int) int {
 // Place of the prompt the panel highlights, 0 the newest
 func (s *Stash) Highlighted() int { return s.at }
 
-// Lets go of the prompt the panel highlights, the panel closing once nothing is left; false while nothing is put aside
+// Lets go of the prompt the panel highlights, the panel closing once nothing is left. false while nothing is put aside
 func (s *Stash) Delete() bool {
 	if len(s.entries) == 0 {
 		return false
@@ -180,7 +180,7 @@ func (s *Stash) Delete() bool {
 	return true
 }
 
-// Takes the prompt the panel highlights and closes the panel; false while nothing is put aside
+// Takes the prompt the panel highlights and closes the panel. false while nothing is put aside
 func (s *Stash) Take() (Stashed, bool) {
 	if len(s.entries) == 0 {
 		return Stashed{}, false
@@ -190,8 +190,8 @@ func (s *Stash) Take() (Stashed, bool) {
 	return entry, ok
 }
 
-// What one press of the stash key does with the prompt as it stands, alpha's table: an open panel closes; a prompt with text or images is
-// put aside; an empty one brings back the only prompt put aside, handed back, or opens the panel over several; nothing while nothing was
+// What one press of the stash key does with the prompt as it stands, alpha's table: an open panel closes. A prompt with text or images is
+// put aside. An empty one brings back the only prompt put aside, handed back, or opens the panel over several. Nothing while nothing was
 // typed or put aside
 func (s *Stash) Step(draft Stashed) (StashStep, Stashed) {
 	if s.open {
@@ -316,7 +316,7 @@ func (c *Composer) draftStashed() Stashed {
 }
 
 // Binds the stash to the file of the session under dir, either empty keeping it in memory alone. What was put aside while no file was
-// bound moves to the session; the session's own prompts are read off the UI loop and put under them, and the stashes of sessions no window
+// bound moves to the session. The session's own prompts are read off the UI loop and put under them, and the stashes of sessions no window
 // bound for three months are let go of. A ghost session keeps its stash in memory
 func (c *Composer) StashIn(dir, session string) tea.Cmd {
 	path := ""
@@ -372,7 +372,7 @@ func (c *Composer) Stashing() bool { return c.stash.Opened() }
 // Prompts put aside, the newest first
 func (c *Composer) PutAside() []Stashed { return c.stash.Items() }
 
-// The key of an action as a notice names it, else the command given
+// The key of an action as a notice names it, otherwise the command given
 func (c *Composer) keyOr(id, command string) string {
 	if key := c.keys.Display(id); key != "" {
 		return key
@@ -413,7 +413,7 @@ func (c *Composer) putAside() tea.Cmd {
 	return tea.Batch(c.persist(), c.keepStash(), wm.Notify(said, wm.Info))
 }
 
-// Puts the prompt aside as the stash key does with something typed; a notice when nothing is typed
+// Puts the prompt aside as the stash key does with something typed. A notice when nothing is typed
 func (c *Composer) StashPrompt() tea.Cmd {
 	if c.search != nil {
 		return nil
@@ -439,7 +439,7 @@ func (c *Composer) DropStashed(i int) tea.Cmd {
 	if !ok {
 		return c.missing(i)
 	}
-	said := lang.T("Deleted the message put aside: %s", StashPreview(entry.Text, stashPreview))
+	said := lang.T("Deleted the stashed message: %s", StashPreview(entry.Text, stashPreview))
 	return tea.Batch(c.keepStash(), wm.Notify(said, wm.Info))
 }
 
@@ -447,10 +447,10 @@ func (c *Composer) DropStashed(i int) tea.Cmd {
 func (c *Composer) ClearStash() tea.Cmd {
 	n := c.stash.Len()
 	if n == 0 {
-		return wm.Notify(lang.T("No message is put aside."), wm.Info)
+		return wm.Notify(lang.T("No stashed messages."), wm.Info)
 	}
 	c.stash.Clear()
-	said := lang.N(n, "Deleted %s message put aside.", "Deleted %s messages put aside.", lang.Window().Number(n))
+	said := lang.N(n, "Deleted %s stashed message.", "Deleted %s stashed messages.", lang.Window().Number(n))
 	return tea.Batch(c.keepStash(), wm.Notify(said, wm.Info))
 }
 
@@ -470,7 +470,7 @@ func (c *Composer) missing(i int) tea.Cmd {
 		return wm.Notify(lang.N(n, "Draft %[1]s does not exist. There is only %[2]s saved draft.",
 			"Draft %[1]s does not exist. There are only %[2]s saved drafts.", number(i+1), number(n)), wm.Warn)
 	}
-	return wm.Notify(lang.T("No message is put aside."), wm.Info)
+	return wm.Notify(lang.T("No stashed messages."), wm.Info)
 }
 
 // Takes a key of the open panel: the highlight moves, the highlighted prompt comes back or goes, the panel closes
@@ -529,7 +529,7 @@ func (c *Composer) returning() bool {
 }
 
 // What the empty prompt says of the prompts put aside while nothing runs: the key that brings the only one back with its preview, or that
-// it browses several; empty while nothing is put aside or a reply runs
+// it browses several. Empty while nothing is put aside or a reply runs
 func (c *Composer) stashHint() string {
 	if c.busy {
 		return ""
@@ -541,12 +541,12 @@ func (c *Composer) stashHint() string {
 	case 1:
 		return lang.T("%s brings back: %s", key, StashPreview(c.stash.entries[0].Text, stashPreview))
 	default:
-		return lang.N(n, "%[1]s browses %[2]s message put aside", "%[1]s browses %[2]s messages put aside", key, lang.Window().Number(n))
+		return lang.N(n, "%[1]s browses %[2]s stashed message", "%[1]s browses %[2]s stashed messages", key, lang.Window().Number(n))
 	}
 }
 
 // Rows of the panel of the prompts put aside at the width: a heading, each prompt with its place, how long ago it was put aside and its
-// preview, the highlighted one lit, then the keys of the panel; the rows around the highlighted one where there are more than it shows
+// preview, the highlighted one lit, then the keys of the panel. The rows around the highlighted one where there are more than it shows
 func (c *Composer) stashRows(w int) []string {
 	t := c.theme
 	base := lipgloss.NewStyle().Foreground(t.Text).Background(t.Surface)

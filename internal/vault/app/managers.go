@@ -116,7 +116,7 @@ func (p *page) managerPage(name string) tea.Cmd {
 			now := p.source(name)
 			switch r := shown[i]; {
 			case r.act == unlockRow:
-				return []string{"Type the master password of " + now.GetDisplayName() + ", kept for this run of icebath only."}
+				return []string{"Type the " + now.GetDisplayName() + " master password. It is only kept until icebath exits."}
 			case r.act == lockRow:
 				return []string{"Forget the unlock, so the agent asks you again when it needs to sign in."}
 			case r.act == turnRow && now.GetState() == "on":
@@ -126,7 +126,7 @@ func (p *page) managerPage(name string) tea.Cmd {
 			case r.setting != nil:
 				return p.options.Detail(r.setting, view.Cut(i, 2))
 			}
-			return []string{"Settings of " + now.GetDisplayName() + " that few people change."}
+			return []string{"Advanced " + now.GetDisplayName() + " settings."}
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, source.GetDisplayName()+" is no longer there.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -226,7 +226,7 @@ func (p *page) managerState(name string) []string {
 	case source.GetLocked():
 		return []string{render.Good("In use.", t) + " Locked: the agent asks you to unlock it when it needs to sign in."}
 	}
-	return []string{render.Good("In use.", t) + " Unlocked for this run of icebath, until it sits idle."}
+	return []string{render.Good("In use.", t) + " Unlocked until icebath exits or the unlock times out."}
 }
 
 // Asks for the master password of a password manager and unlocks it with it

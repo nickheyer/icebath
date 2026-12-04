@@ -35,7 +35,7 @@ var ErrNoPet = errors.New("no such pet")
 type Pet struct {
 	// Name of its folder, which names it everywhere
 	Name string
-	// What a person calls it, its name when pet.json gives none, and what it is
+	// What a user calls it, its name when pet.json gives none, and what it is
 	Title, About string
 	Dir          string
 	// File of its sheet
@@ -62,7 +62,7 @@ func Valid(name string) bool {
 	return validName.MatchString(name) && !strings.Contains(name, "..")
 }
 
-// The pet of the name, ErrNoPet when the folder holds no pet folder of that name; a pet whose pet.json does not read or whose sheet is
+// The pet of the name, ErrNoPet when the folder holds no pet folder of that name. A pet whose pet.json does not read or whose sheet is
 // missing is an error that says so
 func (f Folder) Load(name string) (Pet, error) {
 	if !Valid(name) {
@@ -84,7 +84,7 @@ func (f Folder) Load(name string) (Pet, error) {
 	}
 	sheet := sheetOf(dir, manifest)
 	if sheet == "" {
-		return Pet{}, fmt.Errorf("the folder of %s holds no sheet of frames", name)
+		return Pet{}, fmt.Errorf("the %s folder has no sprite sheet", name)
 	}
 	title := strings.TrimSpace(manifest.DisplayName())
 	if title == "" {
@@ -93,7 +93,8 @@ func (f Folder) Load(name string) (Pet, error) {
 	return Pet{Name: name, Title: title, About: strings.TrimSpace(manifest.Description()), Dir: dir, Sheet: sheet, Manifest: manifest}, nil
 }
 
-// File of the sheet of a pet's folder: the one pet.json names when it is there, else the first of the usual names that is; empty for none
+// File of the sheet of a pet's folder: the one pet.json names when it is there, otherwise the first of the usual names that is. Empty for
+// none
 func sheetOf(dir string, manifest Manifest) string {
 	names := sheetNames
 	if declared := strings.TrimSpace(manifest.Sheet()); declared != "" && filepath.IsLocal(declared) {
@@ -108,7 +109,7 @@ func sheetOf(dir string, manifest Manifest) string {
 	return ""
 }
 
-// The pets of the folder by name, and the pet folders in it that hold none that can be used; no pets for a folder that is not there
+// The pets of the folder by name, and the pet folders in it that hold none that can be used. No pets for a folder that is not there
 func (f Folder) List() ([]Pet, []Broken, error) {
 	entries, err := os.ReadDir(string(f))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -138,7 +139,7 @@ func (f Folder) List() ([]Pet, []Broken, error) {
 // naming that file. Written beside the folder first and moved in at once, so a pet is never seen half written
 func (f Folder) Add(name string, manifest Manifest, sheet []byte, ext string) (Pet, error) {
 	if !Valid(name) {
-		return Pet{}, fmt.Errorf("%q can't name a pet", name)
+		return Pet{}, fmt.Errorf("%q is not a valid pet name", name)
 	}
 	if err := os.MkdirAll(string(f), 0o755); err != nil {
 		return Pet{}, err
@@ -218,7 +219,7 @@ func (f Folder) Move(name string, into Folder, to string) error {
 		return err
 	}
 	if !Valid(to) {
-		return fmt.Errorf("%q can't name a pet", to)
+		return fmt.Errorf("%q is not a valid pet name", to)
 	}
 	if err := os.MkdirAll(string(into), 0o755); err != nil {
 		return err
@@ -293,12 +294,12 @@ func Zipped(data []byte) bool {
 }
 
 // The pet a zip holds, as petdex hands pets out and Export writes them: its pet.json, its sheet and the extension of the sheet's file. The
-// sheet is the file pet.json names, else one of the usual names, else the only picture of the zip; files are read from the folder that
-// holds pet.json, or from the top
+// sheet is the file pet.json names, otherwise one of the usual names, otherwise the only picture of the zip. Files are read from the folder
+// that holds pet.json, or from the top
 func Unpack(data []byte) (Manifest, []byte, string, error) {
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return Manifest{}, nil, "", fmt.Errorf("the file is no zip that opens: %w", err)
+		return Manifest{}, nil, "", fmt.Errorf("the file is not a readable zip: %w", err)
 	}
 	files := map[string]*zip.File{}
 	var total uint64
@@ -371,10 +372,10 @@ func Unpack(data []byte) (Manifest, []byte, string, error) {
 			return manifest, data, path.Ext(pictures[0]), nil
 		}
 	}
-	return Manifest{}, nil, "", errors.New("the zip holds no sheet of frames")
+	return Manifest{}, nil, "", errors.New("the zip has no sprite sheet")
 }
 
-// Name of a folder for a pet of the title: lower case letters and digits, every run of anything else a dash; pet for a title with none
+// Name of a folder for a pet of the title: lower case letters and digits, every run of anything else a dash. Pet for a title with none
 func Slug(title string) string {
 	var b strings.Builder
 	dash := false
@@ -412,7 +413,7 @@ func Unique(name string, taken func(name string) bool) string {
 	}
 }
 
-// Short title of a pet a person described: the first three words of the words, each capitalized, 28 characters at most; empty for none
+// Short title of a pet a user described: the first three words of the words, each capitalized, 28 characters at most. Empty for none
 func TitleOf(words string) string {
 	fields := strings.Fields(words)
 	fields = fields[:min(len(fields), 3)]

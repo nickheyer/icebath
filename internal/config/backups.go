@@ -23,7 +23,7 @@ const BackupKeep = 5
 const (
 	// Read and parsed, the copy a broken file falls back to
 	Good = "good"
-	// Found broken, kept for the person to compare with their fix
+	// Found broken, kept for the user to compare with their fix
 	Corrupt = "corrupt"
 )
 
@@ -92,7 +92,7 @@ func Backup(path, reason string, keep int) string {
 }
 
 // Document and settings of the newest good copy of a config file that still reads and parses, every name as the copy spells it, an
-// unreadable one told and passed over; nil when there is none
+// unreadable one told and passed over. nil when there is none
 func newestGood(path string) (*yaml.Node, map[string]any) {
 	for _, backup := range Backups(path, Good) {
 		data, err := os.ReadFile(backup)

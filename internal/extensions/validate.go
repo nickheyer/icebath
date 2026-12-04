@@ -36,7 +36,7 @@ import (
 // Module of icebath a Go extension requires for the extensionsdk
 const sdkModule = "github.com/nickheyer/icebath/v2"
 
-// What a validation of an extension's folder or of a pack found, for the person writing it
+// What a validation of an extension's folder or of a pack found, for the user writing it
 type Report struct {
 	// What was validated, named whole, and whether it is a pack
 	Path string
@@ -45,7 +45,7 @@ type Report struct {
 	Name, Title string
 	// What it may do as its install shows it, none for a pack
 	Allows []string
-	// What its code registered as a trial ran it, the names of each kind by what a person calls the kind; none when it runs no code or did
+	// What its code registered as a trial ran it, the names of each kind by what a user calls the kind. None when it runs no code or did
 	// not load
 	Registered map[string][]string
 	Findings   []manifests.Finding
@@ -61,19 +61,19 @@ func (h *Extensions) Commanding(commands func(cfg *config.Config) []slash.Comman
 	h.commands = commands
 }
 
-// Validates an extension's folder or a pack's file for the person writing it, against everything an install refuses or warns of: a
+// Validates an extension's folder or a pack's file for the user writing it, against everything an install refuses or warns of: a
 // folder's manifest key by key at its lines, its code found and of the right form, its source's SDK, what the host's examiners say of it,
 // its scan, the names it takes, and a trial run of its code whose registrations are held against what it declares and is granted; a
 // pack's every key, pin and seed. The path is named whole or under ~
 func (h *Extensions) Validate(ctx context.Context, cfg *config.Config, path string) (*Report, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return nil, errors.New("Say what to validate: the whole path of an extension's folder or of a pack's file.")
+		return nil, errors.New("Give the absolute path to an extension folder or a pack file.")
 	}
 	whole, ok := localFolder(path)
 	if !ok {
 		// The server may run in another folder than the window, so a path is named whole
-		return nil, errors.New("Give the whole path of the folder or the file, such as ~/code/my-extension.")
+		return nil, errors.New("Give an absolute folder or file path, such as ~/code/my-extension.")
 	}
 	info, err := os.Stat(whole)
 	switch {
@@ -143,7 +143,7 @@ func (h *Extensions) validateFolder(ctx context.Context, cfg *config.Config, dir
 	}
 	r.Name, r.Title, r.Allows = m.Name, cmp.Or(m.Title, m.Name), h.Allows(m)
 	if !m.Code() && len(m.Commands)+len(m.Skills)+len(m.Styles)+len(m.Locales)+len(m.Servers)+len(m.Jobs) == 0 {
-		add(ManifestFile, 0, manifests.Warned, "It runs no code and brings no commands, skills, styles, language packs, MCP servers or jobs, "+
+		add(ManifestFile, 0, manifests.Warned, "It has no code, commands, skills, styles, language packs, MCP servers or jobs, "+
 			"so it adds nothing.")
 	}
 	for _, file := range m.Styles {
@@ -157,7 +157,7 @@ func (h *Extensions) validateFolder(ctx context.Context, cfg *config.Config, dir
 	}
 	for _, folder := range m.Skills {
 		if !fsx.IsDir(filepath.Join(dir, filepath.FromSlash(folder))) {
-			add(ManifestFile, 0, manifests.Warned, "It names the skills folder %s, which is not there.", folder)
+			add(ManifestFile, 0, manifests.Warned, "Its skills folder %s does not exist.", folder)
 		}
 	}
 	notes, err := h.Examine(cfg, m, dir)
@@ -199,8 +199,8 @@ func (h *Extensions) portableFindings(dir string, add func(file string, line int
 			add(file, line, manifests.Refused, "It is not JSON icebath can read: %s", strs.Full(err.Error()))
 			return
 		}
-		add(file, 0, manifests.Noted, "It is read as a manifest of the Agent Plugins format: icebath reads its name, version, description, "+
-			"author, homepage, repository, license and keywords, its commands folder, its skills folder and the servers of its mcp.json.")
+		add(file, 0, manifests.Noted, "It is read as an Agent Plugins manifest. icebath uses its name, version, description, "+
+			"author, homepage, repository, license and keywords, its commands and skills folders, and the servers in its mcp.json.")
 		read := []string{"name", "version", "description", "author", "homepage", "repository", "license", "keywords"}
 		for key := range doc {
 			if !slices.Contains(read, key) {
@@ -214,7 +214,7 @@ func (h *Extensions) portableFindings(dir string, add func(file string, line int
 		}
 		return
 	}
-	add(ManifestFile, 0, manifests.Refused, "The folder has no %s or %s, so it is no extension.", ManifestFile, portableFile)
+	add(ManifestFile, 0, manifests.Refused, "The folder has no %s or %s, so it is not an extension.", ManifestFile, portableFile)
 }
 
 // Whether the code of the extension is there and of the form its runtime starts, and what its source requires of icebath's SDK;
@@ -248,7 +248,7 @@ func (h *Extensions) codeFindings(dir string, m *Manifest, add func(file string,
 	return builds
 }
 
-// Why the file is none the form of code starts, a sentence that follows its name; empty when it is one. A module of WebAssembly for wasm;
+// Why the file is none the form of code starts, a sentence that follows its name. Empty when it is one. A module of WebAssembly for wasm;
 // for a program, a program of this system or a script that names what runs it
 func entryForm(path, form string) string {
 	file, err := os.Open(path)
@@ -261,7 +261,7 @@ func entryForm(path, form string) string {
 	head = head[:n]
 	if form == Wasm {
 		if !bytes.Equal(head, []byte{0x00, 0x61, 0x73, 0x6d}) {
-			return "is no WebAssembly module. Build it with GOOS=wasip1 GOARCH=wasm, or name the module itself."
+			return "is not a WebAssembly module. Build it with GOOS=wasip1 GOARCH=wasm, or point the entry at the module."
 		}
 		return ""
 	}
@@ -271,7 +271,7 @@ func entryForm(path, form string) string {
 	case goruntime.GOOS == "linux" && bytes.Equal(head, []byte{0x7f, 'E', 'L', 'F'}):
 	case goruntime.GOOS == "darwin" && machO(head):
 	default:
-		return "is no program of this computer: it is built for another system, or is no program at all."
+		return "can't run on this computer. It is built for another system, or is not a program."
 	}
 	return ""
 }
@@ -325,8 +325,8 @@ func sdkFindings(path string, add func(file string, line int, level manifests.Le
 	case pseudoVersion.MatchString(version):
 		add("go.mod", line, manifests.Noted, "It requires icebath at a commit, %s, rather than a release.", version)
 	case this != "dev" && strs.CompareVersions(strings.TrimPrefix(version, "v"), strings.TrimPrefix(this, "v")) > 0:
-		add("go.mod", line, manifests.Warned, "It is built with the extensionsdk of icebath %s, newer than this one, %s: what it asks may "+
-			"be more than this icebath answers. Build it against %s or older.", version, this, this)
+		add("go.mod", line, manifests.Warned, "It is built with the extensionsdk from icebath %s, which is newer than this icebath (%s). "+
+			"Some requests may be unsupported. Build it against %s or older.", version, this, this)
 	}
 }
 
@@ -342,13 +342,13 @@ func (h *Extensions) scanFindings(ctx context.Context, cfg *config.Config, dir s
 		add(ManifestFile, 0, manifests.Noted, "No scan of installs is part of this build, so nothing was scanned.")
 		return
 	case !cfg.GetBool(extensionsconfig.Scan):
-		add(ManifestFile, 0, manifests.Noted, "Scan is off in the settings of this profile, so installs here skip it; others scan.")
+		add(ManifestFile, 0, manifests.Noted, "Scan is off in this profile's settings, so installs here skip it. Other profiles still scan.")
 	}
 	report := strings.TrimSpace(verdict.Report)
 	switch {
 	case !verdict.Allowed:
-		add(ManifestFile, 0, manifests.Refused, "The scan of installs finds something dangerous in %s, which an install refuses "+
-			"unless the person installs it anyway: %s", m.Name, report)
+		add(ManifestFile, 0, manifests.Refused, "The install scan found something dangerous in %s. An install is refused "+
+			"unless forced: %s", m.Name, report)
 	case verdict.Level != "safe":
 		add(ManifestFile, 0, manifests.Warned, "The scan of installs finds something to look at in %s, which its review shows: %s", m.Name,
 			report)
@@ -356,7 +356,7 @@ func (h *Extensions) scanFindings(ctx context.Context, cfg *config.Config, dir s
 }
 
 // Names the extension takes that others have: tools of icebath's own or of other extensions, and slash commands of the profile. The
-// commands its code registered count when given; an installed extension of its name is not counted against itself
+// commands its code registered count when given. An installed extension of its name is not counted against itself
 func (h *Extensions) takenFindings(cfg *config.Config, m *Manifest, registered []string,
 	add func(file string, line int, level manifests.Level, format string, args ...any)) {
 	for _, tool := range m.Adds.Tools {
@@ -396,8 +396,8 @@ func (h *Extensions) takenFindings(cfg *config.Config, m *Manifest, registered [
 	}
 	for _, name := range strs.Unique(names) {
 		if taken[name] {
-			add(ManifestFile, 0, manifests.Warned, "The command /%s is a name another command of the profile has, so the extension's is left "+
-				"out.", name)
+			add(ManifestFile, 0, manifests.Warned, "The command /%s clashes with another command in the profile, so the extension's command is "+
+				"skipped.", name)
 		}
 	}
 }
@@ -427,12 +427,12 @@ func (h *Extensions) tryOut(ctx context.Context, cfg *config.Config, dir string,
 	err := g.ensure(ctx, true)
 	g.Stop()
 	if err != nil {
-		add(m.Entry[0], 0, manifests.Refused, "It did not load as a trial ran it: %s", strs.Full(err.Error()))
+		add(m.Entry[0], 0, manifests.Refused, "It failed to load in a trial run: %s", strs.Full(err.Error()))
 		return nil
 	}
 	if m.Runtime == Program {
-		add(m.Entry[0], 0, manifests.Noted, "A program reaches the network and the files of this computer on its own, so a trial refuses "+
-			"only what it asks icebath for.")
+		add(m.Entry[0], 0, manifests.Noted, "A program can reach the network and local files directly, so a trial run only blocks "+
+			"its requests to icebath.")
 	}
 	e.trial.mu.Lock()
 	offered, asked := slices.Clone(e.trial.offered), slices.Clone(e.trial.asked)
@@ -446,7 +446,7 @@ func (h *Extensions) tryOut(ctx context.Context, cfg *config.Config, dir string,
 }
 
 // What the code offered to register, held against the kinds this build takes, the grants of its manifest, the keys of each kind and what
-// the manifest says it adds; what it registered by the noun of each kind, and the names of the commands it registered
+// the manifest says it adds. What it registered by the noun of each kind, and the names of the commands it registered
 func (h *Extensions) offeredFindings(e *Extension, offered []*protocolv1.Registration,
 	add func(file string, line int, level manifests.Level, format string, args ...any)) (map[string][]string, []string) {
 	m := e.Manifest
@@ -486,7 +486,7 @@ func (h *Extensions) offeredFindings(e *Extension, offered []*protocolv1.Registr
 		seen[name+"\n"+key] = true
 		message := kind.Spec.ProtoReflect().New().Interface()
 		if err := spec.UnmarshalTo(message); err != nil {
-			add(m.Entry[0], 0, manifests.Warned, "Its %s %s does not read: %s", kind.Noun, key, strs.Full(err.Error()))
+			add(m.Entry[0], 0, manifests.Warned, "Its %s %s is invalid: %s", kind.Noun, key, strs.Full(err.Error()))
 			continue
 		}
 		if kind.Faults != nil {
@@ -576,10 +576,10 @@ func (h *Extensions) validatePack(ctx context.Context, cfg *config.Config, path 
 	}
 	r.Name, r.Title = pack.Name, pack.Name
 	if pack.Version == "" {
-		add(0, manifests.Warned, "The pack has no version, so its record and its page say none.")
+		add(0, manifests.Warned, "The pack has no version, so its record and page leave the version blank.")
 	}
 	if pack.Description == "" {
-		add(0, manifests.Noted, "The pack says nothing of what it is under description.")
+		add(0, manifests.Noted, "The pack has no description.")
 	}
 	entries, removed, catalogErr := h.Offered(ctx, cfg, false)
 	if catalogErr != nil && len(entries) == 0 {
@@ -592,7 +592,7 @@ func (h *Extensions) validatePack(ctx context.Context, cfg *config.Config, path 
 			case strings.HasPrefix(address, "http://"):
 				add(0, manifests.Refused, "The extension %s is fetched over http, which an install refuses: use https or ssh.", entry.Shown())
 			case !strings.HasPrefix(address, "https://") && !strings.HasPrefix(address, "ssh://") && !strings.HasPrefix(address, "git@"):
-				add(0, manifests.Refused, "The extension %s names no repository icebath can fetch: give owner/repo or a git address.",
+				add(0, manifests.Refused, "The extension %s has no fetchable repository. Give owner/repo or a git address.",
 					entry.Shown())
 			}
 			if gone, ok := pulled(removed, "", address); ok {
@@ -607,7 +607,7 @@ func (h *Extensions) validatePack(ctx context.Context, cfg *config.Config, path 
 		at := slices.IndexFunc(entries, func(e Entry) bool { return e.Name == entry.Name })
 		switch {
 		case at < 0 && len(entries) > 0:
-			add(0, manifests.Refused, "The catalog lists no extension %s. Name its repository under repo.", entry.Name)
+			add(0, manifests.Refused, "The catalog has no extension named %s. Set its repository under repo.", entry.Name)
 		case at < 0:
 		case entries[at].Commit != entry.Ref:
 			add(0, manifests.Noted, "The pack pins %s at %s, and the catalog reviewed %s, so it installs as any repository does and the "+
@@ -629,7 +629,7 @@ func (h *Extensions) validatePack(ctx context.Context, cfg *config.Config, path 
 		for _, key := range seed.Keys {
 			spec := slices.IndexFunc(installed.Manifest.Settings, func(s SettingSpec) bool { return s.Key == key })
 			if spec < 0 {
-				add(0, manifests.Warned, "The pack seeds %s of %s, which the installed %s declares no setting of.", key, seed.Extension,
+				add(0, manifests.Warned, "The pack seeds %s for %s, but the installed %s has no such setting.", key, seed.Extension,
 					seed.Extension)
 				continue
 			}
@@ -643,7 +643,7 @@ func (h *Extensions) validatePack(ctx context.Context, cfg *config.Config, path 
 		}
 	}
 	if len(pack.Skills) > 0 {
-		add(0, manifests.Noted, "The skills hub finds its %s as the pack is read to be installed, and scans each as it installs it.",
+		add(0, manifests.Noted, "The skills hub looks up its %s at install time and scans each one.",
 			strs.Count(len(pack.Skills), "skill"))
 	}
 	return r, nil

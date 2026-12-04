@@ -18,7 +18,7 @@ func Register(registry *slash.Registry, verbs *server.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: server.Command, Usage: "[status|playing|play|pause|next|previous|volume|shuffle|repeat|devices|queue|search|signin …]",
+		{Name: server.Command, Usage: "[status|playing|play|pause|next|previous|volume|shuffle|repeat|devices|queue|search|signin ...]",
 			Help: "See and control what plays on your Spotify account", Run: c.spotify},
 	}
 }

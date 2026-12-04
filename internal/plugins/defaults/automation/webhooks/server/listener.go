@@ -39,7 +39,7 @@ const forwardLimit = 30 * time.Second
 var inboxClient = &http.Client{Transport: &http.Transport{DialContext: httpx.Dial}}
 
 // What the icebath that took the listener, or failed to, says of it in the shared config folder: the address it listens at, and that
-// address as the settings write it, every ${NAME} kept, which is what a person is told
+// address as the settings write it, every ${NAME} kept, which is what a user is told
 type listenerStatus struct {
 	Address string    `json:"address"`
 	Written string    `json:"written,omitempty"`
@@ -71,7 +71,7 @@ func (s *Service) wanted() string {
 	return strings.TrimSpace(s.config.GetString(webhooksconfig.Address))
 }
 
-// Address the listener takes as the settings write it, every ${NAME} kept: what a person is told of it
+// Address the listener takes as the settings write it, every ${NAME} kept: what a user is told of it
 func (s *Service) written() string {
 	return strings.TrimSpace(cast.ToString(s.config.Written(webhooksconfig.Address)))
 }
@@ -90,7 +90,7 @@ func (s *Service) loopback() bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Start of every webhook's address as a person is shown it: the public address set, else this computer's, each as the settings write it
+// Start of every webhook's address as a user is shown it: the public address set, otherwise this computer's, each as the settings write it
 // so that no address shows the value of a variable it names
 func (s *Service) base() string {
 	if public := strings.TrimRight(strings.TrimSpace(cast.ToString(s.config.Written(webhooksconfig.Public))), "/"); public != "" {
@@ -118,12 +118,12 @@ func path(profile, name string) string {
 
 // The webhooks as a service of this icebath
 func (s *Service) Service() runner.Service {
-	return runner.Service{Name: "webhooks", Title: "Webhooks", About: "Takes the events services post to the webhooks of the profiles this icebath runs",
+	return runner.Service{Name: "webhooks", Title: "Webhooks", About: "Receives webhook events for this icebath's profiles",
 		Limit: 2 * shutdownWait, Claims: true}
 }
 
 // Takes the listener while the settings turn it on and keeps the inboxes of the profiles this icebath runs, now and every little while
-// after while the service runs; as it stops both close and their locks are let go, so another icebath takes them up. Events waiting in
+// after while the service runs. As it stops both close and their locks are let go, so another icebath takes them up. Events waiting in
 // groups go on and run as their groups settle
 func (s *Service) Start(ctx context.Context, _ *runner.Runner) error {
 	defer func() {
@@ -162,7 +162,7 @@ func (s *Service) Start(ctx context.Context, _ *runner.Runner) error {
 	}
 }
 
-// Why the webhooks are not ready: no icebath of this computer listens where services post to, with why; empty once one does, and while
+// Why the webhooks are not ready: no icebath of this computer listens where services post to, with why. Empty once one does, and while
 // the settings turn the webhooks off
 func (s *Service) Unready() string {
 	if !s.config.GetBool(webhooksconfig.Enabled) {
@@ -175,7 +175,7 @@ func (s *Service) Unready() string {
 	case problem != "":
 		return strs.Full(problem)
 	}
-	return "No icebath of this computer listens at " + written + " yet."
+	return "No icebath on this computer is listening at " + written + " yet."
 }
 
 // Longest the listener and the inbox each take to close
@@ -210,11 +210,11 @@ func (s *Service) release() error {
 // Stops the listener and the inbox, lets go of their locks and of the events waiting in groups
 func (s *Service) Close() error {
 	err := s.release()
-	s.drop("", "icebath stopped before the events of the group ran.")
+	s.drop("", "icebath stopped before the group's events ran.")
 	return err
 }
 
-// Lets go of the inbox of the profile and of its events waiting in groups before its folder moves or goes; the inbox opens again once this
+// Lets go of the inbox of the profile and of its events waiting in groups before its folder moves or goes. The inbox opens again once this
 // icebath runs the profile again
 func (s *Service) Stop(profile string) error {
 	s.mu.Lock()
@@ -224,11 +224,11 @@ func (s *Service) Stop(profile string) error {
 		delete(s.boxes, profile)
 	}
 	s.mu.Unlock()
-	s.drop(profile, "The profile's folder moved or went before the events of the group ran.")
+	s.drop(profile, "The profile's folder was moved or removed before the group's events ran.")
 	return nil
 }
 
-// Keeps the inboxes of the profiles this icebath runs, and takes the listener when no icebath holds it; lets go of both while the settings
+// Keeps the inboxes of the profiles this icebath runs, and takes the listener when no icebath holds it. Lets go of both while the settings
 // turn the webhooks off
 func (s *Service) keep() {
 	if !s.config.GetBool(webhooksconfig.Enabled) {
@@ -356,7 +356,7 @@ func (s *Service) say(status listenerStatus) {
 	status.At = time.Now()
 	data, _ := json.Marshal(status)
 	if err := fsx.Write(s.statusPath(), data, 0o600); err != nil {
-		log.Warn().Err(err).Msg("How the webhook listener stands could not be kept")
+		log.Warn().Err(err).Msg("The webhook listener status could not be saved")
 	}
 	if status.Problem != "" {
 		log.Warn().Str("address", status.Written).Str("problem", status.Problem).Msg("The webhook listener could not take events")
@@ -437,7 +437,7 @@ func (s *Service) handle(w http.ResponseWriter, request *http.Request, public bo
 	answer(w, status, reply)
 }
 
-// Hands the event to the icebath that runs the profile's events: this one, or the one whose inbox the profile names; when none does, it
+// Hands the event to the icebath that runs the profile's events: this one, or the one whose inbox the profile names. When none does, it
 // is refused, or taken here when asked to
 func (s *Service) route(ctx context.Context, cfg *config.Config, name string, header http.Header, body []byte, anyway bool) (int, map[string]any) {
 	if s.host.Claimed(cfg.Profile()) {
@@ -450,7 +450,7 @@ func (s *Service) route(ctx context.Context, cfg *config.Config, name string, he
 		return s.receive(ctx, cfg, name, header, body)
 	}
 	return http.StatusServiceUnavailable, map[string]any{"status": statusFailed,
-		"reason": "No icebath of this computer runs the profile " + cfg.Profile() + " now. Send it again later."}
+		"reason": "No icebath on this computer is running the profile " + cfg.Profile() + " now. Send it again later."}
 }
 
 // Posts the event to the address and answers what it answered

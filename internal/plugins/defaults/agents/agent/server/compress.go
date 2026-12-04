@@ -61,7 +61,7 @@ type compressed struct {
 	// The session's messages were changed, and whether in a new session
 	stored  bool
 	rotated bool
-	// Why nothing was stored: blocked, lock, saturated, rotated, aborted, unchanged, empty, refused, failed or timeout; empty when stored
+	// Why nothing was stored: blocked, lock, saturated, rotated, aborted, unchanged, empty, refused, failed or timeout. Empty when stored
 	reason string
 	// One made beside the session's work was given up for the whole taking longer than its limit, rather than for the summary's silence
 	overran bool
@@ -85,8 +85,8 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 	case a.slots <- struct{}{}:
 		defer func() { <-a.slots }()
 	default:
-		log.Warn().Msgf("Context compression pool saturated (%d workers busy) — refusing new compression this cycle and continuing "+
-			"without compression. Wedged workers are fence-cancelled and free their slot when they return; if this persists, check the "+
+		log.Warn().Msgf("Context compression pool saturated (%d workers busy), refusing new compression this cycle and continuing "+
+			"without compression. Wedged workers are fence-cancelled and free their slot when they return. If this persists, check the "+
 			"summary provider health.", compressionSlots)
 		out.reason = "saturated"
 		return out, nil
@@ -95,9 +95,9 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 	release, taken := a.compressionOf(env.Session)
 	if !taken {
 		r.mu.Lock()
-		r.cx.deferred = "lock:another compression of this session"
+		r.cx.deferred = "lock:another compression for this session"
 		r.mu.Unlock()
-		log.Info().Msgf("Compression skipped: another compression of the session runs (session=%s)", env.Session)
+		log.Info().Msgf("Compression skipped: another compression is running for the session (session=%s)", env.Session)
 		out.reason = "lock"
 		return out, nil
 	}
@@ -147,7 +147,7 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 		head, kept = splitKeep(history, ask.keep)
 	}
 	// The memory service of the profile is handed what is about to be folded away first, keeps what matters of it and hands the summary
-	// what it keeps; a durable checkpoint the settings ask for that can't be kept stops the compaction
+	// what it keeps. A durable checkpoint the settings ask for that can't be kept stops the compaction
 	remembered, err := a.contexts.Remembered(ctx, settings, env.Session, head, settings.GetBool(contextsconfig.CheckpointRequired))
 	if err != nil {
 		return out, err
@@ -228,16 +228,16 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		// The transcript was changed in place while the summary was made, so the summary of what it held then is let go; the next
+		// The transcript was changed in place while the summary was made, so the summary of what it held then is let go. The next
 		// compression summarizes what it holds now
 		if errors.Is(err, sessions.ErrStale) {
-			log.Info().Msgf("Compression let go: the transcript changed while it was summarized (session=%s)", env.Session)
+			log.Info().Msgf("Compression discarded: the transcript changed while it was summarized (session=%s)", env.Session)
 			engine.Settled(contexts.Outcome{Refused: true})
 			a.telemetry(env, ask, result, "aborted", "stale", len(history), len(history))
 			out.reason = "stale"
 			return out, nil
 		}
-		log.Warn().Msgf("Session DB compression split failed — new session will NOT be indexed: %s", err)
+		log.Warn().Msgf("Session DB compression split failed, new session will NOT be indexed: %s", err)
 		engine.Settled(contexts.Outcome{Failure: err.Error()})
 		a.telemetry(env, ask, result, "aborted", "session_split_failed", len(history), len(history))
 		out.reason = "failed"
@@ -245,7 +245,7 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 	}
 	estimate := requestTokens(r.counted(), nil, list, nil)
 	engine.Settled(contexts.Outcome{Stored: true, Tokens: estimate})
-	// The messages the summary took the place of are memory no longer used, which goes back to the system
+	// The messages the summary replaced are memory no longer used, which goes back to the system
 	if a.contexts != nil {
 		a.contexts.Trim(settings, contexts.Trimming{Reason: contexts.TrimSummary})
 	}
@@ -303,7 +303,7 @@ func (a *Agent) watched(ctx context.Context, r *run, settings *config.Config, en
 	r.cx.stalls++
 	r.mu.Unlock()
 	if remaining := time.Until(deadline); remaining > 0 {
-		log.Warn().Msgf("Context compression stalled on the configured summary route — retrying once on fallback_chain[0] within %.1fs of "+
+		log.Warn().Msgf("Context compression stalled on the configured summary route, retrying once on fallback_chain[0] within %.1fs of "+
 			"the shared pre-commit budget before continuing without compression", remaining.Seconds())
 		retry := *request
 		retry.Entry, retry.Bypass = true, true
@@ -318,7 +318,7 @@ func (a *Agent) watched(ctx context.Context, r *run, settings *config.Config, en
 			log.Info().Msg("Context compression recovered on fallback_chain[0] after the primary summary route stalled")
 			return got, nil
 		case got != nil:
-			log.Warn().Msg("Context compression fallback attempt on fallback_chain[0] produced no compression; continuing without " +
+			log.Warn().Msg("Context compression fallback attempt on fallback_chain[0] produced no compression, continuing without " +
 				"compression")
 		}
 		if restore != nil {
@@ -328,7 +328,7 @@ func (a *Agent) watched(ctx context.Context, r *run, settings *config.Config, en
 		log.Info().Msg("Skipping compression stall fallback on fallback_chain[0]: the shared pre-commit ceiling is spent")
 	}
 	if escalate {
-		log.Warn().Msg("Context compression stalled on every summary route — committing the deterministic summary (no summary model) " +
+		log.Warn().Msg("Context compression stalled on every summary route, committing the deterministic summary (no summary model) " +
 			"before continuing without compression")
 		retry := *request
 		retry.Deterministic, retry.Bypass = true, true
@@ -351,7 +351,7 @@ func (a *Agent) watched(ctx context.Context, r *run, settings *config.Config, en
 	r.mu.Unlock()
 	a.waitsOn(r, "Summarizing older messages took too long.")
 	if total {
-		log.Warn().Msgf("Context compression reached its total ceiling after %.1fs (progress observed=%t); continuing without compression",
+		log.Warn().Msgf("Context compression reached its total ceiling after %.1fs (progress observed=%t), continuing without compression",
 			waited.Seconds(), observed)
 		engine.TimedOut("host compress_context total ceiling exhausted", "ceiling_exhausted", idle)
 		after := ""
@@ -362,7 +362,7 @@ func (a *Agent) watched(ctx context.Context, r *run, settings *config.Config, en
 			"lost. Type /compress to try again, or /new for a new session.", strs.About(waited), after))
 		return nil, nil
 	}
-	log.Warn().Msgf("Context compression made no progress for %.1fs (total wait %.1fs, ceiling %.1fs); continuing without compression",
+	log.Warn().Msgf("Context compression made no progress for %.1fs (total wait %.1fs, ceiling %.1fs), continuing without compression",
 		idle.Seconds(), waited.Seconds(), ceiling.Seconds())
 	engine.TimedOut("host compress_context timeout (no summary progress)", "stalled", idle)
 	a.tell(r, fmt.Sprintf("⚠ The summary model gave no output for %s, so the session goes on without a summary and no message was lost. Type "+
@@ -403,7 +403,7 @@ func (a *Agent) attempt(ctx context.Context, env *contexts.Env, engine contexts.
 		case got := <-done:
 			timer.Stop()
 			if got.err != nil && errors.Is(got.err, context.DeadlineExceeded) && ctx.Err() == nil {
-				log.Info().Msgf("Context compression worker exited with %v — taking the stall path", got.err)
+				log.Info().Msgf("Context compression worker exited with %v, taking the stall path", got.err)
 				return nil, false, observed.Load(), nil
 			}
 			return got.result, false, observed.Load(), got.err
@@ -426,22 +426,22 @@ func (a *Agent) attempt(ctx context.Context, env *contexts.Env, engine contexts.
 		if quiet >= idle {
 			break
 		}
-		log.Info().Msgf("Context compression still streaming after %.0fs (last progress %.1fs ago) — extending wait (ceiling %.0fs)",
+		log.Info().Msgf("Context compression still streaming after %.0fs (last progress %.1fs ago), extending wait (ceiling %.0fs)",
 			waited.Seconds(), quiet.Seconds(), ceiling.Seconds())
 	}
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(cancelGrace):
-		log.Warn().Msgf("Cancelled compression worker did not exit within %.1fs grace — orphaning it behind the poison fence (late result "+
-			"will be discarded); retaining the session compression lease until it exits so no new attempt overlaps it",
+		log.Warn().Msgf("Cancelled compression worker did not exit within %.1fs grace, orphaning it behind the poison fence (late result "+
+			"will be discarded) and retaining the session compression lease until it exits so no new attempt overlaps it",
 			cancelGrace.Seconds())
 		<-done
 	}
 	return nil, total, observed.Load(), nil
 }
 
-// Why a compression's result is not to be stored: the engine aborted it, it changed nothing or left nothing; empty when it may be stored.
+// Why a compression's result is not to be stored: the engine aborted it, it changed nothing or left nothing. Empty when it may be stored.
 // Quiet leaves telling the session of it to whoever asked for the compression
 func (a *Agent) rejected(r *run, engine contexts.Engine, input []*sessionsv1.Message, result *contexts.Result, quiet bool) string {
 	switch {
@@ -461,11 +461,11 @@ func (a *Agent) rejected(r *run, engine contexts.Engine, input []*sessionsv1.Mes
 		engine.Settled(contexts.Outcome{})
 		return "aborted"
 	case same(input, result.Messages):
-		log.Info().Msgf("Compression made no progress (session=%s) — skipping boundary rewrite.", r.sessionID())
+		log.Info().Msgf("Compression made no progress (session=%s), skipping boundary rewrite.", r.sessionID())
 		engine.Settled(contexts.Outcome{Unchanged: true})
 		return "unchanged"
 	case len(result.Messages) == 0:
-		log.Error().Msgf("context compression returned an empty transcript; refusing to rotate session=%s so the parent remains resumable",
+		log.Error().Msgf("context compression returned an empty transcript, refusing to rotate session=%s so the parent remains resumable",
 			r.sessionID())
 		if !quiet {
 			a.tell(r, "The summary came back empty, so the session goes on unchanged.")
@@ -481,9 +481,9 @@ func (a *Agent) fellBack(r *run, result *contexts.Result) {
 	var text string
 	switch {
 	case result.Failure != "":
-		text = "⚠ The summary failed, so a short note stands in for the older messages. " + strs.Full(maskedFailure(result.Failure))
+		text = "⚠ The summary failed, so a short note replaces the older messages. " + strs.Full(maskedFailure(result.Failure))
 	case result.AuxModel != "":
-		log.Warn().Msgf("Configured compression model %s failed (%s); recovered using the main model.", result.AuxModel,
+		log.Warn().Msgf("Configured compression model %s failed (%s), recovered using the main model.", result.AuxModel,
 			maskedFailure(cmp.Or(result.AuxFailure, "unknown error")))
 		text = fmt.Sprintf("⚠ The summary model %s failed, so your main model made the summary instead. Check its model "+
 			"with /settings summaries.", result.AuxModel)
@@ -504,7 +504,7 @@ func same(a, b []*sessionsv1.Message) bool {
 	return slices.EqualFunc(a, b, func(x, y *sessionsv1.Message) bool { return proto.Equal(x, y) })
 }
 
-// Start of the session to compress and the end kept whole: from the keep-th last message of the person on; the whole session and nothing
+// Start of the session to compress and the end kept whole: from the keep-th last message of the user on. The whole session and nothing
 // kept when that would leave nothing to compress
 func splitKeep(history []*sessionsv1.Message, keep int) ([]*sessionsv1.Message, []*sessionsv1.Message) {
 	boundary, seen := 0, 0
@@ -547,8 +547,8 @@ func rejoin(head, tail []*sessionsv1.Message) []*sessionsv1.Message {
 	return append(out, rest...)
 }
 
-// The compacted list with the newest reply the person was shown put back where the engine folded it away, so the answer just given stays
-// in the context; as it is when the reply is there, its place can't be found or it would stop the compaction shrinking the transcript
+// The compacted list with the newest reply the user was shown put back where the engine folded it away, so the answer just given stays
+// in the context. As it is when the reply is there, its place can't be found or it would stop the compaction shrinking the transcript
 func keepReply(original, list []*sessionsv1.Message, session string) []*sessionsv1.Message {
 	at := -1
 	for i := len(original) - 1; i >= 0; i-- {
@@ -588,24 +588,24 @@ func keepReply(original, list []*sessionsv1.Message, session string) []*sessions
 	for _, i := range []int{index - 1, index} {
 		if i >= 0 && i < len(list) && list[i].GetRole() == sessionsv1.Role_ROLE_ASSISTANT {
 			log.Warn().Msg("Compression: engine folded away the just-delivered assistant reply and left a non-matching assistant row at " +
-				"its slot; not reinserting it to keep strict role alternation (session=" + session + ").")
+				"its slot. Not reinserting it, to keep strict role alternation (session=" + session + ").")
 			return list
 		}
 	}
 	anchor := contexts.Copy(reply)
 	in, out := contexts.Estimate(original), contexts.Estimate(list)
 	if out < in && in < out+contexts.Estimate([]*sessionsv1.Message{anchor}) {
-		log.Info().Msg("Compression: not reinserting the just-delivered assistant reply; it would stop this compaction from shrinking " +
+		log.Info().Msg("Compression: not reinserting the just-delivered assistant reply because it would stop this compaction from shrinking " +
 			"the transcript (session=" + session + ").")
 		return list
 	}
-	log.Info().Msgf("Compression: engine folded away the just-delivered assistant reply; reinserted it into the active set (session=%s).",
+	log.Info().Msgf("Compression: engine folded away the just-delivered assistant reply, reinserted it into the active set (session=%s).",
 		session)
 	return slices.Insert(slices.Clone(list), index, anchor)
 }
 
 // A compaction that came out larger than what it replaces shrunk under that by its engine, the state carried after it cut down to its
-// skill reload notice when that is not enough; nil when it can't be brought under it or would lose the person's turn
+// skill reload notice when that is not enough. nil when it can't be brought under it or would lose the user's turn
 func salvage(engine contexts.Engine, original, candidate []*sessionsv1.Message, heads []string, budget int) []*sessionsv1.Message {
 	salvager, ok := engine.(contexts.Salvager)
 	if !ok {
@@ -648,7 +648,7 @@ func salvage(engine contexts.Engine, original, candidate []*sessionsv1.Message, 
 }
 
 // The compacted list with what the session's tools keep put back after it, such as its task list, and a note naming the skills it
-// pruned; older copies of those texts replaced. The first lines of the texts carried, which mark them
+// pruned. Older copies of those texts replaced. The first lines of the texts carried, which mark them
 func (a *Agent) carry(env *contexts.Env, list []*sessionsv1.Message) ([]*sessionsv1.Message, []string) {
 	carried := a.tools.Carried(&tools.Env{Config: env.Config, Window: env.Window}, env.Session)
 	if len(carried) == 0 {
@@ -691,8 +691,8 @@ func (a *Agent) carry(env *contexts.Env, list []*sessionsv1.Message) ([]*session
 	return append(list, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: block, ModelOnly: true, Display: "hidden"}), heads
 }
 
-// The compacted list keeping a turn of the person: as it is when it holds one, else with the newest one of the original put back without
-// breaking the turns' alternation, else with the marker that tells the model to go on
+// The compacted list keeping a turn of the user: as it is when it holds one, otherwise with the newest one of the original put back without
+// breaking the turns' alternation, otherwise with the marker that tells the model to go on
 func withUserTurn(original, list []*sessionsv1.Message) []*sessionsv1.Message {
 	for _, m := range list {
 		if contexts.RealUser(m) || contexts.IsSummary(m) && strings.Contains(contexts.Text(m), "[Restating the in-flight user request") {
@@ -749,7 +749,7 @@ func (a *Agent) commit(ctx context.Context, r *run, store sessions.Store, env *c
 }
 
 // Messages to store in place of the session's: those at the start the same as stored kept by their ids, copies of the rest for the model
-// alone when the person still sees the originals; copies of all of them for a new session
+// alone when the user still sees the originals. Copies of all of them for a new session
 func storable(history, list []*sessionsv1.Message, inPlace bool) []*sessionsv1.Message {
 	out := make([]*sessionsv1.Message, len(list))
 	same := inPlace
@@ -779,7 +779,7 @@ func (a *Agent) adopt(ctx context.Context, r *run, next string) error {
 	if previous == next {
 		return nil
 	}
-	// The store gave the continuation to this process as it made it; one found already made is taken here
+	// The store gave the continuation to this process as it made it. One found already made is taken here
 	if err := store.Own(ctx, next); err != nil {
 		return err
 	}
@@ -803,8 +803,8 @@ func (a *Agent) adopt(ctx context.Context, r *run, next string) error {
 		defer r.mu.Unlock()
 		r.publish(event)
 	})
-	// What the person allowed for the rest of the conversation goes on in the new session, and nothing is kept of the one it left
-	a.approvals.Continue(previous, next, "The conversation went on in a new session after its context was compressed.")
+	// What the user allowed for the rest of the conversation goes on in the new session, and nothing is kept of the one it left
+	a.approvals.Continue(previous, next, "The conversation continued in a new session after its context was compressed.")
 	if a.contexts != nil {
 		a.contexts.Move(previous, next)
 	}
@@ -818,7 +818,7 @@ func (a *Agent) adopt(ctx context.Context, r *run, next string) error {
 	return nil
 }
 
-// What follows a stored compaction: the prompt built again, the tools told the model no longer holds what they showed, and the person
+// What follows a stored compaction: the prompt built again, the tools told the model no longer holds what they showed, and the user
 // shown where the context was compacted
 func (a *Agent) compacted(ctx context.Context, r *run, settings *config.Config, store sessions.Store, session string) {
 	if _, err := store.RefreshPrompts(ctx, session); err != nil {

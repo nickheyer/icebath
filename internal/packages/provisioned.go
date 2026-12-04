@@ -14,7 +14,7 @@ func (h *Packages) InstallHint(extra string) string {
 	return "Install " + h.ExtraTitle(extra) + " in /programs."
 }
 
-// What a person calls an extra, its name for one no feature declares
+// What a user calls an extra, its name for one no feature declares
 func (h *Packages) ExtraTitle(name string) string {
 	if e, ok := h.extra(name); ok {
 		return e.Title
@@ -22,9 +22,9 @@ func (h *Packages) ExtraTitle(name string) string {
 	return name
 }
 
-// Interpreter of a Python set a feature of the profile runs its code in: the one installed, else installed now when the profile lets features
-// download what they need; the profile's use of it recorded, so it stays on this computer while the profile uses it. The refusal says where
-// to install it
+// Interpreter of a Python set a feature of the profile runs its code in: the one installed, otherwise installed now when the profile lets
+// features download what they need. The profile's use of it recorded, so it stays on this computer while the profile uses it. The refusal
+// says where to install it
 func (h *Packages) UseExtra(ctx context.Context, cfg *config.Config, name string) (string, error) {
 	e, ok := h.extra(name)
 	if !ok {
@@ -56,7 +56,7 @@ func (h *Packages) UseExtra(ctx context.Context, cfg *config.Config, name string
 	return python, nil
 }
 
-// Why an extra can't be installed on this machine, empty when it can; false for an extra no feature declares
+// Why an extra can't be installed on this machine, empty when it can. false for an extra no feature declares
 func (h *Packages) ExtraUnsupported(name string) (string, bool) {
 	e, ok := h.extra(name)
 	if !ok {
@@ -65,7 +65,7 @@ func (h *Packages) ExtraUnsupported(name string) (string, bool) {
 	return e.Unsupported[CurrentTarget()], true
 }
 
-// Folder of a Python package installed in a provisioned extra's environment, such as the one a native library ships in; false when the
+// Folder of a Python package installed in a provisioned extra's environment, such as the one a native library ships in. false when the
 // extra is not provisioned or holds no such package
 func (h *Packages) ExtraModule(extra, module string) (string, bool) {
 	python, ok := h.ExtraPython(extra)

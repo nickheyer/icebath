@@ -35,7 +35,7 @@ func TestTopicsAndTheirNames(t *testing.T) {
 		// A topic the bot never heard named is called what the note every message of it answers says
 		{"update_id": 4, "message": map[string]any{"message_id": 4, "chat": private, "from": ann, "message_thread_id": 6, "text": "other",
 			"reply_to_message": map[string]any{"message_id": 9, "chat": private, "forum_topic_created": map[string]any{"name": "First"}}}},
-		// A person gives a topic another name, which is theirs to keep
+		// A user gives a topic another name, which is theirs to keep
 		{"update_id": 5, "message": map[string]any{"message_id": 5, "chat": private, "from": ann, "message_thread_id": 5,
 			"forum_topic_edited": map[string]any{"name": "Paris"}}},
 		{"update_id": 6, "message": map[string]any{"message_id": 6, "chat": private, "from": ann, "message_thread_id": 5, "text": "and now"}},
@@ -49,7 +49,7 @@ func TestTopicsAndTheirNames(t *testing.T) {
 	}
 	ctx := context.Background()
 	renamer := conn.(gateway.Renamer)
-	// The topic a person named keeps its name, and any other takes the title of its session
+	// The topic a user named keeps its name, and any other takes the title of its session
 	if err := renamer.Rename(ctx, gateway.Chat{ID: "7", Kind: gateway.Direct, Thread: "5"}, "", "Plans for the summer"); err != nil {
 		t.Fatal(err)
 	}

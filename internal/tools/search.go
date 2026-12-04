@@ -54,7 +54,7 @@ type Searching struct {
 	Defer, Listed []string
 }
 
-// Tool search as the settings say, read the way a person may write them: yes, true and 1 for on, no, false and 0 for off
+// Tool search as the settings say, read the way a user may write them: yes, true and 1 for on, no, false and 0 for off
 func SearchingOf(cfg *config.Config) Searching {
 	most := bounded(cfg.Get(toolsconfig.SearchMost), 25, 1, 50)
 	share := cast.ToFloat64(cfg.Get(toolsconfig.SearchShare))
@@ -101,7 +101,7 @@ func trimmed(names []string) []string {
 	return out
 }
 
-// Why tool search finds the tool rather than every request carrying it, in a person's words; empty for a tool every request carries,
+// Why tool search finds the tool rather than every request carrying it, in a user's words. Empty for a tool every request carries,
 // as the three tools of the search themselves are
 func (s Searching) Why(def Def) string {
 	switch {
@@ -114,7 +114,7 @@ func (s Searching) Why(def Def) string {
 	case def.Search == Rare:
 		return "One of the agent's own tools that few sessions use"
 	case def.MCP != "":
-		return "A tool of the " + def.MCP + " MCP server"
+		return "A tool from the " + def.MCP + " MCP server"
 	}
 	return "Not one of the tools every session needs"
 }
@@ -152,7 +152,7 @@ type Assembly struct {
 	Definitions []map[string]any
 	// Tools found by search in place of being sent, none while tool search is off
 	Deferred []Def
-	// Tool search is on for the request; why not when it is off though some tool would be found by search, and whether that is the tools of
+	// Tool search is on for the request. Why not when it is off though some tool would be found by search, and whether that is the tools of
 	// the search turned off for the profile
 	On    bool
 	Off   string
@@ -178,11 +178,11 @@ type searchPin struct {
 	Groups      map[string]int  `json:"groups"`
 }
 
-// What a request of the session of the env carries of the tools it is offered, the one way every request is made: while tool search is
-// on for them, the tools it finds leave the request and tool_search, tool_describe and tool_call take their place. The description of
-// tool_search is made once for the session and kept, so its requests carry the same tools until its prompt is built anew and a
-// provider's prompt cache holds; the search reads the live catalog. The env keeps what the three tools read of the session. A tool that runs
-// code is held back while the assembler offers no tool that runs commands, whatever left it out, the env keeping why for a call of it
+// What a request of the session of the env carries of the tools it is offered, the one way every request is made: while tool search is on
+// for them, the tools it finds leave the request and tool_search, tool_describe and tool_call take their place. The description of
+// tool_search is made once for the session and kept, so its requests carry the same tools until its prompt is built again and a provider's
+// prompt cache holds. The search reads the live catalog. The env keeps what the three tools read of the session. A tool that runs code is
+// held back while the assembler offers no tool that runs commands, whatever left it out, the env keeping why for a call of it
 func (r *Registry) Assemble(env *Env, offered []Def) Assembly {
 	root := r.root()
 	offered = root.withhold(env, offered)
@@ -257,7 +257,7 @@ func (r *Registry) Assemble(env *Env, offered []Def) Assembly {
 	return out
 }
 
-// How tool search stands for the assembly, a sentence a person reads
+// How tool search stands for the assembly, a sentence a user reads
 func (a Assembly) About() string {
 	switch {
 	case a.Found == 0:
@@ -292,7 +292,7 @@ func (t *Tools) Find(cfg *config.Config, queries []string, limit int) ([][]tools
 }
 
 // What the model is told once of groups of tools the kept listing of tool_search does not name, and of those it names that are gone, as a
-// note of the next message; empty when the listing names them all
+// note of the next message. Empty when the listing names them all
 func (a Assembly) Note() string {
 	var parts []string
 	if len(a.Unlisted) > 0 {
@@ -315,7 +315,7 @@ func groups(defs []Def) map[string]int {
 	return out
 }
 
-// Word a tool found by search is grouped under: its MCP server, else its toolset
+// Word a tool found by search is grouped under: its MCP server, otherwise its toolset
 func label(def Def) string {
 	return cmp.Or(def.MCP, def.Toolset, "other")
 }
@@ -340,7 +340,7 @@ func (e *Env) tokens(text string, definitions []map[string]any) int {
 	return toolsearch.Estimate(b.String())
 }
 
-// Text the session keeps under the name, made the first time; made each time where the session keeps nothing
+// Text the session keeps under the name, made the first time. Made each time where the session keeps nothing
 func (e *Env) kept(name string, make func() string) string {
 	if e.Keep == nil {
 		return make()
@@ -493,5 +493,5 @@ func clipped(text string, most int) string {
 	if utf8.RuneCountInString(text) <= most {
 		return text
 	}
-	return string([]rune(text)[:most]) + "…"
+	return string([]rune(text)[:most]) + "..."
 }

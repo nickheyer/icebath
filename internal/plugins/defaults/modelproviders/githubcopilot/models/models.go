@@ -74,7 +74,7 @@ func (c *catalog) Catalog(ctx context.Context, env *models.Env) (models.Catalog,
 }
 
 // The models of the Copilot CLI behind copilot-acp, after the one that leaves the choice to the CLI: those the CLI offers the account
-// it is signed in with, else the account's Copilot catalog standing in for them, else that one alone
+// it is signed in with, otherwise the account's Copilot catalog standing in for them, otherwise that one alone
 func (c *catalog) acp(ctx context.Context, env *models.Env) models.Catalog {
 	own := env.Host.Spec(env.Route).StaticModels
 	if offered, ok := env.Host.Registry.Models(ctx, env.Config, env.Route); ok && len(offered) > 0 {
@@ -120,7 +120,7 @@ func (c *catalog) read(ctx context.Context, cfg *config.Config, token string) []
 	})
 }
 
-// Chat models of the catalog read with the token now, asked without the token when it is refused; none when neither read gives any
+// Chat models of the catalog read with the token now, asked without the token when it is refused. None when neither read gives any
 func fetch(ctx context.Context, cfg *config.Config, token string) []row {
 	var attempts []map[string]string
 	if token != "" {
@@ -162,7 +162,7 @@ func listed(payload any) []map[string]any {
 	return items
 }
 
-// Chat models of the catalog, each once in its order; the picker flag left out when asked
+// Chat models of the catalog, each once in its order. The picker flag left out when asked
 func chat(items []map[string]any, ignorePicker bool) []row {
 	var rows []row
 	seen := map[string]bool{}
@@ -219,8 +219,8 @@ func answers(item map[string]any, ignorePicker bool) bool {
 	return true
 }
 
-// Reasoning efforts of the route's model: those its catalog row lists, else none for a row whose older list names no reasoning, else the
-// efforts its family takes
+// Reasoning efforts of the route's model: those its catalog row lists, otherwise none for a row whose older list names no reasoning,
+// otherwise the efforts its family takes
 func (c *catalog) Thinking(ctx context.Context, env *models.Env) (provider.Thinking, bool) {
 	if env.Route.Spec != githubcopilotconfig.CopilotName || env.Route.Model == "" {
 		return provider.Thinking{}, false

@@ -19,7 +19,7 @@ type Builtin struct {
 	Serve func(ctx context.Context, cfg *config.Config, request proto.Message) (proto.Message, error)
 }
 
-// Registrant that brings widgets of icebath's own, such as the weather, for the profile of the settings; read quickly
+// Registrant that brings widgets of icebath's own, such as the weather, for the profile of the settings. Read quickly
 type Widgeter interface {
 	Builtins(cfg *config.Config) []Builtin
 }

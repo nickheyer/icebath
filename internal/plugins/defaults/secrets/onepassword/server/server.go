@@ -47,7 +47,7 @@ func account(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(onepasswordconfig.Account))
 }
 
-// Text of a setting of the profile as a person wrote it, every ${NAME} kept: what a person is shown of it and what is sent back to keep it
+// Text of a setting of the profile as a user wrote it, every ${NAME} kept: what a user is shown of it and what is sent back to keep it
 func written(cfg *config.Config, key string) string {
 	return strings.TrimSpace(cast.ToString(cfg.Written(key)))
 }
@@ -108,8 +108,8 @@ func (s *service) Setup(ctx context.Context, request *onepasswordv1.SetupRequest
 	if err != nil {
 		return nil, err
 	}
-	// The program, the variable of the token and the account are sent as a person writes them, the state having said them so, and read as a
-	// fetch reads them; each is kept as it was sent
+	// The program, the variable of the token and the account are sent as a user writes them, the state having said them so, and read as a
+	// fetch reads them. Each is kept as it was sent
 	path := strings.TrimSpace(request.GetBinaryPath())
 	if path == "" {
 		path = written(cfg, onepasswordconfig.Binary)
@@ -161,7 +161,7 @@ func (s *service) Setup(ctx context.Context, request *onepasswordv1.SetupRequest
 }
 
 // Keeps what a setup chose: 1Password on, signing in to the account, none for the one op uses by default, with the variable of the token
-// and the program when a person named them, each as it was sent. One sent as the profile writes it now leaves the settings file as it is,
+// and the program when a user named them, each as it was sent. One sent as the profile writes it now leaves the settings file as it is,
 // a reference and all
 func chosen(cfg *config.Config, account, tokenEnv, program string) error {
 	var kept any

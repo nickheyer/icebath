@@ -1,5 +1,5 @@
 // Page of the key proxy, opened from Sandbox as the control of its switch: hiding the keys turns on by setting the proxy up on a page that
-// shows how it goes, and off by stopping it; starting a proxy that stopped, setting it up again, and its options
+// shows how it goes, and off by stopping it. Starting a proxy that stopped, setting it up again, and its options
 package app
 
 import (
@@ -452,7 +452,7 @@ func (p *page) changed(done *egressv1.TurnDone) tea.Cmd {
 var tones = map[egressv1.Tone]tui.Tone{egressv1.Tone_TONE_STEP: tui.ToneStep, egressv1.Tone_TONE_GOOD: tui.ToneGood,
 	egressv1.Tone_TONE_WARN: tui.ToneWarn, egressv1.Tone_TONE_BAD: tui.ToneBad, egressv1.Tone_TONE_DIM: tui.ToneDim}
 
-// Runs a turn of the server to its end, each step said to out, none when out is nil; how it ended, a turn that ends without saying so
+// Runs a turn of the server to its end, each step said to out, none when out is nil. How it ended, a turn that ends without saying so
 // being a failure
 func (p *page) receive(request *egressv1.TurnRequest, out tui.Output) (*egressv1.TurnDone, tui.Outcome) {
 	request.Profile = p.profile

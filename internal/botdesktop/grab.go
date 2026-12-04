@@ -32,7 +32,7 @@ const (
 	ThumbQuality = 72
 )
 
-// JPEG of the running screen shrunk into the box, nil when no screen is up; it only reads, so neither the lease nor a person in control is
+// JPEG of the running screen shrunk into the box, nil when no screen is up. It only reads, so neither the lease nor a person in control is
 // disturbed
 func (d *Desktop) Thumbnail(ctx context.Context, cfg *config.Config, width, height, quality int) ([]byte, error) {
 	published, err := d.Published(ctx, cfg)
@@ -283,7 +283,7 @@ func xauthCookie(conn net.Conn, display int, file string) ([]byte, bool) {
 	}
 }
 
-// Xauthority file of this process: XAUTHORITY, else the one in the home folder
+// Xauthority file of this process: XAUTHORITY, otherwise the one in the home folder
 func xauthority() string {
 	if name := os.Getenv("XAUTHORITY"); name != "" {
 		return name

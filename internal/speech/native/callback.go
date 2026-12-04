@@ -4,7 +4,7 @@ package native
 
 import "github.com/ebitengine/purego"
 
-// C function pointer that calls a Go function, never released; an error once the process has made as many as the platform allows
+// C function pointer that calls a Go function, never released. An error once the process has made as many as the platform allows
 func NewCallback(fn any) (cb uintptr, err error) {
 	defer func() {
 		if r := recover(); r != nil {

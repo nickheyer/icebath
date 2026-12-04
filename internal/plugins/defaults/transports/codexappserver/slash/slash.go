@@ -35,8 +35,8 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		Run: c.run}}
 }
 
-// Runs the words after /codex for the session they were typed in: alone or with status, how the Codex app stands; on and off, the
-// provider of the session runs on the Codex app or on its own request format, for the profile or with here for this session; signin and
+// Runs the words after /codex for the session they were typed in: alone or with status, how the Codex app stands. On and off, the
+// provider of the session runs on the Codex app or on its own request format, for the profile or with here for this session. Signin and
 // signout, Codex's own sign-in. A person a chat app limits to some of its commands changes nothing beyond this session
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
@@ -96,7 +96,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered("", given.Wrong(strings.Join(given.Words, " ")+" is nothing /codex does."))
 }
 
-// Provider the session runs on, by its name in the profile, as the settings the session runs with name it; empty for none
+// Provider the session runs on, by its name in the profile, as the settings the session runs with name it. Empty for none
 func (c commands) provider(cfg *config.Config) string {
 	key, _, ok := c.providers.Primary()
 	if !ok {

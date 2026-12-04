@@ -144,7 +144,7 @@ func (t *Terminal) Probed() bool {
 	return t.probed
 }
 
-// Kitty query by identity, cell and window pixel sizes, sixel limits by identity and device attributes last; nothing through tmux or GNU
+// Kitty query by identity, cell and window pixel sizes, sixel limits by identity and device attributes last. Nothing through tmux or GNU
 // screen, whose answers would be theirs
 func (t *Terminal) probe() string {
 	if t.tmux || t.screen {
@@ -319,7 +319,7 @@ func (t *Terminal) drawsLocked(p Protocol) bool {
 	return false
 }
 
-// Best protocol worth trying when the person forces images, the verified one else iTerm2 where it is plausible
+// Best protocol worth trying when the user forces images, the verified one else iTerm2 where it is plausible
 func (t *Terminal) Guess() Protocol {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -342,7 +342,7 @@ func (t *Terminal) Measured() bool {
 	return m
 }
 
-// Cell size from the cell report, else the window in pixels over its cells, else assumed
+// Cell size from the cell report, otherwise the window in pixels over its cells, otherwise assumed
 func (t *Terminal) cellLocked() (w, h int, measured bool) {
 	switch {
 	case t.cellW > 0 && t.cellH > 0:

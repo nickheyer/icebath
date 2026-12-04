@@ -114,7 +114,7 @@ func (s service) Save(ctx context.Context, request *trajectoriesv1.SaveRequest) 
 	return &trajectoriesv1.ChangeResponse{Message: said}, nil
 }
 
-// Turns saving the trajectory of each session on or off for the profile; what a person is told of it
+// Turns saving the trajectory of each session on or off for the profile. What a user is told of it
 func save(cfg *config.Config, on bool) (string, error) {
 	if err := cfg.Change(trajectoriesconfig.Save, on); err != nil {
 		return "", errors.New("Saving trajectories was not changed: " + err.Error())

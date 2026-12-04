@@ -27,8 +27,8 @@ const (
 	pieceSize  = 512 << 10
 )
 
-// Most a reply that is still being written holds, in bytes; how long after its last change it is closed when nothing says it is whole;
-// how many changes of it WeCom takes; and how long after it began WeCom takes changes of it
+// Most a reply that is still being written holds, in bytes. How long after its last change it is closed when nothing says it is whole;
+// how many changes of it WeCom takes. And how long after it began WeCom takes changes of it
 const (
 	streamLimit = 20480
 	closeAfter  = 5 * time.Minute
@@ -69,7 +69,7 @@ func demoted(file gateway.File, name, kind string, size int64) string {
 	return ""
 }
 
-// The request a reply to the message, or to the chat's last message, goes out under; empty when none is remembered
+// The request a reply to the message, or to the chat's last message, goes out under. Empty when none is remembered
 func (b *bot) answering(chat gateway.Chat, reply string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -79,7 +79,7 @@ func (b *bot) answering(chat gateway.Chat, reply string) string {
 	return b.last[chat.ID]
 }
 
-// Posts text into the chat: as the answer to the person's message where one is remembered, else on the bot's own accord
+// Posts text into the chat: as the answer to the user's message where one is remembered, otherwise on the bot's own accord
 func (b *bot) say(ctx context.Context, chat gateway.Chat, text, reply string) (string, error) {
 	body := map[string]any{"msgtype": "markdown", "markdown": map[string]string{"content": text}}
 	if request := b.answering(chat, reply); request != "" {
@@ -97,12 +97,12 @@ func (b *bot) say(ctx context.Context, chat gateway.Chat, text, reply string) (s
 }
 
 // Posts the message. The text of a reply that is still being written goes into a message that grows with it, which WeCom has one of
-// for each message of a person's; any other text is posted whole, the lines of the tools at work among it, and each file by its kind
+// for each message of a user's. Any other text is posted whole, the lines of the tools at work among it, and each file by its kind
 func (b *bot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	var sent gateway.Sent
 	if out.Text != "" {
 		id := ""
-		// The one stream of a person's message is the reply's: lines of progress that grow too go as messages of their own
+		// The one stream of a user's message is the reply's: lines of progress that grow too go as messages of their own
 		if out.Growing && out.Role != gateway.Progress {
 			id = b.open(ctx, chat, out.Text, out.Reply)
 		}
@@ -130,7 +130,7 @@ func (b *bot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing)
 	return sent, nil
 }
 
-// Starts a reply that grows in the answer to a person's message: empty when no message waits for an answer, or when the one that does
+// Starts a reply that grows in the answer to a user's message: empty when no message waits for an answer, or when the one that does
 // was answered this way before
 func (b *bot) open(ctx context.Context, chat gateway.Chat, text, reply string) string {
 	request := b.answering(chat, reply)
@@ -158,7 +158,7 @@ func (b *bot) open(ctx context.Context, chat gateway.Chat, text, reply string) s
 }
 
 // Writes the reply as it stands into its message, the last time to close it. A change past those WeCom takes of one reply waits for
-// its last form, and a reply written for longer than WeCom takes changes of it is given up, so the host posts it anew once it is whole
+// its last form, and a reply written for longer than WeCom takes changes of it is given up, so the host posts it again once it is whole
 func (b *bot) grow(ctx context.Context, id, text string, last bool) error {
 	b.mu.Lock()
 	one := b.streams[id]
@@ -179,7 +179,7 @@ func (b *bot) grow(ctx context.Context, id, text string, last bool) error {
 		b.mu.Unlock()
 		if old {
 			b.forget(id)
-			return gateway.Refuse(errors.New("WeCom takes changes to a reply only for a few minutes, so the reply is posted anew once it is whole."))
+			return gateway.Refuse(errors.New("WeCom takes changes to a reply only for a few minutes, so the reply is posted again once it is whole."))
 		}
 		if spent {
 			return nil
@@ -261,7 +261,7 @@ func (b *bot) send(ctx context.Context, chat gateway.Chat, file gateway.File) (s
 		return "", "", gateway.Refuse(fmt.Errorf("The file is more than the %s WeCom takes.", strs.Size(fileLimit)))
 	}
 	if len(data) == 0 {
-		return "", "", gateway.Refuse(errors.New("The file holds nothing, and WeCom takes no such file."))
+		return "", "", gateway.Refuse(errors.New("The file is empty, and WeCom does not accept empty files."))
 	}
 	name := strs.Filled(file.Name, filepath.Base(file.Path), "file")
 	kind := "file"
@@ -301,7 +301,7 @@ func (b *bot) send(ctx context.Context, chat gateway.Chat, file gateway.File) (s
 		return "", "", settled(err)
 	}
 	if json.Unmarshal(done.Body, &upload); upload.Media == "" {
-		return "", "", errors.New("WeCom took the file and did not say what to name it by.")
+		return "", "", errors.New("WeCom accepted the file but did not return its reference.")
 	}
 	kind = strs.Filled(upload.Type, kind)
 	id := push + "-" + strs.Random(16)

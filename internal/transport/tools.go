@@ -21,7 +21,7 @@ func toolName(tool map[string]any) string {
 	return name
 }
 
-// Tools whose names the provider keeps for its own sent under other names, icebath_ and the name, numbered when that is taken; with the
+// Tools whose names the provider keeps for its own sent under other names, icebath_ and the name, numbered when that is taken. With the
 // names sent mapped to their own. The tools given are left as they were
 func Reserved(tools []map[string]any, reserved []string) ([]map[string]any, map[string]string) {
 	aliases := map[string]string{}

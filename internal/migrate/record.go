@@ -30,11 +30,11 @@ type Record struct {
 	// When the profile was told of the setups found at its first start, zero before
 	Offered time.Time `json:"offered,omitzero"`
 	Imports []Import  `json:"imports"`
-	// Folders of programs put aside at the person's ask
+	// Folders of programs put aside at the user's ask
 	Cleaned []Aside `json:"cleaned,omitempty"`
 }
 
-// One import into a profile, with what the person asked of it so a later import asks the same
+// One import into a profile, with what the user asked of it so a later import asks the same
 type Import struct {
 	ID     string    `json:"id"`
 	Source string    `json:"source"`
@@ -63,7 +63,7 @@ type Held struct {
 	Title string `json:"title"`
 	// What the thing was at its source as the import saw it, summed up
 	Digest string `json:"digest"`
-	// The person left it
+	// The user left it
 	Left bool `json:"left,omitempty"`
 	// What landing it did, nil for one left, one held already and one that failed
 	Landed *Landed `json:"landed,omitempty"`
@@ -73,7 +73,7 @@ type Held struct {
 	Turn int `json:"turn,omitempty"`
 }
 
-// A program's folder put aside at the person's ask
+// A program's folder put aside at the user's ask
 type Aside struct {
 	Source string    `json:"source"`
 	Title  string    `json:"title"`
@@ -90,12 +90,12 @@ func recordPath(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), profile.ImportRecord)
 }
 
-// Folder the imports of the profile keep files for the person in, one folder for each import
+// Folder the imports of the profile keep files for the user in, one folder for each import
 func importsFolder(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "migrate")
 }
 
-// Where one import of the profile of the settings keeps files for the person
+// Where one import of the profile of the settings keeps files for the user
 func Folder(cfg *config.Config, id string) string {
 	return filepath.Join(importsFolder(cfg), id)
 }

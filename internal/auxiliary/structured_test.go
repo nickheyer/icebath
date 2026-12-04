@@ -24,13 +24,13 @@ func TestJSONAnswerCheckedAgainstTheSchema(t *testing.T) {
 		}
 	}
 	for answer, want := range map[string]string{
-		`{"verdict": "bug", "score": 11}`:             "it does not fit the schema: score is 11, more than the most, 10",
-		`{"verdict": "question", "score": 1}`:         `it does not fit the schema: verdict is "question", none of "bug", "feature"`,
-		`{"verdict": "bug"}`:                          `it does not fit the schema: it lacks "score"`,
-		`{"verdict": "bug", "score": 1, "why": "x"}`:  `it does not fit the schema: it has "why", which it may not have`,
-		`I think it is a bug.`:                        "it holds no JSON value: I think it is a bug.",
+		`{"verdict": "bug", "score": 11}`:             "it does not fit the schema: score is 11, above the maximum of 10",
+		`{"verdict": "question", "score": 1}`:         `it does not fit the schema: verdict is "question", expected one of "bug", "feature"`,
+		`{"verdict": "bug"}`:                          `it does not fit the schema: it is missing "score"`,
+		`{"verdict": "bug", "score": 1, "why": "x"}`:  `it does not fit the schema: it has "why", which is not allowed`,
+		`I think it is a bug.`:                        "it has no JSON value: I think it is a bug.",
 		"   ":                                         "it is empty",
-		`{"verdict": "bug", "score": "seven"} thanks`: "it does not fit the schema: score is string where integer is wanted",
+		`{"verdict": "bug", "score": "seven"} thanks`: "it does not fit the schema: score is string, expected integer",
 	} {
 		_, why, err := judged(stopped, answer, 0, verdict)
 		if err != nil || why != want {
@@ -69,7 +69,7 @@ func TestSchemaAskedForInWords(t *testing.T) {
 	if len(bare) != 2 || bare[0].GetRole() != sessionsv1.Role_ROLE_SYSTEM || bare[1].GetText() != "It crashes." {
 		t.Fatalf("with no system message the messages became %v", bare)
 	}
-	if again := mending("it holds no JSON value", format); !strings.HasPrefix(again, "That answer can't be used: it holds no JSON value. ") {
+	if again := mending("it has no JSON value", format); !strings.HasPrefix(again, "That answer can't be used: it has no JSON value. ") {
 		t.Fatalf("the model is asked to mend with %q", again)
 	}
 }
@@ -85,21 +85,21 @@ func TestPicturesBounded(t *testing.T) {
 	for i := range many {
 		many[i] = Picture{Data: png}
 	}
-	if _, err := Pictured(many); err == nil || !strings.Contains(err.Error(), "more than the 16 one call takes") {
+	if _, err := Pictured(many); err == nil || !strings.Contains(err.Error(), "more than the limit of 16") {
 		t.Fatalf("too many pictures came to %v", err)
 	}
 	if _, err := Pictured([]Picture{{Data: png}, {Data: make([]byte, MostImageBytes)}}); err == nil ||
-		!strings.Contains(err.Error(), "more than 20 MB") {
+		!strings.Contains(err.Error(), "more than the 20 MB limit") {
 		t.Fatalf("pictures past the bound came to %v", err)
 	}
 	if _, err := Pictured([]Picture{{Mime: "image/png", Data: []byte("<html><body>hi</body></html>")}}); err == nil ||
-		!strings.Contains(err.Error(), "holds text, not a picture") {
-		t.Fatalf("text said to be a picture came to %v", err)
+		!strings.Contains(err.Error(), "contains text, not a picture") {
+		t.Fatalf("text declared as a picture gave %v", err)
 	}
-	if _, err := Pictured([]Picture{{Mime: "application/pdf", Data: png}}); err == nil || !strings.Contains(err.Error(), "of the type application/pdf") {
+	if _, err := Pictured([]Picture{{Mime: "application/pdf", Data: png}}); err == nil || !strings.Contains(err.Error(), "has the type application/pdf") {
 		t.Fatalf("a document came to %v", err)
 	}
-	if _, err := Pictured([]Picture{{}}); err == nil || err.Error() != "Picture 1 of the call holds nothing." {
+	if _, err := Pictured([]Picture{{}}); err == nil || err.Error() != "Picture 1 is empty." {
 		t.Fatalf("an empty picture came to %v", err)
 	}
 }

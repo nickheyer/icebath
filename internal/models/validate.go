@@ -25,7 +25,7 @@ func accept(message string) Verdict { return Verdict{Accepted: true, Message: me
 
 func reject(message string) Verdict { return Verdict{Message: message} }
 
-// Close matches of a model a catalog lacks, as the line that suggests them; empty when none is close
+// Close matches of a model a catalog lacks, as the line that suggests them. Empty when none is close
 func suggestions(model string, ids []string, cutoff float64) string {
 	byLower := map[string]string{}
 	var pool []string
@@ -88,14 +88,14 @@ func spaced(route provider.Route, spec provider.Spec) bool {
 }
 
 // Checks the model a switch to the route names, its id never rewritten: refused when it is empty, a generation model, holds spaces no
-// vendor catalog does, or the provider's live listing lacks it; taken with a note when only a curated list or no list could be read, or
-// the endpoint's listing may leave models out; up to three close matches suggested for one not listed
+// vendor catalog does, or the provider's live listing lacks it. Taken with a note when only a curated list or no list could be read, or
+// the endpoint's listing may leave models out. Up to three close matches suggested for one not listed
 func (m *Models) Validate(ctx context.Context, cfg *config.Config, route provider.Route) Verdict {
 	model := strings.TrimSpace(route.Model)
 	spec := m.Spec(route)
 	switch {
 	case model == "":
-		return reject("Name the model to use.")
+		return reject("Enter a model.")
 	case IsKnownNonChatModel(model):
 		return reject("`" + model + "` makes images or other media and can't chat. Pick a chat model.")
 	case strings.ContainsFunc(model, unicode.IsSpace) && !spaced(route, spec):
@@ -110,7 +110,7 @@ func (m *Models) Validate(ctx context.Context, cfg *config.Config, route provide
 	case len(catalog.IDs) == 0 && catalog.Unlisted != nil:
 		return accept(fmt.Sprintf("`%s` was taken without a check. %s", model, catalog.Unlisted.Reason(label)))
 	case len(catalog.IDs) == 0:
-		return accept(fmt.Sprintf("%s gives no list of its models, so `%s` was taken without a check.", label, model))
+		return accept(fmt.Sprintf("%s has no model list, so `%s` was accepted unchecked.", label, model))
 	}
 	listed := func(id string) bool {
 		return slices.ContainsFunc(catalog.IDs, func(have string) bool { return strings.EqualFold(have, id) })

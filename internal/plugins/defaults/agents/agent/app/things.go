@@ -103,7 +103,7 @@ func fieldText(entry any, field string) string {
 	return ""
 }
 
-// Page of the model shortcuts: each shortcut with the model it stands for, the last row adding one; the page of the shortcut named open
+// Page of the model shortcuts: each shortcut with the model it stands for, the last row adding one. The page of the shortcut named open
 // over it, none for no name
 func (p *agentPage) shortcuts(open string) tea.Cmd {
 	t := p.kit.Env.Theme
@@ -157,13 +157,13 @@ func (p *agentPage) shortcuts(open string) tea.Cmd {
 	}))
 }
 
-// The model a shortcut stands for, as a row says it: the model and its provider
+// The model a shortcut stands for, as a row says it: the model and its provider, each when the shortcut names it
 func shortcutWords(entry any, names map[string]string) string {
-	model := cmp.Or(fieldText(entry, "model"), "No model")
+	said := []string{fieldText(entry, "model")}
 	if name := fieldText(entry, "provider"); name != "" {
-		return model + " · " + cmp.Or(names[name], name)
+		said = append(said, cmp.Or(names[name], name))
 	}
-	return model
+	return strings.Join(slices.DeleteFunc(said, func(part string) bool { return part == "" }), " · ")
 }
 
 // Adds a shortcut in two steps, its name and then its model, and keeps it once the model is picked
@@ -174,7 +174,7 @@ func (p *agentPage) addShortcut(list *cards.List) tea.Cmd {
 		Check: func(typed string) string { return nameRefused(typed, "shortcut", held) }}
 	return f.Ask("", []cards.Field{field}, "Next", func(values map[string]string) tea.Cmd {
 		name := strings.ToLower(strings.TrimSpace(values["name"]))
-		ask := tui.Ask{Title: "Model of " + name, Intro: []string{"The model that " + name + " stands for."}, Profile: p.profile, Verb: "Add",
+		ask := tui.Ask{Title: name + " model", Intro: []string{"The model for the alias " + name + "."}, Profile: p.profile, Verb: "Add",
 			Values: map[string]string{}}
 		ask.Done = func(picked map[string]string) tea.Cmd {
 			provider, model := plain(picked[providerconfig.AskProvider]), plain(picked[providerconfig.AskModel])
@@ -216,7 +216,7 @@ func (p *agentPage) closeView(key string) tea.Cmd {
 	return nil
 }
 
-// Page of one shortcut: what it stands for, its model, and under Advanced an address and key of its own; then Remove
+// Page of one shortcut: what it stands for, its model, and under Advanced an address and key of its own. Then Remove
 func (p *agentPage) shortcut(name string, names map[string]string) tea.Cmd {
 	var list *cards.List
 	list = pageList(p.kit, pageSpec{
@@ -239,7 +239,7 @@ func (p *agentPage) shortcut(name string, names map[string]string) tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// What a personality says of itself as a row shows it: its description, else the first line of what it tells the agent
+// What a personality says of itself as a row shows it: its description, otherwise the first line of what it tells the agent
 func personalityWords(entry any) string {
 	if text, ok := entry.(string); ok {
 		first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
@@ -254,7 +254,7 @@ func personalityWords(entry any) string {
 	return ""
 }
 
-// Page of your personalities: each with what it is, the last row adding one; the page of the personality named open over it, none for no
+// Page of your personalities: each with what it is, the last row adding one. The page of the personality named open over it, none for no
 // name
 func (p *agentPage) personalities(open string) tea.Cmd {
 	t := p.kit.Env.Theme
@@ -264,7 +264,7 @@ func (p *agentPage) personalities(open string) tea.Cmd {
 		title: "Your personalities",
 		key:   agentScreen + ":personalities",
 		intro: func() []string {
-			lines := []string{"Personalities of your own that you can pick by name."}
+			lines := []string{"Custom personalities that you can pick by name."}
 			if held, _ := entriesOf(setting()); len(held) == 0 {
 				lines = append(lines, "No personalities yet.")
 			}
@@ -282,7 +282,7 @@ func (p *agentPage) personalities(open string) tea.Cmd {
 						return p.removePersonality(l, name)
 					}})
 			}
-			return append(rows, addRow(p.kit, "", "Add a personality", "A personality of your own: the name you pick it by and what it tells the agent.",
+			return append(rows, addRow(p.kit, "", "Add a personality", "A custom personality: its name and its instructions for the agent.",
 				func() tea.Cmd { return p.addPersonality(list) }))
 		},
 		add:  func() tea.Cmd { return p.addPersonality(list) },
@@ -305,7 +305,7 @@ func (p *agentPage) persona() string {
 // Whether new sessions use the personality, as a sentence
 func (p *agentPage) personalityState(name string) string { return personaState(p.persona(), name) }
 
-// Whether new sessions use the named personality, as a sentence; a setting that names a variable is said as written
+// Whether new sessions use the named personality, as a sentence. A setting that names a variable is said as written
 func personaState(persona, name string) string {
 	switch {
 	case config.Referencing(persona):
@@ -323,9 +323,9 @@ func personaRemoval(persona, name string) (string, bool) {
 	case persona == name:
 		return "Remove the personality " + name + "? New sessions go back to the agent's own tone.", true
 	case config.Referencing(persona):
-		return "Remove the personality " + name + "? If " + persona + " names it, new sessions go back to the agent's own tone.", false
+		return "Remove the personality " + name + "? If " + persona + " is set to it, new sessions go back to the agent's default tone.", false
 	}
-	return "Remove the personality " + name + "? Nothing picks it any more.", false
+	return "Remove the personality " + name + "? It is not in use.", false
 }
 
 // Adds a personality in two steps, its name and then what it tells the agent, and keeps it once both are given
@@ -335,7 +335,7 @@ func (p *agentPage) addPersonality(list *cards.List) tea.Cmd {
 	field := cards.Field{ID: "name", Label: "Personality name", Required: true,
 		Check: func(typed string) string {
 			if neutral := strings.ToLower(strings.TrimSpace(typed)); slices.Contains([]string{"none", "default", "neutral"}, neutral) {
-				return neutral + " means no personality. Pick another name."
+				return neutral + " is reserved. Pick another name."
 			}
 			return nameRefused(typed, "personality", held)
 		}}
@@ -355,7 +355,7 @@ func (p *agentPage) addPersonality(list *cards.List) tea.Cmd {
 	})
 }
 
-// Asks before a personality is removed, then removes it; new sessions that used it go back to the agent's own tone
+// Asks before a personality is removed, then removes it. New sessions that used it go back to the agent's own tone
 func (p *agentPage) removePersonality(l *cards.List, name string) tea.Cmd {
 	text, inUse := personaRemoval(p.persona(), name)
 	l.Confirm(cards.Question{Text: text, Verb: "Remove", Deletes: true}, func() tea.Cmd {

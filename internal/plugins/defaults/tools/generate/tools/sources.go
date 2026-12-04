@@ -29,7 +29,7 @@ type refusal struct {
 
 func (e *refusal) Error() string { return e.text }
 
-// Sources as the service is to read them: where the commands run on this machine, a path of the session's folder made absolute; where they
+// Sources as the service is to read them: where the commands run on this machine, a path of the session's folder made absolute. Where they
 // run in a sandbox, a path is one the agent saw there, so it is read where it is, the profile's caches here and anything else inside the
 // sandbox, and handed over as a data URL. URLs pass as they are
 func (r *registrant) confine(ctx context.Context, call *tools.Call, sources []string) ([]string, error) {

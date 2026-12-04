@@ -40,7 +40,7 @@ var platformLimits = map[string]Delivery{
 	"default":  {Platform: "default", MaxFileBytes: 10 << 20, SafetyRatio: speechconfig.DefaultFill},
 }
 
-// What a person calls each chat app speech knows
+// What a user calls each chat app speech knows
 var appTitles = map[string]string{"telegram": "Telegram", "discord": "Discord", "matrix": "Matrix", "feishu": "Feishu", "whatsapp": "WhatsApp",
 	"signal": "Signal"}
 
@@ -141,7 +141,7 @@ func (j *Job) Speaking() Speaking {
 	return Speaking{Name: name, Voice: voice, Standing: standing, Hindrance: standing.Hindrance}
 }
 
-// Whether the voice the profile speaks with can run now, never installing anything; a name no voice has can't
+// Whether the voice the profile speaks with can run now, never installing anything. A name no voice has can't
 func (j *Job) CanSpeak() bool {
 	return j.Speaking().Hindrance == nil
 }
@@ -152,7 +152,7 @@ func (j *Job) Speaker() Voice {
 	return voice
 }
 
-// Characters one request to a voice takes: its own setting, then what the voice says, else 4000
+// Characters one request to a voice takes: its own setting, then what the voice says, otherwise 4000
 func (j *Job) Limit(voice Voice) int {
 	if n := j.Config.GetInt(Key(speechconfig.TTS+"."+voice.Name, speechconfig.MaxTextLength)); n > 0 {
 		return n
@@ -314,7 +314,7 @@ func mediaTag(paths []string, bubble bool) string {
 	return tag
 }
 
-// Text of an error a person reads: a missing program and a missing file named with their reason
+// Text of an error a user reads: a missing program and a missing file named with their reason
 func plain(err error) string {
 	if missing, ok := errors.AsType[*exec.Error](err); ok {
 		return missing.Name + " is not installed or not on PATH"
@@ -356,7 +356,7 @@ func traversal(p string) bool {
 	return false
 }
 
-// File a call writes to: the path it gave once checked, else a timestamped one in the profile's audio cache; a refusal for a path that
+// File a call writes to: the path it gave once checked, otherwise a timestamped one in the profile's audio cache. A refusal for a path that
 // is unsafe, a media directive or a climb out of its folder
 func (j *Job) outputPath(given string, voice Voice, bubbles bool) (string, string, error) {
 	var path string
@@ -392,7 +392,7 @@ func (j *Job) outputPath(given string, voice Voice, bubbles bool) (string, strin
 	return path, "", os.MkdirAll(filepath.Dir(path), 0o777)
 }
 
-// Speaks every piece into numbered files beside the base, recording each file touched; the outcome of the first piece that failed
+// Speaks every piece into numbered files beside the base, recording each file touched. The outcome of the first piece that failed
 func (j *Job) synthesizeAll(ctx context.Context, voice Voice, chunks []string, base string, request Request, bubbles bool,
 	made map[string]bool) ([]string, []Outcome, *Outcome) {
 	var encoded []string
@@ -454,7 +454,7 @@ func (j *Job) single(ctx context.Context, voice Voice, request Request, bubbles 
 	return Outcome{Success: true, FilePath: final, Provider: voice.Name, VoiceCompatible: compatible}
 }
 
-// An .ogg path holding other audio transcoded to real Ogg in place, else renamed to the extension of what it holds
+// An .ogg path holding other audio transcoded to real Ogg in place, otherwise renamed to the extension of what it holds
 func (j *Job) repairOgg(ctx context.Context, path string) string {
 	if !strings.HasSuffix(path, ".ogg") {
 		return path
@@ -645,7 +645,7 @@ func (j *Job) join(ctx context.Context, paths []string, output string, bubble bo
 	return output, nil
 }
 
-// Packs the encoded pieces into as few files under the upload limit as joining allows; whether any were joined
+// Packs the encoded pieces into as few files under the upload limit as joining allows. Whether any were joined
 func (j *Job) pack(ctx context.Context, paths []string, base string, profile Delivery, bubble bool) ([]string, bool, error) {
 	if len(paths) == 0 {
 		return nil, false, Misconfigured("No final-encoded TTS audio chunks")
@@ -781,7 +781,7 @@ func (s *Speech) cancelUnload() {
 	}
 }
 
-// Starts the keep warm window, or unloads at once for a window of zero; the lease lock held
+// Starts the keep warm window, or unloads at once for a window of zero. The lease lock held
 func (s *Speech) scheduleUnload(ctx context.Context, job *Job) {
 	s.cancelUnload()
 	window := job.Config.GetDuration(speechconfig.KeepWarm)

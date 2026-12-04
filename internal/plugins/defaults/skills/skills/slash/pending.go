@@ -105,7 +105,7 @@ func listed(ctx context.Context, scope *skills.Scope) (string, error) {
 		"drops it."), "\n"), nil
 }
 
-// Who asked for a held write, as a person reads it
+// Who asked for a held write, as a user reads it
 func origin(name string) string {
 	switch name {
 	case "background_review":

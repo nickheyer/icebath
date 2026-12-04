@@ -51,7 +51,7 @@ type Pricer interface {
 	Prices(ctx context.Context, env *Env) (map[string]provider.Price, bool)
 }
 
-// Registrant that names a model of its kind that sees images, for side jobs on one; answering with none leaves the kind out of them
+// Registrant that names a model of its kind that sees images, for side jobs on one. Answering with none leaves the kind out of them
 type Seer interface {
 	VisionModel(ctx context.Context, env *Env) (string, bool)
 }
@@ -66,7 +66,7 @@ type Registry struct {
 	registrants []Registrant
 	// Host the registry belongs to, set on the host's own registry
 	host *Models
-	// Registry this one was registered into, which holds what it registers; nil for the host's own
+	// Registry this one was registered into, which holds what it registers. nil for the host's own
 	into *Registry
 }
 
@@ -103,13 +103,13 @@ func (r *Registry) Host() *Models {
 }
 
 // Registrant that answers for the routes of one request format before the registrants of their kinds, such as a program that serves the
-// models of its own sign-in whatever the kind of the provider; it is asked for no route of another format
+// models of its own sign-in whatever the kind of the provider. It is asked for no route of another format
 type Former interface {
 	Format() provider.APIMode
 }
 
-// Live model list of the route of the profile: from the registrant of its request format that answers, else from the first registrant
-// that answers for its kind; their requests to the route's host carry what the provider adds
+// Live model list of the route of the profile: from the registrant of its request format that answers, otherwise from the first registrant
+// that answers for its kind. Their requests to the route's host carry what the provider adds
 func (r *Registry) Models(ctx context.Context, cfg *config.Config, route provider.Route) ([]string, bool) {
 	ctx = Routed(ctx, cfg, route)
 	if ids, ok := r.formed(ctx, cfg, route); ok {
@@ -238,7 +238,7 @@ func (r *Registry) tagged(ctx context.Context, env *Env, tag string) ([]map[stri
 	return nil, false
 }
 
-// Models the catalog of the route's kind tags with a surface, each an id and its metadata; none when the catalog can't be read, false when
+// Models the catalog of the route's kind tags with a surface, each an id and its metadata. None when the catalog can't be read, false when
 // no plugin of the kind tags its models
 func (m *Models) Tagged(ctx context.Context, cfg *config.Config, route provider.Route, tag string) ([]map[string]any, bool) {
 	return m.Registry.tagged(ctx, m.env(cfg, route, false), tag)
@@ -256,7 +256,7 @@ func (m *Models) TaggedIDs(ctx context.Context, cfg *config.Config, route provid
 	return ids
 }
 
-// What the provider's listings say of the reasoning of the route's model, from the plugin of its kind; false when none knows it
+// What the provider's listings say of the reasoning of the route's model, from the plugin of its kind. false when none knows it
 func (m *Models) Thinking(ctx context.Context, cfg *config.Config, route provider.Route) (provider.Thinking, bool) {
 	return m.Registry.thought(ctx, m.env(cfg, route, false))
 }
@@ -283,7 +283,7 @@ func New(cfg *config.Config, providers *provider.Registry) *Models {
 	return m
 }
 
-// Adds a registrant; a registry registered into the host reaches it through Host
+// Adds a registrant. A registry registered into the host reaches it through Host
 func (m *Models) Register(registrant Registrant) {
 	m.Registry.Register(registrant)
 }

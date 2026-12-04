@@ -159,5 +159,5 @@ func post(ctx context.Context, cfg *config.Config, token, path string, payload a
 	if text == "" {
 		return nil, web.Verbatim(fmt.Sprintf("Expected a JSON response but received an empty body (status %d).", response.Status))
 	}
-	return nil, web.Verbatim(fmt.Sprintf("Expected a JSON response but received a non-JSON body (status %d): %s", response.Status, strs.Fit(text, quoted+1, "…")))
+	return nil, web.Verbatim(fmt.Sprintf("Expected a JSON response but received a non-JSON body (status %d): %s", response.Status, strs.Fit(text, quoted+1, "...")))
 }

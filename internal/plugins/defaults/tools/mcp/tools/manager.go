@@ -162,8 +162,8 @@ func (p *pool) touch() { p.version.Add(1) }
 // Folder of the profile
 func (p *pool) dir() string { return p.cfg.ProfileDir(p.profile) }
 
-// Folder the profile's servers work in: that of the first session that connected them, else the profile's own, never the folder the server
-// process started in, which no window of a shared server works in
+// Folder the profile's servers work in: that of the first session that connected them, otherwise the profile's own, never the folder the
+// server process started in, which no window of a shared server works in
 func (p *pool) workspaceDir() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -239,7 +239,7 @@ func (p *pool) configured(raw map[string]any, values func() map[string]any, work
 		switch _, native := out[entry.Name]; {
 		case rejected[entry.Name]:
 			log.Warn().Str("server", entry.Name).Str("extension", entry.Extension).
-				Msg("An MCP server an extension ships was skipped, as the profile's own entry of that name was rejected")
+				Msg("An extension's MCP server was skipped because the profile's own entry with that name was rejected")
 		case native:
 			// The profile's own settings win over what the extension ships
 		default:
@@ -257,7 +257,7 @@ func (p *pool) spec(name string) (*spec, bool) {
 	return s, ok
 }
 
-// Starts a discovery pass of every enabled server not yet connected, unless one runs; the pass that runs or ran last
+// Starts a discovery pass of every enabled server not yet connected, unless one runs. The pass that runs or ran last
 // ask keeps the session's install consent for the servers this pool connects next.
 func (p *pool) ask(consent packages.Consent) {
 	p.mu.Lock()
@@ -362,11 +362,11 @@ func (p *pool) connect(ctx context.Context, s *spec) (*server, error) {
 	p.mu.Lock()
 	if p.m.closed {
 		p.mu.Unlock()
-		return nil, errors.New("The server was not started, as icebath is shutting down.")
+		return nil, errors.New("The server was not started because icebath is shutting down.")
 	}
 	if p.loan != nil && p.loan.gone {
 		p.mu.Unlock()
-		return nil, errors.New("The server was not started, as the sessions it was lent to let it go.")
+		return nil, errors.New("The server was not started because its sessions released it.")
 	}
 	old := p.servers[s.Name]
 	p.servers[s.Name] = srv
@@ -556,9 +556,9 @@ var safeWindowsEnv = map[string]bool{"ALLUSERSPROFILE": true, "APPDATA": true, "
 	"PUBLIC": true, "SYSTEMDRIVE": true, "SYSTEMROOT": true, "TEMP": true, "TMP": true, "USERDOMAIN": true, "USERNAME": true, "USERPROFILE": true, "WINDIR": true}
 
 // Environment and command of a stdio child: the safe variables of the environment the profile's commands get, exported shell functions left
-// out, with the server's own over them, a reference that rendered to nothing left out; npx, npm, node, uv and uvx the package manager's own,
-// installed when missing and allowed, their folders first on PATH; any other bare command found on the child's PATH, whose folder goes first
-// on it
+// out, with the server's own over them, a reference that rendered to nothing left out; npx, npm, node, uv and uvx the package manager's
+// own, installed when missing and allowed, their folders first on PATH. Any other bare command found on the child's PATH, whose folder goes
+// first on it
 func (p *pool) launchEnv(ctx context.Context, s *spec) (map[string]string, string, error) {
 	env := map[string]string{}
 	for name, value := range p.m.helpers.Terminal.ChildEnv(p.cfg, nil) {
@@ -609,7 +609,7 @@ var managedLaunchers = map[string]string{"npx": packages.NPM, "npm": packages.NP
 var windowsLauncher = regexp.MustCompile(`(?i)\.(cmd|exe)$`)
 
 // The package manager's executable of a launcher and the folders its children need first on PATH, installed under the profile's lazy install
-// setting; false where the package manager has no build of it for this machine
+// setting. false where the package manager has no build of it for this machine
 func (p *pool) managedLauncher(ctx context.Context, command string) (string, []string, bool, error) {
 	pm := p.m.helpers.Packages
 	name := managedLaunchers[command]
@@ -640,7 +640,7 @@ func (p *pool) managedLauncher(ctx context.Context, command string) (string, []s
 	return executable, dirs, true, nil
 }
 
-// Executable a bare command resolves to on the PATH of the child's environment, with the endings its PATHEXT names on Windows; empty when
+// Executable a bare command resolves to on the PATH of the child's environment, with the endings its PATHEXT names on Windows. Empty when
 // none
 func lookPath(command string, env map[string]string) string {
 	key, _ := terminal.PathKey(env)

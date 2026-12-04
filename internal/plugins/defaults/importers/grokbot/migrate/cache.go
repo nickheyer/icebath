@@ -28,7 +28,7 @@ type cache struct {
 	routines          map[string][]string
 }
 
-// Id of a slice of the cache its file is named for, in base32 without padding; empty for a name that reads as none
+// Id of a slice of the cache its file is named for, in base32 without padding. Empty for a name that reads as none
 func sliceID(path string) string {
 	name := filepath.Base(path)
 	stem := strings.ToUpper(strings.TrimSuffix(name, filepath.Ext(name)))
@@ -56,7 +56,7 @@ func sliceValue(path string) map[string]any {
 	return value
 }
 
-// The roster and the routines the app's cache under the home folder holds; nothing when the app is not there
+// The roster and the routines the app's cache under the home folder holds. Nothing when the app is not there
 func readCache(home string) cache {
 	out := cache{routines: map[string][]string{}}
 	folder := ""

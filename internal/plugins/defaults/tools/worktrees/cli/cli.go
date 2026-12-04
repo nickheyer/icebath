@@ -78,7 +78,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "worktree",
 		GroupID: cli.GroupSessions,
 		Short:   "Clean up the git worktrees that sessions leave behind",
-		Long: "A session started with -w works in a git worktree of its own, under .worktrees/ in the repository. Use these commands to list " +
+		Long: "A session started with -w works in its own git worktree, under .worktrees/ in the repository. Use these commands to list " +
 			"those worktrees, remove the ones that are safe to remove and bring back an archived one. With no subcommand, worktree lists " +
 			"them.\n\n" +
 			"While the setting Archive unsaved work is on, a worktree with changes that are not committed or pushed " +
@@ -97,7 +97,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{command}
 }
 
-// Size as the tables show it, in the largest unit that fits; Not measured for none
+// Size as the tables show it, in the largest unit that fits. Not measured for none
 func size(mb *int32) string {
 	if mb == nil {
 		return "Not measured"
@@ -410,7 +410,7 @@ func restore(service worktreesv1connect.WorktreeServiceClient) *cobra.Command {
 			con := cli.NewConsole(cmd)
 			if len(args) == 0 {
 				con.Say("Usage: icebath worktree restore <name>")
-				con.Say("Name the archived worktree to bring back. Run icebath worktree to see them.")
+				con.Say("Give the archived worktree to restore. Run icebath worktree to see them.")
 				return exit(1)
 			}
 			dir := repo
@@ -436,7 +436,7 @@ func restore(service worktreesv1connect.WorktreeServiceClient) *cobra.Command {
 				con.Say("  Branch: " + restored.GetBranch())
 			}
 			for _, s := range restored.GetSkipped() {
-				con.Say("  Not saved, as it was too large: " + s.GetPath() + ", " + strs.Size(float64(s.GetBytes())))
+				con.Say("  Not saved because it was too large: " + s.GetPath() + ", " + strs.Size(float64(s.GetBytes())))
 			}
 			return nil
 		},

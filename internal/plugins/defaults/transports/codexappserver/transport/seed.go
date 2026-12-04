@@ -17,8 +17,8 @@ const (
 // What opens what a fresh thread is told of the session so far
 const seedHeader = "What was said before in this session of icebath, which the thread you are in now did not see (take it as having happened):"
 
-// What the session said before the request's new input, as a fresh thread is told it with its instructions: each message of the person,
-// of the agent and each tool result in short, the newest last, the oldest left out past the limit; empty when nothing was said
+// What the session said before the request's new input, as a fresh thread is told it with its instructions: each message of the user,
+// of the agent and each tool result in short, the newest last, the oldest left out past the limit. Empty when nothing was said
 func seed(messages []*sessionsv1.Message) string {
 	var rendered []string
 	for _, message := range before(messages) {
@@ -60,7 +60,7 @@ func seedRow(message *sessionsv1.Message) string {
 		return strings.Join(lines, "\n")
 	case sessionsv1.Role_ROLE_TOOL:
 		if text != "" {
-			return "[TOOL RESULT]\n" + strs.Fit(text, seedResults, " …")
+			return "[TOOL RESULT]\n" + strs.Fit(text, seedResults, " ...")
 		}
 	}
 	return ""
@@ -83,7 +83,7 @@ func before(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return out
 }
 
-// The new input of a request: what the person and the agent's own notes said after the last message of the agent or a tool, each as the
+// The new input of a request: what the user and the agent's own notes said after the last message of the agent or a tool, each as the
 // model is sent it, with the pictures they carry
 func input(messages []*sessionsv1.Message) ([]string, []*sessionsv1.Media) {
 	last := -1

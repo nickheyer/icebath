@@ -78,18 +78,18 @@ func (h *Packages) OnPath(path string, env map[string]string) string {
 	return ""
 }
 
-// Python 3.8 or newer that runs what the caller needs, such as "browser_exec runs Python code": the first on the environment's PATH, else
-// icebath's own, installed when missing and the profile allows it
+// Python 3.8 or newer that runs what the caller needs, such as "browser_exec runs Python code": the first on the environment's PATH,
+// otherwise icebath's own, installed when missing and the profile allows it
 func (h *Packages) Python(ctx context.Context, cfg *config.Config, env map[string]string, needs string) (string, error) {
 	if found := h.OnPath(env[pathKey(env)], env); found != "" {
 		return found, nil
 	}
 	if _, err := h.Ensure(ctx, cfg, Python, Ensuring{Base: env}); err != nil {
-		return "", fmt.Errorf("%s and found no Python 3.8 or newer interpreter on PATH, and installing icebath's own failed: %w", needs, err)
+		return "", fmt.Errorf("%s and did not find a Python 3.8 or newer interpreter on PATH, and installing icebath's own failed: %w", needs, err)
 	}
 	installed, err := h.Installed(Python, false)
 	if err != nil || installed == nil || installed.Binary == "" {
-		return "", errors.New(needs + " and found no Python 3.8 or newer interpreter on PATH")
+		return "", errors.New(needs + " and did not find a Python 3.8 or newer interpreter on PATH")
 	}
 	return installed.Binary, nil
 }

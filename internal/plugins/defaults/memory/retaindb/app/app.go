@@ -68,7 +68,7 @@ type memory struct {
 	Kind    string `json:"memory_type"`
 }
 
-// Memories as a list under their count, each with its kind when the service names it; the head given when there are none
+// Memories as a list under their count, each with its kind when the service names it. The head given when there are none
 func memories(list []memory, none string, look theme.Theme) *toolsapp.Shown {
 	var rows []string
 	for _, m := range list {
@@ -106,7 +106,7 @@ func search(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return memories(r.Results, "Nothing found", look)
 }
 
-// What is known of the person and the memories relevant to the task, each under its heading
+// What is known of the user and the memories relevant to the task, each under its heading
 func recalled(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Profile  []string `json:"profile"`

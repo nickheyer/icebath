@@ -87,13 +87,13 @@ func (c checks) ipv6(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 	var out []doctor.Finding
 	if len(dead) > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Connections over IPv6 time out while IPv4 answers",
-			Detail: strings.Join(dead, ", "), Key: "dead", Fix: "Turn on Prefer IPv4 in Network of /settings, or have the IPv6 route of this network fixed. Until then every " +
+			Detail: strings.Join(dead, ", "), Key: "dead", Fix: "Turn on Prefer IPv4 under Network in /settings, or get this network's IPv6 route fixed. Until then every " +
 				"connection waits for IPv6 to give up before it tries IPv4.",
 			Repair: func(context.Context) (string, error) { return c.network.PreferIPv4() }})
 	}
 	if len(unreached) > 0 {
-		fix := "Prefer IPv4 does not help with this. If this computer reaches the internet only through a proxy, name it in HTTPS_PROXY " +
-			"in the .env of the profile, and icebath's connections go through it."
+		fix := "Prefer IPv4 does not help with this. If this computer reaches the internet only through a proxy, set HTTPS_PROXY " +
+			"in the profile's .env, and icebath's connections go through it."
 		if proxied {
 			fix = "Prefer IPv4 does not help with this. Check that the proxy HTTPS_PROXY names is up and is the one this network uses."
 		}
@@ -104,13 +104,13 @@ func (c checks) ipv6(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 	case len(out) > 0:
 		return out, nil
 	case asked == 0:
-		return []doctor.Finding{{Status: doctor.Good, Text: "The hosts icebath uses give no IPv6 address, so connections take IPv4"}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: "The hosts that icebath uses have no IPv6 addresses, so connections use IPv4"}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Good, Text: "The hosts icebath uses answer over IPv6, or this computer has no IPv6 route"}}, nil
 }
 
 // Where the connections to the hosts the profile uses go first: each provider's address, or the proxy of the profile before it, this
-// computer's own left out; icebath's own site where none is left
+// computer's own left out. Icebath's own site where none is left
 func (c checks) targets(cfg *config.Config) []target {
 	var hosts []string
 	for _, instance := range c.providers.Instances(cfg) {

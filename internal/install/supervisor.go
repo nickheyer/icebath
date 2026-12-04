@@ -29,7 +29,7 @@ func Supervised() Supervisor {
 	return supervised()
 }
 
-// The supervisor in words a person reads, such as the systemd user unit icebath.service; empty for none
+// The supervisor in words a user reads, such as the systemd user unit icebath.service. Empty for none
 func (s Supervisor) Said() string {
 	switch s.Kind {
 	case Systemd:

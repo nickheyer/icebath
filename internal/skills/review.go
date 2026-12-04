@@ -40,7 +40,7 @@ func As(ctx context.Context, actor string) context.Context {
 	return context.WithValue(ctx, actorKey{}, actor)
 }
 
-// Who the context's changes are made by: the one named, else the curator in a review, else the agent
+// Who the context's changes are made by: the one named, otherwise the curator in a review, otherwise the agent
 func actor(ctx context.Context) string {
 	if a, _ := ctx.Value(actorKey{}).(string); a == ActorAgent || a == ActorCurator || a == ActorUser {
 		return a
@@ -51,7 +51,7 @@ func actor(ctx context.Context) string {
 	return ActorAgent
 }
 
-// Records that the background review of the context read a skill file, so a write to it may follow; read_file marks the files it reads
+// Records that the background review of the context read a skill file, so a write to it may follow. read_file marks the files it reads
 func MarkRead(ctx context.Context, path string) {
 	markRead(ctx, path)
 }

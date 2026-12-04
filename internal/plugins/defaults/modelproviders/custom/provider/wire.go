@@ -40,7 +40,7 @@ func ollama(base string) bool {
 	return host != "" && (host == "ollama.com" || strings.HasSuffix(host, ".ollama.com") || slices.Contains(strings.Split(host, "."), "ollama"))
 }
 
-// Context window to ask an Ollama server for: the setting, else the one the server reports, 0 for none
+// Context window to ask an Ollama server for: the setting, otherwise the one the server reports, 0 for none
 func window(call *provider.Call) int {
 	if n := call.Settings.GetInt(customconfig.OllamaNumCtx); n > 0 {
 		return n
@@ -59,7 +59,7 @@ func defaultReasoning(call *provider.Call) provider.Ask {
 	return *provider.Effort("medium")
 }
 
-// Ollama's context window, and the effort at the top: none when off (with Ollama's think off too), Groq's default, else clamped
+// Ollama's context window, and the effort at the top: none when off (with Ollama's think off too), Groq's default, otherwise clamped
 func shape(call *provider.Call) (map[string]any, map[string]any) {
 	extra, top := map[string]any{}, map[string]any{}
 	if n := window(call); n > 0 {
@@ -80,7 +80,7 @@ func shape(call *provider.Call) (map[string]any, map[string]any) {
 	return extra, top
 }
 
-// Reasoning fields a server of your own reads back: none for the hosts that refuse them, else reasoning_content and reasoning
+// Reasoning fields a server of your own reads back: none for the hosts that refuse them, otherwise reasoning_content and reasoning
 func carriers(base string) []string {
 	if slices.ContainsFunc(noCarriers, func(host string) bool { return provider.BaseHostMatches(base, host) }) {
 		return []string{}

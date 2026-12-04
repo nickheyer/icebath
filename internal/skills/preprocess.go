@@ -117,7 +117,7 @@ func (s *Scope) snippet(ctx context.Context, command, dir string, timeout time.D
 }
 
 // Variables a command run for a skill on this machine gets, as what runs the commands of skills gives them for the profile and the session
-// of the scope; the profile's environment without the variables that hold credentials where nothing runs them
+// of the scope. The profile's environment without the variables that hold credentials where nothing runs them
 func (s *Scope) environment() map[string]string {
 	if shell, ok := capability[Shell](s.registry); ok {
 		return shell.Environment(s.Config, s.Session)
@@ -176,7 +176,7 @@ func variable(variables map[string]string, name string) string {
 	return ""
 }
 
-// Whether a skill folder was installed from the hub at community trust, which is never trusted to run snippets; true when the lock of
+// Whether a skill folder was installed from the hub at community trust, which is never trusted to run snippets. true when the lock of
 // its skills folder can't be read
 func (s *Scope) community(dir string) bool {
 	if dir == "" {

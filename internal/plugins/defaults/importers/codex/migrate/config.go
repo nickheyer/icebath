@@ -108,7 +108,7 @@ func (r *reading) keys() {
 	}
 }
 
-// Its approval policy as the approval mode: never asking as approvals off, else asking before risky commands; its sandbox said
+// Its approval policy as the approval mode: never asking as approvals off, otherwise asking before risky commands. Its sandbox said
 func (r *reading) approvals() {
 	policy := migrate.Text(r.config["approval_policy"])
 	mapped := map[string]string{"never": approvalsconfig.Off, "on-request": approvalsconfig.Manual, "on-failure": approvalsconfig.Manual,

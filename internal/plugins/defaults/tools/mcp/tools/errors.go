@@ -18,7 +18,7 @@ import (
 )
 
 // permanent for failures no retry mends: sign in, an address that is no MCP endpoint, a bad address, a missing command, a native addon of
-// another Node; transient otherwise
+// another Node. Transient otherwise
 func classify(err error) string {
 	if err == nil {
 		return "transient"
@@ -55,7 +55,8 @@ var nodeBins = map[string]bool{"npx": true, "npm": true, "node": true}
 // End of the sentence a failure to find a server's program says, which the next step it offers looks for
 const notFound = "was not found on this computer"
 
-// Short message of a failed connect the person can act on: a missing command, a native addon of another Node, else the text of the failure
+// Short message of a failed connect the user can act on: a missing command, a native addon of another Node, otherwise the text of the
+// failure
 func describe(err error) string {
 	if abi, ok := errors.AsType[*abiError](err); ok {
 		return mcp.Redact(abi.Error())
@@ -63,8 +64,8 @@ func describe(err error) string {
 	if name := missing(err); name != "" {
 		message := fmt.Sprintf("The program “%s” %s.", name, notFound)
 		if nodeBins[filepath.Base(name)] {
-			message += " Install Node.js and put its folder on your PATH, or give the full path of the program as the server's command and add its " +
-				"folder to the PATH among the server's variables."
+			message += " Install Node.js and put its folder on your PATH, or set the server's command to the program's full path and add its " +
+				"folder to PATH in the server's variables."
 		}
 		return mcp.Redact(message)
 	}
@@ -75,7 +76,7 @@ func describe(err error) string {
 	return mcp.Redact(text)
 }
 
-// Native addon of a server that does not load under the Node it runs on; every retry loads the same binary
+// Native addon of a server that does not load under the Node it runs on. Every retry loads the same binary
 type abiError struct{ msg string }
 
 func (e *abiError) Error() string { return e.msg }
@@ -86,7 +87,7 @@ var (
 )
 
 // The native addon failure a server's stderr shows in place of err, err itself when it shows none. Servers run on the package manager's
-// Node, so the remedy rebuilds under it; on a machine it has no Node for, under the Node.js on PATH
+// Node, so the remedy rebuilds under it. On a machine it has no Node for, under the Node.js on PATH
 func (p *pool) abiOr(server, stderr string, err error) error {
 	if !strings.Contains(stderr, "NODE_MODULE_VERSION") && !strings.Contains(stderr, "ERR_DLOPEN_FAILED") {
 		return err
@@ -96,13 +97,13 @@ func (p *pool) abiOr(server, stderr string, err error) error {
 		module = cmp.Or(m[1], m[2])
 	}
 	pm := p.m.helpers.Packages
-	add := "A native add-on of this server, " + cmp.Or(module, "named in logs/mcp-stderr.log") + ", "
+	add := "This server's native add-on, " + cmp.Or(module, "named in logs/mcp-stderr.log") + ", "
 	if missing, merr := pm.Missing(packages.NPM); merr == nil && missing == "" {
 		node, _ := pm.Installed(packages.Node, false)
 		npm, _ := pm.Installed(packages.NPM, false)
-		ours := "the Node.js of icebath"
+		ours := "icebath's Node.js"
 		if node != nil && node.Version != "" {
-			ours = "version " + node.Version + " of the Node.js of icebath"
+			ours = "icebath's Node.js " + node.Version
 		}
 		head := add + "does not load under " + ours + ", which runs the MCP servers."
 		if v := abiVersions.FindStringSubmatch(stderr); v != nil {
@@ -160,7 +161,7 @@ func rebuild(root, pkg, node, npm string) string {
 		command = fmt.Sprintf("$env:Path = %s + $env:Path; & %s rebuild%s", quote(filepath.Dir(node)+";"), quote(npm), target)
 	}
 	if root == "" {
-		return "run " + command + " in the folder of the server's package"
+		return "run " + command + " in the server's package folder"
 	}
 	if filepath.Base(filepath.Dir(root)) != "_npx" {
 		return "run " + command

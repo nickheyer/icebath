@@ -21,9 +21,9 @@ import (
 )
 
 // What no mode, yolo or answer lets through: the hardline rules, deleting icebath's own program, guessing the sudo password on stdin and the
-// user's always-deny patterns; and the allowlist matching that lets whole commands through
+// user's always-deny patterns. And the allowlist matching that lets whole commands through
 
-// Always-deny pattern the command matches under any of its spellings, as the person wrote it, every ${NAME} kept, so that what says which
+// Always-deny pattern the command matches under any of its spellings, as the user wrote it, every ${NAME} kept, so that what says which
 // rule blocked it never shows the value of a variable: matched as it reads for use, empty when none matches
 func (r *reader) userDeny(cfg *config.Config, command string) string {
 	// Each glob a rule reads as, beside the rule as it is written
@@ -156,7 +156,7 @@ func overlap(a, b string) bool {
 }
 
 // Variable of the environment the profile's commands run in, read once something asks: the home the terminal gives them and the user's
-// own beside it in ICEBATH_REAL_HOME, else the profile's own variables
+// own beside it in ICEBATH_REAL_HOME, otherwise the profile's own variables
 func commandEnv(cfg *config.Config) func(string) string {
 	homes := sync.OnceValue(func() [2]string {
 		env := cfg.Environ()
@@ -173,7 +173,7 @@ func commandEnv(cfg *config.Config) func(string) string {
 	}
 }
 
-// Variables a part of a command sets for the parts after it, such as X=dir or export X=dir; nil for a part that does anything else
+// Variables a part of a command sets for the parts after it, such as X=dir or export X=dir. nil for a part that does anything else
 func assignments(words []string) map[string]string {
 	if len(words) > 0 && declarers[words[0]] {
 		words = words[1:]
@@ -231,7 +231,7 @@ func deletesRuntime(cfg *config.Config, command string) string {
 		if name == "find" && findDeletes.MatchString(segment) || deleters[name] {
 			for _, word := range words[1:] {
 				if !strings.HasPrefix(word, "-") && hit(word) {
-					return "the icebath binary this runtime is running from"
+					return "this runtime's own icebath binary"
 				}
 			}
 		}

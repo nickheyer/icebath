@@ -40,8 +40,8 @@ type remote struct {
 	Cert      string    `json:"encryptionCertificateId"`
 }
 
-// The address Graph posts the notifications of the profile to: the one the settings name, else the server's public address with the
-// profile's path to the receiver; empty when neither is set
+// The address Graph posts the notifications of the profile to: the one the settings name, otherwise the server's public address with the
+// profile's path to the receiver. Empty when neither is set
 func (g *Graph) Address(cfg *config.Config) string {
 	if address := strings.TrimSpace(cfg.GetString(msgraphconfig.NotificationURL)); address != "" {
 		return address
@@ -53,12 +53,12 @@ func (g *Graph) Address(cfg *config.Config) string {
 	return base + "/p/" + url.PathEscape(cfg.Profile()) + msgraphconfig.NotifyPath
 }
 
-// Why Graph can't post to the address of the profile, in words a person reads; empty when it can
+// Why Graph can't post to the address of the profile, in words a user reads. Empty when it can
 func (g *Graph) Unaddressed(cfg *config.Config) string {
 	address := g.Address(cfg)
 	switch {
 	case address == "":
-		return "Microsoft has no address to post notifications to. Set Public address of the server, or Notification address under " +
+		return "Microsoft has no address for notifications. Set the server's Public address, or Notification address under " +
 			"Microsoft Graph."
 	case !strings.HasPrefix(address, "https://"):
 		return "Microsoft posts only to https addresses, and " + address + " is not one."
@@ -66,7 +66,7 @@ func (g *Graph) Unaddressed(cfg *config.Config) string {
 	return ""
 }
 
-// The secret a new subscription carries: the one the settings name, else one made for it alone, 43 characters of the 128 Graph takes
+// The secret a new subscription carries: the one the settings name, otherwise one made for it alone, 43 characters of the 128 Graph takes
 func secretFor(cfg *config.Config) (string, error) {
 	if secret := strings.TrimSpace(cfg.GetString(msgraphconfig.ClientState)); secret != "" {
 		return secret, nil
@@ -89,7 +89,7 @@ func renewIn(cfg *config.Config, resource string, data bool) time.Duration {
 	return min(cfg.GetDuration(msgraphconfig.RenewWithin), graph.Longest(resource, data)/2)
 }
 
-// The certificate new subscriptions with resource data are encrypted for, made when there is none or the newest is old; made is whether
+// The certificate new subscriptions with resource data are encrypted for, made when there is none or the newest is old. Made is whether
 // it was made now
 func newestCertificate(state *State) (graph.Certificate, bool, error) {
 	if n := len(state.Certificates); n > 0 && time.Since(state.Certificates[n-1].Made) < certificateTurn {
@@ -97,7 +97,7 @@ func newestCertificate(state *State) (graph.Certificate, bool, error) {
 	}
 	cert, err := graph.NewCertificate("icebath-"+strs.Random(12), time.Now())
 	if err != nil {
-		return graph.Certificate{}, false, fmt.Errorf("A certificate for the resource data of Microsoft Graph could not be made: %w", err)
+		return graph.Certificate{}, false, fmt.Errorf("A certificate for Microsoft Graph resource data could not be created: %w", err)
 	}
 	return cert, true, nil
 }
@@ -114,7 +114,7 @@ type Upkeep struct {
 
 // Looks at the subscriptions of the profile: those its features keep are made where none tells of their resource, renewed as their end
 // nears by as long as Graph lets each resource last, made again where Graph lost or removed them or a feature changed what it asks of
-// them; one no feature wants any more is deleted at Graph. Only looks, changing nothing, when dry. One icebath of this computer keeps a
+// them. One no feature wants any more is deleted at Graph. Only looks, changing nothing, when dry. One icebath of this computer keeps a
 // profile's subscriptions at a time
 func (g *Graph) Keep(ctx context.Context, cfg *config.Config, dry bool) (Upkeep, error) {
 	if dry {
@@ -125,7 +125,7 @@ func (g *Graph) Keep(ctx context.Context, cfg *config.Config, dry bool) (Upkeep,
 		return Upkeep{}, err
 	}
 	if !free {
-		return Upkeep{}, errors.New("Another icebath of this computer is looking after the subscriptions of Microsoft Graph now. Try again " +
+		return Upkeep{}, errors.New("Another icebath on this computer is updating the Microsoft Graph subscriptions. Try again " +
 			"in a moment.")
 	}
 	defer release()
@@ -162,7 +162,7 @@ func (g *Graph) keep(ctx context.Context, cfg *config.Config, dry bool) (Upkeep,
 	}
 	listed, err := client.Collect(ctx, "/subscriptions", nil)
 	if err != nil {
-		out.Problems = append(out.Problems, "Microsoft Graph did not list the subscriptions of the app: "+err.Error())
+		out.Problems = append(out.Problems, "Microsoft Graph did not list the app's subscriptions: "+err.Error())
 		return out, errors.Join(err, settle())
 	}
 	remotes := map[string]remote{}
@@ -233,7 +233,7 @@ func (g *Graph) keep(ctx context.Context, cfg *config.Config, dry bool) (Upkeep,
 				err = g.forget(ctx, cfg, id)
 			}
 			if err != nil {
-				out.Problems = append(out.Problems, "Letting go of the old subscription "+id+" of "+want.Title+" failed: "+err.Error())
+				out.Problems = append(out.Problems, "Deleting the old "+want.Title+" subscription "+id+" failed: "+err.Error())
 			}
 			delete(remotes, id)
 		}
@@ -274,7 +274,7 @@ func (g *Graph) keep(ctx context.Context, cfg *config.Config, dry bool) (Upkeep,
 				err = g.forget(ctx, cfg, current.ID)
 			}
 			if err != nil {
-				out.Problems = append(out.Problems, "Letting go of the old subscription of "+want.Title+" failed: "+err.Error())
+				out.Problems = append(out.Problems, "Deleting the old "+want.Title+" subscription failed: "+err.Error())
 			}
 			delete(remotes, current.ID)
 		}
@@ -300,14 +300,14 @@ func (g *Graph) keep(ctx context.Context, cfg *config.Config, dry bool) (Upkeep,
 	}
 	if !dry {
 		if err := g.prune(ctx, cfg); err != nil {
-			out.Problems = append(out.Problems, "The certificates no subscription names could not be let go of: "+err.Error())
+			out.Problems = append(out.Problems, "Unused certificates could not be deleted: "+err.Error())
 		}
 	}
 	return out, settle()
 }
 
 // Makes the subscription the want asks for at the address, or takes over the one Graph has of its resource and change at that address
-// when Graph refuses a second; the subscription kept
+// when Graph refuses a second. The subscription kept
 func (g *Graph) subscribe(ctx context.Context, cfg *config.Config, client *Client, want Want, address string,
 	remotes map[string]remote) (Subscription, error) {
 	change := changeOf(want)
@@ -353,8 +353,8 @@ func (g *Graph) subscribe(ctx context.Context, cfg *config.Config, client *Clien
 			}
 		}
 		if err != nil {
-			return Subscription{}, errors.New("Graph keeps one subscription of " + want.Resource + " per app, and the app's posts to " +
-				"another address, such as another profile's. Give this profile an app registration of its own under Microsoft Graph.")
+			return Subscription{}, errors.New("Graph allows one subscription to " + want.Resource + " per app, and this app's subscription posts to " +
+				"another address, possibly another profile. Give this profile a separate app registration under Microsoft Graph.")
 		}
 	}
 	if err != nil {
@@ -376,7 +376,7 @@ func (g *Graph) subscribe(ctx context.Context, cfg *config.Config, client *Clien
 	return kept, err
 }
 
-// Extends the subscription until the time given, or as long as Graph lets its resource last, which signs it in again too; a subscription
+// Extends the subscription until the time given, or as long as Graph lets its resource last, which signs it in again too. A subscription
 // whose resource data is encrypted for a certificate older than the newest is handed the newest
 func (g *Graph) Renew(ctx context.Context, cfg *config.Config, id string, to time.Time) (Subscription, error) {
 	client, err := g.Client(cfg)
@@ -426,7 +426,7 @@ func (g *Graph) Renew(ctx context.Context, cfg *config.Config, id string, to tim
 	return out, err
 }
 
-// Signs the subscription in again as Graph asks before its token runs out, by a renewal, which does that too; nothing when it was renewed
+// Signs the subscription in again as Graph asks before its token runs out, by a renewal, which does that too. Nothing when it was renewed
 // within the ten minutes Graph asks to keep the two apart
 func (g *Graph) Reauthorize(ctx context.Context, cfg *config.Config, id string) error {
 	state, err := load(cfg)
@@ -440,7 +440,7 @@ func (g *Graph) Reauthorize(ctx context.Context, cfg *config.Config, id string) 
 	return err
 }
 
-// Deletes the subscription at Graph and forgets it; one Graph no longer has is only forgotten. A feature that still wants it has it made
+// Deletes the subscription at Graph and forgets it. One Graph no longer has is only forgotten. A feature that still wants it has it made
 // again at the next look
 func (g *Graph) Remove(ctx context.Context, cfg *config.Config, id string) error {
 	client, err := g.Client(cfg)
@@ -453,7 +453,7 @@ func (g *Graph) Remove(ctx context.Context, cfg *config.Config, id string) error
 	}
 	g.tell(Told{Kind: ToldRemoved, Count: 1})
 	if err := g.forget(ctx, cfg, id); err != nil {
-		return fmt.Errorf("Microsoft let go of the subscription, but it could not be forgotten here: %w", err)
+		return fmt.Errorf("Microsoft deleted the subscription, but the local record could not be removed: %w", err)
 	}
 	return nil
 }

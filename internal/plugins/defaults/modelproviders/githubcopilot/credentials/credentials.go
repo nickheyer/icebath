@@ -163,7 +163,7 @@ func tell(variable, token, why string) {
 	}
 }
 
-// GitHub token of the account, else of the first variable holding one the Copilot API takes
+// GitHub token of the account, otherwise of the first variable holding one the Copilot API takes
 func raw(account credentials.Account) (credentials.Credential, bool) {
 	if found, ok := account.Lookup(providerconfig.APIKeyField); ok {
 		if supported, _ := Supported(found.APIKey); supported {
@@ -184,7 +184,7 @@ func raw(account credentials.Account) (credentials.Credential, bool) {
 	return credentials.Credential{}, false
 }
 
-// Whether the profile chose Copilot, so its GitHub token may be sent to GitHub's exchange; a kind looked for without a provider isn't
+// Whether the profile chose Copilot, so its GitHub token may be sent to GitHub's exchange. A kind looked for without a provider isn't
 func chosen(account credentials.Account) bool {
 	return account.Provider.Settings.Prefix() != ""
 }
@@ -200,7 +200,7 @@ func Headers() map[string]string {
 		"Openai-Intent": "conversation-edits", "x-initiator": "agent"}
 }
 
-// Copilot API token of the account's GitHub token while an exchange of it is fresh, else the GitHub token itself until one is
+// Copilot API token of the account's GitHub token while an exchange of it is fresh, otherwise the GitHub token itself until one is
 func (s *source) Credential(account credentials.Account) (credentials.Credential, bool) {
 	if account.Spec() != githubcopilotconfig.CopilotName {
 		return credentials.Credential{}, false
@@ -219,7 +219,7 @@ func (s *source) Credential(account credentials.Account) (credentials.Credential
 	return found, true
 }
 
-// Exchange of the GitHub token of the name kept in memory, else in the cache of its profile, while fresh
+// Exchange of the GitHub token of the name kept in memory, otherwise in the cache of its profile, while fresh
 func (s *source) cached(id string) (exchanged, bool) {
 	s.mu.Lock()
 	token, ok := s.tokens[id]
@@ -260,8 +260,8 @@ func (s *source) load(profile string) map[string]exchanged {
 	return stored
 }
 
-// Keeps the exchange of the name in the cache of its profile, dropping the expired ones, or forgets it for no token; under a lock beside the
-// file, so two processes keeping theirs at once never lose one
+// Keeps the exchange of the name in the cache of its profile, dropping the expired ones, or forgets it for no token. Under a lock beside
+// the file, so two processes keeping theirs at once never lose one
 func (s *source) save(id string, token exchanged) {
 	profile, hash, _ := strings.Cut(id, "/")
 	file := s.file(profile)
@@ -305,7 +305,7 @@ func (s *source) Due(account credentials.Account) bool {
 	return !fresh
 }
 
-// Exchanges the account's GitHub token for a Copilot API token anew, the one kept forgotten first
+// Exchanges the account's GitHub token for a Copilot API token again, the one kept forgotten first
 func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, error) {
 	if account.Spec() != githubcopilotconfig.CopilotName || !chosen(account) {
 		return false, nil
@@ -363,7 +363,7 @@ func (s *source) Stale(account credentials.Account, failure *provider.APIError) 
 	return false
 }
 
-// One exchange of the GitHub token through the proxy of the environment, tried three times unless GitHub refuses it; a failure isn't
+// One exchange of the GitHub token through the proxy of the environment, tried three times unless GitHub refuses it. A failure isn't
 // tried again for a while
 func (s *source) exchange(ctx context.Context, env httpx.Env, githubToken, key string) (exchanged, error) {
 	s.mu.Lock()
@@ -432,7 +432,7 @@ func once(ctx context.Context, env httpx.Env, githubToken string) (exchanged, in
 	return token, reply.Status, nil
 }
 
-// Address of the account's Copilot API from the proxy-ep field of the token, proxy made api; empty when it names none
+// Address of the account's Copilot API from the proxy-ep field of the token, proxy made api. Empty when it names none
 func account(token string) string {
 	match := proxyEndpoint.FindStringSubmatch(token)
 	if match == nil {

@@ -33,16 +33,16 @@ const blockedExit = "blocked_by_plugin_pre_llm_call"
 // What the hook points of a turn know of it, carried on the turn's context
 type turning struct {
 	hooks.Turn
-	// What the person sent, as the hooks read it
+	// What the user sent, as the hooks read it
 	message string
 	// Model calls of the turn so far, and the id of the last
 	calls   int
 	request string
 	// The turn's replies are held back from the screen until the transform_llm_output hooks rewrote them
 	held bool
-	// Why the turn ended where it ended on its own terms, such as at the step limit; empty for an answer, a failure or a stop
+	// Why the turn ended where it ended on its own terms, such as at the step limit. Empty for an answer, a failure or a stop
 	exit string
-	// Reply the turn ended with as the person was shown it, empty when it ended with none
+	// Reply the turn ended with as the user was shown it, empty when it ended with none
 	final string
 	// Why the model stopped its last reply
 	finish string
@@ -77,7 +77,7 @@ func (th *turning) bind(ctx context.Context) context.Context {
 	return context.WithValue(hooks.WithTurn(ctx, turn), turningKey{}, th)
 }
 
-// Runs the pre_llm_call hooks on the person's message: why the first that refused it did, and the context the others give the turn
+// Runs the pre_llm_call hooks on the user's message: why the first that refused it did, and the context the others give the turn
 func (a *Agent) preLLM(ctx context.Context, r *run, settings *config.Config, th *turning, history []*sessionsv1.Message, model string) (string, string) {
 	if !a.hooks.Has(settings, hooks.PreLLMCall) {
 		return "", ""
@@ -103,8 +103,8 @@ func (a *Agent) Hears(chats *gateway.Registry) {
 	a.chats = chats
 }
 
-// Puts the reply a turn ends with as the person is shown it: what the transform_llm_output hooks make of it, the model's own words kept
-// for the model; the withheld notice in place of a held reply whose hooks all failed
+// Puts the reply a turn ends with as the user is shown it: what the transform_llm_output hooks make of it, the model's own words kept
+// for the model. The withheld notice in place of a held reply whose hooks all failed
 func (a *Agent) transform(ctx context.Context, settings *config.Config, message *sessionsv1.Message) {
 	th := turningOf(ctx)
 	text := message.GetText()
@@ -122,7 +122,7 @@ func (a *Agent) transform(ctx context.Context, settings *config.Config, message 
 	th.final = message.GetText()
 }
 
-// Appends the reply the turn ends with, as the person is shown it
+// Appends the reply the turn ends with, as the user is shown it
 func (a *Agent) answer(ctx context.Context, store sessions.Store, r *run, settings *config.Config, message *sessionsv1.Message) error {
 	a.transform(ctx, settings, message)
 	a.footed(ctx, r, settings, message)
@@ -184,24 +184,24 @@ func (a *Agent) keepTrajectory(ctx context.Context, r *run, settings *config.Con
 	id := r.sessionID()
 	store, err := a.store()
 	if err != nil {
-		log.Warn().Str("session", id).Err(err).Msg("The trajectory of the session could not be saved")
+		log.Warn().Str("session", id).Err(err).Msg("The session's trajectory could not be saved")
 		return
 	}
 	transcripts, err := store.Export(ctx, &sessionsv1.ExportRequest{Filter: &sessionsv1.Filter{Profile: settings.Profile(), Ids: []string{id},
 		IncludeHidden: true}})
 	if err != nil || len(transcripts) == 0 {
-		log.Warn().Str("session", id).Err(err).Msg("The trajectory of the session could not be saved")
+		log.Warn().Str("session", id).Err(err).Msg("The session's trajectory could not be saved")
 		return
 	}
 	transcript := transcripts[0]
 	if err := a.trajectories.Turn(settings, transcript, export.Tools(a.tools, settings, transcript), cmp.Or(model, transcript.GetSession().GetModel()),
 		completed); err != nil {
-		log.Warn().Str("session", id).Err(err).Msg("The trajectory of the session could not be saved")
+		log.Warn().Str("session", id).Err(err).Msg("The session's trajectory could not be saved")
 	}
 }
 
-// Why a turn that failed ended, in the words on_session_end tells it: a model request that got no answer however often it was sent, else a
-// failure of the turn's own work after the turn's last model call, its first 80 characters
+// Why a turn that failed ended, in the words on_session_end tells it: a model request that got no answer however often it was sent,
+// otherwise a failure of the turn's own work after the turn's last model call, its first 80 characters
 func failedExit(err error, calls int) string {
 	if _, ok := errors.AsType[*provider.APIError](err); ok {
 		return "all_retries_exhausted_no_response"
@@ -318,7 +318,7 @@ func (a *Agent) requestFailed(ctx context.Context, settings *config.Config, th *
 }
 
 // What hands each failure of the request to the transform_api_error_classification hooks as the wire classifies it, their verdict laid
-// over the wire's; nil when none is set
+// over the wire's. nil when none is set
 func (a *Agent) classifier(ctx context.Context, settings *config.Config, route provider.Route, request *provider.Request) func(*provider.APIError) {
 	if !a.hooks.Has(settings, hooks.TransformAPIErrorClassification) {
 		return nil
@@ -410,7 +410,7 @@ func (a *Agent) stored(ctx context.Context, id string) (*sessionsv1.Session, *co
 	return session, a.config.In(session.GetProfile()).With(sessions.OverridesOf(session).Layer()), nil
 }
 
-// Runs the session's on_session_finalize hooks once, as it ends for good: what they have to tell the person. A session left for a new
+// Runs the session's on_session_finalize hooks once, as it ends for good: what they have to tell the user. A session left for a new
 // one names both
 func (a *Agent) endSession(ctx context.Context, id, reason, replaced string) []string {
 	a.mu.Lock()
@@ -437,7 +437,7 @@ func (a *Agent) finalized(ctx context.Context, id, reason, replaced string) []st
 	return a.hooks.Finalize(ctx, settings, event)
 }
 
-// Ends the sessions as their hooks know it, such as those of an app that exits: what the hooks have to tell the person
+// Ends the sessions as their hooks know it, such as those of an app that exits: what the hooks have to tell the user
 func (a *Agent) Finalize(ctx context.Context, ids []string, reason string) []string {
 	var out []string
 	for _, id := range ids {
@@ -446,7 +446,7 @@ func (a *Agent) Finalize(ctx context.Context, ids []string, reason string) []str
 	return out
 }
 
-// Logs what the hooks of a session that ended with nobody watching had to tell the person
+// Logs what the hooks of a session that ended with nobody watching had to tell the user
 func unheard(id string, messages []string) {
 	for _, message := range messages {
 		log.Info().Str("session", id).Msg("Session end message: " + message)

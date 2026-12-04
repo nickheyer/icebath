@@ -120,7 +120,7 @@ func (r *registrant) allowed(env *tools.Env) []string {
 	return out
 }
 
-// Schema listing the tools a script of the session may import, with the limits and the folder of its profile; every tool and the defaults
+// Schema listing the tools a script of the session may import, with the limits and the folder of its profile. Every tool and the defaults
 // with no session
 func (r *registrant) schema(env *tools.Env) map[string]any {
 	cfg, set := r.config, sandboxTools
@@ -171,7 +171,7 @@ func (r *registrant) schema(env *tools.Env) map[string]any {
 	})
 }
 
-// Limit of a run as the schema says it: whole minutes as a 5-minute one, else seconds
+// Limit of a run as the schema says it: whole minutes as a 5-minute one, otherwise seconds
 func limit(length time.Duration) string {
 	seconds := int(length.Round(time.Second) / time.Second)
 	if seconds > 0 && seconds%60 == 0 {

@@ -33,7 +33,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 }
 
 // Each LM Studio provider of the profile: its server answers with its models, the model of new sessions is one it has and the context
-// asked fits it; what it holds loaded now, said beside
+// asked fits it. What it holds loaded now, said beside
 func (c checks) server(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	keyed, primary, hasPrimary := c.providers.Primary()
 	var out []doctor.Finding

@@ -19,7 +19,7 @@ import (
 )
 
 // The list of the rooms in its dialog: each room with its members and how its work stands at a glance, read again every two seconds while
-// it is the view on top; enter opens the room in a window of its own
+// it is the view on top. Enter opens the room in a window of its own
 type lobby struct {
 	d    *desk
 	hub  *cards.Hub
@@ -67,7 +67,7 @@ func (t *table) of(gen int, look theme.ID, build func() [][]string) [][]string {
 	return rows
 }
 
-// Opens the list of the rooms. Words after /rooms run as its command does and show what they answered on a page over the list; open and a
+// Opens the list of the rooms. Words after /rooms run as its command does and show what they answered on a page over the list. Open and a
 // room, by its id or by the name of one live room, opens that room
 func (d *desk) lobby(argument string) tea.Cmd {
 	l := &lobby{d: d, chat: front(d.kit)}
@@ -263,7 +263,7 @@ func (l *lobby) load(then func() tea.Cmd) tea.Cmd {
 // Reads the rooms again after a change, the list saying nothing of it beyond what the change said
 func (l *lobby) reload() tea.Cmd { return l.load(nil) }
 
-// Reads the rooms again as the person asked, saying so along the bottom until the newest read asked answers
+// Reads the rooms again as the user asked, saying so along the bottom until the newest read asked answers
 func (l *lobby) reread() tea.Cmd {
 	l.hub.Busy("Reading the rooms...")
 	asked := 0
@@ -323,7 +323,7 @@ func (l *lobby) made() [][]string {
 	return rows
 }
 
-// Mark of how the work of a room stands: warm for a room that waits on the person or holds up, bad for a stalled one, cool for one at
+// Mark of how the work of a room stands: warm for a room that waits on the user or holds up, bad for a stalled one, cool for one at
 // work, dim for one at rest or disbanded
 func (l *lobby) mark(found *roomsv1.Room) string {
 	t := l.d.kit.Env.Theme
@@ -363,7 +363,7 @@ func (l *lobby) detail(found *roomsv1.Room) []string {
 		lines = append(lines, field("Member", line))
 	}
 	if found.GetReplica() {
-		copied := "A copy of a room of " + cmp.Or(found.GetHome(), found.GetAuthority())
+		copied := "A copy from " + cmp.Or(found.GetHome(), found.GetAuthority())
 		if since := ago(found.GetSynced()); since != "" {
 			copied += ", synced " + since + " ago"
 		}
@@ -423,8 +423,8 @@ func (l *lobby) intro() []string {
 	}
 	t := l.d.kit.Env.Theme
 	lines := []string{render.Dim("A discussion pauses after "+strs.Count(int(caps.GetMaxRounds()), "round")+" or "+
-		strs.Count(int(caps.GetMaxMessages()), "reply")+", and Continue lets it go on as long again, "+
-		strs.Count(int(caps.GetMaxContinues()), "time")+" at most.", t)}
+		strs.Count(int(caps.GetMaxMessages()), "reply")+", and Continue extends it by the same amount, up to "+
+		strs.Count(int(caps.GetMaxContinues()), "time")+".", t)}
 	if least, seatable := int(caps.GetLeastMembers()), len(caps.GetProfiles()); seatable < least {
 		lines = append(lines, render.Warm(seats(least, seatable), t))
 	}
@@ -434,7 +434,7 @@ func (l *lobby) intro() []string {
 // Why no room can be made while fewer profiles may be seated than a room takes
 func seats(least, seatable int) string {
 	return "A room seats at least " + strs.Count(least, "profile") + ", and " + strs.Agreeing(seatable, "profile", "is", "are") +
-		" there to seat. Make another with /profiles, let more be seated in /settings, or add a peer in /peers to seat profiles of " +
+		" available. Create another with /profiles, allow more profiles in /settings, or add a peer in /peers to seat profiles from " +
 		"another icebath."
 }
 
@@ -443,7 +443,7 @@ func (l *lobby) banner() string {
 	if l.err == nil || len(l.rooms) == 0 {
 		return ""
 	}
-	return render.Warm("The rooms could not be read again, so the list shows them as they were. "+strs.Full(tui.Reason(l.err)),
+	return render.Warm("The rooms could not be refreshed, so the list shows their last known state. "+strs.Full(tui.Reason(l.err)),
 		l.d.kit.Env.Theme)
 }
 
@@ -477,7 +477,7 @@ func (l *lobby) hints(i int) []wm.Hint {
 		{Action: "hub.remove", Label: "disband"}}, list...)
 }
 
-// Opens the room the words name: by its id, else the one live room of that name; one the list does not show is looked up by its id, a
+// Opens the room the words name: by its id, otherwise the one live room of that name. One the list does not show is looked up by its id, a
 // disbanded room whose log is kept among them
 func (l *lobby) find(words string) tea.Cmd {
 	var named []*roomsv1.Room

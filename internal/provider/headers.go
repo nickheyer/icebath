@@ -17,12 +17,12 @@ import (
 
 // A header a kind's providers send from a variable or a setting of the provider, such as OpenAI-Project from OPENAI_PROJECT_ID
 type HeaderSource struct {
-	// Header it is sent as; empty for a variable that holds headers, one Name: Value a line, as ANTHROPIC_CUSTOM_HEADERS does
+	// Header it is sent as. Empty for a variable that holds headers, one Name: Value a line, as ANTHROPIC_CUSTOM_HEADERS does
 	Header string
 	// Variable it is read from, and the provider's setting read before it, empty for none
 	Variable, Setting string
-	// Hosts a value of the variable is sent to, such as api.openai.com, every host of the provider when empty; a value of the provider's own
-	// setting goes wherever the provider sends, as the person said so
+	// Hosts a value of the variable is sent to, such as api.openai.com, every host of the provider when empty. A value of the provider's
+	// own setting goes wherever the provider sends, as the user said so
 	Hosts []string
 }
 
@@ -31,7 +31,7 @@ type Added struct {
 	Name, Value string
 	// Where it was read: a variable, or a setting of the provider by its title
 	From string
-	// The administrator set it, so no setting of the person's replaces it
+	// The administrator set it, so no setting of the user's replaces it
 	Managed bool
 }
 
@@ -80,21 +80,21 @@ func Controlled(name string, keyed bool) bool {
 	return controlled[lower] || keyed && credentialHeaders[lower]
 }
 
-// Why an added header of the name is left out, as a sentence naming where it came from; empty for one that is kept
+// Why an added header of the name is left out, as a sentence naming where it came from. Empty for one that is kept
 func refusal(name, from string, keyed bool) string {
 	lower := strings.ToLower(strings.TrimSpace(name))
 	switch {
 	case lower == "anthropic-version":
-		return name + " from " + from + " is left out, because icebath sends the version of the API it speaks."
+		return name + " from " + from + " is left out because icebath sets the API version itself."
 	case lower == "accept":
-		return name + " from " + from + " is left out, because icebath says itself what answer it reads, a stream or a whole reply."
+		return name + " from " + from + " is left out because icebath sets the response format itself."
 	case strings.HasPrefix(lower, "x-amz-"):
-		return name + " from " + from + " is left out, because it is part of the AWS signature icebath makes of each request."
+		return name + " from " + from + " is left out because it is part of icebath's AWS request signature."
 	case controlled[lower]:
-		return name + " from " + from + " is left out, because icebath sets it from the body and the connection of each request."
+		return name + " from " + from + " is left out because icebath sets it from each request's body and connection."
 	case keyed && credentialHeaders[lower]:
-		return name + " from " + from + " is left out, because it carries the key of the provider's account, which icebath sends itself. " +
-			"Remove the account's key if the provider should sign in with this header alone."
+		return name + " from " + from + " is left out because it carries the provider account's key, which icebath sends itself. " +
+			"Remove the account's key if the provider should sign in with only this header."
 	}
 	return ""
 }
@@ -104,7 +104,7 @@ func tokenByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0
 }
 
-// Why a header of the name and value can't be sent, as a sentence naming it by where it is, without its value; empty when it can. A value
+// Why a header of the name and value can't be sent, as a sentence naming it by where it is, without its value. Empty when it can. A value
 // holds no line break, NUL or character above U+00FF, which a header can't carry
 func malformed(name, value, where string) string {
 	if name == "" {
@@ -112,12 +112,12 @@ func malformed(name, value, where string) string {
 	}
 	for i := 0; i < len(name); i++ {
 		if !tokenByte(name[i]) {
-			return fmt.Sprintf("The name of %s holds a character a header name can't, at position %d.", where, i+1)
+			return fmt.Sprintf("The name for %s has an invalid header name character at position %d.", where, i+1)
 		}
 	}
 	for i, r := range []rune(value) {
 		if r == '\r' || r == '\n' || r == 0 || r > 0xFF || r < 0x20 && r != '\t' || r == 0x7F {
-			return fmt.Sprintf("The value of %s holds a character a header can't carry, such as a line break or a curly quote, at position %d.",
+			return fmt.Sprintf("The value for %s has a character that is not allowed in a header, such as a line break or a curly quote, at position %d.",
 				where, i+1)
 		}
 	}
@@ -145,8 +145,8 @@ func Lines(text, variable string) ([][2]string, error) {
 		where := fmt.Sprintf("header %d of %d in %s", n, count, variable)
 		name, value, found := strings.Cut(line, ":")
 		if !found {
-			return nil, fmt.Errorf("Header %d of %d in %s has no colon, so it names no header. Write each header as Name: Value on a line of its "+
-				"own.", n, count, variable)
+			return nil, fmt.Errorf("Header %d of %d in %s has no colon. Write each header as Name: Value on a separate "+
+				"line.", n, count, variable)
 		}
 		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
 		if why := malformed(name, value, where); why != "" {
@@ -167,12 +167,12 @@ func (s Spec) settingTitle(key string) string {
 	return key
 }
 
-// Whether the base address is one of the hosts, or under one of them; every address when there are none
+// Whether the base address is one of the hosts, or under one of them. Every address when there are none
 func reaches(hosts []string, base string) bool {
 	return len(hosts) == 0 || slices.ContainsFunc(hosts, func(host string) bool { return BaseHostMatches(base, host) })
 }
 
-// Headers the sources give a provider with the settings, whose requests go to the base address: each from the provider's setting, else
+// Headers the sources give a provider with the settings, whose requests go to the base address: each from the provider's setting, otherwise
 // from its variable where the base address is one of its hosts, and the variables left unsent for an address that is not, in sentences;
 // an error in words for one that can't be sent
 func (s Spec) sourced(settings config.View, base string) ([]Added, []string, error) {
@@ -182,7 +182,7 @@ func (s Spec) sourced(settings config.View, base string) ([]Added, []string, err
 		value, from, managed := "", "", false
 		if source.Setting != "" {
 			if v := strings.TrimSpace(settings.GetString(source.Setting)); v != "" {
-				value, from = v, s.settingTitle(source.Setting)+" of the provider"
+				value, from = v, "the provider's "+s.settingTitle(source.Setting)+" setting"
 			}
 		}
 		if value == "" && source.Variable != "" {
@@ -190,7 +190,7 @@ func (s Spec) sourced(settings config.View, base string) ([]Added, []string, err
 				if reaches(source.Hosts, base) {
 					value, from, managed = v, source.Variable, settings.EnvOrigin(source.Variable) != ""
 				} else {
-					unsent = append(unsent, fmt.Sprintf("%s is not sent to %s, which is not %s. Set %s of the provider to send it there.",
+					unsent = append(unsent, fmt.Sprintf("%s is not sent to %s, which is not %s. Set the provider's %s setting to send it there.",
 						source.Variable, cmp.Or(BaseHost(base), base), strings.Join(source.Hosts, " or "), s.settingTitle(source.Setting)))
 				}
 			}
@@ -217,7 +217,7 @@ func (s Spec) sourced(settings config.View, base string) ([]Added, []string, err
 	return out, unsent, nil
 }
 
-// A table of names and values of a provider's setting, read in the order of its names; an error in words for a name or value that can't
+// A table of names and values of a provider's setting, read in the order of its names. An error in words for a name or value that can't
 // be sent, which names the setting and the entry, never the value
 func entries(settings config.View, key, title string, header bool) ([]Added, error) {
 	values, _ := settings.Get(key).(map[string]any)
@@ -228,22 +228,22 @@ func entries(settings config.View, key, title string, header bool) ([]Added, err
 		}
 		value := cast.ToString(values[name])
 		if header {
-			if why := malformed(strings.TrimSpace(name), value, "the header "+name+" of "+title); why != "" {
+			if why := malformed(strings.TrimSpace(name), value, "the header "+name+" in "+title); why != "" {
 				return nil, fmt.Errorf("%s Correct it in /providers.", why)
 			}
 		} else if strings.TrimSpace(name) == "" {
-			return nil, fmt.Errorf("A parameter of %s has no name. Correct it in /providers.", title)
+			return nil, fmt.Errorf("A parameter in %s has no name. Correct it in /providers.", title)
 		}
 		out = append(out, Added{Name: strings.TrimSpace(name), Value: value, From: title})
 	}
 	return out, nil
 }
 
-// What a provider of the kind with the settings adds to every request to the base address: the kind's sourced headers, such as OpenAI-Project
-// from OPENAI_PROJECT_ID for OpenAI's own host, then the provider's own Headers over them, those the administrator set over everything;
-// and the provider's Query parameters. Headers icebath controls are left out, and those carrying a credential when the request has one of
-// its own (keyed); query parameters are left out of requests AWS signs (signed), as one added after the signature breaks it. Each left out is
-// said in a sentence; an error in words for a header or parameter that can't be sent, which no request is sent with
+// What a provider of the kind with the settings adds to every request to the base address: the kind's sourced headers, such as
+// OpenAI-Project from OPENAI_PROJECT_ID for OpenAI's own host, then the provider's own Headers over them, those the administrator set over
+// everything; and the provider's Query parameters. Headers icebath controls are left out, and those carrying a credential when the request
+// has one of its own (keyed). Query parameters are left out of requests AWS signs (signed), as one added after the signature breaks it.
+// Each left out is said in a sentence. An error in words for a header or parameter that can't be sent, which no request is sent with
 func (s Spec) Additional(settings config.View, base string, keyed, signed bool) (Additions, error) {
 	var out Additions
 	sourced, unsent, err := s.sourced(settings, base)
@@ -251,7 +251,7 @@ func (s Spec) Additional(settings config.View, base string, keyed, signed bool) 
 		return out, err
 	}
 	out.Unsent = unsent
-	own, err := entries(settings, providerconfig.ExtraHeaders, "Headers of the provider", true)
+	own, err := entries(settings, providerconfig.ExtraHeaders, "the provider's Headers setting", true)
 	if err != nil {
 		return out, err
 	}
@@ -261,7 +261,7 @@ func (s Spec) Additional(settings config.View, base string, keyed, signed bool) 
 	put := func(added Added) {
 		key := strings.ToLower(added.Name)
 		if prior, ok := merged[key]; ok && prior.Managed && !added.Managed {
-			out.Refused = append(out.Refused, added.Name+" from "+added.From+" is left out, because your administrator sets it.")
+			out.Refused = append(out.Refused, added.Name+" from "+added.From+" is left out because your administrator sets it.")
 			return
 		}
 		if _, ok := merged[key]; !ok {
@@ -279,12 +279,12 @@ func (s Spec) Additional(settings config.View, base string, keyed, signed bool) 
 	for _, key := range order {
 		out.Headers = append(out.Headers, merged[key])
 	}
-	query, err := entries(settings, providerconfig.ExtraQuery, "Query of the provider", false)
+	query, err := entries(settings, providerconfig.ExtraQuery, "the provider's Query parameters setting", false)
 	if err != nil {
 		return out, err
 	}
 	if signed && len(query) > 0 {
-		out.Refused = append(out.Refused, "The query parameters of the provider are left out, because AWS signs each of its requests and a "+
+		out.Refused = append(out.Refused, "The provider's query parameters are left out because AWS signs each request, and a "+
 			"parameter added after the signature would break it.")
 		return out, nil
 	}
@@ -294,7 +294,7 @@ func (s Spec) Additional(settings config.View, base string, keyed, signed bool) 
 
 // Query parameters of a provider's settings, none while one of them has no name, which refuses its routes in words
 func QueryOf(settings config.View) url.Values {
-	query, err := entries(settings, providerconfig.ExtraQuery, "Query of the provider", false)
+	query, err := entries(settings, providerconfig.ExtraQuery, "the provider's Query parameters setting", false)
 	if err != nil {
 		return nil
 	}
@@ -319,7 +319,7 @@ func Queried(address string, query url.Values) string {
 	return parsed.String()
 }
 
-// Header names of the additions as a line a person reads, each with where it came from; empty for none
+// Header names of the additions as a line a user reads, each with where it came from. Empty for none
 func (a Additions) Shown() string {
 	var parts []string
 	for _, added := range a.Headers {

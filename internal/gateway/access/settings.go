@@ -122,7 +122,7 @@ func where(key func(name string) string, env func(name string) []string, shape S
 		{Key: key(accessconfig.AllowedChats), Title: "Allowed chats", About: "Restrict group replies to these chats.",
 			Help: "Enter chat IDs or names. This does not affect direct messages.", Default: []string{},
 			Empty: true, Split: config.SplitCommas, Entry: chat, Env: env("ALLOWED_CHATS")},
-		{Key: key(accessconfig.IgnoredChats), Title: "Ignored chats", About: "Chats the bot ignores.",
+		{Key: key(accessconfig.IgnoredChats), Title: "Ignored chats", About: "Chats where the bot stays silent.",
 			Help: "Enter chat IDs or names.", Default: []string{}, Split: config.SplitCommas, Entry: chat, Env: env("IGNORED_CHATS")},
 		{Key: key(accessconfig.AllowedTopics), Title: "Allowed topics", About: "Restrict replies to these topics or threads.",
 			Help: "Enter topic IDs or chat:topic pairs, such as -100123:7.", Default: []string{},
@@ -213,9 +213,9 @@ func rules(shape Shape, id string) []config.Setting {
 			Picks: providerconfig.PickModel},
 		{Key: accessconfig.RuleSilence, Title: "Optional replies", About: "When the agent can choose not to reply.",
 			Help: "The agent receives this instruction. If it chooses not to reply, nothing is posted.", Default: accessconfig.Unnamed, Options: config.Options(
-				config.Option{Value: accessconfig.Unnamed, Title: "Without mentions", About: "Only messages that do not mention the bot"},
+				config.Option{Value: accessconfig.Unnamed, Title: "Unmentioned", About: "Only messages that do not mention the bot"},
 				config.Option{Value: accessconfig.May, Title: "Allowed", About: "The agent can skip any reply"},
-				config.Option{Value: accessconfig.MayNot, Title: "Not allowed", About: "Reply to every message the agent reads"},
+				config.Option{Value: accessconfig.MayNot, Title: "Blocked", About: "Reply to every message the agent reads"},
 			)},
 	}
 	if shape.Groups && !shape.Trusted {

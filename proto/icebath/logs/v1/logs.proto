@@ -8,14 +8,14 @@ service LogsService {
   // The logs of the profile: those of icebath, each read from the files of the profile and of the icebath folder as one, the crash reports,
   // and every log a feature keeps, each with how much it holds and when it was written
   rpc Files(FilesRequest) returns (FilesResponse);
-  // The last records of a log that pass the filter, as many as asked for, and where following it goes on from; or those of the log and
+  // The last records of a log that pass the filter, as many as asked for, and where following it goes on from. Or those of the log and
   // filter the words of /logs ask for, answered with what the words came to
   rpc Read(ReadRequest) returns (ReadResponse);
   // The records written to a log from where a read left it that pass the filter, as they are written
   rpc Follow(FollowRequest) returns (stream FollowResponse);
 }
 
-// A log a person reads
+// A log a user reads
 message File {
   // What a read names it by, such as icebath, errors or tool_calls
   string name = 1;
@@ -33,7 +33,7 @@ message File {
 
 // Which records of a log are read
 message Filter {
-  // Least level a record has: debug, info, warn or error; any when empty
+  // Least level a record has: debug, info, warn or error. Any when empty
   string level = 1;
   // Part of icebath the records are of, such as gateway or telegram, or a folder of the code they were written from
   string component = 2;
@@ -45,11 +45,11 @@ message Filter {
   string search = 5;
 }
 
-// One record of a log as a person reads it
+// One record of a log as a user reads it
 message Record {
   // Unset for a line that says no time
   google.protobuf.Timestamp time = 1;
-  // trace, debug, info, warn, error, fatal or panic; empty for a line that says none
+  // trace, debug, info, warn, error, fatal or panic. Empty for a line that says none
   string level = 2;
   string message = 3;
   // Place in the code it was written from, and the part of icebath that is
@@ -61,7 +61,7 @@ message Record {
   repeated Field fields = 8;
   // The lines as the file holds them
   string text = 9;
-  // The record as a line a person reads
+  // The record as a line a user reads
   string line = 10;
 }
 
@@ -113,7 +113,7 @@ message FollowRequest {
   string profile = 1;
   string file = 2;
   Filter filter = 3;
-  // Where each of its files is followed from, as a read gave them; the ends of the files when empty
+  // Where each of its files is followed from, as a read gave them. The ends of the files when empty
   repeated int64 offsets = 4;
 }
 

@@ -71,7 +71,7 @@ func scan(src string, opts Options) ([]chunk, error) {
 			return nil, fmt.Errorf("chat: line %d opens %s and never closes it", line, open)
 		}
 		body := rest[:end]
-		// A block or comment tag ends with +, - or neither before its delimiter; a variable tag with - or neither, a + before its }}
+		// A block or comment tag ends with +, - or neither before its delimiter. A variable tag with - or neither, a + before its }}
 		// being part of its expression
 		if n := len(body); n > 0 && (body[n-1] == '-' || body[n-1] == '+' && kind != 'v') {
 			c.right, body = body[n-1], body[:n-1]
@@ -181,7 +181,7 @@ func rawEnd(src string) (chunk, int, string, error) {
 //   - a - inside a tag's opening strips all whitespace before it, and inside its closing all whitespace after it;
 //   - lstrip_blocks strips the whitespace before a block or comment tag, unless + opens it, when nothing but whitespace stands between it
 //     and the start of its line;
-//   - trim_blocks takes the newline right after a block or comment tag's %} or #}, unless + closes it, and after an endraw; never after
+//   - trim_blocks takes the newline right after a block or comment tag's %} or #}, unless + closes it, and after an endraw. Never after
 //     the tag opening a raw block, nor after a variable tag.
 //
 // A line starts at the start of the template, after a newline in the text, and where the tag before took a newline with it, as
@@ -284,13 +284,13 @@ func lexExpr(s string) ([]token, error) {
 			if isFloat {
 				f, err := strconv.ParseFloat(literal, 64)
 				if err != nil {
-					return nil, fmt.Errorf("chat: the number %s does not read", literal)
+					return nil, fmt.Errorf("chat: %s is not a valid number", literal)
 				}
 				out = append(out, token{kind: 'f', text: literal, flt: f})
 			} else {
 				n, err := strconv.ParseInt(literal, 10, 64)
 				if err != nil {
-					return nil, fmt.Errorf("chat: the number %s does not read", literal)
+					return nil, fmt.Errorf("chat: %s is not a valid number", literal)
 				}
 				out = append(out, token{kind: 'i', text: literal, num: n})
 			}
@@ -311,7 +311,7 @@ func lexExpr(s string) ([]token, error) {
 				}
 			}
 			if matched == "" {
-				return nil, fmt.Errorf("chat: %q is no part of an expression", r)
+				return nil, fmt.Errorf("chat: unexpected %q in an expression", r)
 			}
 			out = append(out, token{kind: 'o', text: matched})
 			i += len(matched)
@@ -363,7 +363,7 @@ func readString(s string) (string, int, error) {
 			}
 			code, err := strconv.ParseUint(s[i:i+n], 16, 32)
 			if err != nil {
-				return "", 0, fmt.Errorf("chat: the escape \\%c%s does not read", e, s[i:i+n])
+				return "", 0, fmt.Errorf("chat: \\%c%s is not a valid escape", e, s[i:i+n])
 			}
 			b.WriteRune(rune(code))
 			i += n

@@ -35,7 +35,7 @@ func (v views) Views() []toolsapp.View {
 	}
 }
 
-// The step the code says it takes in the comment it starts with, which the model writes for the person; empty for code that starts with
+// The step the code says it takes in the comment it starts with, which the model writes for the user. Empty for code that starts with
 // none
 func execLine(call toolsapp.Call) string {
 	var args struct {
@@ -103,7 +103,7 @@ func stopped(r ran) string {
 	return strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), browsertools.Exec+": ")
 }
 
-// The reply the browser sent, base64 in it said by its size; a screenshot drawn in its place
+// The reply the browser sent, base64 in it said by its size. A screenshot drawn in its place
 func (v views) cdpResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Method string `json:"method"`
@@ -192,7 +192,7 @@ type vaulted struct {
 	} `json:"errors"`
 }
 
-// Site of an origin as a person names it, its host
+// Site of an origin as a user names it, its host
 func site(origin string) string {
 	if _, host, ok := strings.Cut(origin, "://"); ok {
 		return host
@@ -296,11 +296,8 @@ func vaultList(r vaulted, width int, look theme.Theme) *toolsapp.Shown {
 		cells := make([][]string, len(r.Items))
 		for i, item := range r.Items {
 			where := site(item.Origin)
-			switch {
-			case where == "" && item.Available:
+			if where == "" && item.Available {
 				where = render.Dim("Any site", look)
-			case where == "":
-				where = render.Dim("No site", look)
 			}
 			cells[i] = []string{item.Label, strs.Filled(kindWords[item.Kind], strs.Capital(item.Kind)), where, item.Identity}
 		}

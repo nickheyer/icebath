@@ -1,6 +1,6 @@
 // Package hooks runs the user's shell hooks: commands the settings set on the agent's events, and those hook folders with a HOOK.yaml
 // declare, each handed the event as JSON on its standard input and answering with JSON on its standard output, run only once the user
-// allowed it; and posts the events the settings name to outbound webhooks
+// allowed it. And posts the events the settings name to outbound webhooks
 package hooks
 
 import (
@@ -34,7 +34,7 @@ type Registrant struct {
 	profiles map[string]*profile
 	// Posts of events waiting to be delivered
 	outbound *queue
-	// Chat apps, which say where a session talks and who wrote there; nil where none are handed over
+	// Chat apps, which say where a session talks and who wrote there. nil where none are handed over
 	chats *gateway.Registry
 	// Last run and failure of every hook, kept for each profile
 	book *book
@@ -77,7 +77,7 @@ func Register(registry *hooks.Registry, manager *packages.Packages, commands *te
 	return r
 }
 
-// Whether nothing in this icebath fires the point, so a hook set on it never runs; false where no host says what fires the points
+// Whether nothing in this icebath fires the point, so a hook set on it never runs. false where no host says what fires the points
 func (r *Registrant) Unfired(point string) bool {
 	host := r.points.Host()
 	return host != nil && len(host.Fired(point)) == 0
@@ -161,7 +161,7 @@ func (r *Registrant) Configured(cfg *config.Config) []Spec {
 	return specs
 }
 
-// Pairs the profile allowed: those of its allowlist and those a launch allowed that the allowlist could not keep; and whether the
+// Pairs the profile allowed: those of its allowlist and those a launch allowed that the allowlist could not keep. And whether the
 // allowlist could be read
 func (r *Registrant) allowed(cfg *config.Config) (map[pair]bool, bool) {
 	listed, readable := r.allowlist(cfg)
@@ -186,7 +186,7 @@ func (r *Registrant) consented(cfg *config.Config, listed map[pair]bool) map[pai
 }
 
 // Callbacks of the hooks the profile allowed, of its hook folders that run and of its outbound webhooks. A hook's consent comes from the
-// allowlist, a launch's --accept-hooks or the auto accept setting; while the allowlist cannot be read or an entry of the events setting is
+// allowlist, a launch's --accept-hooks or the auto accept setting. While the allowlist cannot be read or an entry of the events setting is
 // malformed, a hook wired before stays wired, so a mistake never disarms a guard
 func (r *Registrant) Hooks(cfg *config.Config) []hooks.Hook {
 	specs, complete := r.configured(cfg)
@@ -261,7 +261,7 @@ func (r *Registrant) autoAccept(cfg *config.Config, spec Spec) {
 }
 
 // Brings the profile's wired hooks in step with those wanted: new ones wired after those there, and with complete those no longer wanted
-// let go; gives the hooks wired now
+// let go. Gives the hooks wired now
 func (r *Registrant) wire(name string, wanted []Spec, complete bool) []Spec {
 	r.mu.Lock()
 	p := r.state(name)

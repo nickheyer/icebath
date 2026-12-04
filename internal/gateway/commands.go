@@ -21,7 +21,7 @@ func (g *Gateway) commanded(ctx context.Context, link *Link, message Message) bo
 	reply, handled := commander.Command(ctx, message)
 	if handled && strings.TrimSpace(reply) != "" {
 		if err := g.reply(ctx, link, message, reply, true); err != nil {
-			link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("The answer to a command of the app could not be posted")
+			link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("The reply to an app command could not be posted")
 		}
 	}
 	return handled

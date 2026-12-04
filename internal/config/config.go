@@ -93,10 +93,10 @@ type Setting struct {
 	NamesOf func(values *Config) []Option
 	// Text that is never shown again once kept
 	Secret bool
-	// Question the settings screen asks before a switch is turned on, for one that does what the person should agree to first, such as
+	// Question the settings screen asks before a switch is turned on, for one that does what the user should agree to first, such as
 	// asking a service whose terms forbid it: what is at stake, ending in a question. Empty for a switch that flips at once
 	Consent string
-	// Kept by icebath itself, and left out of the settings a person goes through
+	// Kept by icebath itself, and left out of the settings a user goes through
 	Internal bool
 	// Changed by few people, and listed behind Advanced on the settings screen
 	Advanced bool
@@ -119,9 +119,9 @@ type Setting struct {
 	Skill string
 	// A field of an entry that the entry is nothing without: its form does not save while the field is empty
 	Need bool
-	// What text must start with, one of them, such as https:// for an address; any text when empty
+	// What text must start with, one of them, such as https:// for an address. Any text when empty
 	Starts []string
-	// Least and most a number may be, no bound when nil; the zero value of an Empty setting is taken whatever they are
+	// Least and most a number may be, no bound when nil. The zero value of an Empty setting is taken whatever they are
 	Least, Most *float64
 	// What one entry of a table holds, nil for a table whose entries are free. On a list whose default is a list of anything, what one
 	// record of the list holds
@@ -132,7 +132,7 @@ type Setting struct {
 	// Kind of thing its value names, by the name a screen registers a picker under: the app asks that screen to show the value and to
 	// change it. Text that is typed when empty, or when no screen registered one
 	Picks string
-	// What its text names on this computer, a file, a folder or a program, written out and checked when a person saves it; nil for text
+	// What its text names on this computer, a file, a folder or a program, written out and checked when a user saves it. nil for text
 	// that names no path. On a list, what each item names
 	Path *Path
 	// A list whose order matters, such as models tried one after another: its items move up and down where it is changed
@@ -208,9 +208,9 @@ type Entry struct {
 	// The names of the entries ignore case, as HTTP headers do: a name is found in any case, and two names that differ only in case are one
 	// entry, kept as it was last written. Every other table keeps two such names as two entries, as variables are
 	IgnoreCase bool
-	// Fields of an entry, each keyed by its name inside the entry; an entry that is one value has a single field with an empty key
+	// Fields of an entry, each keyed by its name inside the entry. An entry that is one value has a single field with an empty key
 	Fields []Setting
-	// The names an entry may have, each with what a person calls it, for a table whose entries are known things such as events: a new
+	// The names an entry may have, each with what a user calls it, for a table whose entries are known things such as events: a new
 	// entry is picked from them and every entry shows by its title. Any name when nil
 	Names func() []Option
 }
@@ -592,7 +592,7 @@ func (s Setting) checked(value any, written bool) (any, error) {
 				return nil, fmt.Errorf("%s must be a list of text.", s.Title)
 			}
 			if !s.option(text) && !(written && Referencing(text)) {
-				return nil, fmt.Errorf("%s can only hold: %s.", s.Title, s.allowed())
+				return nil, fmt.Errorf("%s must be one of: %s.", s.Title, s.allowed())
 			}
 			if !slices.Contains(list, text) {
 				list = append(list, text)
@@ -710,7 +710,7 @@ type core struct {
 	profiles map[string]layer
 	// Variables profiles read beyond their .env and this process's, nil reading those alone
 	environment Environment
-	// .env of each profile read so far, by path; what each has beside it, by name; the administrator's .env as loaded
+	// .env of each profile read so far, by path. What each has beside it, by name. The administrator's .env as loaded
 	envMu    sync.Mutex
 	dotenvs  map[string]envFile
 	layers   map[string]envLayers
@@ -722,13 +722,13 @@ type core struct {
 	admin   map[string]adminFile
 	// Remote Config of the profiles whose settings its plane holds
 	plane *remote.Backend
-	// Notices given, each told once, and what tells the person of a settings file that does not read, nil for the terminal
+	// Notices given, each told once, and what tells the user of a settings file that does not read, nil for the terminal
 	toldMu sync.Mutex
 	told   map[string]bool
 	teller func(text string)
 	// Names of the variables that start a program of icebath's, which the .env writer refuses, nil before the provider host tells them
 	launching func() []string
-	// Owners of the keys under each prefix, which take the writes a person asks for of them
+	// Owners of the keys under each prefix, which take the writes a user asks for of them
 	guardMu sync.RWMutex
 	guards  map[string]Guard
 	// What follows the settings, and the one look a second that serves them all (follow.go)
@@ -760,10 +760,10 @@ type Config struct {
 	// Handed to sections that come and go as they are made: the keys read through it are planned with the fixed sections alone, since
 	// planning one with those that come and go would make them again
 	making bool
-	// Sections every key of one reading is found in, nil for settings that find them anew for each key: see Reading
+	// Sections every key of one reading is found in, nil for settings that find them again for each key: see Reading
 	look *finder
 	// Sections of the reading these settings were handed to the makers of, which keys read through them are found in once all are made
-	// rather than made again; nil for settings handed to no reading's makers
+	// rather than made again. nil for settings handed to no reading's makers
 	handed *handed
 	// Writes made as one with these settings, nil for writes made each on its own (batch.go)
 	batch *batch
@@ -771,11 +771,11 @@ type Config struct {
 
 // The same settings for one reading of many keys, such as a listing of every setting, which answers every key as the settings stood when
 // it began. The sections that come and go are made once for the reading rather than once for each key it reads, and each is found by its
-// key; the profile is the one the settings are of as it begins; the administrator's folder, pins and .env, the package manager's marker,
+// key. The profile is the one the settings are of as it begins. The administrator's folder, pins and .env, the package manager's marker,
 // the file of each scope, each .env, each variable and the whole value of each table setting are read the first time the reading reads
 // through them, and kept for it. A write through the reading, or a check of one, is decided by the settings as they are and drops what the
 // reading kept of them, so a read after it reads again. A reading of a reading nothing was written through reads as that one does, in the
-// sections it made and from what it kept; settings handed to the makers of a reading's sections are read in those sections once all are
+// sections it made and from what it kept. Settings handed to the makers of a reading's sections are read in those sections once all are
 // made. A reading made while sections are made makes those that come and go the first time one of its lookups needs them, as a lookup of
 // these settings would, and its other lookups go through them. A reading is made for one pass over the settings and dropped after it
 func (c *Config) Reading() *Config {
@@ -832,7 +832,7 @@ func (k *keeps) dropped() bool {
 	return k.drops > 0
 }
 
-// Answer kept under the key, made with fill the first time it is asked for and kept unless what is kept was dropped meanwhile; made anew
+// Answer kept under the key, made with fill the first time it is asked for and kept unless what is kept was dropped meanwhile. Made again
 // each time where nothing keeps answers
 func keep[T any](k *keeps, key any, fill func() T) T {
 	if k == nil {
@@ -870,7 +870,7 @@ func (c *Config) standing() *keeps {
 	return c.look.stood
 }
 
-// Drops what the reading these settings are keeps of what it read of them, so the reads after it read again; nothing for settings of no
+// Drops what the reading these settings are keeps of what it read of them, so the reads after it read again. Nothing for settings of no
 // reading
 func (c *Config) readAgain() {
 	if kept := c.standing(); kept != nil {
@@ -903,9 +903,9 @@ func (c *Config) Close() error {
 	return nil
 }
 
-// Backend every profile's settings come from: file, or remote; an error naming the variable when it names neither. It is a property of the
-// settings folder: the administrator's .env, else the variable this process was started with, else Kept in of the settings every profile
-// shares, never a profile's own .env. Read once for the process, as a deployment is chosen once
+// Backend every profile's settings come from: file, or remote. An error naming the variable when it names neither. It is a property of the
+// settings folder: the administrator's .env, otherwise the variable this process was started with, otherwise Kept in of the settings every
+// profile shares, never a profile's own .env. Read once for the process, as a deployment is chosen once
 func (c *Config) Backend() (string, error) {
 	c.mu.RLock()
 	name := c.backend
@@ -997,7 +997,7 @@ func (c *Config) Load() error {
 	return errors.Join(errs...)
 }
 
-// Why the profile with the name can't be worked on, its settings or its keys file unreadable; nil when it can
+// Why the profile with the name can't be worked on, its settings or its keys file unreadable. nil when it can
 func (c *Config) Usable(name string) error {
 	if !Named(name) {
 		return fmt.Errorf("%q can't be the name of a profile. Use lower case letters, digits, dashes and underscores.", name)
@@ -1008,7 +1008,7 @@ func (c *Config) Usable(name string) error {
 	return c.In(name).readableEnv()
 }
 
-// Uses the settings of the profile with the name from now on, wherever no other profile is named; a profile whose .env does not read is
+// Uses the settings of the profile with the name from now on, wherever no other profile is named. A profile whose .env does not read is
 // refused, unless the administrator pins terminal.backend
 func (c *Config) Use(name string) error {
 	if err := c.Usable(name); err != nil {
@@ -1078,7 +1078,7 @@ func (c *Config) own() (layer, error) {
 	return own, nil
 }
 
-// Where writes of the key go, as a person reads them: a config.yaml, or the profile's level of Remote Config
+// Where writes of the key go, as a user reads them: a config.yaml, or the profile's level of Remote Config
 func (c *Config) Destination(key string) (string, error) {
 	store, err := c.store(key)
 	if err != nil {
@@ -1165,7 +1165,7 @@ func (c *Config) check(section Section) Section {
 			panic("config: setting " + setting.Key + " " + problem)
 		}
 		if setting.Nullable && (setting.Empty || setting.Kind() != Number && setting.Kind() != Duration) {
-			panic("config: setting " + setting.Key + " is Nullable, which only a number or a length without Empty can be")
+			panic("config: setting " + setting.Key + " is Nullable, but only a number or a duration without Empty can be Nullable")
 		}
 		if when := setting.ShownWhen; when != nil && (when.Key == "" || len(when.Is) == 0) {
 			panic("config: setting " + setting.Key + " has a ShownWhen without a key or without values")
@@ -1185,7 +1185,7 @@ func (c *Config) check(section Section) Section {
 }
 
 // Why a setting that follows another can't be registered, said after its key: a fact of this computer icebath does not know, itself, or a
-// chain through the settings registered so far and those of its own section that comes back to it, with the keys; empty when it can. A
+// chain through the settings registered so far and those of its own section that comes back to it, with the keys. Empty when it can. A
 // key registered later is looked for as the setting is read
 func (c *Config) followsCheck(setting Setting, batch []Setting) string {
 	follows := setting.Follows
@@ -1193,7 +1193,7 @@ func (c *Config) followsCheck(setting Setting, batch []Setting) string {
 	case follows == "":
 		return ""
 	case !setting.Empty && setting.IsZero(setting.DefaultValue()) && !setting.zeroHeld():
-		return "follows " + follows + ", but its default is a zero it can't hold, so it needs Empty"
+		return "follows " + follows + ", but its default is a zero value that it rejects, so it needs Empty"
 	case strings.HasPrefix(follows, "@") && !setting.Empty:
 		return "follows " + follows + " but is not Empty"
 	case strings.HasPrefix(follows, "@"):
@@ -1320,12 +1320,12 @@ func (c *Config) Fixed(key string) bool {
 }
 
 // Table setting a key below it names a part of, such as one entry or a field of one, with the dotted path of the part inside the table as
-// the key spells it; false when no table setting is above the key
+// the key spells it. false when no table setting is above the key
 func (c *Config) Under(key string) (Setting, string, bool) {
 	return c.lookup().under(key)
 }
 
-// Key as the settings keep it: the parts icebath declares spelled as declared, the names a person gives as the key spells them
+// Key as the settings keep it: the parts icebath declares spelled as declared, the names a user gives as the key spells them
 func (c *Config) Key(key string) string {
 	return c.planner().path(key).String()
 }
@@ -1343,7 +1343,7 @@ func Dig(value any, path string) any {
 }
 
 // Registry as it is now, read without holding the lock, since sections that come and go read settings to make themselves: its fixed
-// sections indexed when a reading indexed them since a section was last registered, else to be gone through in order
+// sections indexed when a reading indexed them since a section was last registered, otherwise to be gone through in order
 func (c *Config) snapshot() *Registry {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -1465,7 +1465,7 @@ func (c *Config) Stored(key string) any {
 	return read.canon(value)
 }
 
-// Names kept under the key, as Stored gives them, in the order the settings of its scope write them; the names only the administrator pins
+// Names kept under the key, as Stored gives them, in the order the settings of its scope write them. The names only the administrator pins
 // there after them in order. A table whose names ignore case takes the spelling of a pinned name in the place of the name it pins
 func (c *Config) Order(key string) []string {
 	look := c.planner()
@@ -1629,7 +1629,7 @@ func (c *Config) followFields(setting Setting, value any) any {
 				}
 			}
 			// A list of text written as one text holds the items it splits into by the field's Split, as a setting's list does, kept as the
-			// items of a list the record writes are; a text that starts with [ and is no JSON list reads the field's default
+			// items of a list the record writes are. A text that starts with [ and is no JSON list reads the field's default
 			if text, isText := fields[field.Key].(string); isText && field.Kind() == List && strings.TrimSpace(text) != "" {
 				if _, records := field.Default.([]any); !records {
 					if items, ok := field.Listed(text); ok {
@@ -1686,9 +1686,9 @@ func (c *Config) sourceOf(setting Setting) Source {
 	return source
 }
 
-// Value of the key as a person wrote it: what Get gives, but the text the session's layer or the settings file holds read as it is written,
+// Value of the key as a user wrote it: what Get gives, but the text the session's layer or the settings file holds read as it is written,
 // each ${NAME} and ${env:NAME} kept in its place rather than the value of the variable it names. What everything that shows a value to a
-// person reads, so that no variable's value is ever shown for a reference to it, and what a write is planned against; whatever uses the
+// person reads, so that no variable's value is ever shown for a reference to it, and what a write is planned against. Whatever uses the
 // value reads Get
 func (c *Config) Written(key string) any {
 	return c.get(key, c.standing(), false)
@@ -1827,7 +1827,7 @@ func (c *Config) GetStringSlice(key string) []string {
 	return cast.ToStringSlice(c.Get(key))
 }
 
-// Length of time the setting under the key holds, its number counting the setting's unit, seconds for a setting that names none; zero when
+// Length of time the setting under the key holds, its number counting the setting's unit, seconds for a setting that names none. Zero when
 // it holds no length
 func (c *Config) GetDuration(key string) time.Duration {
 	_, setting, _ := c.Setting(key)
@@ -1924,7 +1924,7 @@ func (c *Config) SetNamed(key string, value any, names ...string) error {
 
 // Saves every value under its key in the settings of its scope as one write, nil removing a key: refused as Set refuses any of them, and
 // then nothing is written. The files they reach are held from the first write to the last, so no other write, here or in another process,
-// lands between them; a write that fails halfway puts back what the earlier ones replaced
+// lands between them. A write that fails halfway puts back what the earlier ones replaced
 func (c *Config) SetAll(values map[string]any) error {
 	keys := slices.Sorted(maps.Keys(values))
 	for _, key := range keys {
@@ -2208,7 +2208,7 @@ func (v View) Raw(name string) any {
 	return v.config.Raw(v.Key(name))
 }
 
-// Value under the name as a person wrote it, every ${NAME} kept as it is, as Config.Written reads it: what a view shows a person and what a
+// Value under the name as a user wrote it, every ${NAME} kept as it is, as Config.Written reads it: what a view shows a person and what a
 // change of a part of it starts from, so no variable's value is shown or written back for a reference to it. A view of nothing holds
 // nothing
 func (v View) Written(name string) any {
@@ -2221,7 +2221,7 @@ func (v View) Written(name string) any {
 	return v.config.Written(v.Key(name))
 }
 
-// Text under the name as a person wrote it, as Written reads it
+// Text under the name as a user wrote it, as Written reads it
 func (v View) WrittenString(name string) string { return cast.ToString(v.Written(name)) }
 
 // Gives the entry under the name the name to in place, as Config.Move gives it, past any guard: how the owner of the keys renames an entry
@@ -2238,7 +2238,7 @@ func (v View) GetInt(name string) int              { return cast.ToInt(v.Get(nam
 func (v View) GetBool(name string) bool            { return cast.ToBool(v.Get(name)) }
 func (v View) GetStringSlice(name string) []string { return cast.ToStringSlice(v.Get(name)) }
 
-// Length of time the setting under the name holds, as Config.GetDuration reads it; zero when the view holds nothing
+// Length of time the setting under the name holds, as Config.GetDuration reads it. Zero when the view holds nothing
 func (v View) GetDuration(name string) time.Duration {
 	if v.config == nil || v.bare {
 		return 0
@@ -2246,7 +2246,7 @@ func (v View) GetDuration(name string) time.Duration {
 	return v.config.GetDuration(v.Key(name))
 }
 
-// Path the setting under the name holds, as Config.GetPath writes it out for the profile of the view; empty when the view holds nothing
+// Path the setting under the name holds, as Config.GetPath writes it out for the profile of the view. Empty when the view holds nothing
 func (v View) GetPath(name string) string {
 	if v.config == nil || v.bare {
 		return ""

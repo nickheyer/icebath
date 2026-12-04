@@ -109,7 +109,7 @@ func explain(store *memory.Store, target string, result memory.Result) Reply {
 	return reply
 }
 
-// What the person is shown of a change of the store in place of the reply to the model, under the line naming the store: each change it
+// What the user is shown of a change of the store in place of the reply to the model, under the line naming the store: each change it
 // made, or why it made none
 func told(result memory.Result) string {
 	quote := func(text string, n int) string {

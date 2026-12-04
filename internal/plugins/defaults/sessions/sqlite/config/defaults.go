@@ -42,11 +42,11 @@ func Register(cfg *config.Config) {
 				Help: "Positive values count pages; negative values specify KiB.", Default: "", Empty: true, Apply: config.Restart, Advanced: true},
 			{Key: MmapSize, Title: "Memory map size", About: "Maximum database size to access through memory mapping.",
 				Help: "Enter bytes as a whole number. Set 0 to disable memory mapping.", Default: "", Empty: true, Apply: config.Restart, Advanced: true},
-			{Key: TempStore, Title: "Temporary tables", About: "Where the database keeps temporary tables.", Default: "0", Options: config.Options(
-				config.Option{Value: "0", Title: "Default", About: "Use the SQLite build default"},
-				config.Option{Value: "1", Title: "File"},
-				config.Option{Value: "2", Title: "Memory"},
-			), Apply: config.Restart, Advanced: true},
+			{Key: TempStore, Title: "Temporary tables", About: "Where the database keeps temporary tables.",
+				Help: "Leave empty to keep them where the SQLite build does.", Default: "", Empty: true, Options: config.Options(
+					config.Option{Value: "1", Title: "File"},
+					config.Option{Value: "2", Title: "Memory"},
+				), Apply: config.Restart, Advanced: true},
 			{Key: FTSOptimizeNotice, Title: "Rebuild reminder", About: "Remind you about interrupted search index rebuilds.",
 				Default: Advise, Options: config.Options(
 					config.Option{Value: Advise, Title: "Enabled", About: "When the database is larger than 512 MB"},

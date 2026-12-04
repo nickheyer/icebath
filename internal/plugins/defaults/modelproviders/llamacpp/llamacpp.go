@@ -1,6 +1,6 @@
 // Local models: models this computer runs with llama.cpp's server, which icebath installs for its graphics, starts for a session that asks
-// for a local model, supervises and shares between every icebath of the settings folder; the models it downloads from the catalog and
-// Hugging Face, and other servers of models a person runs on this computer
+// for a local model, supervises and shares between every icebath of the settings folder. The models it downloads from the catalog and
+// Hugging Face, and other servers of models a user runs on this computer
 package llamacpp
 
 import (

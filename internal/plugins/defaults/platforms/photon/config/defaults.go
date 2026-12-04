@@ -15,7 +15,7 @@ var Shape = access.Shape{Env: "PHOTON", Groups: true, Mentions: true, ID: "a pho
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
-		{Key: Phone, Title: "Your number", About: "Your phone number, including + and the country code.",
+		{Key: Phone, Title: "Phone number", About: "Your phone number, including + and the country code.",
 			Help: "Grants this number access in Photon and icebath. Leave empty to add your number manually in the Photon dashboard.", Default: "", Starts: []string{"+"}, Env: []string{"PHOTON_PHONE_NUMBER"}},
 	}
 	settings = append(settings, gatewayconfig.Common(Name, "iMessage by Photon", gatewayconfig.Has{Reactions: true, Off: true,

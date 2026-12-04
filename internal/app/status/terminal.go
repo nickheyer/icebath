@@ -28,7 +28,7 @@ func (terminalRow) Sections(ctx context.Context, ask status.Ask) []status.Sectio
 			case termsetup.Remote(sys) && t.ID != "tmux":
 				row.Value, row.Mark = t.Name+", on the computer you connect from", status.Plain
 			case plan.Refused != "":
-				// What the setup refuses to change, which the person changes as the refusal says
+				// What the setup refuses to change, which the user changes as the refusal says
 				if len(plan.Missing) > 0 {
 					row.Value += ", without " + strs.And(plan.Missing)
 				}

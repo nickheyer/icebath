@@ -327,7 +327,7 @@ func (s *store) stamped(ctx context.Context, key string) (string, bool, error) {
 	return meta(ctx, db, key)
 }
 
-// Archives sessions idle for the length given, once per interval; a session a live process runs is never archived by itself
+// Archives sessions idle for the length given, once per interval. A session a live process runs is never archived by itself
 func (s *store) autoArchive(ctx context.Context, idle, interval time.Duration) error {
 	at := now()
 	if last, ok, err := s.stamped(ctx, "last_auto_archive"); err != nil {
@@ -386,7 +386,7 @@ func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) err
 	} else if since, valid := elapsed(at, last, ok); valid && since < interval.Seconds() {
 		return nil
 	}
-	// Pruning and compacting rewrite the file, so they wait for the wall as On battery says of indexing; nothing once icebath stops
+	// Pruning and compacting rewrite the file, so they wait for the wall as On battery says of indexing. Nothing once icebath stops
 	if power.Wait(ctx, s.config, power.Indexing, "Tidying the session database") != nil {
 		return nil
 	}
@@ -515,7 +515,7 @@ func (s *store) optimizeIndexes(ctx context.Context, db *sql.DB) int {
 	return merged
 }
 
-// Tells the person a search index rebuild of a large database was left unfinished, when the notice is on
+// Tells the user a search index rebuild of a large database was left unfinished, when the notice is on
 func (s *store) notice(ctx context.Context) {
 	if s.config.GetString(sqliteconfig.FTSOptimizeNotice) == sqliteconfig.Off {
 		return

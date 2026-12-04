@@ -30,9 +30,9 @@ func (t ImageTakes) Properties() map[string]map[string]any {
 	return out
 }
 
-// The service's own arguments a call hands it: the values the person set on its page, the call's own over them, each checked against the
+// The service's own arguments a call hands it: the values the user set on its page, the call's own over them, each checked against the
 // schema the service declares before it is asked. Refused in words when the call gives one it does not declare, when its schema can't be
-// read, or when a value does not fit; nil when it declares none and the call gives none
+// read, or when a value does not fit. nil when it declares none and the call gives none
 func (t ImageTakes) Checked(service string, given map[string]any) (map[string]any, error) {
 	properties := t.Properties()
 	var unknown []string
@@ -44,7 +44,7 @@ func (t ImageTakes) Checked(service string, given map[string]any) (map[string]an
 	slices.Sort(unknown)
 	switch {
 	case len(unknown) > 0 && len(properties) == 0:
-		return nil, &Refusal{Text: service + " takes no arguments of its own, so " + strs.And(unknown) + " can't be passed."}
+		return nil, &Refusal{Text: service + " has no custom arguments, so " + strs.And(unknown) + " can't be passed."}
 	case len(unknown) > 0:
 		return nil, &Refusal{Text: service + " takes no argument " + strs.And(unknown) + ". Its own arguments are " +
 			strs.And(slices.Sorted(maps.Keys(properties))) + "."}
@@ -71,8 +71,8 @@ func (t ImageTakes) Checked(service string, given map[string]any) (map[string]an
 	return out, nil
 }
 
-// Factor an upscale enlarges a picture by: the one a call asks when the service takes it, else the first it takes; refused in words when
-// the service upscales nothing or takes no such factor
+// Factor an upscale enlarges a picture by: the one a call asks when the service takes it, otherwise the first it takes. Refused in words
+// when the service upscales nothing or takes no such factor
 func (t ImageTakes) Factor(service string, asked int) (int, error) {
 	factors := make([]string, len(t.Factors))
 	for i, factor := range t.Factors {

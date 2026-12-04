@@ -81,7 +81,7 @@ func Watch(cmd *exec.Cmd) *HostProc {
 	return p
 }
 
-// Writes the stdin text on a goroutine, then closes it; a child that closed its end early is no failure
+// Writes the stdin text on a goroutine, then closes it. A child that closed its end early is no failure
 func (p *HostProc) feed(w *os.File, data string) {
 	p.stdinDone, p.stdinW = make(chan struct{}), w
 	go func() {
@@ -154,7 +154,7 @@ func (p *HostProc) Pid() int {
 // Whether its stdin is a pipe it was given text on
 func (p *HostProc) Piped() bool { return p.stdinDone != nil }
 
-// Waits for the stdin writer and answers its failure; past the timeout the pipe is closed to free a writer the child's descendants keep
+// Waits for the stdin writer and answers its failure. Past the timeout the pipe is closed to free a writer the child's descendants keep
 // blocked, and a writer still not done reports nothing
 func (p *HostProc) joinStdin(timeout time.Duration) string {
 	if p.stdinDone == nil {
@@ -250,7 +250,7 @@ type FuncProc struct {
 // Ids handed to processes that have none of their own
 var funcProcs atomic.Int64
 
-// Runs run on a goroutine, its output and exit code becoming the process's; a panic in run reads as exit code 1
+// Runs run on a goroutine, its output and exit code becoming the process's. A panic in run reads as exit code 1
 func NewFuncProc(run func() (string, int), cancel func()) (*FuncProc, error) {
 	r, w, err := os.Pipe()
 	if err != nil {

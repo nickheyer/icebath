@@ -9,17 +9,17 @@ import (
 	"unicode/utf8"
 )
 
-// A word of a line as a person types it in a session, and where it lies in the line with its quotes
+// A word of a line as a user types it in a session, and where it lies in the line with its quotes
 type Word struct {
 	Text       string
 	Start, End int
 }
 
-// Words of a line as a person types them in a session: split at spaces and line breaks, a run in single or double quotes kept whole. A
+// Words of a line as a user types them in a session: split at spaces and line breaks, a run in single or double quotes kept whole. A
 // backslash keeps the quote, backslash or space after it as it is and joins a line to the next before a line break, and is itself before
-// anything else, as in a path of Windows; inside double quotes it keeps a quote, a backslash, a $ or a backquote. A quote right after a
+// anything else, as in a path of Windows. Inside double quotes it keeps a quote, a backslash, a $ or a backquote. A quote right after a
 // letter or a digit of a word is the word's own, as in don't or Nick's, and so is a single quote between two letters inside single quotes,
-// so a name such as Nick's site reads as typed and words Quote wrote read back as they were. An error a person reads for a quote never
+// so a name such as Nick's site reads as typed and words Quote wrote read back as they were. An error a user reads for a quote never
 // closed or a backslash ending the line
 func Chat(line string) ([]Word, error) {
 	var out []Word
@@ -104,5 +104,5 @@ func Chat(line string) ([]Word, error) {
 
 // Word as typed, on one line and cut to what a sentence holds, for an answer that names what it could not take
 func Typed(word string) string {
-	return Fit(Line(word), 30, "…")
+	return Fit(Line(word), 30, "...")
 }

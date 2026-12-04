@@ -16,13 +16,13 @@ const (
 	BrokenRetry = Key + ".broken_retry_seconds"
 	// Glob patterns of the folders no server runs in
 	ExcludeRoots = Key + ".exclude_roots"
-	// A missing server is installed the first time a file needs it, else only servers already installed are used
+	// A missing server is installed the first time a file needs it, otherwise only servers already installed are used
 	InstallWhenNeeded = Key + ".install_when_needed"
 	// npm, pnpm or yarn, which installs the servers written for Node
 	PackageManager = Key + ".package_manager"
 	// Seconds an unused server runs before it is stopped
 	IdleTimeout = Key + ".idle_timeout"
-	// By server: its command, variables, start options, whether it is off, and for one a person added its file types and project files
+	// By server: its command, variables, start options, whether it is off, and for one a user added its file types and project files
 	Servers = Key + ".servers"
 	// Folder of the PowerShellEditorServices bundle the PowerShell server runs
 	PowerShellBundle = Key + ".powershell_bundle"
@@ -49,7 +49,7 @@ const (
 	Failed       = "Failed"
 )
 
-// Values of the choice of what a check waits for, and what a person sees them as
+// Values of the choice of what a check waits for, and what a user sees them as
 const (
 	WaitDocument      = "document"
 	WaitFull          = "full"

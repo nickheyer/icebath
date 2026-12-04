@@ -102,7 +102,7 @@ func spans(n, t int) []span {
 
 // Draws the part of a picture inside src over what the canvas holds, scaled to w samples across and h down with its top left at the
 // sample x, y. Every sample is the average of the pixels under it, in linear light, so a picture many times the size of its place on the
-// canvas keeps its tones; what falls outside the canvas is left out
+// canvas keeps its tones. What falls outside the canvas is left out
 func (c *Canvas) Draw(img *image.NRGBA, src image.Rectangle, x, y, w, h int) {
 	src = src.Intersect(img.Bounds())
 	if src.Empty() || w <= 0 || h <= 0 {

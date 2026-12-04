@@ -79,7 +79,7 @@ func (g *Gateway) prompt(ctx context.Context, f *follow, approvals []Approval) {
 			}
 		}
 		// An app with no buttons takes a word, and where its messages can be marked, the emoji of an answer set under the prompt, of those
-		// the app takes: each named in the order of the words where every answer has one, else beside the word it stands for
+		// the app takes: each named in the order of the words where every answer has one, otherwise beside the word it stands for
 		reacts := len(emojis) > 0
 		if !buttons {
 			switch {
@@ -204,9 +204,9 @@ func (g *Gateway) question(ctx context.Context, link *Link, r *route) {
 		choices = append(choices, Button{Label: strs.Clip(choice, 60), Data: strings.Join([]string{pressQuestion, asking.ID, question.ID,
 			strconv.Itoa(i)}, ":")})
 	}
-	// Choices past the most buttons the app carries are a list to pick from where the app has lists, else each is numbered in the text.
-	// A question that takes one choice, numbered on an app whose messages can be marked, has the keycap of each set under it too, as many
-	// choices as there are keycaps the app takes in a row, which a person answers with; the others go by their number alone
+	// Choices past the most buttons the app carries are a list to pick from where the app has lists, otherwise each is numbered in the
+	// text. A question that takes one choice, numbered on an app whose messages can be marked, has the keycap of each set under it too, as
+	// many choices as there are keycaps the app takes in a row, which a user answers with. The others go by their number alone
 	buttons, most, lists := link.Platform.choices(link.Config)
 	many := most > 0 && len(question.Choices) > most
 	listed := many && lists && !question.Multi
@@ -222,7 +222,7 @@ func (g *Gateway) question(ctx context.Context, link *Link, r *route) {
 			keys = append(keys, keycap)
 		}
 	}
-	// A question only one of its choices answers invites no answer of the person's own
+	// A question only one of its choices answers invites no answer of the user's own
 	own := ", or write your own answer."
 	if question.Closed {
 		own = "."
@@ -259,8 +259,8 @@ func (g *Gateway) question(ctx context.Context, link *Link, r *route) {
 	}
 }
 
-// Takes what the person wrote as the answer to the question their chat was asked, when one waits: the choices their numbers name, else the
-// text as it is. False when no question waits, so the message goes to the agent as any other, as does anything but a choice written
+// Takes what the user wrote as the answer to the question their chat was asked, when one waits: the choices their numbers name, otherwise
+// the text as it is. False when no question waits, so the message goes to the agent as any other, as does anything but a choice written
 // under a question that only its choices answer, which then waits no more
 func (g *Gateway) answer(ctx context.Context, link *Link, r *route, agent Agent, message Message) (bool, error) {
 	r.mu.Lock()
@@ -284,7 +284,7 @@ func (g *Gateway) answer(ctx context.Context, link *Link, r *route, agent Agent,
 	return true, g.answered(ctx, link, r, agent, session, asking, question, values)
 }
 
-// Choices the numbers a person wrote name, none when the text is anything but numbers of the choices: one number, or several for a
+// Choices the numbers a user wrote name, none when the text is anything but numbers of the choices: one number, or several for a
 // question that takes several
 func numbered(text string, choices []string, multi bool) []string {
 	fields := strings.FieldsFunc(text, func(r rune) bool { return r == ' ' || r == ',' || r == ';' })

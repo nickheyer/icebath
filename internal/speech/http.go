@@ -357,7 +357,7 @@ func Base64(text string) ([]byte, error) {
 }
 
 // Bytes of base64 text in the standard alphabet read leniently: any other character dropped and the padding made whole after its first
-// sign; text cut short of a whole quantum refused
+// sign. Text cut short of a whole quantum refused
 func Base64Std(text string) ([]byte, error) {
 	clean := strings.Map(func(r rune) rune {
 		if r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '+' || r == '/' || r == '=' {

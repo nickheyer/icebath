@@ -1,6 +1,6 @@
 // The tools of memory: the memory tool, with which the model saves to the built-in notes of its profile, every change of one file in one
 // batch of operations, held for the user where the profile asks first or an unattended review would delete, counting the calls of each
-// session toward its reviews; and the tools of the outside services
+// session toward its reviews. And the tools of the outside services
 package tools
 
 import (
@@ -70,7 +70,7 @@ func (n *notes) Ended(_ *tools.Env, session string) {
 	delete(n.failures, session)
 }
 
-// What a call of the memory tool came to: the reply the model reads, what the person is shown in its place, and whether it failed at
+// What a call of the memory tool came to: the reply the model reads, what the user is shown in its place, and whether it failed at
 // making room or at picking an entry
 type outcome struct {
 	reply         Reply
@@ -78,7 +78,7 @@ type outcome struct {
 	consolidating bool
 }
 
-// Runs one call of the memory tool, the person shown what became of it in their words while the model reads the reply
+// Runs one call of the memory tool, the user shown what became of it in their words while the model reads the reply
 func (n *notes) handle(ctx context.Context, call *tools.Call) string {
 	o := n.run(ctx, call)
 	call.Display = o.shown
@@ -208,7 +208,7 @@ func destructive(ops []memory.Op) bool {
 	return false
 }
 
-// Asks the user to allow the write, showing each change as it would be made; where nobody answers, holds it for them. held says the write
+// Asks the user to allow the write, showing each change as it would be made. Where nobody answers, holds it for them. held says the write
 // must not go ahead, the outcome saying why
 func (n *notes) gate(ctx context.Context, call *tools.Call, target string, ops []memory.Op) (outcome, bool) {
 	cfg := call.Env.Config
@@ -233,7 +233,7 @@ func (n *notes) gate(ctx context.Context, call *tools.Call, target string, ops [
 	return outcome{reply: refused(tools.BoundError(err.Error())), shown: shown}, true
 }
 
-// The changes of the write as the person reads them before they allow it
+// The changes of the write as the user reads them before they allow it
 func changes(target string, ops []memory.Op) string {
 	lines := []string{memory.Title(target) + ":"}
 	for _, op := range ops {

@@ -5,7 +5,7 @@ const (
 	Key = "trajectories"
 	// The trajectory of every turn's session is saved as its turn ends
 	Save = Key + ".save"
-	// Folder the trajectories of the turns are saved in; the profile's trajectories folder when empty
+	// Folder the trajectories of the turns are saved in. The profile's trajectories folder when empty
 	Folder = Key + ".folder"
 )
 
@@ -14,7 +14,7 @@ const (
 	CompressKey = Key + ".compress"
 	// Tokenizer the tokens of each turn are counted with: a Hugging Face repository or a folder of its files
 	Tokenizer = CompressKey + ".tokenizer"
-	// Tokens a trajectory may hold at most, and those the summary that takes the place of its middle aims at
+	// Tokens a trajectory may hold at most, and those the summary that replaces its middle aims at
 	Target  = CompressKey + ".target_max_tokens"
 	Summary = CompressKey + ".summary_target_tokens"
 	// The first turn of each speaker kept whole, and the last turns

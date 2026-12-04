@@ -180,14 +180,14 @@ func (s *extensions) heading(name string) []string {
 func runsAs(runtime string) (string, []string) {
 	switch runtime {
 	case "program":
-		return "Program", []string{"Its code runs as a program of this computer."}
+		return "Program", []string{"Its code runs as a program on this computer."}
 	case "wasm":
 		return "WebAssembly", []string{"Its code runs as WebAssembly inside icebath."}
 	}
 	return runtime, nil
 }
 
-// Facts a person decides on about an extension or a review: its license, tags, the extensions it works with and its manifest's format
+// Facts a user decides on about an extension or a review: its license, tags, the extensions it works with and its manifest's format
 func (s *extensions) facts(license string, tags, works []string, portable bool) []entry {
 	var out []entry
 	if license != "" {
@@ -205,7 +205,7 @@ func (s *extensions) facts(license string, tags, works []string, portable bool) 
 	}
 	if portable {
 		out = append(out, entry{label: "Format", value: "Agent Plugins",
-			about: []string{"Its manifest is of the Agent Plugins format, which other agents read too."}})
+			about: []string{"Its manifest uses the Agent Plugins format, which other agents also read."}})
 	}
 	return out
 }
@@ -290,7 +290,7 @@ func (s *extensions) lines(name string) []entry {
 		update.about = strings.Join(append(about, "Shows what changed before anything is installed."), " ")
 	}
 	out = append(out, entry{act: turn}, entry{act: update},
-		entry{act: &step{"Verify", "Checks its files against those it was installed with.", "verify", func(*cards.List) tea.Cmd { return s.verify(e) }}})
+		entry{act: &step{"Verify", "Checks its files against the installed version.", "verify", func(*cards.List) tea.Cmd { return s.verify(e) }}})
 	if runs(e) {
 		out = append(out, entry{act: &step{"Restart", "Stops its code and starts it again.", "restart", func(*cards.List) tea.Cmd { return s.restart(e) }}})
 	}
@@ -322,7 +322,7 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 	t := s.kit.Env.Theme
 	var offers []*extensionsv1.Entry
 	var intro []string
-	// What each row is found by and the heading it is under, made as the catalog is read; its cells made once for each style, the very rows
+	// What each row is found by and the heading it is under, made as the catalog is read. Its cells made once for each style, the very rows
 	// handed back while the catalog and the style stay the same, so a long catalog is neither made nor compared again as it is drawn
 	var words, groups []string
 	var cells [][]string
@@ -407,7 +407,7 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 		},
 		Detail: func(i int) []string {
 			if i <= 0 || i > len(offers) {
-				return []string{"GitHub owner/repo, a git address, or a folder of this computer."}
+				return []string{"GitHub owner/repo, a git URL, or a local folder."}
 			}
 			return s.offered(offers[i-1])
 		},
@@ -428,9 +428,9 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 				}
 				fields := []cards.Field{
 					{ID: "source", Label: "Source", Required: true,
-						Help: "#folder picks a folder of the repository and @ref a branch or tag."},
+						Help: "#folder picks a folder in the repository and @ref a branch or tag."},
 					{ID: "ref", Label: "Branch or tag", More: true,
-						Help: "Fetched in place of an @ref the source names. A folder of this computer takes none."},
+						Help: "Overrides an @ref in the source. Not used for local folders."},
 				}
 				return f.Ask("Where the extension is.", fields, "Fetch", func(values map[string]string) tea.Cmd {
 					return s.inspect(f, strings.TrimSpace(values["source"]), strings.TrimSpace(values["ref"]))
@@ -553,8 +553,8 @@ func (s *extensions) scanned(r *extensionsv1.Review) string {
 	return render.Good("Passed", t)
 }
 
-// Shows what a fetched extension is and may do, then installs it once the person agrees, the values it needs asked first. The review is
-// let go of when the person turns it down, and as the page closes when they leave it
+// Shows what a fetched extension is and may do, then installs it once the user agrees, the values it needs asked first. The review is
+// let go of when the user turns it down, and as the page closes when they leave it
 func (s *extensions) review(f *tui.Flow, r *extensionsv1.Review) tea.Cmd {
 	t := s.kit.Env.Theme
 	token := r.GetToken()
@@ -655,7 +655,7 @@ func (s *extensions) review(f *tui.Flow, r *extensionsv1.Review) tea.Cmd {
 	return tea.Batch(expanded, f.Show(view))
 }
 
-// Lets go of a review the person turned down
+// Lets go of a review the user turned down
 func (s *extensions) cancel(token string) tea.Cmd {
 	delete(s.waiting, token)
 	return tui.Call(s.hub, func() (*extensionsv1.CancelResponse, error) {
@@ -701,7 +701,7 @@ func (s *extensions) put(f *tui.Flow, r *extensionsv1.Review, values map[string]
 		named := strings.TrimSpace(e.GetTitle() + " " + e.GetVersion())
 		told := named + " is installed and on."
 		if !e.GetOn() {
-			told = named + " is installed. It stays off, as it was."
+			told = named + " is installed. It is still off."
 		}
 		switch {
 		case r.GetReplaces() && e.GetVersion() != "":

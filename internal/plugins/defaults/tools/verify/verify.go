@@ -13,7 +13,7 @@ import (
 
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
-	// The session stores and the runner tell a chat app's sessions apart, and the person hears of a ledger file set aside where their
+	// The session stores and the runner tell a chat app's sessions apart, and the user hears of a ledger file set aside where their
 	// notices reach them
 	ledger := tools.Register(registries.Tools, registries.Terminal.Host(), registries.Sessions, registries.Runner)
 	server.Register(registries.Server, registries.Config, ledger, registries.Terminal.Host(), registries.Sessions)

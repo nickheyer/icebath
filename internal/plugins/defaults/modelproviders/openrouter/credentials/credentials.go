@@ -17,7 +17,7 @@ const keyPrefix = "sk-or-"
 // Variable of an OpenAI key, which holds an OpenRouter one in setups made for the OpenAI SDK
 const openAIKey = "OPENAI_API_KEY"
 
-// An OpenRouter key: the account's, else OPENROUTER_API_KEY when it has the shape of one, else OPENAI_API_KEY when it does
+// An OpenRouter key: the account's, otherwise OPENROUTER_API_KEY when it has the shape of one, otherwise OPENAI_API_KEY when it does
 type source struct {
 	warned sync.Map
 }

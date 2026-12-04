@@ -55,7 +55,7 @@ func capture(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		}}}, nil
 }
 
-// Traces that name the person who wrote in a chat app by the id the app gives them, unmasked
+// Traces that name the user who wrote in a chat app by the id the app gives them, unmasked
 func attribution(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	target := traces.Of(cfg)
 	if !target.Enabled || !target.EndUser {

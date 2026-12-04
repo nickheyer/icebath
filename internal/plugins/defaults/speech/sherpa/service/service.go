@@ -43,7 +43,7 @@ func Register(registry *speech.Registry) {
 	}}})
 }
 
-// Whether the engine's library and a keyword model are on this computer: the model folder set, else the bundled model fetched
+// Whether the engine's library and a keyword model are on this computer: the model folder set, otherwise the bundled model fetched
 func installed(sp *speech.Speech, settings map[string]string) bool {
 	if !sherpa.Supported() || !sherpa.Fetched(sp) {
 		return false
@@ -58,7 +58,7 @@ func installed(sp *speech.Speech, settings map[string]string) bool {
 // unless a model folder is set
 func fetch(ctx context.Context, wake *speech.Wake, say func(string)) error {
 	if !sherpa.Fetched(wake.Speech) {
-		say("Downloading the speech engine of this computer, about 10 MB…")
+		say("Downloading the speech engine of this computer, about 10 MB...")
 		if err := sherpa.Fetch(ctx, wake.Getenv, wake.Speech, cuda(wake)); err != nil {
 			return err
 		}
@@ -66,7 +66,7 @@ func fetch(ctx context.Context, wake *speech.Wake, say func(string)) error {
 	if wake.Setting(config.ModelDir) != "" || wake.Speech.Fetched(model) {
 		return nil
 	}
-	say("Downloading the keyword model, about 17 MB…")
+	say("Downloading the keyword model, about 17 MB...")
 	_, err := wake.Speech.Tree(ctx, wake.Getenv, model)
 	return err
 }
@@ -79,7 +79,7 @@ func cuda(wake *speech.Wake) bool {
 	return false
 }
 
-// Folder of the model: the one set, else the bundled one, fetched once
+// Folder of the model: the one set, otherwise the bundled one, fetched once
 func folder(ctx context.Context, wake *speech.Wake) (string, error) {
 	if own := wake.Setting(config.ModelDir); own != "" {
 		if !fsx.IsFile(filepath.Join(own, "tokens.txt")) {
@@ -146,7 +146,7 @@ func table(path string) (map[string]bool, error) {
 // Builds the spotter: each phrase spelled in the model's pieces into a keywords file under its display name, the threshold from the
 // sensitivity
 func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
-	// The engine of this process on the device the profile's Piper setting asks for, as every user of the engine follows it; the build this
+	// The engine of this process on the device the profile's Piper setting asks for, as every user of the engine follows it. The build this
 	// process already runs when Piper loaded the other one here
 	gpu := cuda(wake)
 	module, err := sherpa.Load(ctx, wake.Getenv, wake.Speech, gpu)

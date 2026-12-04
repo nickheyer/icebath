@@ -126,7 +126,7 @@ func (b *watched) Close() error {
 	return err
 }
 
-// Opens an address in the environment with the package manager's headers, cancelled when no byte comes within the timeout; anything but
+// Opens an address in the environment with the package manager's headers, cancelled when no byte comes within the timeout. Anything but
 // 2xx fails
 func open(ctx context.Context, env httpx.Env, rawURL string, headers map[string]string, timeout time.Duration) (*http.Response, error) {
 	ctx, cancel := context.WithCancel(ctx)
@@ -284,7 +284,7 @@ func retry[T any](ctx context.Context, operation func() (T, error), opts retryin
 			return value, err
 		}
 		attempt++
-		log.Warn().Msgf("network request failed (%s); retrying in %gs (%d/%d failures without progress)", err, delay.Seconds(), failures,
+		log.Warn().Msgf("network request failed (%s), retrying in %gs (%d/%d failures without progress)", err, delay.Seconds(), failures,
 			networkAttempts)
 		select {
 		case <-ctx.Done():

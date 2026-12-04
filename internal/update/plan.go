@@ -31,15 +31,15 @@ type Options struct {
 	NoRestart bool
 	// A checkout on another branch switches to the branch of its channel this time, whatever the settings say
 	SwitchBranch bool
-	// Changes set aside in a checkout stay set aside, for the person to put back
+	// Changes set aside in a checkout stay set aside, for the user to put back
 	KeepStash bool
-	// How it was asked for: screen, slash, chat or service; and the profile of who asked
+	// How it was asked for: screen, slash, chat or service. And the profile of who asked
 	By, Profile string
 }
 
 // A release or a commit an update would put in place
 type Target struct {
-	// Version as a person reads it, the tag, the commit, and the branch a checkout brings in
+	// Version as a user reads it, the tag, the commit, and the branch a checkout brings in
 	Version, Tag, Commit, Branch string
 	Published                    time.Time
 	// Page of the release, where its notes are, and whether it is a prerelease
@@ -62,7 +62,7 @@ type Plan struct {
 	// Repository its releases come from
 	Repository string
 	Target     Target
-	// Order of the target against the running build: 1 newer, 0 the same, -1 older; commits it has that the running build lacks, -1 when
+	// Order of the target against the running build: 1 newer, 0 the same, -1 older. Commits it has that the running build lacks, -1 when
 	// not known
 	Order, Ahead int
 	// The update puts the target in place, and moves back to an older one doing so
@@ -75,7 +75,7 @@ type Plan struct {
 	Sequence int64
 }
 
-// What an update would do now, changing nothing; a plan with a refusal for an install that does not update itself, an error a person
+// What an update would do now, changing nothing. A plan with a refusal for an install that does not update itself, an error a person
 // reads when what the channel delivers can't be found
 func (u *Updater) Plan(ctx context.Context, opts Options) (*Plan, error) {
 	in := install.Current()
@@ -154,7 +154,7 @@ func (u *Updater) planRelease(ctx context.Context, p *Plan, gh *github, branch s
 	switch {
 	case p.Target.Tag != "":
 		if r, err = gh.tagged(ctx, p.Target.Tag); err == nil && r.Commit != p.Target.Commit {
-			err = fmt.Errorf("The release %s names another commit than the channel %s does, so it was not trusted.", r.Tag, p.Channel)
+			err = fmt.Errorf("The release %s and the channel %s point to different commits, so the release was not trusted.", r.Tag, p.Channel)
 		}
 	case branch != "":
 		r, err = gh.branched(ctx, branch)
@@ -174,8 +174,8 @@ func (u *Updater) planRelease(ctx context.Context, p *Plan, gh *github, branch s
 	return nil
 }
 
-// Order of the target against the running build, by their commits as GitHub compares them, else by their versions; commits the target has
-// that the running build lacks, -1 when not known
+// Order of the target against the running build, by their commits as GitHub compares them, otherwise by their versions. Commits the target
+// has that the running build lacks, -1 when not known
 func order(ctx context.Context, gh *github, commit, version, targetCommit, targetVersion string) (int, int) {
 	if commit != "" && commit == targetCommit {
 		return 0, 0
@@ -252,7 +252,7 @@ func (p *Plan) Said() []string {
 	return lines
 }
 
-// The channel as a person reads it, with why the install follows it
+// The channel as a user reads it, with why the install follows it
 func (p *Plan) channelSaid() string {
 	said := p.Following.Channel
 	switch {

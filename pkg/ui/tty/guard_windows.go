@@ -23,7 +23,7 @@ const guardHandlesEnv = "ICEBATH_TTY_GUARD_HANDLES"
 // Guard of Windows PowerShell, the handles it inherits named in order: its control lines, its answer, the capture, the real stderr and the
 // console ends. Started in a process group of its own, it hears no console interrupt. A pump in a second runspace reads the capture from
 // the start and holds every byte, the marker the program writes at a clean end cut out and noted as seen, as is the capture's end. After
-// d it waits two seconds at the most for that, shows what it held, passes the rest on and answers; once the program is gone without a d
+// d it waits two seconds at the most for that, shows what it held, passes the rest on and answers. Once the program is gone without a d
 // it writes the undo bytes, puts the console modes back and waits 300 ms at the most for the capture's end before it shows and passes
 // on. It then waits for the capture's end and exits, a line on the real stderr naming whatever failed. A q ends it at once
 const powershellGuard = `$ErrorActionPreference = 'Stop'

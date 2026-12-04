@@ -63,7 +63,7 @@ message Tally {
   // found, clean, held or failed
   string outcome = 2;
   int32 count = 3;
-  // The check and how often it went so, in words a person reads
+  // The check and how often it went so, in words a user reads
   string said = 4;
 }
 

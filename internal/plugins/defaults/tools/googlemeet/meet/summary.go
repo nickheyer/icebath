@@ -30,9 +30,9 @@ const (
 
 // What the helper model is told of the summary it writes
 const summaryPrompt = "You summarize a Google Meet call from its transcript, which was written down from the call's live captions, so " +
-	"names may be missing and words misheard. Each line reads [HH:MM:SS] Speaker: text; lines of the notetaker itself are marked (this bot).\n\n" +
+	"names may be missing and words misheard. Each line reads [HH:MM:SS] Speaker: text, and the notetaker's own lines are marked (this bot).\n\n" +
 	"Write, in the language most of the call was in:\n" +
-	"1. A two or three sentence overview: what the call was about and what came of it.\n" +
+	"1. A two or three sentence overview: what the call was about and its outcome.\n" +
 	"2. Decisions: each decision made, and who made it when the transcript says.\n" +
 	"3. Action items: each task, who owns it and any date named, one per line as \"- owner: task (when)\".\n" +
 	"4. Open questions: what was raised and left unanswered.\n\n" +
@@ -45,19 +45,19 @@ func Tasks() []auxiliary.Task {
 		MinTimeout: 60}}
 }
 
-// The transcript as the summary reads it: whole while it is short, else its start and end with what was left out between them said
+// The transcript as the summary reads it: whole while it is short, otherwise its start and end with what was left out between them said
 func excerpt(lines []string) string {
 	text := strings.Join(lines, "\n")
 	if utf8.RuneCountInString(text) <= summaryHead+summaryTail {
 		return text
 	}
 	runes := []rune(text)
-	return string(runes[:summaryHead]) + "\n\n[… the middle of the call is left out …]\n\n" + string(runes[len(runes)-summaryTail:])
+	return string(runes[:summaryHead]) + "\n\n[... the middle of the call is left out ...]\n\n" + string(runes[len(runes)-summaryTail:])
 }
 
 // Summarizes the call of the id with the profile's helper model and delivers the summary: to the places the call or the settings name,
-// else to the chat that asked for it, posted there when a chat app talks to it and noted in its session either way. What became of it
-// is kept with the call; a failure leaves it owed for a later look
+// otherwise to the chat that asked for it, posted there when a chat app talks to it and noted in its session either way. What became of it
+// is kept with the call. A failure leaves it owed for a later look
 func (m *Meet) summarize(ctx context.Context, cfg *config.Config, id string) {
 	st, ok := status(cfg, id)
 	if !ok || !st.SummaryOwed {
@@ -65,7 +65,7 @@ func (m *Meet) summarize(ctx context.Context, cfg *config.Config, id string) {
 	}
 	lines, err := readLines(TranscriptPath(cfg, id))
 	if err != nil || len(lines) == 0 {
-		m.summarized(cfg, id, "Nothing was said that a summary could be made of.")
+		m.summarized(cfg, id, "The call had nothing to summarize.")
 		return
 	}
 	client := &auxiliary.Client{Tasks: m.helpers.Tasks, Config: cfg, Providers: m.helpers.Providers, Transports: m.helpers.Transports,
@@ -76,7 +76,7 @@ func (m *Meet) summarize(ctx context.Context, cfg *config.Config, id string) {
 	}})
 	if err != nil || strings.TrimSpace(text) == "" {
 		if ctx.Err() == nil {
-			log.Warn().Err(err).Str("call", id).Msg("The summary of a Google Meet call could not be written; it is tried again later")
+			log.Warn().Err(err).Str("call", id).Msg("A Google Meet call's summary could not be written, and is retried later")
 		}
 		return
 	}
@@ -96,9 +96,9 @@ func titleOf(address string) string {
 	return "Google Meet call " + codeOf(address)
 }
 
-// Delivers a summary: to the places named, else those of the settings, else to the chat of the session that asked for the call, posted
-// there when a chat app talks to it and noted in the session either way, else as a notice of the profile's terminals. then is told what
-// became of it
+// Delivers a summary: to the places named, otherwise those of the settings, otherwise to the chat of the session that asked for the call,
+// posted there when a chat app talks to it and noted in the session either way, otherwise as a notice of the profile's terminals. then is
+// told what became of it
 func (m *Meet) handOut(ctx context.Context, cfg *config.Config, places, session, title, body, origin string, then func(said string)) {
 	places = cmp.Or(strings.TrimSpace(places), strings.TrimSpace(cfg.GetString(meetconfig.Deliver)))
 	posted := false

@@ -13,13 +13,13 @@ import (
 )
 
 // Steps of one job, each one question: a form of typed fields or a list to pick from, with one line above it saying what is asked. One
-// view on the hub titled as the job through every step; esc goes back a step with the answers kept, and from the first leaves the job
+// view on the hub titled as the job through every step. Esc goes back a step with the answers kept, and from the first leaves the job
 type Flow struct {
 	kit   *Kit
 	hub   *cards.Hub
 	title string
 	steps *cards.Steps
-	// Last step shown at each place, whose answers come back when the person returns to that place
+	// Last step shown at each place, whose answers come back when the user returns to that place
 	asked []wm.Card
 	// Choice made at each place a list was picked from
 	chosen map[int]string
@@ -27,12 +27,12 @@ type Flow struct {
 	alone, shown bool
 }
 
-// Starts a job in steps over the hub, titled as the job; its first question shows it
+// Starts a job in steps over the hub, titled as the job. Its first question shows it
 func (k *Kit) Flow(hub *cards.Hub, title string) *Flow {
 	return &Flow{kit: k, hub: hub, title: title, chosen: map[int]string{}}
 }
 
-// Starts a job in steps in a dialog of its own, titled as the job; its first question shows the dialog
+// Starts a job in steps in a dialog of its own, titled as the job. Its first question shows the dialog
 func (k *Kit) FlowAlone(title string) *Flow {
 	steps := cards.NewSteps(title)
 	return &Flow{kit: k, hub: k.Hub("flow:"+title, steps), title: title, steps: steps, chosen: map[int]string{}, alone: true}
@@ -49,9 +49,9 @@ func (f *Flow) at() int {
 	return f.steps.Len()
 }
 
-// Asks the next question in a form of typed fields under the intro, the verb on what enter does from the last field, Next when empty.
+// Asks the next question in a form of fields under the intro, the verb on what enter does from the last field, Next when empty.
 // Every step says what is asked: above its fields, or for a step of one field under that field, before the field's own help and never
-// above it too. Fields asked at this place before come back as they were left
+// above it too. Fields asked at this place before come back as they were left. A choice field with a long list opens it over the hub
 func (f *Flow) Ask(intro string, fields []cards.Field, verb string, next func(values map[string]string) tea.Cmd) tea.Cmd {
 	at := f.at()
 	fields = slices.Clone(fields)
@@ -75,6 +75,7 @@ func (f *Flow) Ask(intro string, fields []cards.Field, verb string, next func(va
 		Fields: fields,
 		Submit: cmp.Or(verb, lang.T("Next")),
 		Done:   func(_ *cards.Form, values map[string]string) tea.Cmd { return next(values) },
+		Pick:   func(form *cards.Form, field cards.Field) tea.Cmd { return f.kit.PickField(f.hub, form, field) },
 	})
 	return f.show(at, form)
 }
@@ -85,7 +86,7 @@ func (f *Flow) Pick(intro string, choices []Choice, current string, next func(ch
 	return f.PickVerb(intro, choices, current, "", next)
 }
 
-// Pick whose button says verb, the job's verb when the choice ends the job, such as Add; choose for none
+// Pick whose button says verb, the job's verb when the choice ends the job, such as Add. Choose for none
 func (f *Flow) PickVerb(intro string, choices []Choice, current, verb string, next func(choice Choice) tea.Cmd) tea.Cmd {
 	at := f.at()
 	held := current
@@ -107,7 +108,7 @@ func (f *Flow) PickVerb(intro string, choices []Choice, current, verb string, ne
 // Shows the next step as a view of the caller's own, such as a page a sign-in goes on in, esc going back a step as from any other
 func (f *Flow) Show(view wm.Card) tea.Cmd { return f.show(f.at(), view) }
 
-// Ends the job: the flow closes, and so does a menu the person came straight into for this job
+// Ends the job: the flow closes, and so does a menu the user came straight into for this job
 func (f *Flow) End() tea.Cmd {
 	if f.steps == nil || !f.hub.Holds(f.steps) {
 		return nil

@@ -99,7 +99,7 @@ func TestRepliesTheAgentLeavesOut(t *testing.T) {
 		}
 		r.mu.Unlock()
 	}
-	// One that named the bot waits for a reply, as does a command, so the person is told the agent said nothing
+	// One that named the bot waits for a reply, as does a command, so the user is told the agent said nothing
 	said("what now", "[SILENT]", true)
 	if posted() != 1 || conn.last() != "g1 "+unexpectedSilence {
 		t.Fatalf("posted %q", conn.posted)

@@ -1,5 +1,5 @@
-// Lines a person runs in a window after a !: run in their own shell in the session's folder on the machine the server runs on, what each prints
-// told as it comes, its secrets masked, and kept beside the session for its transcript, never read by the model
+// Lines a user runs in a window after a !: run in their own shell in the session's folder on the machine the server runs on, what each
+// prints told as it comes, its secrets masked, and kept beside the session for its transcript, never read by the model
 package server
 
 import (
@@ -56,8 +56,8 @@ func (s *service) Mount(services *connect.Server) {
 	linesv1connect.RegisterLineServiceHandler(services, s)
 }
 
-// Settings and folder of the window: the profile asked for, else the terminal's, with the folder of its session when it has one, which must
-// be of that profile, else the folder given
+// Settings and folder of the window: the profile asked for, otherwise the terminal's, with the folder of its session when it has one, which
+// must be of that profile, otherwise the folder given
 func (s *service) chat(ctx context.Context, request *linesv1.RunRequest) (*config.Config, string, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -90,7 +90,7 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	}
 	line := &linesv1.Line{Time: timestamppb.Now(), Command: request.GetLine(), Folder: folder}
 	if folder == "" || !fsx.IsDir(folder) {
-		line.Error = "The folder of this session is not on this computer, so the line was not run."
+		line.Error = "This session's folder is not on this computer, so the line was not run."
 		return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
 	}
 	// The profile's environment as its commands get it, which carries the profile of the session so an icebath the line starts works on that
@@ -107,7 +107,7 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	}
 	p.Own(s.terminal.Supervisor)
 	defer p.Release()
-	terminal.RegisterChild(cfg, p.Pid(), "a line the person ran in a window")
+	terminal.RegisterChild(cfg, p.Pid(), "a line the user ran in a window")
 	var output strings.Builder
 	var sent error
 	read := make(chan struct{})
@@ -157,8 +157,8 @@ func wait(p *terminal.HostProc) <-chan struct{} {
 	return done
 }
 
-// The person's shell running the line: the one given when the search path of the profile's environment has it, else the one that
-// environment names, else sh; cmd on Windows
+// The user's shell running the line: the one given when the search path of the profile's environment has it, otherwise the one that
+// environment names, otherwise sh. Cmd on Windows
 func shellCommand(shell, line string, env map[string]string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		return exec.Command(packages.Lookup("cmd", env), "/C", line)

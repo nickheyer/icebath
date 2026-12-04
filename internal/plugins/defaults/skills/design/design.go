@@ -18,7 +18,7 @@ import (
 )
 
 // The design skill packs alpha compiled in: Google's Elephant-Goldfish Model, whose specs are drafted here and reviewed by reviewers in
-// fresh subagents; Nutlope's Hallmark, with its lint of what the agent writes and its install commands; and Paul Bakaus's Impeccable,
+// fresh subagents. Nutlope's Hallmark, with its lint of what the agent writes and its install commands. And Paul Bakaus's Impeccable,
 // rendered for icebath, with /impeccable and its checks of each write on the engine found or downloaded here. Their files are carried as
 // alpha packed them and served from the settings folder; /design and its screen to see and switch them
 func Register(registries *plugins.Registries) {

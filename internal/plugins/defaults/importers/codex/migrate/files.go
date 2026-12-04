@@ -66,7 +66,7 @@ func (r *reading) prompts() {
 		name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 		slug := migrate.Slug(name, "prompt")
 		description := strs.Filled(migrate.Text(fields["description"]), strs.Line(body))
-		lead := "Do as the prompt /prompts:" + name + " of Codex did. What the person asked with it stands for $ARGUMENTS below, and its " +
+		lead := "Do as the prompt /prompts:" + name + " of Codex did. What the user asked with it stands for $ARGUMENTS below, and its " +
 			"words one by one for $1 to $9."
 		written := map[string]string{"SKILL.md": migrate.SkillText(slug, "Prompt "+name, description, "# Prompt "+name+"\n\n"+lead+"\n\n"+
 			strings.TrimSpace(body))}
@@ -178,7 +178,7 @@ func commands(choices [][]string) []string {
 	return out
 }
 
-// Commands its rules allow without asking and those they forbid, each with any arguments after it; those it asks before said
+// Commands its rules allow without asking and those they forbid, each with any arguments after it. Those it asks before said
 func (r *reading) rules() {
 	files, _ := filepath.Glob(filepath.Join(r.root, "rules", "*.rules"))
 	slices.Sort(files)

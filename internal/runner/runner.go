@@ -53,7 +53,7 @@ type Deliverer interface {
 
 // Registrant that works on its own while icebath runs, such as a scheduler or a listener, which the runner starts as icebath starts and
 // keeps going. Start works until the context ends and returns nil once everything it started ended. Returning before the context ended,
-// with an error or without, or panicking is it dying, and it is started again after a wait; an error made with Down keeps it down until a
+// with an error or without, or panicking is it dying, and it is started again after a wait. An error made with Down keeps it down until a
 // person brings it up
 type Starter interface {
 	// What the work is, read quickly and without waiting on anything
@@ -63,10 +63,10 @@ type Starter interface {
 
 // What a Starter is to a person, who reads its state and controls it by its name
 type Service struct {
-	// Unique across icebath, lower case letters, digits, dots and dashes, the same from one run to the next: what a person names it by and
+	// Unique across icebath, lower case letters, digits, dots and dashes, the same from one run to the next: what a user names it by and
 	// what its kept state is kept under
 	Name string `json:"name"`
-	// What a person calls it, and what it does, a phrase
+	// What a user calls it, and what it does, a phrase
 	Title string `json:"title"`
 	About string `json:"about,omitempty"`
 	// Longest it takes to stop once its context ended, the stop wait of the settings when zero
@@ -81,17 +81,17 @@ type Service struct {
 // Starter that says whether it does what it is for yet, such as a listener once it took its address or the chat apps once they
 // connected. One that says nothing is ready as soon as it is up
 type Readier interface {
-	// Why the work is not ready yet, a sentence a person reads, empty once it is. Asked while it is up, every few seconds and whenever its
+	// Why the work is not ready yet, a sentence a user reads, empty once it is. Asked while it is up, every few seconds and whenever its
 	// state is read, so it answers at once and waits on nothing
 	Unready() string
 }
 
-// Failure of a Starter after which it must stay down until a person brings it up, such as work that can't go on in this icebath
+// Failure of a Starter after which it must stay down until a user brings it up, such as work that can't go on in this icebath
 type down struct{ error }
 
 func (d down) Unwrap() error { return d.error }
 
-// The failure as one after which the Starter that returns it stays down until a person brings it up
+// The failure as one after which the Starter that returns it stays down until a user brings it up
 func Down(err error) error {
 	if err == nil {
 		return nil
@@ -114,7 +114,7 @@ type Stopper interface {
 type Scheduler interface {
 	// Jobs of the profile of the settings
 	Jobs(ctx context.Context, cfg *config.Config) ([]Job, error)
-	// Job of the profile an id, the start of one or a name names; an error the person reads when none or several do
+	// Job of the profile an id, the start of one or a name names. An error the user reads when none or several do
 	Job(ctx context.Context, cfg *config.Config, ref string) (Job, error)
 	// Runs the job now, what fired it told to the agent as context of this run alone
 	Fire(ctx context.Context, cfg *config.Config, ref, context string) error
@@ -129,12 +129,12 @@ type Job struct {
 	Kind, Expr string
 	// Zone its schedule is read in, the profile's when empty
 	Zone string
-	// When it runs next, zero for none; whether it runs at all, false for one paused or done
+	// When it runs next, zero for none. Whether it runs at all, false for one paused or done
 	Next time.Time
 	On   bool
 }
 
-// Registrant that offers blueprints of automations a person fills in and schedules, the scheduler's own and those of plugins
+// Registrant that offers blueprints of automations a user fills in and schedules, the scheduler's own and those of plugins
 type Blueprinter interface {
 	Blueprints(cfg *config.Config) []Blueprint
 }
@@ -155,7 +155,7 @@ type Owner interface {
 // Registrant whose sessions take guidance while a reply runs, the agent: a feature tells the reply running in a session something it
 // reads at its next step
 type Steerer interface {
-	// Sends the text to the reply running in the session, read at its next step; false when no reply runs there
+	// Sends the text to the reply running in the session, read at its next step. false when no reply runs there
 	Steer(ctx context.Context, session, text string) (bool, error)
 }
 
@@ -178,8 +178,8 @@ type Verdict struct {
 }
 
 var (
-	ErrNoDriver = errors.New("Nothing runs sessions here, so the run did not start.")
-	ErrNoJobs   = errors.New("Nothing schedules jobs here, so there is no job to run.")
+	ErrNoDriver = errors.New("Sessions are unavailable here, so the run did not start.")
+	ErrNoJobs   = errors.New("Job scheduling is unavailable here, so there is no job to run.")
 	ErrNoJudge  = errors.New("Nothing judges stop conditions here.")
 )
 
@@ -323,7 +323,7 @@ type Runner struct {
 	waived map[string]time.Time
 	// This process is the long-lived server, which runs the schedules of every profile no window runs
 	serving bool
-	// Whether this process works on the profile; nil until Using is called
+	// Whether this process works on the profile. nil until Using is called
 	using func(profile string) bool
 	// Schedule claims are off, as in a terminal whose server did not answer
 	unscheduled bool
@@ -337,8 +337,8 @@ type Runner struct {
 	closing bool
 	// Runs read from the files of the profiles' folders, each read again only once its file changed
 	readings readings
-	// Why a file of this computer may not be sent on to a person, as the chat apps decide it, with the copy of the bytes they read; nil until
-	// Screening hands the check over
+	// Why a file of this computer may not be sent on to a person, as the chat apps decide it, with the copy of the bytes they read. nil
+	// until Screening hands the check over
 	unsendable func(cfg *config.Config, path string) (Sendable, string)
 	// Why the work of a profile waits while icebath is paused, nil until Pausing hands the emergency stop over
 	holding func(profile string) string
@@ -375,7 +375,7 @@ func New(cfg *config.Config, toolset *tools.Registry, stores *sessions.Registry,
 	return r
 }
 
-// Adds a registrant; a registry nested in the host reaches the host through Host
+// Adds a registrant. A registry nested in the host reaches the host through Host
 func (r *Runner) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = r
@@ -384,7 +384,7 @@ func (r *Runner) Register(registrant Registrant) {
 }
 
 // Starts the services of every registrant that works on its own once, each kept going while icebath runs, and the keeper of the runs and
-// results an icebath left behind; as the context ends the services and the runs stop in order, which Close waits for
+// results an icebath left behind. As the context ends the services and the runs stop in order, which Close waits for
 func (r *Runner) Start(ctx context.Context) {
 	r.once.Do(func() {
 		context.AfterFunc(ctx, r.wind)
@@ -409,8 +409,8 @@ func (r *Runner) Close() error {
 	return err
 }
 
-// Stops this icebath's services and its runs in order, once: no service starts again from the first step; the services that start work
-// stop first, the last registered first, each within its time; the runs going on stop and are waited for; then the services the results
+// Stops this icebath's services and its runs in order, once: no service starts again from the first step. The services that start work
+// stop first, the last registered first, each within its time. The runs going on stop and are waited for. Then the services the results
 // of runs go out through. A second call waits for the first to end
 func (r *Runner) wind() {
 	r.services.wound.Do(func() {
@@ -526,7 +526,7 @@ func (r *Runner) Note(ctx context.Context, session, text string) error {
 	return driver.Note(ctx, session, text)
 }
 
-// Sends the text to the reply running in the session, read at its next step; false when no reply runs there, ErrNoDriver when nothing
+// Sends the text to the reply running in the session, read at its next step. false when no reply runs there, ErrNoDriver when nothing
 // takes guidance
 func (r *Runner) Steer(ctx context.Context, session, text string) (bool, error) {
 	steerer, ok := capability[Steerer](&r.Registry)
@@ -544,18 +544,18 @@ func (r *Runner) Settings(profile string) *config.Config {
 	return r.config.In(profile)
 }
 
-// Refusal of a write of the path the tools guard, such as a file a delivery adds to; empty when it may be written
+// Refusal of a write of the path the tools guard, such as a file a delivery adds to. Empty when it may be written
 func (r *Runner) Unwritable(cfg *config.Config, path string) string {
 	return r.tools.Unwritable(cfg, path)
 }
 
-// Refusal of a read of the path the tools guard, such as a file handed to a program that asked the agent; empty when it may be read
+// Refusal of a read of the path the tools guard, such as a file handed to a program that asked the agent. Empty when it may be read
 func (r *Runner) Unreadable(cfg *config.Config, path string) string {
 	return r.tools.Unreadable(cfg, path)
 }
 
 // A file of this computer as the check let it go on to a person: a copy the profile keeps of the bytes the check read, which a sender reads
-// in place of the file so the bytes sent are the bytes checked, the name of the file as it was named, which the person is shown, and its
+// in place of the file so the bytes sent are the bytes checked, the name of the file as it was named, which the user is shown, and its
 // size
 type Sendable struct {
 	Path, Name string
@@ -563,7 +563,7 @@ type Sendable struct {
 	release    func()
 }
 
-// A file let go on as the copy at the path, named as the person is shown it, of the size; release lets the copy go
+// A file let go on as the copy at the path, named as the user is shown it, of the size. Release lets the copy go
 func Sent(path, name string, size int64, release func()) Sendable {
 	return Sendable{Path: path, Name: name, Size: size, release: sync.OnceFunc(func() {
 		if release != nil {
@@ -572,7 +572,7 @@ func Sent(path, name string, size int64, release func()) Sendable {
 	})}
 }
 
-// Lets the copy go once the send is done or failed for good; a second call does nothing
+// Lets the copy go once the send is done or failed for good. A second call does nothing
 func (s Sendable) Release() {
 	if s.release != nil {
 		s.release()
@@ -603,8 +603,8 @@ func (r *Runner) Unsendable(cfg *config.Config, path string) (Sendable, string) 
 	return check(cfg, path)
 }
 
-// Tells the person on the profile of the settings something in the app: the session in front of a window on that profile shows it, else a
-// toast, and a window on another profile never does
+// Tells the user on the profile of the settings something in the app: the session in front of a window on that profile shows it, otherwise
+// a toast, and a window on another profile never does
 func (r *Runner) Tell(cfg *config.Config, text string) {
 	r.sessions.TellIn(cfg.Profile(), text)
 }

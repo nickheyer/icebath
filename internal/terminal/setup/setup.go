@@ -25,7 +25,7 @@ func (s steps) Steps(*config.Config) []setup.Step {
 			"or a sandbox in the cloud."}, Look: s.look}}
 }
 
-// Where the profile's commands run and whether that place is one icebath has; a place it does not have lacks what the setting names
+// Where the profile's commands run and whether that place is one icebath has. A place it does not have lacks what the setting names
 func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	backend, err := s.terminal.Configured(cfg)
 	if err != nil {

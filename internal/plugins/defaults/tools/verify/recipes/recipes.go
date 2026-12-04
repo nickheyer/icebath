@@ -110,7 +110,7 @@ func lines(value any) []string {
 	return out
 }
 
-// Recipe a manifest holds, its fields under these names or those grok writes; nil without a name
+// Recipe a manifest holds, its fields under these names or those grok writes. nil without a name
 func parse(raw map[string]any) *Recipe {
 	name, _ := field(raw, "name", "appLabel").(string)
 	if strings.TrimSpace(name) == "" {
@@ -158,7 +158,7 @@ func text(data []byte) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }
 
-// Recipe the project's manifest saves, in its wrapper or bare; nil when there is none or it can't be read as one
+// Recipe the project's manifest saves, in its wrapper or bare. nil when there is none or it can't be read as one
 func LoadManifest(root string) *Recipe {
 	data, err := os.ReadFile(ManifestPath(root))
 	if err != nil {
@@ -200,7 +200,7 @@ func SaveManifest(root string, recipe *Recipe) (string, error) {
 	return path, nil
 }
 
-// Recipe of the project: the one its manifest saves, else the one its files make; and which it is, manifest or detected
+// Recipe of the project: the one its manifest saves, otherwise the one its files make. And which it is, manifest or detected
 func LoadOrDetect(root string) (*Recipe, string, error) {
 	if saved := LoadManifest(root); saved != nil {
 		return saved, "manifest", nil
@@ -209,7 +209,7 @@ func LoadOrDetect(root string) (*Recipe, string, error) {
 	return detected, "detected", err
 }
 
-// Whether the path is there; a failure to look other than its absence is an error
+// Whether the path is there. A failure to look other than its absence is an error
 func exists(path string) (bool, error) {
 	_, err := os.Stat(path)
 	switch {
@@ -401,7 +401,7 @@ func detectNode(root string, pkg *nodePackage) (*Recipe, error) {
 		}
 		script, ok := pkg.Scripts.values[name].(string)
 		if !ok {
-			return nil, fmt.Errorf("The %s script of package.json is not text.", name)
+			return nil, fmt.Errorf("The %s script in package.json is not a string.", name)
 		}
 		r.Start = runners(name)[0]
 		if r.Port = portOf(script); r.Port == 0 {
@@ -439,7 +439,7 @@ func readText(root, name string) (string, bool) {
 
 var pythonInstalls = map[string]string{"uv": "uv sync", "poetry": "poetry install", "pipenv": "pipenv install"}
 
-// Recipe of a Python project, Django first, then FastAPI or Uvicorn, then Flask; nil without a Python marker
+// Recipe of a Python project, Django first, then FastAPI or Uvicorn, then Flask. nil without a Python marker
 func detectPython(root string) (*Recipe, error) {
 	pyproject, _ := readText(root, "pyproject.toml")
 	requirements, _ := readText(root, "requirements.txt")
@@ -547,7 +547,7 @@ func detectToolchain(root string) (*Recipe, error) {
 	return nil, nil
 }
 
-// Recipe of a Maven project, else of a Gradle one preferring its wrapper
+// Recipe of a Maven project, otherwise of a Gradle one preferring its wrapper
 func detectJava(root string) (*Recipe, error) {
 	pom, err := exists(filepath.Join(root, "pom.xml"))
 	if err != nil {
@@ -630,7 +630,7 @@ func detectCompose(root string) (*Recipe, error) {
 		ReadinessPath: "/", Evidence: []string{"Detected " + file}}, nil
 }
 
-// Recipe the project's files make: package.json first, then Python, Go and Rust, Java, a Makefile and docker compose; nil when none matches
+// Recipe the project's files make: package.json first, then Python, Go and Rust, Java, a Makefile and docker compose. nil when none matches
 func Detect(root string) (*Recipe, error) {
 	if pkg, ok := readPackage(root); ok {
 		return detectNode(root, pkg)

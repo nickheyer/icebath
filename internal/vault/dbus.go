@@ -503,7 +503,7 @@ func readMessage(r io.Reader) (*busMessage, error) {
 	if fixed[0] == 'B' {
 		order = binary.BigEndian
 	} else if fixed[0] != 'l' {
-		return nil, fmt.Errorf("A D-Bus message starts with %q, which names no byte order.", fixed[0])
+		return nil, fmt.Errorf("A D-Bus message starts with %q, which is not a byte order mark.", fixed[0])
 	}
 	bodyLen := order.Uint32(fixed[4:8])
 	fieldsLen := order.Uint32(fixed[12:16])
@@ -596,14 +596,14 @@ func socketOf(addr string) (string, error) {
 			}
 		}
 	}
-	return "", fmt.Errorf("DBUS_SESSION_BUS_ADDRESS holds no address icebath can connect to: %q.", addr)
+	return "", fmt.Errorf("DBUS_SESSION_BUS_ADDRESS has no usable address: %q.", addr)
 }
 
 // Connects to the session bus DBUS_SESSION_BUS_ADDRESS names
 func dialSession() (*busConn, error) {
 	addr := os.Getenv("DBUS_SESSION_BUS_ADDRESS")
 	if addr == "" {
-		return nil, errors.New("DBUS_SESSION_BUS_ADDRESS is not set, so icebath can't reach the message bus of your desktop.")
+		return nil, errors.New("DBUS_SESSION_BUS_ADDRESS is not set, so icebath can't reach your desktop's message bus.")
 	}
 	path, err := socketOf(addr)
 	if err != nil {
@@ -622,7 +622,7 @@ func dialSession() (*busConn, error) {
 	line, err := c.r.ReadString('\n')
 	if err != nil || !strings.HasPrefix(line, "OK ") {
 		conn.Close()
-		return nil, fmt.Errorf("The message bus of your desktop refused icebath: %q.", strings.TrimSpace(line))
+		return nil, fmt.Errorf("Your desktop's message bus refused icebath: %q.", strings.TrimSpace(line))
 	}
 	if _, err := io.WriteString(conn, "BEGIN\r\n"); err != nil {
 		conn.Close()

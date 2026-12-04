@@ -5,5 +5,5 @@ type posted struct{}
 
 func (posted) Kinds() []Kind {
 	return []Kind{{Name: Signed, Title: "Signed events", Posted: true,
-		About: "Events a service such as GitHub posts to the address of the webhook, signed with its secret"}}
+		About: "Events posted to the webhook's address by a service such as GitHub, signed with its secret"}}
 }

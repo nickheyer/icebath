@@ -8,7 +8,7 @@ const (
 	MaxSize = Key + ".max_size"
 	// Turned over files of each log kept
 	Backups = Key + ".backups"
-	// Least weight of the records the terminal shows while the app does not draw on it: one of the levels, or off; empty for every record
+	// Least weight of the records the terminal shows while the app does not draw on it: one of the levels, or off. Empty for every record
 	// the logs keep while Level is debug or trace, and otherwise none of a window or a command and the warnings and errors of icebath
 	// server
 	Terminal = Key + ".terminal"

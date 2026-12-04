@@ -22,7 +22,7 @@ func Register(cfg *config.Config) {
 			Default: "", Empty: true, Env: []string{"WECOM_BOT_ID"}},
 		{Key: Secret, Title: "Secret", About: "Bot secret.", Default: "", Secret: true, Empty: true, Env: []string{"WECOM_SECRET"}},
 	}
-	// WeCom shows a reply live in the one stream it has for each message a person sends, which its people expect
+	// WeCom shows a reply live in the one stream it has for each message a user sends, which its people expect
 	bot = append(bot, gatewayconfig.Common(Name, "WeCom", gatewayconfig.Has{Off: true, Tier: gatewayconfig.TierLow,
 		Display: map[string]any{gatewayconfig.LeafStreaming: true}})...)
 	bot = append(bot,

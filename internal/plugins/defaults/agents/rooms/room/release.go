@@ -14,7 +14,7 @@ func (s *Store) Unload() error {
 	db := s.db
 	s.db = nil
 	if _, err := db.Exec("PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
-		log.Debug().Err(err).Msg("The write-ahead log of the rooms was not passed into their file before a restore")
+		log.Debug().Err(err).Msg("The rooms store's write-ahead log was not checkpointed before a restore")
 	}
 	return db.Close()
 }

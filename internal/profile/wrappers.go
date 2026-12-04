@@ -27,11 +27,11 @@ const aliasHead = 8192
 // What every alias icebath writes says ahead of the profile it opens, then " in " and its settings folder
 const aliasMarker = "icebath -p"
 
-// Folder of the aliases, short commands that open icebath on a profile: the person's folder of the commands icebath puts on PATH
+// Folder of the aliases, short commands that open icebath on a profile: the user's folder of the commands icebath puts on PATH
 func AliasDir() (string, error) {
 	dir := install.Bin(false)
 	if dir == "" {
-		return "", errors.New("This computer names no home folder for this user, so a shell command has no folder to go in.")
+		return "", errors.New("This computer has no home folder for this user, so there is nowhere to put a shell command.")
 	}
 	return dir, nil
 }
@@ -111,7 +111,7 @@ func sameFolder(a, b string) bool {
 	return a != "" && b != "" && fsx.Resolved(filepath.Clean(a)) == fsx.Resolved(filepath.Clean(b))
 }
 
-// Settings folder this process's command line works in, as Home names it; empty when there is none
+// Settings folder this process's command line works in, as Home names it. Empty when there is none
 func currentFolder() string {
 	root, _, err := Home()
 	if err != nil {
@@ -157,7 +157,7 @@ func collision(folder, name string) (string, error) {
 		return "", err
 	}
 	if alias, ok := readAlias(expected); ok && !sameFolder(alias.folder, folder) {
-		return fmt.Sprintf("%s opens a profile of the settings folder %s already.", canon, fsx.Tilde(alias.folder)), nil
+		return fmt.Sprintf("%s already opens a profile in the settings folder %s.", canon, fsx.Tilde(alias.folder)), nil
 	}
 	tool := "which"
 	if runtime.GOOS == "windows" {
@@ -258,7 +258,7 @@ func RemoveAlias(name string) (bool, error) {
 	return removeAlias(currentFolder(), name)
 }
 
-// Removes the alias icebath wrote under the name for the settings folder, whether there was one; an alias of another folder stays
+// Removes the alias icebath wrote under the name for the settings folder, whether there was one. An alias of another folder stays
 func removeAlias(folder, name string) (bool, error) {
 	canon, err := Normalize(name)
 	if err != nil {

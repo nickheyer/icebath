@@ -14,15 +14,15 @@ import (
 type Spawn struct {
 	// What it is to do, self-contained, and the background it needs
 	Goal, Context string
-	// Toolsets it may use, of those the session is offered; every one a subagent may use when none
+	// Toolsets it may use, of those the session is offered. Every one a subagent may use when none
 	Toolsets []string
 	// Provider of the profile and model it runs on, the delegation's own placement for neither
 	Provider, Model string
-	// leaf, or orchestrator to let it start subagents of its own where the settings allow; leaf when empty
+	// leaf, or orchestrator to let it start subagents of its own where the settings allow. Leaf when empty
 	Role string
 	// JSON Schema its final answer must satisfy, nil for free text
 	Schema map[string]any
-	// Its result goes into the session too, so the agent goes on from it; to the extension alone otherwise
+	// Its result goes into the session too, so the agent goes on from it. To the extension alone otherwise
 	Report bool
 }
 

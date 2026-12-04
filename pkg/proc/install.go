@@ -58,7 +58,7 @@ func Managers() []string {
 	return found
 }
 
-// Package managers to look for on this Linux, by the distribution and the ones it is like that os-release names; every one in turn when it
+// Package managers to look for on this Linux, by the distribution and the ones it is like that os-release names. Every one in turn when it
 // names none known
 func distributionManagers() []string {
 	names := map[string]bool{}
@@ -97,7 +97,7 @@ func distributionManagers() []string {
 	return []string{"apt-get", "dnf", "yum", "zypper", "pacman", "apk"}
 }
 
-// The first package manager of this system that has the package, under the name each manager gives it; false when none of them does
+// The first package manager of this system that has the package, under the name each manager gives it. false when none of them does
 func Installs(names map[string]string) (Installer, bool) {
 	for _, manager := range Managers() {
 		if name := names[manager]; name != "" {
@@ -117,7 +117,7 @@ func (i Installer) Root() bool {
 	return slices.Contains(rootManagers, i.Manager) && os.Geteuid() != 0
 }
 
-// The command a person types to install the package, sudo before it where they need it
+// The command a user types to install the package, sudo before it where they need it
 func (i Installer) Command() string {
 	words := i.Args()
 	if i.Root() {

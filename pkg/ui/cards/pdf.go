@@ -13,7 +13,7 @@ func (c *Composer) paged(path string) bool {
 }
 
 // Puts the labels of the files at the cursor as one edit, apart from the words around it, each attaching its image as the line is sent,
-// as a drop puts in the image it attaches; the prompt left alone while a search of its history runs
+// as a drop puts in the image it attaches. The prompt left alone while a search of its history runs
 func (c *Composer) PlaceImages(paths []string) tea.Cmd {
 	if len(paths) == 0 || c.search != nil {
 		return nil
@@ -25,7 +25,7 @@ func (c *Composer) PlaceImages(paths []string) tea.Cmd {
 	return c.Place(strings.Join(labels, " "))
 }
 
-// Puts the text at the cursor as one edit, apart from the words around it, so undo takes it back; a reference it writes is read as one
+// Puts the text at the cursor as one edit, apart from the words around it, so undo takes it back. A reference it writes is read as one
 func (c *Composer) Place(text string) tea.Cmd {
 	if text == "" || c.search != nil {
 		return nil

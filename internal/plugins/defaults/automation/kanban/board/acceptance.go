@@ -34,12 +34,12 @@ const localOnly = "local-only"
 
 // What a completion whose pull request did not pass is told to do
 const acceptanceRecovery = "Fix required failures, rerun infrastructure checks or wait, then retry completion. Use kanban_block if human " +
-	"input is needed; receipts remain on the task event log."
+	"input is needed. Receipts remain on the task event log."
 
 // Longest one read of GitHub may take
 const githubLimit = 30 * time.Second
 
-// Most pages of one list GitHub gives that are read, a hundred items each; a list that goes on past them is evidence not read whole
+// Most pages of one list GitHub gives that are read, a hundred items each. A list that goes on past them is evidence not read whole
 const githubPages = 100
 
 // Variables of the profile's GitHub account that gh signs in with
@@ -53,7 +53,7 @@ func Contract(text string) (string, error) {
 	case contractRepo.MatchString(text) || contractPR.MatchString(text):
 		return text, nil
 	}
-	return "", errors.New("A completion contract is local-only, OWNER/REPO, or the exact address of a GitHub pull request, such as " +
+	return "", errors.New("A completion contract is local-only, OWNER/REPO, or an exact GitHub pull request address, such as " +
 		"https://github.com/owner/repo/pull/12.")
 }
 
@@ -66,7 +66,7 @@ type receipt struct {
 	Payload                map[string]any
 }
 
-// A read of GitHub that failed: refused when GitHub turned the account down, else the evidence was not there to read
+// A read of GitHub that failed: refused when GitHub turned the account down, otherwise the evidence was not there to read
 type githubFailure struct {
 	refused bool
 	words   string
@@ -88,7 +88,7 @@ type checkReport struct {
 	run, finished bool
 }
 
-// Receipt of the pull request a non-local contract names, read before the transaction; nil for a local-only task
+// Receipt of the pull request a non-local contract names, read before the transaction. nil for a local-only task
 func (s *Store) acceptance(ctx context.Context, task Task, metadata map[string]any) (*receipt, error) {
 	contract := strings.TrimSpace(task.Contract)
 	if contract == "" || contract == localOnly {
@@ -96,7 +96,7 @@ func (s *Store) acceptance(ctx context.Context, task Task, metadata map[string]a
 	}
 	published, _ := metadata["published_pr"].(string)
 	published = strings.TrimSpace(published)
-	// A contract naming a repository is kept as the pull request the worker published in it; GitHub names a repository in any case
+	// A contract naming a repository is kept as the pull request the worker published in it. GitHub names a repository in any case
 	if match := contractPR.FindStringSubmatch(published); match != nil && strings.EqualFold(match[1], contract) {
 		contract = published
 	}
@@ -134,16 +134,16 @@ func (s *Store) acceptance(ctx context.Context, task Task, metadata map[string]a
 	if failure, ok := errors.AsType[*githubFailure](err); ok && failure.refused {
 		r.Classification, r.Detail = "auth", refusedDetail(failure.words, login)
 	} else if err != nil {
-		log.Warn().Str("task", task.ID).Str("pr", r.PR).Err(err).Msg("The checks of a task's pull request could not be read")
+		log.Warn().Str("task", task.ID).Str("pr", r.PR).Err(err).Msg("The checks on a task's pull request could not be read")
 		r.Classification = "infra"
-		r.Detail = "GitHub acceptance evidence unavailable or incomplete; check gh authentication/API access and retry."
+		r.Detail = "GitHub acceptance evidence unavailable or incomplete. Check gh authentication/API access and retry."
 	}
 	return r, nil
 }
 
 // Detail of a receipt GitHub refused the read of, with what it refused and whose account read it
 func refusedDetail(refusal, login string) string {
-	return fmt.Sprintf("GitHub refused the acceptance read (%s) as %s; fix that profile's GitHub credentials/access to the repository, then "+
+	return fmt.Sprintf("GitHub refused the acceptance read (%s) as %s. Fix that profile's GitHub credentials/access to the repository, then "+
 		"retry completion.", refusal, login)
 }
 
@@ -233,7 +233,7 @@ func (s *Store) collect(ctx context.Context, cfg *config.Config, r *receipt, rep
 		whole = rules.Count < 100
 	}
 	if !whole {
-		return &githubFailure{words: "the rules of the base branch run past the pages icebath reads"}
+		return &githubFailure{words: "the base branch has more rule pages than icebath reads"}
 	}
 	slices.SortFunc(required, orderChecks)
 	kept := make([]any, len(required))
@@ -242,7 +242,7 @@ func (s *Store) collect(ctx context.Context, cfg *config.Config, r *receipt, rep
 	}
 	r.Payload["required"] = kept
 	if len(required) == 0 {
-		r.Detail = "No repository-required checks are configured; explicitly use a local-only contract for non-CI tasks."
+		r.Detail = "No repository-required checks are configured. Explicitly use a local-only contract for non-CI tasks."
 		return nil
 	}
 	type checkRun struct {
@@ -274,7 +274,7 @@ func (s *Store) collect(ctx context.Context, cfg *config.Config, r *receipt, rep
 		whole = len(answer.Runs) < 100 || len(runs) >= total
 	}
 	if !whole {
-		return &githubFailure{words: "the check runs of the head run past the pages icebath reads"}
+		return &githubFailure{words: "the head commit has more check run pages than icebath reads"}
 	}
 	seen := map[int64]bool{}
 	for _, run := range runs {
@@ -301,7 +301,7 @@ func (s *Store) collect(ctx context.Context, cfg *config.Config, r *receipt, rep
 		whole = len(answer) < 100
 	}
 	if !whole {
-		return &githubFailure{words: "the statuses of the head run past the pages icebath reads"}
+		return &githubFailure{words: "the head commit has more status pages than icebath reads"}
 	}
 	var outcomes []string
 	checks := []any{}
@@ -391,8 +391,8 @@ func appID(app int64) any {
 	return app
 }
 
-// How a report stands on the head: stale for another head, pending for a run not finished, else success, failure or pending as it says,
-// and infra for anything else
+// How a report stands on the head: stale for another head, pending for a run not finished, otherwise success, failure or pending as it
+// says, and infra for anything else
 func classifyCheck(report checkReport, head string) string {
 	switch {
 	case report.head != head:

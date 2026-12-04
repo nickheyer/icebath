@@ -44,7 +44,7 @@ func (c checks) fips(cfg *config.Config) []provider.Instance {
 	return out
 }
 
-// Each call of a provider that asks for FIPS hosts which goes to an address a person configured instead, and Claude on Bedrock sent to an
+// Each call of a provider that asks for FIPS hosts which goes to an address a user configured instead, and Claude on Bedrock sent to an
 // address of its own
 func (c checks) overridden(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding

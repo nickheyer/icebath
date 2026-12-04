@@ -68,8 +68,8 @@ type search struct {
 	kit     *tui.Kit
 	service sessionsv1connect.SessionServiceClient
 	tools   toolsv1connect.ToolServiceClient
-	// Titles of the profile's tools by name, which a match a tool gave back is said by, its name for a tool the profile has no more; read with
-	// the first page holding one, and with the next while they could not be read
+	// Titles of the profile's tools by name, which a match a tool gave back is said by, its name for a tool the profile has no more. Read
+	// with the first page holding one, and with the next while they could not be read
 	titles map[string]string
 	// Profile whose sessions are searched, the one in use when empty, and the one the server searched, which a match opens on
 	profile, searched string
@@ -87,7 +87,7 @@ type search struct {
 	err   error
 	// The last page of matches was full, so more may follow it
 	more bool
-	// Ends the search under way, which a newer one or the dialog closing stops; nil while none runs
+	// Ends the search under way, which a newer one or the dialog closing stops. nil while none runs
 	stop context.CancelFunc
 	// Count of the changes of the matches, and the rows and the snippets last made of them with the count, the look and the day they were
 	// made at: a match of today shows its time, one of another day its date

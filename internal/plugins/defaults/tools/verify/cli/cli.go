@@ -80,7 +80,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{cmd}
 }
 
-// Runs verify through the service, saying what it does on standard error as it goes and the report at the end; the exit status 1 when a
+// Runs verify through the service, saying what it does on standard error as it goes and the report at the end. The exit status 1 when a
 // step failed, 2 when the folder is none
 func run(cmd *cobra.Command, service verifyv1connect.VerifyServiceClient, request *verifyv1.RunRequest, asJSON bool) error {
 	out, errs := cmd.OutOrStdout(), cmd.ErrOrStderr()
@@ -94,7 +94,7 @@ func run(cmd *cobra.Command, service verifyv1connect.VerifyServiceClient, reques
 		switch kind := event.GetKind().(type) {
 		case *verifyv1.RunEvent_Status:
 			if !asJSON {
-				fmt.Fprintln(errs, kind.Status+"…")
+				fmt.Fprintln(errs, kind.Status+"...")
 			}
 		case *verifyv1.RunEvent_Report:
 			report = kind.Report
@@ -144,7 +144,7 @@ func emit(w io.Writer, value any) {
 }
 
 // The report as JSON, with the folder of the project as the tool and a folder holding none say it: the recipe and where it came from for
-// a run that only worked it out, else how every step went
+// a run that only worked it out, otherwise how every step went
 func document(report *verifyv1.Report, detectOnly bool) any {
 	r := report.GetRecipe()
 	source := "detected"

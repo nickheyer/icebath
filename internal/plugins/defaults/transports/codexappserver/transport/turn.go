@@ -80,7 +80,7 @@ func (t *thread) stream(ctx context.Context, cfg *config.Config, route provider.
 	offered, names := t.c.offer(cfg, request.Tools)
 	mark := toolsMark(offered)
 	p := params(cfg, how, model, folder)
-	// A session offered no tool that runs commands has the commands Codex runs of itself kept to reading and each asked of the person, as
+	// A session offered no tool that runs commands has the commands Codex runs of itself kept to reading and each asked of the user, as
 	// the tools that run code are held back beside it
 	if !t.c.commandsOffered(request.Tools) {
 		p.Sandbox, p.ApprovalPolicy = codexappconfig.ReadOnly, codexappconfig.Untrusted
@@ -176,7 +176,7 @@ type pass struct {
 	names map[string]string
 	// The turn under way
 	turn string
-	// What Codex said last, held until it is known whether more follows: the answer of the turn, else a step of it
+	// What Codex said last, held until it is known whether more follows: the answer of the turn, otherwise a step of it
 	held string
 	// Reasoning still to go into a message
 	thought []string
@@ -206,13 +206,13 @@ func (p *pass) emit(event provider.StreamEvent) error {
 	return p.fn(event)
 }
 
-// Tells the person a line about the work
+// Tells the user a line about the work
 func (p *pass) say(text string) {
 	p.emit(provider.StreamEvent{Kind: provider.EventStatus, Text: text})
 }
 
-// The thread of the session, taken up: the one loaded in the program, else the one the session's record keeps resumed, else a new one
-// told what was said before
+// The thread of the session, taken up: the one loaded in the program, otherwise the one the session's record keeps resumed, otherwise a new
+// one told what was said before
 func (p *pass) open(ctx context.Context, params appserver.ThreadParams, said string, offered []appserver.DynamicTool, mark, shape string) error {
 	t := p.t
 	t.mu.Lock()
@@ -277,7 +277,7 @@ func (p *pass) name(ctx context.Context) {
 	}
 }
 
-// The request: a turn waiting on icebath's tools answered and gone on with, else a new turn of what the request says now
+// The request: a turn waiting on icebath's tools answered and gone on with, otherwise a new turn of what the request says now
 func (p *pass) run(ctx context.Context) (*provider.Response, error) {
 	t := p.t
 	t.mu.Lock()
@@ -399,7 +399,7 @@ func (p *pass) begin(ctx context.Context, texts []string, media []*sessionsv1.Me
 	return nil
 }
 
-// Gives guidance the person sent into the turn running; what the turn does not take goes as a turn of its own once it ends
+// Gives guidance the user sent into the turn running. What the turn does not take goes as a turn of its own once it ends
 func (p *pass) steer(ctx context.Context, texts []string) {
 	if p.turn == "" || p.turn == "starting" {
 		p.later = append(p.later, texts...)
@@ -419,7 +419,7 @@ func (p *pass) steer(ctx context.Context, texts []string) {
 }
 
 // Takes what the program sends until the turn ends, the agent is handed icebath's tools to run, the program ends or the request is given
-// up; a turn that ended goes on as a turn of its own with guidance it could not take
+// up. A turn that ended goes on as a turn of its own with guidance it could not take
 func (p *pass) drive(ctx context.Context) (*provider.Response, error) {
 	t := p.t
 	ticker := time.NewTicker(tick)
@@ -653,7 +653,7 @@ func (p *pass) stop() {
 	}
 }
 
-// Takes the person's guidance that came since the last look into the turn running
+// Takes the user's guidance that came since the last look into the turn running
 func (p *pass) guide(ctx context.Context) {
 	host := p.request.Session
 	if host == nil || host.Guidance == nil || p.turn == "" || p.turn == "starting" {
@@ -661,7 +661,7 @@ func (p *pass) guide(ctx context.Context) {
 	}
 	texts, err := host.Guidance(ctx)
 	if err != nil {
-		log.Warn().Str("session", p.t.session).Err(err).Msg("The person's guidance could not be kept with the session")
+		log.Warn().Str("session", p.t.session).Err(err).Msg("The user's guidance could not be kept with the session")
 	}
 	if len(texts) > 0 {
 		p.steer(ctx, texts)
@@ -805,7 +805,7 @@ func (p *pass) warn(text, details string) {
 	p.say(line)
 }
 
-// Codex shortened the thread, which the person is told
+// Codex shortened the thread, which the user is told
 func (p *pass) compacted() {
 	p.t.mu.Lock()
 	p.t.compactions++
@@ -926,7 +926,7 @@ func (p *pass) progress(params json.RawMessage) {
 }
 
 // Has Codex shorten the thread of the session, as /compress asks: the thread the session's record keeps taken up as it is when no app
-// server holds it, its settings left for the session's next request to bring; a sentence of what came of it
+// server holds it, its settings left for the session's next request to bring. A sentence of what came of it
 func (c *Codex) Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (string, error) {
 	t, err := c.thread(cfg.Profile(), session)
 	if err != nil {

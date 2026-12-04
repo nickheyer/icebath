@@ -55,7 +55,7 @@ const wordsPerToken = 0.9
 const probeCooldown = 5 * time.Minute
 
 // Bedrock's models, live and by their windows: the foundation models and inference profiles its control plane lists with the models only
-// Mantle serves, and each model's window as a live probe finds it, else its family's
+// Mantle serves, and each model's window as a live probe finds it, otherwise its family's
 type catalog struct {
 	profiles aws.Profiles
 	mu       sync.Mutex
@@ -67,7 +67,7 @@ func Register(registry *models.Registry) {
 	registry.Register(&catalog{failed: map[string]time.Time{}, warned: map[string]bool{}})
 }
 
-// Region a route goes to: its credential's, else the one its address names
+// Region a route goes to: its credential's, otherwise the one its address names
 func region(route provider.Route) string {
 	return cmp.Or(route.Region, aws.EndpointRegion(route.BaseURL), "us-east-1")
 }
@@ -79,8 +79,8 @@ func bearer(route provider.Route) string {
 	return strings.TrimSpace(route.APIKey)
 }
 
-// Address of the control plane of a region for the route: as its credential resolves it, with the person's FIPS and dual-stack hosts and
-// a configured endpoint, else AWS's ordinary host
+// Address of the control plane of a region for the route: as its credential resolves it, with the user's FIPS and dual-stack hosts and
+// a configured endpoint, otherwise AWS's ordinary host
 func control(route provider.Route) func(region string) (string, error) {
 	return func(region string) (string, error) {
 		if route.Endpoint == nil {
@@ -193,8 +193,9 @@ func (c *catalog) Models(ctx context.Context, cfg *config.Config, route provider
 
 var profileModel = regexp.MustCompile(`:application-inference-profile/`)
 
-// Window of the route's model: the one a probe found before, else a live probe of the region, which only an oversized prompt makes Bedrock
-// state, once every five minutes at most for a model it gave none for; else its family's, the fallback with a warning for one of none
+// Window of the route's model: the one a probe found before, otherwise a live probe of the region, which only an oversized prompt makes
+// Bedrock state, once every five minutes at most for a model it gave none for. Otherwise its family's, the fallback with a warning for one
+// of none
 func (c *catalog) ContextLength(ctx context.Context, env *models.Env) (int, bool) {
 	route := env.Route
 	if route.Spec != bedrockconfig.Name || route.Mode == provider.ModeCodexResponses {

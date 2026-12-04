@@ -74,31 +74,31 @@ type App struct {
 	Registry
 	// Settings of this process
 	config *config.Config
-	// The terminal's window, whose requests carry its profile; nil when requests name no window
+	// The terminal's window, whose requests carry its profile. nil when requests name no window
 	window *client.Window
-	// The terminal runs on this process's own server, else on the server at remote
+	// The terminal runs on this process's own server, otherwise on the server at remote
 	own    bool
 	remote string
-	// Profile the terminal started on and the server it first used (empty for its own); the layout is saved under them
+	// Profile the terminal started on and the server it first used (empty for its own). The layout is saved under them
 	home, started string
 	// Whether Server was called yet
 	named bool
-	// Layout handed to the next run after a reconnect, nil for none; under mu
+	// Layout handed to the next run after a reconnect, nil for none. Under mu
 	carried *wm.Layout
-	// Whether switching to the profile needs a connection to another server; nil for never
+	// Whether switching to the profile needs a connection to another server. nil for never
 	connecting func(profile string) bool
-	// The kit while the app runs, and what ends the run for a reconnect; nil otherwise
+	// The kit while the app runs, and what ends the run for a reconnect. nil otherwise
 	mu  sync.Mutex
 	kit *tui.Kit
 	end context.CancelCauseFunc
-	// Calls the server did not answer in time that wait on the person to say they go again (unanswered.go)
+	// Calls the server did not answer in time that wait on the user to say they go again (unanswered.go)
 	asking sync.Mutex
 	asked  []chan bool
-	// Lines to show once the app opens; under mu
+	// Lines to show once the app opens. Under mu
 	saying []string
 	// The server of the window's profile that did not answer as the terminal connected, under mu
 	fell fallback
-	// Why the window can't move to the server a profile uses, as the kit's Refuses says it; nil for nothing
+	// Why the window can't move to the server a profile uses, as the kit's Refuses says it. nil for nothing
 	refusing func(profile, backend, then string) string
 }
 
@@ -107,7 +107,7 @@ func (a *App) Refusing(refusing func(profile, backend, then string) string) {
 	a.refusing = refusing
 }
 
-// A server of the window's profile that did not answer, so the terminal runs on its own: its address as a person reads it, empty while the
+// A server of the window's profile that did not answer, so the terminal runs on its own: its address as a user reads it, empty while the
 // terminal runs where its profile says, whether it answered a later asking, and what moves the terminal there given the sessions the
 // windows show, failing with why it can't
 type fallback struct {
@@ -123,7 +123,7 @@ const RejoinCommand = "server.rejoin"
 const rejoinScreen = "rejoin"
 
 // Says the terminal runs on its own server because the server of its profile at the address did not answer, and how to move there once it
-// does; an empty address says it runs where its profile says
+// does. An empty address says it runs where its profile says
 func (a *App) FellBack(address string, move func(shown []tui.Shown) error) {
 	a.mu.Lock()
 	a.fell = fallback{address: address, move: move}
@@ -151,7 +151,7 @@ func (a *App) restatus(kit *tui.Kit) {
 	}
 }
 
-// The app's part of the bar: the server the terminal fell back from, once it answers again, as the item waiting on the person
+// The app's part of the bar: the server the terminal fell back from, once it answers again, as the item waiting on the user
 func (a *App) report(status *wm.Status) {
 	a.mu.Lock()
 	fell := a.fell
@@ -232,7 +232,7 @@ func (a *App) Connecting(connecting func(profile string) bool) {
 	a.connecting = connecting
 }
 
-// Ends the running app so the terminal connects again for the profile, keeping its layout; does nothing when the app is not running
+// Ends the running app so the terminal connects again for the profile, keeping its layout. Does nothing when the app is not running
 func (a *App) Reconnect(profile string) {
 	a.mu.Lock()
 	kit, end := a.kit, a.end
@@ -248,7 +248,7 @@ func (a *App) Reconnect(profile string) {
 }
 
 // Has every card of the window let go of what it drew and keeps to draw again, what it drew for another size or with all everything, as
-// the memory of the process nears what it may use; nothing before the window runs
+// the memory of the process nears what it may use. Nothing before the window runs
 func (a *App) Shed(all bool) {
 	a.mu.Lock()
 	kit := a.kit
@@ -259,7 +259,7 @@ func (a *App) Shed(all bool) {
 }
 
 // Has the window's requests follow the profile the window runs on as /profiles switches it, and wait for their answers as Answer wait says,
-// the person asked whether one the server did not answer in time goes again
+// the user asked whether one the server did not answer in time goes again
 func (a *App) Window(w *client.Window) {
 	a.window = w
 	w.Waits(a.RequestWait, a.Unanswered)
@@ -291,7 +291,7 @@ func (a *App) StartupWait() time.Duration {
 	return a.config.GetDuration(appconfig.StartupWait)
 }
 
-// Runs the screens until the person quits, then closes the registrants. It returns a *Reconnect when the terminal must move to another
+// Runs the screens until the user quits, then closes the registrants. It returns a *Reconnect when the terminal must move to another
 // server
 func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	ctx, end := context.WithCancelCause(ctx)
@@ -310,7 +310,7 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 		saying := a.saying
 		a.saying = nil
 		a.mu.Unlock()
-		// The bar offers the move to the server the terminal fell back from, once it answers again; a move that would leave work of
+		// The bar offers the move to the server the terminal fell back from, once it answers again. A move that would leave work of
 		// this terminal's own server is refused first
 		kit.Report(a.report)
 		kit.SetRefusing(a.refusing)
@@ -337,7 +337,7 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	if a.window != nil {
 		window := a.window
 		profiles := profilev1connect.NewProfileServiceClient(conn)
-		// End the attendance and the settings watch of the current profile; nil before the first
+		// End the attendance and the settings watch of the current profile. nil before the first
 		var leave, unwatch context.CancelFunc
 		// Style the app is set to wear, worn again once the styles of the profile the window switched to are read
 		var saved string
@@ -396,7 +396,7 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	options.Graphics = a.rememberGraphics
 	// What the window says as it is suspended to the shell tells whether its replies wait with it, as they do on this process's own server
 	options.Own = a.own
-	// The window's profile, which screens follow; it is not a stored setting
+	// The window's profile, which screens follow. It is not a stored setting
 	options.Settings[profileconfig.Active] = strconv.Quote(cmp.Or(a.window.Profile(), a.home, a.config.Profile()))
 	if err := started(get, &options); err != nil {
 		return err
@@ -404,7 +404,7 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	if options.FrameLog && options.FrameLogFile == "" {
 		options.FrameLogFile = a.frameLog()
 	}
-	// Reopen the layout carried over from a reconnect, else the saved one while Reopen windows is on; the layout is saved either way
+	// Reopen the layout carried over from a reconnect, otherwise the saved one while Reopen windows is on. The layout is saved either way
 	reopen, err := get(appconfig.Reopen)
 	if err != nil {
 		return err
@@ -494,7 +494,7 @@ func started(get func(key string) (string, error), options *tui.Options) error {
 	return nil
 }
 
-// New frame log file in the logs folder of the profile the terminal started on, pruning old ones; used when the setting names no file
+// New frame log file in the logs folder of the profile the terminal started on, pruning old ones. Used when the setting names no file
 func (a *App) frameLog() string {
 	profile := a.config.Profile()
 	if a.own && a.home != "" {
@@ -529,14 +529,14 @@ const stylesSource = "profile"
 func profileStyles(ctx context.Context, service appv1connect.AppServiceClient) []theme.Theme {
 	response, err := service.Skins(ctx, &appv1.SkinsRequest{})
 	if err != nil {
-		log.Warn().Err(err).Msg("The styles of the profile could not be read")
+		log.Warn().Err(err).Msg("The profile's styles could not be read")
 		return nil
 	}
 	var looks []theme.Theme
 	for _, style := range response.GetSkins() {
 		look, err := theme.Parse(style.GetName(), style.GetData())
 		if err != nil {
-			log.Warn().Str("style", style.GetName()).Err(err).Msg("A style of the profile does not read")
+			log.Warn().Str("style", style.GetName()).Err(err).Msg("A profile style could not be parsed")
 			continue
 		}
 		looks = append(looks, look)
@@ -661,7 +661,7 @@ func watchSettings(kit *tui.Kit, settings configv1connect.ConfigServiceClient, f
 	return cancel
 }
 
-// Text a value holds as YAML, such as the name of a profile or a style, else the value itself
+// Text a value holds as YAML, such as the name of a profile or a style, otherwise the value itself
 func text(value string) string {
 	var name string
 	if yaml.Unmarshal([]byte(value), &name) == nil && name != "" {

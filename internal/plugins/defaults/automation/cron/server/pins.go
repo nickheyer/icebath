@@ -23,7 +23,7 @@ func (s *Scheduler) Pinning(providers *provider.Registry, host *models.Models) {
 	s.pins = pinning{providers: providers, models: host}
 }
 
-// The main model of the profile and its provider, as the settings new sessions take them from hold them; empty where nothing names them
+// The main model of the profile and its provider, as the settings new sessions take them from hold them. Empty where nothing names them
 func (s *Scheduler) mainModel(cfg *config.Config) (string, string) {
 	if s.pins.providers == nil {
 		return "", ""
@@ -36,7 +36,7 @@ func (s *Scheduler) mainModel(cfg *config.Config) (string, string) {
 }
 
 // Why the job may not run on the model it is pinned to or names, in the words of the guards of the models host (item 82) where they would
-// stop a run nobody can ask, as each run of a job is; nil where nothing stops it
+// stop a run nobody can ask, as each run of a job is. nil where nothing stops it
 func (s *Scheduler) guard(ctx context.Context, cfg *config.Config, name, model string) error {
 	if s.pins.models == nil || model == "" {
 		return nil
@@ -67,7 +67,7 @@ func (s *Scheduler) PinnedHere(cfg *config.Config, job *Job) bool {
 }
 
 // What the failure of a pinned job's provider adds to its notice, alpha's rule in words: it does not fall back, and how to have it follow
-// the main model; empty for a job not pinned or a failure not of its provider
+// the main model. Empty for a job not pinned or a failure not of its provider
 func pinnedNote(job *Job, ran *runner.Run) string {
 	if !pausing.Pinned(job.Provider, job.Model) || ran == nil || ran.Reply.Cause == "" {
 		return ""

@@ -23,8 +23,8 @@ func (p *Projects) List(archived bool) ([]Project, error) {
 	return kept.List(archived), nil
 }
 
-// Project the text names, archived ones too: its id, else its slug, else its name in any case; an *Unknown when none does, and an error
-// naming their slugs when several projects have the name
+// Project the text names, archived ones too: its id, otherwise its slug, otherwise its name in any case; an *Unknown when none does, and an
+// error naming their slugs when several projects have the name
 func (p *Projects) Get(ref string) (Project, error) {
 	kept, err := p.Snapshot()
 	if err != nil {
@@ -33,7 +33,7 @@ func (p *Projects) Get(ref string) (Project, error) {
 	projects := kept.projects
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
-		return Project{}, errors.New("Name the project by its name, slug or id.")
+		return Project{}, errors.New("Give the project's name, slug or id.")
 	}
 	if found, ok := kept.ByID(ref); ok {
 		return found, nil
@@ -54,7 +54,7 @@ func (p *Projects) Get(ref string) (Project, error) {
 	case 1:
 		return clone(hits[0]), nil
 	}
-	return Project{}, fmt.Errorf("The projects %s are all named %s. Name one by its slug.", strs.And(slugs(hits)), hits[0].Name)
+	return Project{}, fmt.Errorf("The projects %s are all named %s. Use a slug.", strs.And(slugs(hits)), hits[0].Name)
 }
 
 // Project of the id as the file holds it now, which must not be archived: an *Unknown when there is none
@@ -73,7 +73,7 @@ func (p *Projects) live(id string) (Project, error) {
 	return clone(kept.projects[at]), nil
 }
 
-// Project not archived one of whose folders holds the path, its links resolved, the innermost folder winning; false for none
+// Project not archived one of whose folders holds the path, its links resolved, the innermost folder winning. false for none
 func (p *Projects) Of(path string) (Project, bool) {
 	if p == nil {
 		return Project{}, false
@@ -129,7 +129,7 @@ func (p *Projects) resolved(path string) string {
 }
 
 // Project not archived among the projects one of whose folders holds the folder, the innermost winning: the folder with its links resolved
-// first, else as it is written, such as through a link that a folder of a project became; false for none
+// first, otherwise as it is written, such as through a link that a folder of a project became. false for none
 func within(projects []Project, path, real string) (Project, bool) {
 	if key(real) != key(path) {
 		if found, ok := innermost(projects, real); ok {
@@ -139,7 +139,7 @@ func within(projects []Project, path, real string) (Project, bool) {
 	return innermost(projects, path)
 }
 
-// Project not archived among the projects one of whose folders holds the path, the innermost folder winning; false for none
+// Project not archived among the projects one of whose folders holds the path, the innermost folder winning. false for none
 func innermost(projects []Project, path string) (Project, bool) {
 	var found Project
 	longest := -1
@@ -170,7 +170,7 @@ func (p *Projects) Active(cfg *config.Config) (Project, bool) {
 	return project, true
 }
 
-// Main folder of the project the profile of the settings works in, where its sessions start when nothing names a folder; empty for none, or
+// Main folder of the project the profile of the settings works in, where its sessions start when nothing names a folder. Empty for none, or
 // for a main folder gone from this computer
 func (p *Projects) Folder(cfg *config.Config) string {
 	project, ok := p.Active(cfg)
@@ -255,8 +255,8 @@ func (p *Projects) judged(cfg *config.Config, value any) (Project, bool, error) 
 	}
 	project, ok, err := p.chosen(cfg.Expanded(written))
 	if err != nil {
-		return Project{}, false, fmt.Errorf("%s names no project new sessions can start in. Pick one on /projects, or set the variable to the "+
-			"id of one.", strings.TrimSpace(written))
+		return Project{}, false, fmt.Errorf("%s is not a usable project for new sessions. Pick one on /projects, or set the variable to "+
+			"a project id.", strings.TrimSpace(written))
 	}
 	return project, ok, nil
 }
@@ -268,7 +268,7 @@ func (p *Projects) checkActive(cfg *config.Config, _ string, value any) error {
 }
 
 // Keeps a value of Start project as the id of the project it names, so a slug or name typed in /settings is kept as the id,
-// under the lock of the projects so none is archived meanwhile; no value is left to the write every setting has, and so is a reference to
+// under the lock of the projects so none is archived meanwhile. No value is left to the write every setting has, and so is a reference to
 // a variable, which is kept as it is written and names the project the variable gives each time it is read
 func (p *Projects) writeActive(cfg *config.Config, key string, value any) (bool, error) {
 	if _, ok, err := p.judged(cfg, value); err != nil || !ok {

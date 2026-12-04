@@ -39,9 +39,9 @@ func (c checks) chats(_ context.Context, cfg *config.Config) ([]security.Finding
 		}
 		out = append(out, security.Finding{Key: opening.App + "/" + opening.Where, Severity: security.Medium,
 			Title: app + " lets anyone pause icebath, " + opening.Where,
-			About: "Whoever writes there may run every command, /pause and /unpause among them, so a stranger can stop every job, " +
-				"webhook and reply of icebath, or lift a stop you put in force.",
-			Fix:     "Turn off From chat apps under Emergency stop in /settings, or keep the commands of that chat to the people you name.",
+			About: "Anyone who writes there may run every command, including /pause and /unpause, so a stranger can stop every icebath job, " +
+				"webhook and reply, or lift a stop you started.",
+			Fix:     "Turn off From chat apps under Emergency stop in /settings, or restrict that chat's commands to approved users.",
 			Repairs: "Turns off From chat apps under Emergency stop.",
 			Repair: func(context.Context) (string, error) {
 				return "Turned off From chat apps under Emergency stop.", cfg.Set(pauseconfig.Chats, false)

@@ -57,7 +57,7 @@ func built() build {
 	return b
 }
 
-// The version as a person reads it, the commit of a build given none
+// The version as a user reads it, the commit of a build given none
 func (b build) version() string {
 	switch {
 	case b.tag != "":
@@ -162,11 +162,11 @@ func computer() []Row {
 }
 
 // Rows of the graphics processors, discrete ones first: each with its memory and how much of it is free, its driver, the newest CUDA that
-// driver runs and how busy it is; an NVIDIA one no driver of NVIDIA serves said so
+// driver runs and how busy it is. An NVIDIA one no driver of NVIDIA serves said so
 func graphics() []Row {
 	found := proc.ReadGPUs()
 	if len(found) == 0 {
-		return []Row{{Label: "Graphics", Value: "None the system tells of", Mark: Off}}
+		return []Row{{Label: "Graphics", Value: "None detected", Mark: Off}}
 	}
 	var rows []Row
 	for i, g := range found {
@@ -180,9 +180,9 @@ func graphics() []Row {
 		case g.Shared:
 			row.Value += ", in the computer's memory"
 		case g.Memory > 0 && g.Free > 0:
-			row.Value += ", " + strs.Size(float64(g.Free)) + " free of " + strs.Size(float64(g.Memory)) + " of its own"
+			row.Value += ", " + strs.Size(float64(g.Free)) + " free of " + strs.Size(float64(g.Memory)) + " dedicated"
 		case g.Memory > 0:
-			row.Value += ", " + strs.Size(float64(g.Memory)) + " of its own"
+			row.Value += ", " + strs.Size(float64(g.Memory)) + " dedicated"
 		}
 		if driver := g.DriverTitle(); driver != "" {
 			row.Rows = append(row.Rows, Row{Label: "Driver", Value: driver})
@@ -197,7 +197,7 @@ func graphics() []Row {
 		case g.Vendor != proc.NVIDIA:
 		case g.Module == "nouveau":
 			row.Mark = Warn
-			row.Notes = append(row.Notes, "The open nouveau driver runs no CUDA, so local models run on it through Vulkan at most. NVIDIA's "+
+			row.Notes = append(row.Notes, "The open nouveau driver does not support CUDA, so local models can only use it through Vulkan. NVIDIA's "+
 				"driver runs them fastest.")
 		case g.CUDA == "" && g.Driver == "":
 			row.Mark = Warn
@@ -209,7 +209,7 @@ func graphics() []Row {
 }
 
 // Row of the battery: its charge, whether the computer runs on it, charges or is plugged in, how long it lasts and of how many batteries
-// it is, marked by alpha's category of it; false on a computer without one
+// it is, marked by alpha's category of it. false on a computer without one
 func battery() (Row, bool) {
 	b, has := proc.ReadBattery()
 	if !has {
@@ -234,7 +234,7 @@ func battery() (Row, bool) {
 	}
 	row := Row{Label: "Battery", Value: strs.Capital(strings.Join(parts, ", "))}
 	if row.Value == "" {
-		row.Value = "Its charge is not told"
+		row.Value = "Charge unknown"
 	}
 	switch b.Category() {
 	case proc.BatteryGood:
@@ -270,7 +270,7 @@ func distribution() string {
 }
 
 // Proxy the environment of this process sends requests through, by its host alone and the variable that names it, never the name and
-// password it may hold; one written without a scheme read as http, as Go's requests read it; empty for none
+// password it may hold. One written without a scheme read as http, as Go's requests read it. Empty for none
 func proxied() string {
 	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
 		value := strings.TrimSpace(os.Getenv(name))
@@ -282,7 +282,7 @@ func proxied() string {
 			address, err = url.Parse("http://" + value)
 		}
 		if err != nil || address.Host == "" {
-			return "A value that names no address, in " + name
+			return "An invalid address in " + name
 		}
 		return address.Scheme + "://" + address.Host + " in " + name
 	}

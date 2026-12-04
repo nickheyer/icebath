@@ -48,7 +48,7 @@ func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
 	}
 	switch verb := strings.ToLower(strs.First(given.Words)); {
 	case len(given.Words) > 1:
-		return slash.Answered("", given.Wrong("/heapdump takes no additional arguments."))
+		return slash.Answered("", given.Wrong("/heapdump does not accept arguments."))
 	case verb == "list":
 		return c.list(), nil
 	case verb != "":

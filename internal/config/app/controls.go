@@ -51,7 +51,7 @@ func (s *settings) ask(setting *configv1.Setting) tui.Ask {
 }
 
 // Opens the picker of the setting over the hub, every value it hands back saved as the row's own change: the job then finishes, the view
-// the picker showed closing, or the menu the person came straight into for it
+// the picker showed closing, or the menu the user came straight into for it
 func (s *settings) choose(picker tui.Picker, setting *configv1.Setting) tea.Cmd {
 	ask := s.ask(setting)
 	// One value picked ends the job once it is kept, however long the picker took to show its list. What it hands back is kept for the
@@ -68,9 +68,18 @@ func (s *settings) choose(picker tui.Picker, setting *configv1.Setting) tea.Cmd 
 		}
 		return s.keep(setting, kept, nil, true, "", nil)
 	}
-	// The picker registers its own list once it shows one, so nothing waits for a list that never comes
+	// The picker registers its own list once it shows one, so nothing waits for a list that never comes. The empty value goes to the
+	// setting and to each setting kept beside it that takes one, as they are one choice
 	if setting.GetEmpty() {
-		ask.Empty = func() tea.Cmd { return ask.Done(map[string]string{setting.GetKey(): "''"}) }
+		ask.Empty = func() tea.Cmd {
+			values := map[string]string{}
+			for _, each := range s.group(setting) {
+				if each.GetEmpty() {
+					values[each.GetKey()] = "''"
+				}
+			}
+			return ask.Done(values)
+		}
 	}
 	return picker.Open(s.kit, s.hub, ask)
 }
@@ -99,7 +108,7 @@ func (s *settings) change(setting *configv1.Setting) tea.Cmd {
 	if picker, ok := s.picker(setting); ok && setting.GetKind() != configv1.Kind_KIND_LIST {
 		return s.choose(picker, setting)
 	}
-	// A secret that is a list or a group of values is typed anew as a secret of text is, as what it holds is never shown
+	// A secret that is a list or a group of values is typed again as a secret of text is, as what it holds is never shown
 	if kind := setting.GetKind(); setting.GetSecret() && (kind == configv1.Kind_KIND_LIST || kind == configv1.Kind_KIND_TABLE) {
 		return s.push(s.field(setting))
 	}
@@ -107,7 +116,7 @@ func (s *settings) change(setting *configv1.Setting) tea.Cmd {
 	case configv1.Kind_KIND_TOGGLE:
 		on, _ := decode(setting.GetValue()).(bool)
 		flip := func() tea.Cmd { return s.save(setting, setting.GetKey(), strconv.FormatBool(!on), nil, "") }
-		// A switch the person agrees to first asks on the list or page in view before it is turned on, never before it is turned off
+		// A switch the user agrees to first asks on the list or page in view before it is turned on, never before it is turned off
 		if consent := setting.GetConsent(); !on && consent != "" {
 			var asker interface {
 				Confirm(q cards.Question, yes func() tea.Cmd)
@@ -200,7 +209,7 @@ func (s *settings) things(setting *configv1.Setting) *cards.List {
 	return s.pick(setting, options, held, func(option *configv1.Option) string { return strconv.Quote(option.GetValue()) })
 }
 
-// List of the options of a setting to pick one from by their titles, the one held marked and in hand; enter saves the one in hand as value
+// List of the options of a setting to pick one from by their titles, the one held marked and in hand. Enter saves the one in hand as value
 // says it and finishes the job, and the reset key puts the default back, which clears a setting whose default is empty
 func (s *settings) pick(setting *configv1.Setting, options []*configv1.Option, held func() string, value func(*configv1.Option) string) *cards.List {
 	t := s.kit.Env.Theme
@@ -296,7 +305,7 @@ func optionChoices(setting *configv1.Setting) []cards.Choice {
 	return choices
 }
 
-// What one item of a list of text is called where one is asked for: what the list says an item is, else the list's own title
+// What one item of a list of text is called where one is asked for: what the list says an item is, otherwise the list's own title
 func item(setting *configv1.Setting) string {
 	if noun := setting.GetEntry().GetNoun(); noun != "" {
 		return strs.Capital(noun)
@@ -381,7 +390,7 @@ func (s *settings) itemAsk(setting *configv1.Setting, item string) tui.Ask {
 	return tui.Ask{Title: setting.GetTitle(), Key: setting.GetKey(), Values: values, Profile: s.named, Of: of, Item: true}
 }
 
-// An item of a list in words: what the picker of its kind says of it, else the title the setting gives it, else the item itself
+// An item of a list in words: what the picker of its kind says of it, otherwise the title the setting gives it, otherwise the item itself
 func (s *settings) itemWords(setting *configv1.Setting, item string) string {
 	if picker, ok := s.picker(setting); ok && picker.Shown != nil {
 		if said := picker.Shown(s.itemAsk(setting, item)); said != "" {
@@ -391,7 +400,7 @@ func (s *settings) itemWords(setting *configv1.Setting, item string) string {
 	return title(setting, item)
 }
 
-// Words of the row and the job that add another to a list: "Add a header" for a list that says what an item is, else what it adds to
+// Words of the row and the job that add another to a list: "Add a header" for a list that says what an item is, otherwise what it adds to
 func adds(noun, title string) string {
 	if noun != "" {
 		return "Add " + article(noun) + " " + noun
@@ -406,10 +415,10 @@ func (s *settings) adder(words string) string {
 }
 
 // Lines over a list that can grow: what it is, then while it is empty one sentence saying what would be here, the things by the noun the
-// list gives them, else by its title
+// list gives them, otherwise by its title
 func (s *settings) opening(about, noun, title string, empty bool) []string {
 	lines := []string{about}
-	// A noun is declared in the case it reads in inside a sentence; a title is a name as it is written
+	// A noun is declared in the case it reads in inside a sentence. A title is a name as it is written
 	switch {
 	case empty && noun != "":
 		lines = append(lines, "No "+strings.TrimPrefix(strs.Count(2, noun), "2 ")+" yet.")
@@ -492,8 +501,18 @@ var (
 	unitLengths = map[string]time.Duration{"ms": time.Millisecond, "s": time.Second, "min": time.Minute, "h": time.Hour, "days": 24 * time.Hour}
 )
 
+// blank reports whether the setting is text or a choice whose default is empty and that an entry can do without.
+// An empty input of one puts its default back, as config.Setting.Blank says.
+func blank(setting *configv1.Setting) bool {
+	if kind := setting.GetKind(); setting.GetNeed() || kind != configv1.Kind_KIND_TEXT && kind != configv1.Kind_KIND_CHOICE {
+		return false
+	}
+	held, isText := decode(setting.GetDefaultValue()).(string)
+	return isText && strings.TrimSpace(held) == ""
+}
+
 // check returns why typed text is refused before it is sent, or empty text when it may be sent.
-// An Empty or Nullable setting, a secret and a follower take an empty field.
+// An Empty or Nullable setting, a secret, a follower and text whose default is empty take an empty field.
 // Any other setting needs a value, and the reset key puts back its default.
 // A number is read in tag, and refused outside the setting's bounds.
 func check(setting *configv1.Setting, typed, tag string) string {
@@ -501,7 +520,7 @@ func check(setting *configv1.Setting, typed, tag string) string {
 	takes := setting.GetBounds()
 	switch {
 	case typed == "":
-		if setting.GetEmpty() || setting.GetNullable() || setting.GetSecret() || setting.GetFrom() != "" {
+		if setting.GetEmpty() || setting.GetNullable() || setting.GetSecret() || setting.GetFrom() != "" || blank(setting) {
 			return ""
 		}
 		return cmp.Or(takes, "required")
@@ -570,7 +589,7 @@ func under(value string) bool {
 	return ok && n < 0
 }
 
-// Number a value a setting carries holds, whole or with a point; false for a value that is no number
+// Number a value a setting carries holds, whole or with a point. false for a value that is no number
 func numberOf(value string) (float64, bool) {
 	switch n := decode(value).(type) {
 	case int:
@@ -592,7 +611,7 @@ func bound(text string) (float64, bool) {
 
 // Form to type the value of a setting into: text, a number, a length of time or a secret, which may be a list or a group of values. The
 // field holds only what was typed into it before, as it is written, a reference to a variable kept as the reference, and empty for a value
-// it follows from elsewhere or none; what the setting is and its own help under it, its unit after it, and a value that can't be right
+// it follows from elsewhere or none. What the setting is and its own help under it, its unit after it, and a value that can't be right
 // refused on its row. A number is typed as text, so a reference such as ${MAX_TURNS} may stand for one
 func (s *settings) field(setting *configv1.Setting) *cards.Form {
 	var held any
@@ -666,9 +685,9 @@ func (s *settings) save(setting *configv1.Setting, key, value string, from wm.Ca
 }
 
 // Saves values written in YAML by key, each the setting's own, one of a setting beside it or one of its entries, and tells the app the
-// values the settings hold now. The note says what changed, told when given and else the setting's new value, and when the change takes
-// hold. A job that ends with the save finishes: the view it came from closes, or the menu the person came straight into for it. A refusal
-// shows under the field of the form it came from. Then runs once the values are kept
+// values the settings hold now. The note says what changed, told when given and otherwise the setting's new value, and when the change
+// takes hold. A job that ends with the save finishes: the view it came from closes, or the menu the user came straight into for it. A
+// refusal shows under the field of the form it came from. Then runs once the values are kept
 func (s *settings) keep(setting *configv1.Setting, values map[string]string, from wm.Card, ends bool, told string, then func()) tea.Cmd {
 	if s.hub != nil && s.hub.Shown() {
 		s.hub.Busy("Saving...")
@@ -751,7 +770,7 @@ func (s *settings) keep(setting *configv1.Setting, values map[string]string, fro
 					cmds = append(cmds, s.kit.Changed(each.GetKey(), each.GetValue()))
 				}
 			}
-			// A table of things changed: the fields of its entries are read again, those of a thing added or renamed among them; the pages
+			// A table of things changed: the fields of its entries are read again, those of a thing added or renamed among them. The pages
 			// inside the areas are read again, as a change may add or rename one
 			if things(setting) {
 				cmds = append(cmds, s.read(nil))

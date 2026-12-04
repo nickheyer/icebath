@@ -144,7 +144,7 @@ func files(b Backend, version, target string) ([]string, error) {
 }
 
 // Newest first versions of the backend llama.cpp publishes whole for the target, the build and its toolkit's runtime both there: the one
-// llama.app's installer points at when it is among them, else every one GitHub lists
+// llama.app's installer points at when it is among them, otherwise every one GitHub lists
 func latest(cfg *config.Config, b Backend, target string) ([]string, error) {
 	build, ok := b.Builds[target]
 	if !ok {
@@ -203,7 +203,7 @@ func carries(release packages.Release, urls []string) bool {
 	return true
 }
 
-// Digest GitHub publishes for a file of a release of llama.cpp, so pinning it downloads nothing; empty for any other file, which is hashed
+// Digest GitHub publishes for a file of a release of llama.cpp, so pinning it downloads nothing. Empty for any other file, which is hashed
 func digest(cfg *config.Config, version, url string) (string, error) {
 	number, _, _ := strings.Cut(version, "+")
 	tag := "b" + number
@@ -281,7 +281,7 @@ func stage(b Backend, build *packages.Build) error {
 	return nil
 }
 
-// Moves what the folder holds into root, which holds it, the folders left empty on the way removed; nothing for the root itself
+// Moves what the folder holds into root, which holds it, the folders left empty on the way removed. Nothing for the root itself
 func hoist(dir, root string) error {
 	if filepath.Clean(dir) == filepath.Clean(root) {
 		return nil
@@ -307,7 +307,7 @@ func hoist(dir, root string) error {
 	return nil
 }
 
-// The folder an archive's lone top folder is, else the folder itself
+// The folder an archive's lone top folder is, otherwise the folder itself
 func lone(dir string) string {
 	items, err := os.ReadDir(dir)
 	if err == nil && len(items) == 1 && items[0].IsDir() {
@@ -357,7 +357,7 @@ func Environment(entry string, base map[string]string) map[string]string {
 	return env
 }
 
-// Why the entry's server does not run on this computer, from a run of its --version in its own folder; empty when it answers
+// Why the entry's server does not run on this computer, from a run of its --version in its own folder. Empty when it answers
 func smoke(entry, target string) string {
 	server := filepath.Join(entry, ServerName(target))
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -386,7 +386,7 @@ func smoke(entry, target string) string {
 	return reason
 }
 
-// What a person does about a backend that did not pass its check, from what it said
+// What a user does about a backend that did not pass its check, from what it said
 func remedy(b Backend, reason string) string {
 	lower := strings.ToLower(reason)
 	switch {

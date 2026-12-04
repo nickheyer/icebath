@@ -18,7 +18,7 @@ func Register(host *status.Status, sk *skills.Skills) {
 	host.Register(report{skills: sk})
 }
 
-// The skills of the profile: how many the agent can load in the brief report; how many are turned off and where they come from in the
+// The skills of the profile: how many the agent can load in the brief report. How many are turned off and where they come from in the
 // full one
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	scope := r.skills.Scope(ask.Config, "")

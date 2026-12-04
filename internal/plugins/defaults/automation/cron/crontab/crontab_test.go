@@ -188,7 +188,7 @@ func TestDaylightSaving(t *testing.T) {
 	}
 }
 
-// H stays with the job's id by croniter's rule; R draws within its range at each expansion
+// H stays with the job's id by croniter's rule. R draws within its range at each expansion
 func TestHashAndRandom(t *testing.T) {
 	crc := crc32.ChecksumIEEE([]byte("job-a"))
 	e, err := Parse("H H * * *", "job-a")

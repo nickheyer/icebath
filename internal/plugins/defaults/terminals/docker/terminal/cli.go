@@ -22,7 +22,7 @@ import (
 type engine struct {
 	program string
 	env     map[string]string
-	// The program as a person is told it: as the setting that names it writes it, every ${NAME} kept
+	// The program as a user is told it: as the setting that names it writes it, every ${NAME} kept
 	shown string
 }
 

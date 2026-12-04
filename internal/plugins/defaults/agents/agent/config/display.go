@@ -108,7 +108,7 @@ func display() config.Section {
 				Default: toggle.StatusBottom, Slash: "statusbar", Options: config.Options(
 					config.Option{Value: toggle.StatusTop, Title: "Bar", About: "Top bar"},
 					config.Option{Value: toggle.StatusBottom, Title: "Window", About: "Session window border"},
-					config.Option{Value: toggle.StatusOff, Title: "Off", About: "Hide status details; keep activity visible"},
+					config.Option{Value: toggle.StatusOff, Title: "Off", About: "Hide status details but keep activity visible"},
 				)},
 			{Key: StatusFields, Title: "Status fields", About: "Fields included in the status line.", Default: FieldNames(), Slash: "statusbar",
 				Advanced: true, Options: Fields},
@@ -132,7 +132,7 @@ func display() config.Section {
 // How a part starts: by the detail level, or hidden, folded or open
 func foldings() []config.Option {
 	return []config.Option{
-		{Value: toggle.FoldDetail, Title: "By detail level", About: "Use the detail level setting"},
+		{Value: toggle.FoldDetail, Title: "Detail level", About: "Use the detail level setting"},
 		{Value: toggle.FoldHidden, Title: "Hidden", About: "Not shown"},
 		{Value: toggle.FoldFolded, Title: "Collapsed", About: "Click to expand"},
 		{Value: toggle.FoldOpen, Title: "Expanded", About: "Shown in full"},

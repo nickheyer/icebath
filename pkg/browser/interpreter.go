@@ -23,17 +23,19 @@ type interpreter uint8
 const (
 	// An argument that reaches its program as data
 	plain interpreter = iota
-	// sh, bash, dash, zsh, ksh and their kin, csh and tcsh: $NAME expands, '…' and "…" quote
+	// sh, bash, dash, zsh, ksh and their kin, csh and tcsh: $NAME expands, '...' and "..." quote
 	posixShell
-	// fish: $NAME expands without word splitting, '…' and "…" quote
+	// fish: $NAME expands without word splitting, '...' and "..." quote
 	fishShell
-	// Windows PowerShell and PowerShell: '…' and "…" quote, the typographic quotes included
+	// Windows PowerShell and PowerShell: '...' and "..." quote, the typographic quotes included
 	powerShell
 	// cmd.exe and the batch files it runs, which parse every argument after them
 	cmdShell
 )
 
-// Command line of a launcher for target and the environment entries it adds: %s in a shell's command string becomes a reference to urlVariable quoted for where it stands, %s in PowerShell code the URL quoted for where it stands, %s anywhere else the URL itself as part of that one argument; an error wrapping errCmdSyntax when cmd.exe would parse the URL and it holds a character cmd.exe reads as syntax
+// Command line of a launcher for target and the environment entries it adds: %s in a shell's command string becomes a reference to
+// urlVariable quoted for where it stands, %s in PowerShell code the URL quoted for where it stands, %s anywhere else the URL itself as part
+// of that one argument. An error wrapping errCmdSyntax when cmd.exe would parse the URL and it holds a character cmd.exe reads as syntax
 func (l Launcher) command(target string) (argv, env []string, err error) {
 	argv = slices.Clone(l.Args)
 	kinds := codeKinds(argv)

@@ -14,7 +14,7 @@ type normalizer struct {
 	spec       Spec
 	trie       []uint32
 	normalized []byte
-	// User defined symbols pass through whole; nil for a denormalizer
+	// User defined symbols pass through whole. nil for a denormalizer
 	table *pieceTable
 	// Applies the map alone, as the denormalizer does, without the spaces of the spec
 	bare bool

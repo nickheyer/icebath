@@ -37,7 +37,7 @@ const (
 )
 
 // Platform tags a wheel of the program carries, read from the program file: the newest glibc it asks for on Linux, the oldest macOS it
-// runs on, the Android API level it was built for; an error for a program PyPI has no tag for
+// runs on, the Android API level it was built for. An error for a program PyPI has no tag for
 func platformTags(program, goos, goarch string) ([]string, error) {
 	switch goos {
 	case "linux":
@@ -65,7 +65,7 @@ func platformTags(program, goos, goarch string) ([]string, error) {
 func linuxTags(program, arch string) ([]string, error) {
 	f, err := elf.Open(program)
 	if err != nil {
-		return nil, fmt.Errorf("The program %s is no ELF file: %v.", program, err)
+		return nil, fmt.Errorf("The program %s is not an ELF file: %v.", program, err)
 	}
 	defer f.Close()
 	loader := ""
@@ -113,7 +113,7 @@ func linuxTags(program, arch string) ([]string, error) {
 func macTags(program, arch string) ([]string, error) {
 	f, err := macho.Open(program)
 	if err != nil {
-		return nil, fmt.Errorf("The program %s is no Mach-O file: %v.", program, err)
+		return nil, fmt.Errorf("The program %s is not a Mach-O file: %v.", program, err)
 	}
 	defer f.Close()
 	var oldest uint32
@@ -130,7 +130,7 @@ func macTags(program, arch string) ([]string, error) {
 		}
 	}
 	if oldest == 0 {
-		return nil, fmt.Errorf("The program %s names no oldest macOS it runs on.", program)
+		return nil, fmt.Errorf("The program %s does not declare a minimum macOS version.", program)
 	}
 	major, minor := int(oldest>>16), int(oldest>>8&0xff)
 	if arch == "arm64" && major < 11 {
@@ -146,14 +146,14 @@ func macTags(program, arch string) ([]string, error) {
 func androidTags(program, abi string) ([]string, error) {
 	f, err := elf.Open(program)
 	if err != nil {
-		return nil, fmt.Errorf("The program %s is no ELF file: %v.", program, err)
+		return nil, fmt.Errorf("The program %s is not an ELF file: %v.", program, err)
 	}
 	defer f.Close()
 	api := androidFloor
 	if section := f.Section(".note.android.ident"); section != nil {
 		data, err := section.Data()
 		if err != nil {
-			return nil, fmt.Errorf("The Android note of the program %s can't be read: %v.", program, err)
+			return nil, fmt.Errorf("The Android note in the program %s can't be read: %v.", program, err)
 		}
 		// The note: the sizes of its name and its description, its type, the name padded to four bytes, then the API level
 		if len(data) >= 12 {

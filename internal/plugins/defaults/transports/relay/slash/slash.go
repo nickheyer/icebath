@@ -29,7 +29,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		Run: c.run}}
 }
 
-// Runs the words after /relay for the session's profile: alone or with status, how the relay stands; on and off turn it on or off, which a
+// Runs the words after /relay for the session's profile: alone or with status, how the relay stands. On and off turn it on or off, which a
 // chat that limits its commands does not offer, as the relay lends the profile's sign-ins. Keys are made on its page in icebath alone,
 // where they are shown once
 func (c commands) run(_ context.Context, call *slash.Call) (string, error) {

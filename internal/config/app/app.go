@@ -74,7 +74,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	service := configv1connect.NewConfigServiceClient(conn)
 	// Settings of the menu on screen, nil while none is
 	var live *settings
-	// Settings of the menu on the profile: those of the menu on screen while it shows that profile, else new ones
+	// Settings of the menu on the profile: those of the menu on screen while it shows that profile, otherwise new ones
 	menu := func(kit *tui.Kit, named string) *settings {
 		if live == nil || live.named != named || live.menu == nil || !kit.WM.ShowsOverlay(live.menu) {
 			live = newSettings(kit, service, named)
@@ -176,9 +176,9 @@ type listing struct {
 	pagesRev uint64
 	// A search of the areas is under way
 	searching bool
-	// Reading of the pages now, the answers of an earlier one dropped; the areas whose screens it asks and those that have answered one;
-	// how many screens have not answered it yet; whether it ran so long that the next reading no longer waits for it; whether another
-	// reading was asked for while it ran; and whether the pages may read otherwise now than when they were last read
+	// Reading of the pages now, the answers of an earlier one dropped. The areas whose screens it asks and those that have answered one;
+	// how many screens have not answered it yet. Whether it ran so long that the next reading no longer waits for it. Whether another
+	// reading was asked for while it ran. And whether the pages may read otherwise now than when they were last read
 	pagesGen     int
 	pagesWanted  map[string]bool
 	pagesRead    map[string]bool
@@ -190,7 +190,7 @@ type listing struct {
 	pagesSince time.Time
 	// Changes kept so far, so a reading that overlapped one is done again
 	writes int
-	// Tells the menu the pages inside its areas may read otherwise, run whenever the settings are read or a change is kept; nil while
+	// Tells the menu the pages inside its areas may read otherwise, run whenever the settings are read or a change is kept. nil while
 	// there is no menu
 	again func() tea.Cmd
 	// Whether the settings are being read now, who waits for that reading, and who asked while it ran and so waits for one more
@@ -268,7 +268,7 @@ type menuRows struct {
 	wide, rail, found drawn
 }
 
-// Control of a setting waiting for the page it goes over: the setting's key, and whether the person came straight to changing it, so the
+// Control of a setting waiting for the page it goes over: the setting's key, and whether the user came straight to changing it, so the
 // menu closes once it is changed
 type pending struct {
 	key    string
@@ -310,7 +310,7 @@ func (s *settings) on(hub *cards.Hub) *settings {
 	return &c
 }
 
-// Title of the menu, naming the profile when it is not the one a person starts with
+// Title of the menu, naming the profile when it is not the one a user starts with
 func (s *settings) heading() string {
 	if s.named != "" {
 		return "Settings · " + s.named
@@ -406,8 +406,8 @@ func (s *settings) build() {
 		Actions: s.areaActions(),
 	})
 	list.ToggleDetail()
-	// What a search found is listed as the rows of a section are, an area as the list of areas reads it; the areas down the left by name
-	// alone; and filling the menu with what is set in each
+	// What a search found is listed as the rows of a section are, an area as the list of areas reads it. The areas down the left by name
+	// alone. And filling the menu with what is set in each
 	s.kept.found.make = func(r row) []string {
 		if r.section != nil && r.section.GetArea() {
 			return s.foundArea(r)
@@ -487,7 +487,7 @@ func (s *settings) railOf(rows []row) int {
 	return n + 4
 }
 
-// Page of an area: the screen made for it, opened with the argument it was asked with, else the list of its settings
+// Page of an area: the screen made for it, opened with the argument it was asked with, otherwise the list of its settings
 func (s *settings) page(id string) (*cards.Hub, tea.Cmd) {
 	if id == filesArea {
 		return s.filesPage()
@@ -511,7 +511,8 @@ func (s *settings) page(id string) (*cards.Hub, tea.Cmd) {
 				}
 				return cmd
 			}
-			// Over the page the argument opens, at once when the screen shows it already, else once it pushed it and the pages above it
+			// Over the page the argument opens, at once when the screen shows it already, otherwise once it pushed it and the pages above
+			// it
 			return hub, tea.Batch(cmd, hub.At(waiting.depth, control))
 		}
 		return hub, cmd
@@ -540,7 +541,7 @@ func (s *settings) show() tea.Cmd {
 
 // Opens the menu where the target is: a section on the page of its area, any other words searched. The sections known already, as they
 // are from the start of the app, say where that is, so the menu goes there before it shows and the page of no other area is built or seen
-// first; the settings are read again behind it and its rows follow them. A menu that knows no section yet says it reads them, and goes
+// first. The settings are read again behind it and its rows follow them. A menu that knows no section yet says it reads them, and goes
 // once they are read
 func (s *settings) open(target string) tea.Cmd {
 	if s.screen(target) {
@@ -593,10 +594,10 @@ func (s *settings) screen(id string) bool {
 }
 
 // Opens the way to change one setting: the menu on the area of the setting with its control open over the page, the menu closing once
-// the setting is changed when the person did nothing else there. A setting that the page changes with a view of its own opens that page
+// the setting is changed when the user did nothing else there. A setting that the page changes with a view of its own opens that page
 func (s *settings) one(key string) tea.Cmd {
 	return s.ready(func() tea.Cmd {
-		// A key answers to a setting in any case, and the key of a table may hold a name a person gave, kept as it was spelled
+		// A key answers to a setting in any case, and the key of a table may hold a name a user gave, kept as it was spelled
 		setting := s.find(key)
 		for _, each := range s.all {
 			if setting == nil && strings.EqualFold(each.GetKey(), key) {
@@ -651,7 +652,7 @@ func (s *settings) one(key string) tea.Cmd {
 }
 
 // Reads the pages inside the areas whose pages are screens, each screen's off the UI thread on its own so a slow one holds back no other.
-// What was read before stays listed until a screen answers again; when it answers with other pages, they replace its old ones and, while a
+// What was read before stays listed until a screen answers again. When it answers with other pages, they replace its old ones and, while a
 // search lists them, the row in hand stays in hand. One reading runs at a time: asked for again while one runs, the pages are read once
 // more when it ends, however often they were asked for meanwhile
 func (s *settings) readPages() tea.Cmd {
@@ -760,9 +761,9 @@ func (s *settings) keepPages(area string, pages []tui.Page) bool {
 	return true
 }
 
-// The pages inside the areas may read otherwise now than when they were last read, as the settings were read again or a change was kept:
-// a search under way in the menu on screen reads them again at once, and else the next search does as it starts, so nothing is read for a
-// menu that is closed or lists only its areas
+// The pages inside the areas may read otherwise now than when they were last read, as the settings were read again or a change was kept: a
+// search under way in the menu on screen reads them again at once, and otherwise the next search does as it starts, so nothing is read for
+// a menu that is closed or lists only its areas
 func (s *settings) stale() tea.Cmd {
 	s.pagesStale = true
 	if s.menu == nil || !s.searching || !s.kit.WM.ShowsOverlay(s.menu) {
@@ -774,7 +775,7 @@ func (s *settings) stale() tea.Cmd {
 // How long a search says it waits on a screen that never answered
 const pagesWait = 5 * time.Second
 
-// Whether a search waits on a screen whose pages it lists that never answered, for a while after they were first asked for; a screen that
+// Whether a search waits on a screen whose pages it lists that never answered, for a while after they were first asked for. A screen that
 // answered once is listed as it last answered while it answers again
 func (s *settings) pagesWaiting() bool {
 	if time.Since(s.pagesSince) > pagesWait {
@@ -799,8 +800,8 @@ func (s *settings) foundArea(r row) []string {
 	return []string{r.section.GetTitle(), render.Dim(t.Glyphs.Forward, t), render.Dim(r.section.GetDescription(), t), badge}
 }
 
-// Rows a search finds in the order a person looks for them: the areas and sections, then the pages inside areas, then the settings; inside
-// each kind a title that is the words typed first, then a title that holds them, then a description that holds them; the row of the
+// Rows a search finds in the order a user looks for them: the areas and sections, then the pages inside areas, then the settings; inside
+// each kind a title that is the words typed first, then a title that holds them, then a description that holds them. The row of the
 // settings files last. Everything there is to find is gathered once for the settings and the pages as last read, with the lower case title
 // and words each row is ranked by, and ranked once for the words typed, so a search of thousands of settings ranks them again on a key
 // without wording one of them again
@@ -888,8 +889,8 @@ func (s *settings) pageRows() []row {
 	return rows
 }
 
-// Opens the area on the page, the keys on it, and the control of the setting at key over the page once the screen shows it; no control
-// for no key. Direct says the person came straight to changing the setting, so the menu closes once it is changed
+// Opens the area on the page, the keys on it, and the control of the setting at key over the page once the screen shows it. No control
+// for no key. Direct says the user came straight to changing the setting, so the menu closes once it is changed
 func (s *settings) openPage(area string, page tui.Page, key string, direct bool) tea.Cmd {
 	if page.Argument == "" {
 		cmds := []tea.Cmd{s.menu.Go(area, true)}
@@ -912,7 +913,7 @@ func (s *settings) openPage(area string, page tui.Page, key string, direct bool)
 }
 
 // Opens the setting where it is changed inside the area whose page is a screen: the page inside it that shows the setting, with its control
-// over that page, else the area's own page with the control over it
+// over that page, otherwise the area's own page with the control over it
 func (s *settings) toSetting(area, key string, direct bool) tea.Cmd {
 	best, most := tui.Page{}, -1
 	for _, page := range s.pages[area] {
@@ -963,7 +964,7 @@ func (s *settings) reach(target string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Sections from the one under the area down to the section, as a person opens them one by one; those whose settings go into another
+// Sections from the one under the area down to the section, as a user opens them one by one. Those whose settings go into another
 // section are none of them
 func (s *settings) chain(section, area *configv1.Section) []*configv1.Section {
 	var chain []*configv1.Section
@@ -975,7 +976,7 @@ func (s *settings) chain(section, area *configv1.Section) []*configv1.Section {
 	return chain
 }
 
-// Runs then once the settings are read: at once when they were, else after reading them
+// Runs then once the settings are read: at once when they were, otherwise after reading them
 func (s *settings) ready(then func() tea.Cmd) tea.Cmd {
 	if s.loaded && s.err == nil {
 		return then()
@@ -1043,7 +1044,7 @@ func (s *settings) fetch() tea.Cmd {
 	})
 }
 
-// Says why the settings could not be read to everyone who waited for them: once under each of their hubs, which takes the place of a
+// Says why the settings could not be read to everyone who waited for them: once under each of their hubs, which replaces a
 // note saying the reading is under way whether the hub is on screen or not, and once in a toast for all whose hub is not on screen
 func unread(waiting []asked, why string) tea.Cmd {
 	var cmds []tea.Cmd
@@ -1193,7 +1194,7 @@ func (s *settings) find(key string) *configv1.Setting {
 	return nil
 }
 
-// Section a section is listed under in the menu: the area its settings go into, none for an area, else the section its key sits under
+// Section a section is listed under in the menu: the area its settings go into, none for an area, otherwise the section its key sits under
 func (s *settings) up(section *configv1.Section) string {
 	switch {
 	case section.GetInto() != "":
@@ -1216,7 +1217,7 @@ func (s *settings) areaOf(section *configv1.Section) *configv1.Section {
 }
 
 // Says why something failed under the hub, and in a toast as well while the hub is not on screen: the note under a hub out of view still
-// takes the place of a note that says work is under way, so that never turns on once the work has failed
+// replaces a note that says work is under way, so that never turns on once the work has failed
 func (s *settings) fail(text string) tea.Cmd {
 	if s.hub == nil {
 		return s.kit.WM.Toast(text, wm.Error, wm.DefaultToastTTL)

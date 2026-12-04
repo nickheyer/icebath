@@ -29,7 +29,7 @@ var (
 	errFormat  = errors.New("Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP, TIFF or ICO.")
 	errEmpty   = errors.New("The image has no pixels.")
 	errTooBig  = errors.New("The image exceeds the 40-megapixel limit.")
-	errNoIcon  = errors.New("The icon file holds no picture.")
+	errNoIcon  = errors.New("The icon file has no picture.")
 	errIconCut = errors.New("The icon file is cut short.")
 )
 

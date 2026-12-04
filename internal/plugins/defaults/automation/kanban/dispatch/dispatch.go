@@ -78,7 +78,7 @@ const firstPass = 5 * time.Second
 
 // The dispatcher as a service of this icebath
 func (d *Dispatcher) Service() runner.Service {
-	return runner.Service{Name: "kanban", Title: "Kanban", About: "Starts the ready tasks of the boards and settles their attempts",
+	return runner.Service{Name: "kanban", Title: "Kanban", About: "Starts ready board tasks and settles their attempts",
 		Claims: true}
 }
 
@@ -111,7 +111,7 @@ func (d *Dispatcher) Start(ctx context.Context, _ *runner.Runner) error {
 }
 
 // One pass over every board that is not archived while the settings let the board start tasks, a board whose file can't be opened passed
-// over; the settings turning that off or on again are logged
+// over. The settings turning that off or on again are logged
 func (d *Dispatcher) tick(ctx context.Context) error {
 	on := d.config.GetBool(kanbanconfig.Enabled)
 	d.mu.Lock()
@@ -120,7 +120,7 @@ func (d *Dispatcher) tick(ctx context.Context) error {
 	d.mu.Unlock()
 	switch {
 	case changed && !on:
-		log.Info().Msg("Start tasks is off in the settings, so no task of the boards starts in this icebath")
+		log.Info().Msg("Start tasks is off in the settings, so this icebath does not start board tasks")
 	case changed:
 		log.Info().Msg("Start tasks is on again in the settings, so the boards start their tasks in this icebath")
 	}
@@ -129,7 +129,7 @@ func (d *Dispatcher) tick(ctx context.Context) error {
 	}
 	boards, err := d.boards.List(false)
 	if err != nil {
-		log.Warn().Err(err).Msg("The boards could not be listed for a pass of the dispatcher")
+		log.Warn().Err(err).Msg("The boards could not be listed for a dispatcher pass")
 		return nil
 	}
 	for _, listed := range boards {
@@ -145,7 +145,7 @@ func (d *Dispatcher) tick(ctx context.Context) error {
 			continue
 		}
 		if _, err := d.over(ctx, store, false, 0); err != nil && ctx.Err() == nil {
-			log.Warn().Str("board", listed.Slug).Err(err).Msg("A pass of the dispatcher over a board failed")
+			log.Warn().Str("board", listed.Slug).Err(err).Msg("A dispatcher pass over a board failed")
 		}
 	}
 	return nil
@@ -168,7 +168,7 @@ func (f fileState) same(other fileState) bool {
 }
 
 // Store of the board for a pass, nil for one archived meanwhile or whose file can't be opened, which is told once and passed over until
-// its path or its version changes or a while passed; one changed a moment ago is tried on each pass, as a change right after it may keep
+// its path or its version changes or a while passed. One changed a moment ago is tried on each pass, as a change right after it may keep
 // its version
 func (d *Dispatcher) open(slug string) *board.Store {
 	path := filepath.Join(d.boards.Folder(slug), "kanban.db")
@@ -217,14 +217,14 @@ func (d *Dispatcher) Stop(profile string) error {
 		select {
 		case <-a.done:
 		case <-deadline.C:
-			log.Warn().Str("profile", profile).Msg("Workers of the task board did not stop in time as their profile's folder moved or went")
+			log.Warn().Str("profile", profile).Msg("Task board workers did not stop in time when their profile's folder was moved or removed")
 			return errors.New(unstoppedWords)
 		}
 	}
 	return nil
 }
 
-// Why the profile's folder can't move or go now: attempts of it going on here; empty when none
+// Why the profile's folder can't move or go now: attempts of it going on here. Empty when none
 func (d *Dispatcher) Holds(profile string) string {
 	held := d.held(profile)
 	if len(held) == 0 {
@@ -306,7 +306,7 @@ func (d *Dispatcher) Stuck(slug string) string {
 }
 
 // Counts a pass over the board that had ready work passing its checks and started none, with what it held back, warning at most every
-// few minutes once it went on for several passes; a pass that started a task or had none to start counts again from nothing
+// few minutes once it went on for several passes. A pass that started a task or had none to start counts again from nothing
 func (d *Dispatcher) stall(slug string, pending bool, result Result) {
 	held := heldBack(result)
 	d.mu.Lock()
@@ -330,7 +330,7 @@ func (d *Dispatcher) stall(slug string, pending bool, result Result) {
 }
 
 // What a pass held back of the lanes of its board, as the line of a board whose ready work waits on and on tells it: the tasks each guard
-// held, those of profiles that run as many as they may, the runs the provider limited and the pressure of the memory; empty for none
+// held, those of profiles that run as many as they may, the runs the provider limited and the pressure of the memory. Empty for none
 func heldBack(result Result) string {
 	counts := map[string]int{}
 	for _, guarded := range result.Guarded {
@@ -353,7 +353,7 @@ func heldBack(result Result) string {
 }
 
 // Why the profile may run no task of the board on this computer: it is not here, or not among the profiles the board may start tasks as;
-// empty when it may. Named is the profile as a person is told it
+// empty when it may. Named is the profile as a user is told it
 func (d *Dispatcher) unusable(profile, named string) string {
 	if !d.config.Exists(profile) {
 		return fmt.Sprintf(missingWait, named)
@@ -413,7 +413,7 @@ func (d *Dispatcher) settle(ctx context.Context, store *board.Store, task board.
 	if err != nil {
 		if _, refused := errors.AsType[*board.Refusal](err); refused {
 			log.Debug().Str("board", store.Slug()).Str("task", task.ID).Int64("run", run.ID).Err(err).
-				Msg("An attempt was not settled, as its run closed meanwhile")
+				Msg("An attempt was not settled because its run closed in the meantime")
 		} else {
 			log.Warn().Str("board", store.Slug()).Str("task", task.ID).Int64("run", run.ID).Err(err).
 				Msg("An attempt at a task could not be settled")
@@ -427,11 +427,11 @@ func (d *Dispatcher) settle(ctx context.Context, store *board.Store, task board.
 	}
 	logged(store, task.ID, fmt.Sprintf("Settled as %s, the task back in %s: %s", outcome, settled.Status, ending.Error))
 	log.Info().Str("board", store.Slug()).Str("task", task.ID).Int64("run", run.ID).Str("outcome", outcome).Str("status", settled.Status).
-		Int("failures", settled.Failures).Msg("Settled an attempt at a task of the board")
+		Int("failures", settled.Failures).Msg("Settled an attempt at a board task")
 	return settled, true
 }
 
-// The ending of a crash with the end of the worker's last reply after its words and kept in its event as the worker's output; any other
+// The ending of a crash with the end of the worker's last reply after its words and kept in its event as the worker's output. Any other
 // ending as it is, since the words of a worker kept as the last failure of a task its guard reads would hold its next start back when
 // they name a login or a limit
 func spoken(ending board.Ending, reply string) board.Ending {
@@ -448,7 +448,7 @@ func spoken(ending board.Ending, reply string) board.Ending {
 	return ending
 }
 
-// Text of the last reply the worker wrote in its session, as the store of its profile keeps it; empty for none, or a session that can't be
+// Text of the last reply the worker wrote in its session, as the store of its profile keeps it. Empty for none, or a session that can't be
 // read
 func (d *Dispatcher) lastReply(ctx context.Context, profile, session string) string {
 	if session == "" {
@@ -518,7 +518,7 @@ func (d *Dispatcher) count(slug, task, outcome string, settled board.Settled) {
 }
 
 // Adds how the attempts of the board settled since its last pass, and their tasks, to what this pass did. A pass takes them, so the next
-// counts again from nothing; a dry run reads them and leaves them for the pass after it to tell as well
+// counts again from nothing. A dry run reads them and leaves them for the pass after it to tell as well
 func (d *Dispatcher) drain(slug string, result *Result, dry bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

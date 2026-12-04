@@ -36,7 +36,7 @@ const eventsShown = 100
 var monitoringKeys = []keys.Action{
 	{ID: "monitoring.test", Context: monitoringContext, Label: "test", Doc: "Send a test to the collector now, whether the export is on or not",
 		Default: []string{"t"}},
-	{ID: "monitoring.token", Context: monitoringContext, Label: "token", Doc: "Copy the token /metrics takes, made when there is none",
+	{ID: "monitoring.token", Context: monitoringContext, Label: "token", Doc: "Copy the /metrics token, creating one if needed",
 		Default: []string{"c"}},
 	{ID: "monitoring.settings", Context: monitoringContext, Label: "settings", Doc: "Open the settings of monitoring",
 		Default: []string{"s"}},
@@ -146,7 +146,7 @@ func (p *page) open() tea.Cmd {
 				if p.overview != nil && len(p.overview.GetSignals()) > 0 {
 					where = p.overview.GetSignals()[0].GetWhere()
 				}
-				l.Confirm(cards.Question{Text: "Send the measures as they stand and a test event to " + where + " now?", Verb: "Send"}, p.test)
+				l.Confirm(cards.Question{Text: "Send the current metrics and a test event to " + where + " now?", Verb: "Send"}, p.test)
 				return nil
 			},
 			"monitoring.token": func(*cards.List, int) tea.Cmd { return p.token() },
@@ -166,7 +166,7 @@ func (p *page) open() tea.Cmd {
 	return tea.Batch(cmd, p.load(), p.watch())
 }
 
-// Lines above the rows: whether the export is on and where it goes, else why not, and what keeps it from being whole
+// Lines above the rows: whether the export is on and where it goes, otherwise why not, and what keeps it from being whole
 func (p *page) intro() []string {
 	t := p.kit.Env.Theme
 	o := p.overview
@@ -176,20 +176,20 @@ func (p *page) intro() []string {
 	var lines []string
 	switch {
 	case o.GetOn():
-		lines = append(lines, render.Good("The export is on: this "+o.GetKind()+" sends what it measures and tells every "+
-			strs.Span(o.GetInterval().AsDuration())+", and its events as they come.", t))
+		lines = append(lines, render.Good("The export is on: this "+o.GetKind()+" sends metrics every "+
+			strs.Span(o.GetInterval().AsDuration())+" and events immediately.", t))
 	default:
 		lines = append(lines, render.Dim(o.GetOff()+" "+p.kit.Env.Keys.Display("monitoring.test")+" sends a test all the same.", t))
 	}
 	for _, problem := range o.GetProblems() {
 		lines = append(lines, render.Warm(problem, t))
 	}
-	lines = append(lines, render.Dim("Prompts, messages, what tools read or write, paths and names a person gave never leave: a profile, a job "+
-		"or a board leaves as an id, listed below.", t))
+	lines = append(lines, render.Dim("Prompts, messages, tool input and output, paths and user-chosen names are never sent. Profiles, jobs "+
+		"and boards are sent as ids, listed below.", t))
 	return lines
 }
 
-// Reads what the page shows again; a read that answers after one asked later is dropped
+// Reads what the page shows again. A read that answers after one asked later is dropped
 func (p *page) load() tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -278,12 +278,12 @@ func (p *page) token() tea.Cmd {
 	return tui.Call(p.hub, func() (*monitoringv1.TokenResponse, error) {
 		return p.service.Token(p.kit.Env.Ctx, &monitoringv1.TokenRequest{})
 	}, func(response *monitoringv1.TokenResponse) tea.Cmd {
-		return tea.Batch(clip.Copy(response.GetToken()), p.hub.Done("Copied the token of /metrics, kept as "+response.GetVariable()+
-			" in the .env of the profile the server runs on."), p.load())
+		return tea.Batch(clip.Copy(response.GetToken()), p.hub.Done("Copied the /metrics token, stored as "+response.GetVariable()+
+			" in the server profile's .env."), p.load())
 	})
 }
 
-// Makes the rows anew from what was read last
+// Makes the rows again from what was read last
 func (p *page) made() {
 	t := p.kit.Env.Theme
 	o := p.overview
@@ -324,17 +324,17 @@ func (p *page) made() {
 		queued += render.Warm(", "+strs.Number(float64(o.GetDropped()))+" dropped as too many waited", t)
 	}
 	lines = append(lines, line{group: export, cells: []string{"Events waiting", queued},
-		detail: []string{render.Dim("Requests may take "+strs.Span(o.GetTimeout().AsDuration())+"; a failed batch is tried again for "+
+		detail: []string{render.Dim("Requests time out after "+strs.Span(o.GetTimeout().AsDuration())+". A failed batch is retried for "+
 			strs.Span(o.GetRetry().AsDuration())+". Totals are sent "+temporality(o.GetDelta())+".", t)}})
 	scrape := render.Dim("Not served", t)
 	detail := []string{render.Dim("Turn on Served under Monitoring in the settings to serve the measures for Prometheus.", t)}
 	if o.GetScrape() {
 		at := o.GetScrapeAt()
 		if at == "" {
-			at = "/metrics of icebath server"
+			at = "/metrics on icebath server"
 		}
 		scrape = render.Good("Served at "+at+", "+access(o.GetAccess()), t)
-		detail = []string{render.Dim("Prometheus reads it with a scrape job of this address"+tokenWords(o.GetAccess(), o.GetToken())+".", t)}
+		detail = []string{render.Dim("Prometheus reads it with a scrape job for this address"+tokenWords(o.GetAccess(), o.GetToken())+".", t)}
 	}
 	lines = append(lines, line{group: "Scraping", cells: []string{"/metrics", scrape}, detail: detail})
 	for _, id := range o.GetIds() {
@@ -342,10 +342,10 @@ func (p *page) made() {
 			detail: []string{render.Dim("What leaves in place of the name, made with a key kept in the settings folder.", t)}})
 	}
 	for _, attribute := range o.GetResource() {
-		lines = append(lines, line{group: "Labels of every request", cells: []string{attribute.GetKey(), attribute.GetValue()}})
+		lines = append(lines, line{group: "Labels on every request", cells: []string{attribute.GetKey(), attribute.GetValue()}})
 	}
 	for _, unsent := range o.GetUnsent() {
-		lines = append(lines, line{group: "Labels of every request", cells: []string{"Not sent", render.Warm(unsent, t)}})
+		lines = append(lines, line{group: "Labels on every request", cells: []string{"Not sent", render.Warm(unsent, t)}})
 	}
 	for _, measure := range p.measures {
 		for _, point := range measure.GetPoints() {
@@ -396,7 +396,7 @@ func (p *page) made() {
 	}
 }
 
-// Labels of a point or an event as a person reads them, each value as it is here, the one it leaves as beside it when that differs
+// Labels of a point or an event as a user reads them, each value as it is here, the one it leaves as beside it when that differs
 func labels(given []*monitoringv1.Label) string {
 	if len(given) == 0 {
 		return ""
@@ -424,7 +424,7 @@ func valued(value float64, unit string) string {
 	return strs.Number(value) + " " + strings.Trim(unit, "{}")
 }
 
-// A protocol as a person reads it
+// A protocol as a user reads it
 func protocol(name string) string {
 	switch name {
 	case monitoringconfig.JSON:
@@ -448,7 +448,7 @@ func temporality(delta bool) string {
 	if delta {
 		return "as what they grew by since the last send"
 	}
-	return "as they stand since the process started"
+	return "as cumulative totals since the process started"
 }
 
 // Who may read /metrics, in words
@@ -457,7 +457,7 @@ func access(given string) string {
 	case monitoringconfig.Open:
 		return "open to anyone who reaches the server"
 	case monitoringconfig.Local:
-		return "local access without a token; remote access requires one"
+		return "local access without a token, remote access with one"
 	}
 	return "token required"
 }
@@ -468,7 +468,7 @@ func tokenWords(given string, set bool) string {
 	case given == monitoringconfig.Open:
 		return ""
 	case !set:
-		return " and an access token, generated on first use; copy it here"
+		return " and an access token, generated on first use (copy it here)"
 	}
-	return " and a Bearer token; copy it here"
+	return " and a Bearer token (copy it here)"
 }

@@ -5,7 +5,7 @@ import "time"
 // Settings of the extensions a profile installed, and those of each extension under extensions.<name>
 const (
 	Key = "extensions"
-	// Updates go in without asking when they ask nothing of the person: what an extension may do stays within what was agreed, no value is
+	// Updates go in without asking when they ask nothing of the user: what an extension may do stays within what was agreed, no value is
 	// missing, nothing is built and the scan flags nothing
 	AutoApply = Key + ".auto_apply"
 	// How often the installed extensions are checked for updates
@@ -21,7 +21,7 @@ const (
 	Debug = Key + ".debug"
 	// Address of the catalog document of extensions
 	CatalogURL = Key + ".catalog_url"
-	// Extensions a project keeps in its own folder load in the sessions working there, each once the person allows it
+	// Extensions a project keeps in its own folder load in the sessions working there, each once the user allows it
 	Projects = Key + ".projects"
 	// How long the code of a project's extension runs once no session works in the project
 	ProjectIdle = Key + ".project_idle"
@@ -51,7 +51,7 @@ const (
 	Recognizers = "recognizers"
 )
 
-// Section under an extension's own settings holding what the person allows it to reach through the requests it is granted, such as the MCP
+// Section under an extension's own settings holding what the user allows it to reach through the requests it is granted, such as the MCP
 // servers it may call: a name no setting of the extension may take, and settings the extension never writes itself
 const Allowed = "allowed"
 
@@ -59,7 +59,7 @@ const Allowed = "allowed"
 // writes
 var Reserved = []string{Enabled, Images, Videos, Voices, Recognizers, Allowed}
 
-// Setting of what the person allows the extension with the name to reach through one kind of request, under its section Allowed
+// Setting of what the user allows the extension with the name to reach through one kind of request, under its section Allowed
 func Allow(name, word string) string {
 	return Of(name, Allowed) + "." + word
 }

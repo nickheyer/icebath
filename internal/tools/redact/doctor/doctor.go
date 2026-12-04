@@ -22,7 +22,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 		Order: 30, Run: c.patterns}}
 }
 
-// Each pattern added to the redaction that it refused and why, else how many it masks with besides those it carries
+// Each pattern added to the redaction that it refused and why, otherwise how many it masks with besides those it carries
 func (c checks) patterns(context.Context, *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	added := 0
@@ -32,7 +32,7 @@ func (c checks) patterns(context.Context, *config.Config) ([]doctor.Finding, err
 		case listed.Refused != "":
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A pattern " + listed.Source + " adds to what is masked is not used",
 				Detail: listed.Title + ": " + listed.Expr + ". " + listed.Refused, Fix: "Ask the author of " + listed.Source + " to make " +
-					"it cheaper, or remove it in /extensions; what icebath carries is masked either way.",
+					"it cheaper, or remove it in /extensions. icebath's built-in patterns are masked either way.",
 				Key: "refused:" + listed.Source + ":" + listed.Expr})
 		default:
 			added++

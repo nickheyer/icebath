@@ -127,7 +127,7 @@ const (
 	videoUpscaleFactor = 2
 )
 
-// Family a name gives: its id, one of its endpoints, an endpoint's stem, or a path holding its id, the longest id winning; none when it
+// Family a name gives: its id, one of its endpoints, an endpoint's stem, or a path holding its id, the longest id winning. None when it
 // names none
 func familyOf(name string) (family, bool) {
 	name = strings.TrimSpace(name)
@@ -210,8 +210,8 @@ func videoTakes(cfg *config.Config) generation.VideoTakes {
 		Audio: f.audio, AudioAlways: f.always, Negative: f.negative, Seed: f.seed, Upscale: true}
 }
 
-// Length the family takes nearest the one asked for: the closest of its lengths, else within its bounds, then under the cap of the
-// resolution; nil stays nil
+// Length the family takes nearest the one asked for: the closest of its lengths, otherwise within its bounds, then under the cap of the
+// resolution. nil stays nil
 func (f family) length(asked *int, resolution string) *int {
 	if asked == nil || len(f.durations) == 0 {
 		return nil
@@ -385,7 +385,7 @@ func makeVideo(ctx context.Context, job *generation.Job, request generation.Vide
 	return made
 }
 
-// SeedVR2 upscale of a finished video, its new address; empty when the pass failed
+// SeedVR2 upscale of a finished video, its new address. Empty when the pass failed
 func enlargeVideo(ctx context.Context, cfg *config.Config, address string) string {
 	log.Info().Msgf("Upscaling video with SeedVR2 (%dx)...", videoUpscaleFactor)
 	result, err := run(ctx, cfg, videoUpscaler, map[string]any{"video_url": address, "upscale_mode": "factor", "upscale_factor": videoUpscaleFactor},

@@ -157,7 +157,7 @@ func (b *bot) commented(e envelope) {
 			break
 		}
 	}
-	// The comment to answer is the reply the notice names, else the last one its writer wrote
+	// The comment to answer is the reply the notice names, otherwise the last one its writer wrote
 	target := -1
 	for i, reply := range replies {
 		if notice.Reply != "" && reply.ID == notice.Reply {
@@ -176,10 +176,10 @@ func (b *bot) commented(e envelope) {
 		return
 	}
 	lines := []string{"[A comment on the Feishu document \"" + title + "\"" + strings.TrimRight(" "+address, " ") + ", file_type=" + meta.Type +
-		" file_token=" + meta.Token + " comment_id=" + notice.Comment + ". This is the thread of a comment and no chat: your reply is " +
+		" file_token=" + meta.Token + " comment_id=" + notice.Comment + ". This is a comment thread, not a chat: your reply is " +
 		"posted into it as plain text, so write only the reply itself and no Markdown, and do not call feishu_drive_reply_comment or " +
 		"feishu_drive_add_comment for it yourself. Do not guess at what the document says: when what is quoted here is not enough, read " +
-		"the document with feishu_doc_read. Reply " + noReply + " alone when no reply is needed.]"}
+		"the document with feishu_doc_read. Reply with only " + noReply + " when no reply is needed.]"}
 	if whole {
 		lines = append(lines, "The comment is on the document as a whole.")
 	} else if quote != "" {
@@ -274,14 +274,14 @@ func plain(out gateway.Outgoing) string {
 func (b *bot) comment(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	file, token, _ := document(chat.ID)
 	if len(out.Files) > 0 {
-		return gateway.Sent{}, gateway.Refuse(errors.New("The comments of a Feishu document take text alone, and no files."))
+		return gateway.Sent{}, gateway.Refuse(errors.New("Feishu document comments only accept text, not files."))
 	}
 	text := plain(out)
 	if text == "" || strings.Contains(text, noReply) {
 		return gateway.Sent{}, nil
 	}
 	if chat.Thread == "" {
-		return gateway.Sent{}, gateway.Refuse(errors.New("A reply to a Feishu document goes into the thread of a comment, and none is named."))
+		return gateway.Sent{}, gateway.Refuse(errors.New("A reply to a Feishu document needs a comment thread, and it has no thread."))
 	}
 	b.mu.Lock()
 	whole := b.whole[chat.Thread]
@@ -322,7 +322,7 @@ func (b *bot) recomment(ctx context.Context, chat gateway.Chat, target, text str
 	file, token, _ := document(chat.ID)
 	comment, reply, ok := replyOf(target)
 	if !ok {
-		return gateway.Refuse(errors.New("A comment on the whole of a Feishu document can't be changed once it is posted."))
+		return gateway.Refuse(errors.New("A posted comment on a whole Feishu document can't be changed."))
 	}
 	text = plain(gateway.Outgoing{Text: text})
 	path := "/open-apis/drive/v1/files/" + url.PathEscape(token) + "/comments/" + url.PathEscape(comment) + "/replies/" + url.PathEscape(reply)

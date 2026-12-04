@@ -59,7 +59,7 @@ var (
 
 // What the model is told to do about a call the profile's lists refuse
 const listsHint = "Call ha_call_service with explicit entity_id values that the Allowed things and Hidden things settings permit, or " +
-	"ask the person to change those settings."
+	"ask the user to change those settings."
 
 type registrant struct {
 	mu sync.Mutex
@@ -73,7 +73,7 @@ type layout struct {
 	area, device map[string]string
 }
 
-// The agent's tools for the person's Home Assistant: the things in the home and how each stands, the services that act on them, and
+// The agent's tools for the user's Home Assistant: the things in the home and how each stands, the services that act on them, and
 // calling one. What the profile hides stays hidden, and services that run code on the home's own computer are never called
 func Register(registry *tools.Registry) {
 	registry.Register(&registrant{registries: map[string]*layout{}})
@@ -92,8 +92,8 @@ type home struct {
 func based(address string) (string, error) {
 	base := strings.TrimRight(strings.TrimSpace(address), "/")
 	if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
-		return "", fmt.Errorf("The address %s of Home Assistant has no http:// or https:// scheme. Set Address in /settings home "+
-			"assistant to the whole address, such as https://ha.example.com or http://homeassistant.local:8123.", base)
+		return "", fmt.Errorf("The Home Assistant address %s has no http:// or https:// scheme. Set Address in /settings home "+
+			"assistant to the full address, such as https://ha.example.com or http://homeassistant.local:8123.", base)
 	}
 	return base, nil
 }
@@ -337,7 +337,7 @@ func (h home) oversteps(domain, service string, payload map[string]any) string {
 			// A script is called as a service of its own name
 			entities = map[string]bool{"script." + service: true}
 		default:
-			return fmt.Sprintf("%s names no entity, so it could act on every %s entity while the Allowed things or Hidden things settings "+
+			return fmt.Sprintf("%s has no entity target, so it could act on every %s entity while the Allowed things or Hidden things settings "+
 				"are set. %s", called, domain, listsHint)
 		}
 	}
@@ -374,7 +374,7 @@ func (e entity) name() string {
 	return name
 }
 
-// Asks Home Assistant's registries over its socket, and gives the room and the device of each entity; false when it would not let
+// Asks Home Assistant's registries over its socket, and gives the room and the device of each entity. false when it would not let
 // the token in
 func (h home) pull(ctx context.Context) (area, device map[string]string, admitted bool, err error) {
 	socket := "ws" + strings.TrimPrefix(h.base, "http") + "/api/websocket"
@@ -466,7 +466,7 @@ func (h home) pull(ctx context.Context) (area, device map[string]string, admitte
 	}
 	area, device = map[string]string{}, map[string]string{}
 	for _, one := range entities {
-		// An entity is in the room it was put in, else in the room of its device
+		// An entity is in the room it was put in, otherwise in the room of its device
 		room, called := one.Area, ""
 		for _, each := range devices {
 			if each.ID == one.Device && one.Device != "" {
@@ -485,7 +485,7 @@ func (h home) pull(ctx context.Context) (area, device map[string]string, admitte
 }
 
 // The room and the device of each entity. Asked for a room, they are read from Home Assistant unless they were read lately, and
-// nothing is known when that fails; asked for anything else, only what was read lately is given
+// nothing is known when that fails. Asked for anything else, only what was read lately is given
 func (r *registrant) rooms(ctx context.Context, h home, asked bool) (area, device map[string]string) {
 	r.mu.Lock()
 	known := r.registries[h.base]
@@ -654,11 +654,11 @@ func (h home) act(ctx context.Context, domain, service, id string, data map[stri
 	}
 	if actual, _, _ := strings.Cut(now.ID, "."); actual != domain && domain != "homeassistant" {
 		out["error"] = fmt.Sprintf("%s affected no entities: %s exists but is in the '%s' domain, not '%s'. Service calls only affect "+
-			"entities of their own domain — call %s.%s instead.", called, id, actual, domain, actual, service)
+			"entities in the same domain. Call %s.%s instead.", called, id, actual, domain, actual, service)
 		return out, nil
 	}
 	delete(out, "error")
-	out["success"], out["note"] = true, fmt.Sprintf("%s was already in state '%v' — nothing to change.", id, now.State)
+	out["success"], out["note"] = true, fmt.Sprintf("%s was already in state '%v', nothing to change.", id, now.State)
 	return out, nil
 }
 
@@ -753,7 +753,7 @@ func (r *registrant) state(ctx context.Context, call *tools.Call) string {
 	}
 	if why := h.hidden(id); why != "" {
 		return failed("%s is kept from you by the settings (%s). Use ha_list_entities with a filter to discover an alternative entity, or "+
-			"ask the person to change those settings.", id, why)
+			"ask the user to change those settings.", id, why)
 	}
 	found, err := h.state(ctx, id)
 	return result(found, err, "Failed to get state for "+id)
@@ -833,24 +833,24 @@ func (r *registrant) Tools() []tools.Def {
 	def := func(name, title, about, icon, subject string, effect tools.Effect, schema map[string]any, handler tools.Handler) tools.Def {
 		return tools.Def{Name: name, Toolset: toolset, Title: title, About: about, Group: "Home Assistant", Icon: icon, Subject: subject,
 			Schema: schema, Handler: handler, Check: offered, Effect: effect, Unfocused: true, Parallel: effect == tools.ReadOnly,
-			Lacks: func(*tools.Env) string { return "It needs the token of your Home Assistant." }}
+			Lacks: func(*tools.Env) string { return "It needs your Home Assistant token." }}
 	}
 	return []tools.Def{
-		def("ha_list_entities", "Home things", "List the things in your home and how each stands", tools.IconFind, "area", tools.ReadOnly,
+		def("ha_list_entities", "Home things", "List the entities in your home with their states", tools.IconFind, "area", tools.ReadOnly,
 			tools.Schema("List Home Assistant entities. On a large install a bare call can return thousands of entities, so use the filters "+
 				"(domain, area, name, entity_ids) to keep the response small and targeted. Each entity includes its area and device when "+
 				"known (always after an area query).\nFor a request about a room (\"the kitchen lights\"), filter by `area`, not `name`: a "+
 				"device belongs to a room by its Home Assistant area, and its name often does not mention the room. Take everything the "+
 				"area filter returns as part of that room, and judge what an entity is by the domain prefix of its entity_id (every "+
-				"light.* is a light), not by its name.\nThe settings may cap how many entities one call lists; when that or a 'max' "+
+				"light.* is a light), not by its name.\nThe settings may cap the entity count per call. When that cap or a 'max' "+
 				"parameter limits a result, the response is marked 'truncated' with a note on how to narrow the query or get more.", []string{},
 				map[string]any{
 					"domain": tools.Property("string", "Entity domain to filter by (e.g. 'light', 'switch', 'climate', 'sensor', "+
-						"'binary_sensor', 'cover', 'fan', 'media_player'). The cheapest filter; combine with area or name for a targeted "+
+						"'binary_sensor', 'cover', 'fan', 'media_player'). The cheapest filter. Combine with area or name for a targeted "+
 						"query. Omit to list all entities."),
 					"area": tools.Property("string", "Area/room name to filter by (e.g. 'living room', 'kitchen'). Use this, not name, for "+
 						"any request about a room. Resolved against the Home Assistant area registry, so an entity is matched even when its "+
-						"name does not mention the room; falls back to matching friendly names when the registry is unreachable. Omit to "+
+						"name does not mention the room. Falls back to matching friendly names when the registry is unreachable. Omit to "+
 						"list all."),
 					"name": tools.Property("string", "Substring to match against entity friendly names and entity_ids (e.g. 'thermostat', "+
 						"'temperature'). Useful when you don't know the domain. Not for rooms: use area, because names rarely mention the "+
@@ -858,8 +858,8 @@ func (r *registrant) Tools() []tools.Def {
 					"entity_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 						"description": "Exact list of entity_ids to fetch (e.g. ['climate.office', 'sensor.office_temp']). Returns just these " +
 							"entities, ignoring the domain/area/name filters."},
-					"max": tools.Property("integer", "Maximum number of entities to return for this call. Overrides the cap of the settings "+
-						"for this one call; set higher if you genuinely need a larger batch and the query is already well filtered."),
+					"max": tools.Property("integer", "Maximum number of entities to return for this call. Overrides the settings cap "+
+						"for this one call. Set higher if you genuinely need a larger batch and the query is already well filtered."),
 				}), r.entities),
 		def("ha_get_state", "Home thing", "Look at one thing in your home closely", tools.IconRead, "entity_id", tools.ReadOnly,
 			tools.Schema("Get the detailed state of a single Home Assistant entity, including all attributes (brightness, color, "+
@@ -878,9 +878,9 @@ func (r *registrant) Tools() []tools.Def {
 			tools.Schema("Call a Home Assistant service to control a device. Use ha_list_services to discover available services and their "+
 				"parameters for each domain. Never guess an entity_id: call ha_list_entities first (optionally with a domain filter) and "+
 				"use the exact ids it returns. The service domain MUST match the entity's own domain: a light.* entity needs "+
-				"light.turn_on, a switch.* entity needs switch.turn_on, an input_boolean.* toggle needs input_boolean.turn_on — calling "+
+				"light.turn_on, a switch.* entity needs switch.turn_on, an input_boolean.* toggle needs input_boolean.turn_on. Calling "+
 				"the wrong domain affects nothing. The error field explains exactly what went wrong (missing entity, wrong domain, or "+
-				"already in that state) — follow its suggestion and retry. If the settings restrict entities, target explicit "+
+				"already in that state). Follow its suggestion and retry. If the settings restrict entities, target explicit "+
 				"entity_ids: calls on restricted entities, or by area/device/label or with no target, are refused.",
 				[]string{"domain", "service"}, map[string]any{
 					"domain": tools.Property("string", "Service domain (e.g. 'light', 'switch', 'climate', 'cover', 'media_player', 'fan', "+

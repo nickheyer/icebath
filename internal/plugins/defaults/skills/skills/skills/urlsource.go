@@ -46,8 +46,8 @@ func (u *urlSource) claims(identifier string) bool {
 	return err == nil && strings.HasSuffix(strings.ToLower(parsed.Path), ".md")
 }
 
-// Name of a skill at a URL: its frontmatter's when it is a usable one, else its folder's for a SKILL.md, else its file's; empty when none
-// is usable
+// Name of a skill at a URL: its frontmatter's when it is a usable one, otherwise its folder's for a SKILL.md, otherwise its file's. Empty
+// when none is usable
 func urlName(fm skills.Frontmatter, raw string) string {
 	if name, ok := fm["name"].(string); ok && installable(name) {
 		return strings.TrimSpace(name)
@@ -108,7 +108,7 @@ func (u *urlSource) Inspect(ctx context.Context, identifier string) *Meta {
 		Tags: tagsOf(fm.Meta()["tags"]), Extra: map[string]any{"url": target, "awaiting_name": name == ""}}
 }
 
-// The SKILL.md and the supporting files it names on its own host; one that can't be fetched is left out with a warning
+// The SKILL.md and the supporting files it names on its own host. One that can't be fetched is left out with a warning
 func (u *urlSource) Fetch(ctx context.Context, identifier string) *Bundle {
 	target, text, _, name, ok := u.load(ctx, identifier)
 	if !ok {

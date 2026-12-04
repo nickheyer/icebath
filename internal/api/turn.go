@@ -27,7 +27,7 @@ type asking struct {
 	route modelRoute
 	// Nobody answers the prompts of the reply, so one that stops to ask fails
 	unattended bool
-	// What it does is kept for programs that read it later, as for a run a program started and left; and the model it is told under
+	// What it does is kept for programs that read it later, as for a run a program started and left. And the model it is told under
 	tracked bool
 	model   string
 	// The answer is handed over whole once it ended, so of what the agent does on the way only the messages it wrote are kept

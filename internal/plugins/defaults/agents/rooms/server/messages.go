@@ -16,7 +16,7 @@ import (
 // Times Continue reads how the discussion stands again when the log moved on before its event was written
 const continueTries = 3
 
-// Posts a message of the person to the room, which starts a discussion among its members: under the id the sender gives it, one made
+// Posts a message of the user to the room, which starts a discussion among its members: under the id the sender gives it, one made
 // for it when empty, on the thread named, the main one when empty, called by the name given, the profile it was sent from when empty,
 // with the files uploaded for it. The event as it was written before and true when it was sent under that id already. The message is
 // kept whether or not the room could be prepared at once: what failed there is told in the log, and the runtime tries again
@@ -46,7 +46,7 @@ func (v *Verbs) Send(ctx context.Context, from From, id, client, thread, name, t
 	return event, replayed, nil
 }
 
-// Appends the message of the person with its files committed to it first, and lets them go again when it could not be written. A
+// Appends the message of the user with its files committed to it first, and lets them go again when it could not be written. A
 // message of that id that is in the log already is told again as it is, its files left alone
 func (v *Verbs) post(ctx context.Context, found room.Room, draft room.Draft, files []room.File) (room.Event, bool, error) {
 	if len(files) == 0 {
@@ -72,16 +72,16 @@ func (v *Verbs) post(ctx context.Context, found room.Room, draft room.Draft, fil
 	}
 	if _, aborted := v.store.Abort(ctx, found.ID, draft.ID, ids); aborted != nil {
 		log.Warn().Str("room", found.ID).Str("event", draft.ID).Err(aborted).
-			Msg("The files of a message that was not written could not be let go, so they stay held until their time is over")
+			Msg("The files for an unwritten message could not be released, so they stay reserved until they expire")
 	}
 	return room.Event{}, false, err
 }
 
-// Has the room prepared now that the person moved it on, its stall forgotten: its next reply admitted, or its discussion told at rest.
-// What fails here fails after what the person did is in the log, so it is told in the log and the runtime tries again
+// Has the room prepared now that the user moved it on, its stall forgotten: its next reply admitted, or its discussion told at rest.
+// What fails here fails after what the user did is in the log, so it is told in the log and the runtime tries again
 func (v *Verbs) prepare(ctx context.Context, binding room.Binding, after string) {
 	if err := v.store.Unstall(ctx, binding.Room); err != nil {
-		log.Warn().Str("room", binding.Room).Err(err).Msg("The stall of the room could not be forgotten after " + after)
+		log.Warn().Str("room", binding.Room).Err(err).Msg("The room's stall could not be cleared after " + after)
 	}
 	if err := v.runtime.Prepare(ctx, binding, false); err != nil {
 		log.Warn().Str("room", binding.Room).Err(err).
@@ -122,7 +122,7 @@ func (v *Verbs) Continue(ctx context.Context, from From, id, discussion string) 
 		if err != nil {
 			return room.Event{}, err
 		}
-		v.prepare(ctx, found.Binding(), "a discussion was let go on")
+		v.prepare(ctx, found.Binding(), "a discussion was continued")
 		return event, nil
 	}
 	return room.Event{}, refuse(room.ErrChanged, "The room kept changing. Try Continue again.")

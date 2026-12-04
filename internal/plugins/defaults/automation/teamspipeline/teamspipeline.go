@@ -19,8 +19,8 @@ import (
 )
 
 // Teams pipeline: Microsoft tells of each Teams meeting's transcript through a subscription of Microsoft Graph, kept renewed and taken
-// in by the one keeper and receiver of Graph; the meeting is found, its transcript read (its recording turned into text when it has none),
-// summarized by a helper model and delivered where the profile wants it, through the Teams chat app among other places; jobs and retries
+// in by the one keeper and receiver of Graph. The meeting is found, its transcript read (its recording turned into text when it has none),
+// summarized by a helper model and delivered where the profile wants it, through the Teams chat app among other places. Jobs and retries
 // kept across restarts; /teams-pipeline and the Teams meetings screen
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)

@@ -41,12 +41,12 @@ func (r registrant) ready(env *tools.Env) bool {
 }
 
 func lacks(*tools.Env) string {
-	return "It needs a browser this icebath can start, which the browser tools bring, or a peer of the profile that sits in calls."
+	return "It needs the browser tools turned on here, or one of the profile's peers that can join calls."
 }
 
 // Argument naming where the bot sits in the call
-var node = tools.Property("string", "Peer to run the bot on, as /peers names it, such as a computer whose browser is signed in to Google; "+
-	"auto for the one peer that sits in calls. This computer when none.")
+var node = tools.Property("string", "Peer name from /peers to run the bot on, such as a computer with a browser signed in to Google. "+
+	"Use auto for the only peer that can join calls. Default: this computer.")
 
 func (r registrant) Tools() []tools.Def {
 	def := func(name, title, about, icon string, effect tools.Effect, schema map[string]any, handler tools.Handler) tools.Def {
@@ -54,49 +54,49 @@ func (r registrant) Tools() []tools.Def {
 			Handler: handler, Check: r.ready, Lacks: lacks, MaxResultChars: maxResult, Effect: effect, Unfocused: true,
 			Parallel: effect == tools.ReadOnly}
 	}
-	join := def(Join, "Join a Meet call", "Have the bot join a Google Meet call and write down what is said", tools.IconRecord, tools.Mutates,
-		tools.Schema("Join a Google Meet call and write its live captions into a transcript, with who said what and when. Only "+
-			"https://meet.google.com/ addresses are taken; the bot never joins a call by itself. It returns at once while a browser "+
-			"opens the call and asks to join: follow it with meet_status, read what was said with meet_transcript, end it with meet_leave. "+
-			"As it is let in, the bot says in the call's chat who it is and that it takes notes, unless the settings turn that off; then "+
-			"tell the people in the call yourself, with meet_say when it speaks. A summary is made once the call ends and delivered to "+
-			"this session unless the settings name another place.", []string{"url"}, map[string]any{
-			"url": tools.Property("string", "Whole address of the call, such as https://meet.google.com/abc-defg-hij."),
-			"mode": map[string]any{"type": "string", "enum": []string{"transcribe", "speak"}, "description": "transcribe listens alone, " +
-				"its microphone off; speak also lets meet_say talk in the call in the profile's voice. The setting when none."},
-			"guest_name": tools.Property("string", "Name the bot joins under as a guest. The setting when none."),
-			"duration":   tools.Property("string", "Longest the bot stays, such as 30m, 2h or 90s; none for no limit. The setting when left out."),
-			"headed":     tools.Property("boolean", "Show the window of the bot's browser. The setting when left out."),
+	join := def(Join, "Join a Meet call", "Have the bot join a Google Meet call and transcribe it", tools.IconRecord, tools.Mutates,
+		tools.Schema("Join a Google Meet call and write its live captions into a transcript with speakers and times. Only "+
+			"https://meet.google.com/ addresses are accepted, and the bot never joins a call on its own. It returns immediately while a browser "+
+			"opens the call and asks to join: follow it with meet_status, read the transcript with meet_transcript, end it with meet_leave. "+
+			"When it is admitted, the bot introduces itself in the call's chat and says that it takes notes, unless that is off in the settings. In that case "+
+			"tell the people in the call yourself, with meet_say when it speaks. A summary is written when the call ends and delivered to "+
+			"this session unless the settings give another destination.", []string{"url"}, map[string]any{
+			"url": tools.Property("string", "Full call address, such as https://meet.google.com/abc-defg-hij."),
+			"mode": map[string]any{"type": "string", "enum": []string{"transcribe", "speak"}, "description": "transcribe only listens, with " +
+				"the microphone off. speak also lets meet_say talk in the call in the profile's voice. Default: the setting."},
+			"guest_name": tools.Property("string", "The bot's guest name. Default: the setting."),
+			"duration":   tools.Property("string", "Time limit for the bot's stay, such as 30m, 2h or 90s. Use none for no limit. Default: the setting."),
+			"headed":     tools.Property("boolean", "Show the bot's browser window. Default: the setting."),
 			"summary":    tools.Property("boolean", "Make a summary once the call ends. The setting when left out."),
-			"deliver": tools.Property("string", "Places the summary goes, as the deliveries of scheduled jobs name them, such as "+
-				"telegram:12345 or file:~/notes/meet.md. This session when none."),
+			"deliver": tools.Property("string", "Summary destinations in scheduled-job delivery syntax, such as "+
+				"telegram:12345 or file:~/notes/meet.md. Default: this session."),
 			"node": node,
 		}), tools.Bind(r.join))
 	join.Subject = "url"
 	// What people said in a call is outside content, handed the model as data
 	read := def(Transcript, "Meet transcript", "Read what was said in the bot's Google Meet call", tools.IconRead, tools.ReadOnly,
-		tools.Schema("What was said in the bot's current Google Meet call, else its last one: one line each, [HH:MM:SS] Speaker: text. "+
+		tools.Schema("What was said in the bot's current Google Meet call, otherwise its last one: one line each, [HH:MM:SS] Speaker: text. "+
 			"The whole transcript unless last is set.", nil, map[string]any{
 			"last": map[string]any{"type": "integer", "minimum": 1, "description": "Only the last lines, this many: for following a call " +
 				"as it goes without reading it all again."},
-			"id":   tools.Property("string", "Call to read, as meet_status names it. The current or last call when none."),
+			"id":   tools.Property("string", "Call id from meet_status. Default: the current or last call."),
 			"node": node,
 		}), tools.Bind(r.transcript))
 	read.Untrusted = true
 	return []tools.Def{
 		join,
 		def(Status, "Meet call status", "See whether the bot is in its call and how much it wrote down", tools.IconFetch,
-			tools.ReadOnly, tools.Schema("How the bot's current Google Meet call stands, else its last one: whether it is joining, waits in the "+
-				"lobby, is in the call or left and why, how many lines it wrote down and when the last caption came.", nil,
+			tools.ReadOnly, tools.Schema("Status for the bot's current Google Meet call, or its last call: whether it is joining, waiting in the "+
+				"lobby, in the call or left and why, plus its transcript line count and last caption time.", nil,
 				map[string]any{"node": node}), tools.Bind(r.status)),
 		read,
 		def(Say, "Say in a Meet call", "Have the bot say something aloud in its Google Meet call", tools.IconOutput, tools.Mutates,
 			tools.Schema("Speak the text aloud in the bot's Google Meet call, in the profile's voice. The call must have been joined with "+
-				"mode speak. It returns at once; the bot speaks once what it said before is done, and stops when a person talks over it.",
+				"mode speak. It returns immediately. The bot speaks after its earlier speech finishes, and stops when a user talks over it.",
 				[]string{"text"}, map[string]any{"text": tools.Property("string", "What to say."), "node": node}), tools.Bind(r.say)),
 		def(Leave, "Leave a Meet call", "Have the bot leave its Google Meet call", tools.IconKill, tools.Mutates,
-			tools.Schema("Leave the bot's Google Meet call, stop writing down captions and close the transcript. When nothing is joined it "+
-				"says so with success false.", nil, map[string]any{"node": node}), tools.Bind(r.leave)),
+			tools.Schema("Leave the bot's Google Meet call, stop transcribing captions and close the transcript. When no call is joined it "+
+				"returns success false.", nil, map[string]any{"node": node}), tools.Bind(r.leave)),
 	}
 }
 
@@ -131,14 +131,14 @@ func lasting(text string) (time.Duration, error) {
 	}
 	length, ok := runner.Interval(text)
 	if !ok {
-		return 0, fmt.Errorf("%s is no length of time. Give one such as 30m, 2h or 90s.", text)
+		return 0, fmt.Errorf("%s is not a duration. Give one such as 30m, 2h or 90s.", text)
 	}
 	return length, nil
 }
 
 func (r registrant) join(ctx context.Context, call *tools.Call, args joinArgs) (string, error) {
 	if strings.TrimSpace(args.URL) == "" {
-		return failed(errors.New("Give the address of the call, such as https://meet.google.com/abc-defg-hij."), ""), nil
+		return failed(errors.New("Give the call's address, such as https://meet.google.com/abc-defg-hij."), ""), nil
 	}
 	duration, err := lasting(args.Duration)
 	if err != nil {
@@ -212,7 +212,7 @@ func (r registrant) status(ctx context.Context, call *tools.Call, args nodeArgs)
 		return failed(err, args.Node), nil
 	}
 	if !told.Found {
-		return tools.JSON(map[string]any{"success": false, "state": "none", "error": "The bot has not been in a call of this profile yet."}), nil
+		return tools.JSON(map[string]any{"success": false, "state": "none", "error": "The bot has not been in a call for this profile yet."}), nil
 	}
 	out := standing(told.Status, told.Node)
 	if told.Said != "" {
@@ -264,7 +264,7 @@ func (r registrant) leave(ctx context.Context, call *tools.Call, args nodeArgs) 
 	out["note"] = "The bot leaves the call within a few seconds."
 	// A call nothing ran yet is called off at once, as /meet leave says of it
 	if told.Status.State == meet.Left {
-		out["note"] = "Nothing runs the bot in that call now, so it is called off."
+		out["note"] = "The bot is no longer running in that call, so the call was ended."
 	}
 	return tools.JSON(out), nil
 }

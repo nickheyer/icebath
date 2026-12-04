@@ -7,7 +7,7 @@ import (
 )
 
 // Order of two Debian versions as dpkg orders them, [epoch:]upstream[-revision]: negative when a is older than b, zero when they are the
-// same, positive when it is newer. Epochs compare as numbers; the upstream versions, then the revisions (none being 0), compare part by
+// same, positive when it is newer. Epochs compare as numbers. The upstream versions, then the revisions (none being 0), compare part by
 // part: the text before the next digit with letters before every other character and a tilde before anything, even the end, then the
 // digits as a number
 func Compare(a, b string) int {

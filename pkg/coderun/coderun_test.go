@@ -121,7 +121,7 @@ func TestWhichToolsAreOfferedForWhichSettings(t *testing.T) {
 				t.Fatalf("why %+v, want %+v", why, c.why)
 			}
 			if c.person != "" && why.Person() != c.person {
-				t.Fatalf("a person reads %q, want %q", why.Person(), c.person)
+				t.Fatalf("a user reads %q, want %q", why.Person(), c.person)
 			}
 			if c.model != "" && why.Model("browser_exec") != c.model {
 				t.Fatalf("the model reads %q, want %q", why.Model("browser_exec"), c.model)

@@ -79,7 +79,7 @@ func deviceName(device string) string {
 	return ""
 }
 
-// Text of a small file of the kernel, trimmed; empty when it can't be read
+// Text of a small file of the kernel, trimmed. Empty when it can't be read
 func read(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -88,7 +88,7 @@ func read(path string) string {
 	return strings.TrimSpace(string(data))
 }
 
-// Whole number a file of the kernel holds; false when it can't be read
+// Whole number a file of the kernel holds. false when it can't be read
 func count(path string) (int64, bool) {
 	n, err := strconv.ParseInt(read(path), 10, 64)
 	return n, err == nil

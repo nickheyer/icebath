@@ -77,7 +77,7 @@ type Counts struct {
 	Notified, Completed, Failed, Retrying, Delivered, Undelivered int64
 }
 
-// The pipeline of the profiles: their notifications, jobs and summaries; its subscriptions are kept, and its notifications taken, by
+// The pipeline of the profiles: their notifications, jobs and summaries. Its subscriptions are kept, and its notifications taken, by
 // Microsoft Graph
 type Pipeline struct {
 	config  *config.Config
@@ -162,7 +162,7 @@ func scrubbed(n graph.Notification) json.RawMessage {
 }
 
 // Takes the notifications of the profile's subscriptions, each checked against its secret and taken once by the receiver of Microsoft
-// Graph: each change becomes a job, which the service is woken to run; the news that Microsoft removed a subscription is told, the keeper
+// Graph: each change becomes a job, which the service is woken to run. The news that Microsoft removed a subscription is told, the keeper
 // making it again
 func (p *Pipeline) Notified(ctx context.Context, cfg *config.Config, batch []graph.Notification) error {
 	made := 0
@@ -243,7 +243,7 @@ func passing(err error) bool {
 	return strings.Contains(err.Error(), "could not be reached")
 }
 
-// Runs the job of the id through the meeting, its transcript, the summary and the places it goes; force sends it again to places that
+// Runs the job of the id through the meeting, its transcript, the summary and the places it goes. Force sends it again to places that
 // took it before. A failure that passes leaves it to be tried again after a wait twice the last, until its tries run out
 func (p *Pipeline) Run(ctx context.Context, cfg *config.Config, id string, force bool) (Job, error) {
 	p.mu.Lock()
@@ -278,7 +278,7 @@ func (p *Pipeline) Run(ctx context.Context, cfg *config.Config, id string, force
 		p.save(context.Background(), cfg, &job, func(j *Job) { j.Status = Received })
 		return job, ctx.Err()
 	case ctx.Err() != nil:
-		ranErr = &Later{Text: "The meeting took longer than a run may, and is tried again later."}
+		ranErr = &Later{Text: "The meeting exceeded the run time limit and is retried later."}
 	}
 	tries := max(cfg.GetInt(pipelineconfig.Retries), 1)
 	wait := cfg.GetDuration(pipelineconfig.TranscriptWait)
@@ -395,7 +395,7 @@ func (p *Pipeline) run(ctx context.Context, cfg *config.Config, job *Job, state 
 			state.Sinks[key] = Sink{Record: record, At: time.Now().UTC()}
 			return nil
 		}); err != nil {
-			problems = append(problems, s.name+" took the summary, but what it took could not be kept, so a run again posts it anew: "+
+			problems = append(problems, s.name+" took the summary, but what it took could not be kept, so a run again posts it again: "+
 				strs.Full(err.Error()))
 		}
 	}
@@ -410,7 +410,7 @@ func (p *Pipeline) run(ctx context.Context, cfg *config.Config, job *Job, state 
 		prune(cfg, state, cfg.GetInt(pipelineconfig.Keep))
 		return nil
 	}); err != nil {
-		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("The meetings past those the Teams pipeline keeps could not be let go of")
+		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("Meetings over the Teams pipeline's retention limit could not be removed")
 	}
 	return nil
 }
@@ -508,7 +508,7 @@ func (p *Pipeline) Fetch(ctx context.Context, cfg *config.Config, ref Meeting) (
 // Asks for a meeting to be summarized as a notification would: a job made from its id or join address, run by the service
 func (p *Pipeline) Ask(ctx context.Context, cfg *config.Config, ref Meeting) (Job, error) {
 	if ref.ID == "" && ref.JoinURL == "" {
-		return Job{}, errors.New("Name the meeting by its id or its join address.")
+		return Job{}, errors.New("Give the meeting's id or join address.")
 	}
 	raw, _ := json.Marshal(map[string]any{"meeting": ref, "asked": time.Now().UTC()})
 	now := time.Now().UTC()

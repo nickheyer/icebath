@@ -29,7 +29,7 @@ import (
 // Kind of the ways subagents run that extensions bring, as a call names it
 var kind = extensions.KindOf(&protocolv1.DelegationProvider{})
 
-// Word of the grants of a manifest whose extension runs subagents, and what one may do, as the person is told
+// Word of the grants of a manifest whose extension runs subagents, and what one may do, as the user is told
 const (
 	grant = "subagents"
 	trust = "Runs the agent's subagents its own way: it reads the tasks and context the agent hands them and answers with their work."
@@ -65,7 +65,7 @@ func Register(registry *delegation.Registry, transports *transport.Registry, kin
 // No way is fixed, every one comes and goes with its extension
 func (*subagents) Backends() []delegation.Backend { return nil }
 
-// One registration of a way subagents run: the extension that brought it, its key among the ways it registered, and what a person calls
+// One registration of a way subagents run: the extension that brought it, its key among the ways it registered, and what a user calls
 // the extension
 type site struct {
 	extension, key, from string
@@ -130,7 +130,7 @@ func variables(names []string) []string {
 	return out
 }
 
-// Why the way can't run with the profile's settings: a variable it needs unset, or its extension ended too often of late; empty when it
+// Why the way can't run with the profile's settings: a variable it needs unset, or its extension ended too often of late. Empty when it
 // can
 func (s *subagents) unavailable(cfg *config.Config, at site, needs []string) string {
 	if variable := extensions.Unset(cfg, needs); variable != "" {
@@ -146,7 +146,7 @@ func (s *subagents) unavailable(cfg *config.Config, at site, needs []string) str
 	return ""
 }
 
-// Asks the extension of the way one thing, starting it first when it does not run: the guest of the profile is found anew for every call,
+// Asks the extension of the way one thing, starting it first when it does not run: the guest of the profile is found again for every call,
 // so one updated or started again since is the one asked
 func (s *subagents) call(ctx context.Context, cfg *config.Config, at site, request, result proto.Message, limit time.Duration) error {
 	guest, err := s.host.Up(cfg, at.extension)

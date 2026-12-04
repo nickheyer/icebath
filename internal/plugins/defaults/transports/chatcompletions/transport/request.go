@@ -41,7 +41,7 @@ type prepared struct {
 	settings      config.View
 }
 
-// Kind of the route as its provider has it, its settings resolved, else as its plugin registers it
+// Kind of the route as its provider has it, its settings resolved, otherwise as its plugin registers it
 func (c *client) kind(cfg *config.Config) provider.Spec {
 	if instance, ok := c.r.providers.Instance(cfg, c.route.Provider); ok && instance.ID == c.route.Provider && instance.Spec.Name == c.route.Spec {
 		return instance.Spec
@@ -250,7 +250,8 @@ func instructions(messages []map[string]any) string {
 // Families of OpenAI models that refuse max_tokens and take max_completion_tokens
 var completionCapModels = []string{"gpt-4o", "gpt-4.1", "gpt-5", "o1", "o3", "o4"}
 
-// Field the output cap goes in: max_completion_tokens on OpenAI's and Azure's own APIs, else the kind's choice, else by the model's family
+// Field the output cap goes in: max_completion_tokens on OpenAI's and Azure's own APIs, otherwise the kind's choice, otherwise by the
+// model's family
 func (c *client) capField(spec provider.Spec, model string) string {
 	if provider.BaseHost(c.route.BaseURL) == "api.openai.com" || provider.BaseHostMatches(c.route.BaseURL, "openai.azure.com") {
 		return "max_completion_tokens"
@@ -270,7 +271,7 @@ func (c *client) capField(spec provider.Spec, model string) string {
 var azureHosts = []string{"openai.azure.com", "cognitiveservices.azure.com", "services.ai.azure.com"}
 
 // Headers of the request: icebath's user agent, the route's own, those of the kind and of the kind claiming its address, the extra headers
-// of the transports and of the provider, the session's affinity header, then its credential; an error in words for a header the provider
+// of the transports and of the provider, the session's affinity header, then its credential. An error in words for a header the provider
 // adds that can't be sent
 func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, extra map[string]string) (http.Header, error) {
 	h := http.Header{}

@@ -28,7 +28,7 @@ func (s *Scope) preflight(ctx context.Context, action, name string) Result {
 	return nil
 }
 
-// Refuses any change to a skill the user locked; when the lock can't be read only a background review is refused
+// Refuses any change to a skill the user locked. When the lock can't be read only a background review is refused
 func (s *Scope) lockGuard(ctx context.Context, name, action string) Result {
 	if action == "create" || name == "" {
 		return nil
@@ -43,7 +43,7 @@ func (s *Scope) lockGuard(ctx context.Context, name, action string) Result {
 			if reviewing(ctx) == nil {
 				return nil
 			}
-			return failure(fmt.Sprintf("Refusing %s for skill '%s': whether it is locked can't be told, because skills/.usage.json in the profile folder can't be read. Leave the skill alone and tell the user the file needs fixing.", action, name), Result{"_locked": true})
+			return failure(fmt.Sprintf("Refusing %s for skill '%s': its lock state is unknown because skills/.usage.json in the profile folder can't be read. Leave the skill alone and tell the user the file needs fixing.", action, name), Result{"_locked": true})
 		}
 		if locked {
 			return failure(fmt.Sprintf("Refusing %s: %s", action, LockRefusal(candidate)), Result{"_locked": true})
@@ -105,5 +105,5 @@ func (s *Scope) consolidationGuard(ctx context.Context, name string, absorbed *s
 	if reviewing(ctx) == nil || strings.TrimSpace(strs.Deref(absorbed)) != "" {
 		return nil
 	}
-	return failure(fmt.Sprintf("Refusing background curator delete of skill '%s': the consolidation pass may only archive a skill it has absorbed into an umbrella. Pass absorbed_into=<umbrella> (the umbrella must already exist) to record a verified consolidation. Pruning a skill with no forwarding target is not permitted here, as the curator archives unused skills on its own. Keeping '%s' active.", name, name), Result{"_fail_closed": true})
+	return failure(fmt.Sprintf("Refusing background curator delete of skill '%s': the consolidation pass may only archive a skill it has absorbed into an umbrella. Pass absorbed_into=<umbrella> (the umbrella must already exist) to record a verified consolidation. Pruning a skill with no forwarding target is not permitted here because the curator archives unused skills on its own. Keeping '%s' active.", name, name), Result{"_fail_closed": true})
 }

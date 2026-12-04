@@ -33,7 +33,7 @@ func check() error {
 	dir := cmp.Or(os.Getenv("RELEASE_DIR"), defaultDir)
 	sums, err := os.ReadFile(filepath.Join(dir, install.Checksums))
 	if err != nil {
-		return fmt.Errorf("The %s of the release can't be read from %s: %v.", install.Checksums, dir, err)
+		return fmt.Errorf("The release's %s can't be read from %s: %v.", install.Checksums, dir, err)
 	}
 	tag := os.Getenv("RELEASE_TAG")
 	if tag == "" {
@@ -47,7 +47,7 @@ func check() error {
 	when := time.Now()
 	if published := os.Getenv("RELEASE_PUBLISHED"); published != "" {
 		if when, err = time.Parse(time.RFC3339, published); err != nil {
-			return fmt.Errorf("The publish time %q of %s is no RFC 3339 time.", published, tag)
+			return fmt.Errorf("The publish time %q for %s is not an RFC 3339 time.", published, tag)
 		}
 	}
 	what := install.Checksums + " of " + tag
@@ -64,7 +64,7 @@ func check() error {
 		}
 		fmt.Printf("checksums: the signature of %s was made by a key this checkout trusts\n", what)
 	} else {
-		fmt.Printf("::warning title=Release checked by its digests alone::%s\n", install.Checked())
+		fmt.Printf("::warning title=Release verified by digest only::%s\n", install.Checked())
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -77,7 +77,7 @@ func check() error {
 		}
 		want := install.ChecksumOf(sums, name)
 		if want == "" {
-			return fmt.Errorf("The %s lists no %s, so it is not of this release.", what, name)
+			return fmt.Errorf("The %s does not list %s, so it does not belong to this release.", what, name)
 		}
 		got, err := fsx.Digest(filepath.Join(dir, name))
 		if err != nil {

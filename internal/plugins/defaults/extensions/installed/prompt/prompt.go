@@ -35,7 +35,7 @@ func Register(registry *prompt.Registry, kinds *extensions.Registry) {
 }
 
 // Sections of the extensions of the session's profile, each started first, and of those of the project it works in that run: a section's
-// own text, else the text its extension builds for the turn
+// own text, otherwise the text its extension builds for the turn
 func (s sections) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Section, error) {
 	if env == nil || env.Config == nil {
 		return nil, nil

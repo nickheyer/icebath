@@ -72,7 +72,7 @@ func (r registrant) search(cfg *config.Config) string {
 	return ""
 }
 
-// Why commands can't run here when no Bash was found, as what this computer lacks; nil when one was
+// Why commands can't run here when no Bash was found, as what this computer lacks. nil when one was
 func lacking(err error) error {
 	if err != nil {
 		return &terminal.MissingError{Reason: err.Error()}
@@ -264,7 +264,7 @@ func (r *runner) QuotePath(path string) string {
 	return strs.Quote(strings.ReplaceAll(windowsToMsys(path), `\`, "/"))
 }
 
-// Keeps a folder a command ended in when it exists, in its Windows form, else the previous one
+// Keeps a folder a command ended in when it exists, in its Windows form, otherwise the previous one
 func (r *runner) Observe(_ string, cwd string) (string, bool) {
 	native := msysToWindows(cwd)
 	if native != "" && fsx.IsDir(native) {
@@ -273,8 +273,8 @@ func (r *runner) Observe(_ string, cwd string) (string, bool) {
 	return "", false
 }
 
-// A folder as a person is told it: the folder setting as it writes it, every ${NAME} kept, while the folder is the one it names, else the
-// folder as it is
+// A folder as a user is told it: the folder setting as it writes it, every ${NAME} kept, while the folder is the one it names, otherwise
+// the folder as it is
 func (r *runner) told(cwd string) string {
 	cfg := r.spec.Config
 	configured := strings.TrimSpace(cfg.GetString(terminalconfig.Cwd))
@@ -300,7 +300,7 @@ func (r *runner) recoverCwd() {
 	r.shell.SetCwd(safe)
 }
 
-// Files sourced before a login snapshot: those the settings name, else the usual profile and bashrc files, the ones that exist
+// Files sourced before a login snapshot: those the settings name, otherwise the usual profile and bashrc files, the ones that exist
 func (r *runner) initFiles() []string {
 	cfg := r.spec.Config
 	_, setting, _ := cfg.Setting(localconfig.InitFiles)
@@ -358,8 +358,8 @@ func restorePath(script, parent string) string {
 		"done; unset __icebath_p; export PATH\n" + script
 }
 
-// The folder when it can be entered, else its nearest ancestor that can, else the system temp folder. Shown is the folder as a person is
-// told it, which the log names
+// The folder when it can be entered, otherwise its nearest ancestor that can, otherwise the system temp folder. Shown is the folder as a
+// user is told it, which the log names
 func safeCwd(cwd, shown string) string {
 	cwd = msysToWindows(cwd)
 	usable := func(path string) bool { return fsx.IsDir(path) && terminal.Searchable(path) }
@@ -464,8 +464,8 @@ func msysToWindows(path string) string {
 	return strings.ToUpper(m[1]) + ":" + tail
 }
 
-// Bash commands run with: the one on their PATH, else the usual places; on Windows the package manager's Git Bash, else the override a
-// profile sets, else Git for Windows'
+// Bash commands run with: the one on their PATH, otherwise the usual places. On Windows the package manager's Git Bash, otherwise the
+// override a profile sets, otherwise Git for Windows'
 func findBash(managed, override, path string) (string, error) {
 	onPath := packages.Which("bash", path)
 	if windows {
@@ -529,8 +529,8 @@ func starts(bash string) bool {
 // Shells that understand how background jobs are started
 var compatible = []string{"bash", "zsh", "sh", "dash", "ksh", "mksh"}
 
-// The user's login shell for background jobs, as the SHELL of the commands' environment names it, when it is of the sh family, else bash,
-// or why there is none when missing says
+// The user's login shell for background jobs, as the SHELL of the commands' environment names it, when it is of the sh family, otherwise
+// bash, or why there is none when missing says
 func userShell(shell, bash string, missing error) (string, error) {
 	if !windows && shell != "" && slices.Contains(compatible, filepath.Base(shell)) && fsx.Executable(shell) {
 		return shell, nil

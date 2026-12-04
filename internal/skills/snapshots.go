@@ -30,7 +30,7 @@ func (s *Scope) Snapshot(reason, run string) (snapshots.Snapshot, error) {
 // tree as it stands is taken first, so the restore can be taken back too. The records of use are held while it goes: a whole tree brings
 // back the records of the snapshot with what was used since and the pins and locks set since kept, a skill the restore brings back that
 // went to the archive since leaves the archive, and each skill it brings back takes the state the snapshot's records give it, active when
-// they give none. What was done, as a sentence a person reads
+// they give none. What was done, as a sentence a user reads
 func (s *Scope) RestoreSnapshot(ctx context.Context, id, folder string) (string, error) {
 	// The folder as the restore reads it, so "." and "/" stand for the whole tree here too
 	folder = strings.Trim(path.Clean("/"+filepath.ToSlash(strings.TrimSpace(folder))), "/")
@@ -50,7 +50,7 @@ func (s *Scope) RestoreSnapshot(ctx context.Context, id, folder string) (string,
 	}
 	safety, err := store.Take(s.Dir(), "Before putting back the snapshot "+id, "", time.Now())
 	if err != nil && !errors.Is(err, snapshots.ErrNoTree) {
-		return "", fmt.Errorf("A copy of the skills as they are now could not be taken first, so nothing was put back: %s.", pathError(err))
+		return "", fmt.Errorf("The current skills could not be snapshotted first, so nothing was restored: %s.", pathError(err))
 	}
 	// A restore that put the snapshot back with some of what it replaced kept aside still finishes, and says where that is
 	stranded := ""
@@ -113,7 +113,7 @@ func (s *Scope) RestoreSnapshot(ctx context.Context, id, folder string) (string,
 	said := fmt.Sprintf("Put the skills back as they were on %s.", when)
 	switch {
 	case !held:
-		said = fmt.Sprintf("Took %s out, as the skills held nothing there on %s.", folder, when)
+		said = fmt.Sprintf("Removed %s because it did not exist on %s.", folder, when)
 	case folder != "":
 		said = fmt.Sprintf("Put %s back as it was on %s.", folder, when)
 	}
@@ -121,13 +121,13 @@ func (s *Scope) RestoreSnapshot(ctx context.Context, id, folder string) (string,
 		said += " Back in use: " + strings.Join(sortedList(revived), ", ") + "."
 	}
 	if safety.ID != "" {
-		said += " How they stood just before is kept as the snapshot " + safety.ID + ", which takes this back."
+		said += " The previous state is saved as the snapshot " + safety.ID + ", which undoes this."
 	}
 	return said + stranded, nil
 }
 
 // Keeps in the records a restore brought back what happened since their snapshot and is no change to a skill: the uses and views, the
-// first look of the curator, and the pins and locks the person set. Whether a record changed
+// first look of the curator, and the pins and locks the user set. Whether a record changed
 func carry(restored, current map[string]*Record) bool {
 	later := func(a, b string) string {
 		ta, errA := time.Parse(time.RFC3339Nano, a)

@@ -19,7 +19,7 @@ func Register(host *monitoring.Monitoring, m *models.Models) {
 func (m measures) Metrics() []monitoring.Metric {
 	answers := []string{models.AnsweredOnce, models.AnsweredAlways, models.AnsweredNo, models.AnsweredRefused}
 	return []monitoring.Metric{
-		{Name: "icebath.models.guard.warnings", About: "Warnings the guards gave of models picked, by kind", Unit: "{warning}",
+		{Name: "icebath.models.guard.warnings", About: "Guard warnings for picked models, by kind", Unit: "{warning}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "kind"}}, Read: func(context.Context) []monitoring.Point {
 				warned, _ := m.models.Tallies()
 				var points []monitoring.Point

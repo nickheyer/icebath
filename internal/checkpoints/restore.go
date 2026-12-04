@@ -113,7 +113,7 @@ func (s *Store) changes(ctx context.Context, wd, out string) []Entry {
 	return entries
 }
 
-// What the snapshot changed against its first parent, from a run of git diff of its own; nothing when git can't tell, such as for the first
+// What the snapshot changed against its first parent, from a run of git diff of its own. Nothing when git can't tell, such as for the first
 func (s *Store) measure(ctx context.Context, wd string, entry *Entry) {
 	if ok, stat, _ := s.run(ctx, wd, step{allowed: []int{128, 129}}, "diff", "--shortstat", entry.Hash+"~1", entry.Hash); ok && stat != "" {
 		shortstat(entry, stat)
@@ -133,7 +133,7 @@ func shortstat(entry *Entry, stat string) {
 }
 
 // Hashes of the snapshots of the project in the folder, newest first, as many as are kept: those List lists, from one run of git that
-// measures none of them; none once the context ended
+// measures none of them. None once the context ended
 func (s *Store) Snapshots(ctx context.Context, dir string) []string {
 	wd := fsx.Written(dir)
 	if !s.made() {
@@ -167,7 +167,7 @@ func Pick(hashes []string, reference string) (string, error) {
 	return hashes[number-1], nil
 }
 
-// Number a reference names a snapshot by, as typed with or without _ between its digits; false for a reference that is no number
+// Number a reference names a snapshot by, as typed with or without _ between its digits. false for a reference that is no number
 func numbered(reference string) (int, bool) {
 	number, err := strconv.Atoi(strings.ReplaceAll(strings.TrimSpace(reference), "_", ""))
 	return number, err == nil
@@ -181,7 +181,7 @@ func checkHash(sha string) error {
 	case strings.HasPrefix(sha, "-"):
 		return fmt.Errorf("%q is not a checkpoint, because a checkpoint ID cannot start with -.", sha)
 	case !commitHash.MatchString(sha):
-		return fmt.Errorf("%q is not a checkpoint. Name one by its number, or by 4 to 64 hexadecimal characters of its ID.", sha)
+		return fmt.Errorf("%q is not a checkpoint. Use its number, or 4 to 64 hexadecimal characters from its ID.", sha)
 	}
 	return nil
 }
@@ -192,7 +192,7 @@ func checkFile(file, wd string) error {
 	case strings.TrimSpace(file) == "":
 		return errors.New("No file was named.")
 	case filepath.IsAbs(file):
-		return fmt.Errorf("%q is an absolute path. Name the file from the project folder instead.", file)
+		return fmt.Errorf("%q is an absolute path. Use a path relative to the project folder.", file)
 	}
 	if !fsx.Within(fsx.Resolved(wd+string(filepath.Separator)+file), wd) {
 		return fmt.Errorf("%q leads outside the project folder.", file)
@@ -211,7 +211,7 @@ type Diff struct {
 }
 
 // What changed in the project since the snapshot, its files and its lines, the store lock held. The steps that read stop once the context
-// ends, which it then answers; the project's index, once filled with its files, is always put back as its last snapshot has it
+// ends, which it then answers. The project's index, once filled with its files, is always put back as its last snapshot has it
 func (s *Store) Diff(ctx context.Context, dir, sha string) (*Diff, error) {
 	release, err := lock(s.base)
 	if err != nil {
@@ -483,7 +483,7 @@ func overlap(a, b []string) bool {
 }
 
 // Nested repositories a restore of the file, or of everything, would wrongly empty, and the entries of the snapshot the file names, read
-// through a throwaway index; nil entries for a restore of everything
+// through a throwaway index. nil entries for a restore of everything
 func (s *Store) selection(wd, sha, file string, nested []string) (blocked, selected []string, err error) {
 	if file == "" {
 		return nested, nil, nil
@@ -547,7 +547,7 @@ func (s *Store) checkoutSelected(wd, sha, index string, selected []string) (bool
 	return ok, errs, nil
 }
 
-// Tree of the newest kept snapshot taken at or before the time, the oldest kept when all are later; empty when none was taken from
+// Tree of the newest kept snapshot taken at or before the time, the oldest kept when all are later. Empty when none was taken from
 // that time on
 func (s *Store) spanBase(wd string, since time.Time) string {
 	ok, out, _ := s.git(wd, step{allowed: []int{128, 129}}, "log", ref(hash(wd)), "--format=%T|%at", "-n", strconv.Itoa(s.snapshots))
@@ -579,7 +579,7 @@ func (s *Store) spanBase(wd string, since time.Time) string {
 }
 
 // Files of the project that differ from the snapshot a span starting at the time began from: changed and deleted ones and new ones, read
-// through a throwaway index so nothing of the store is written; none when snapshots are off, none was taken in the span or git fails
+// through a throwaway index so nothing of the store is written. None when snapshots are off, none was taken in the span or git fails
 func (s *Store) Changed(dir string, since time.Time) []string {
 	if !s.enabled || since.IsZero() {
 		return nil

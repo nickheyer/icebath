@@ -35,8 +35,8 @@ func (a *API) health(w http.ResponseWriter, _ *http.Request, _ *config.Config) e
 	return nil
 }
 
-// Name the agent of the profile goes by among the models, as programs are told it: the one its settings give as the person wrote it,
-// every ${NAME} kept, else the name of the profile unless it is the first one, else the name every icebath has
+// Name the agent of the profile goes by among the models, as programs are told it: the one its settings give as the user wrote it,
+// every ${NAME} kept, otherwise the name of the profile unless it is the first one, otherwise the name every icebath has
 func modelName(cfg *config.Config) string {
 	if cfg.GetString(apiconfig.ModelName) != "" {
 		return cast.ToString(cfg.Written(apiconfig.ModelName))
@@ -64,7 +64,7 @@ func modelRoutes(cfg *config.Config) (names []string, routes map[string]modelRou
 	return routesOf(cfg.Get(apiconfig.ModelRoutes))
 }
 
-// The same names, each with what answers under it as the person wrote it, every ${NAME} kept: what programs are told of them
+// The same names, each with what answers under it as the user wrote it, every ${NAME} kept: what programs are told of them
 func shownRoutes(cfg *config.Config) (names []string, routes map[string]modelRoute) {
 	return routesOf(cfg.Written(apiconfig.ModelRoutes))
 }
@@ -126,7 +126,7 @@ func (a *API) capabilities(w http.ResponseWriter, _ *http.Request, cfg *config.C
 		"profile": cfg.Profile(),
 		"auth":    map[string]any{"type": "bearer", "required": true},
 		"runtime": map[string]any{"mode": "server_agent", "tool_execution": "server", "split_runtime": false,
-			"description": "The API runs the agent of the profile on the computer of the server, where its tools run too."},
+			"description": "The API runs the profile's agent on the server's computer. Its tools run there too."},
 		"features": map[string]any{
 			"chat_completions": has("chat_completions"), "chat_completions_streaming": has("chat_completions"),
 			"responses_api": has("responses"), "responses_streaming": has("responses"), "conversation_history": has("responses"),

@@ -11,7 +11,7 @@ import (
 
 // Folder the install script makes for the program and its stamp: the user's data folder's icebath on Linux and macOS
 // (${XDG_DATA_HOME:-~/.local/share}/icebath) and Programs\icebath of the user's local application data on Windows, or /usr/local/lib/icebath
-// for an install for everyone of the computer, as the script makes when it runs as root; empty when the system names no home
+// for an install for everyone of the computer, as the script makes when it runs as root. Empty when the system names no home
 func Tree(system bool) string {
 	if runtime.GOOS == "windows" {
 		local := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
@@ -37,9 +37,9 @@ func Tree(system bool) string {
 	return filepath.Join(home, ".local", "share", "icebath")
 }
 
-// Folder of the commands icebath puts on the person's PATH, the icebath command and the shell commands of profiles: ~/.local/bin, or
-// /usr/local/bin for an install for everyone of the computer, or in Termux its own bin folder, the person's and on the PATH of every
-// shell there; empty when the system names no home
+// Folder of the commands icebath puts on the user's PATH, the icebath command and the shell commands of profiles: ~/.local/bin, or
+// /usr/local/bin for an install for everyone of the computer, or in Termux its own bin folder, the user's and on the PATH of every
+// shell there. Empty when the system names no home
 func Bin(system bool) string {
 	if prefix := proc.TermuxPrefix(); prefix != "" {
 		return filepath.Join(prefix, "bin")

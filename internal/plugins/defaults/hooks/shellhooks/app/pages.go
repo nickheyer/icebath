@@ -48,8 +48,8 @@ func hookPages(kit *tui.Kit, service hooksv1connect.HooksServiceClient, name str
 		Argument: sectionOf + hooksconfig.SpillKey, Keys: []string{hooksconfig.SpillKey + "."}})
 }
 
-// Opens a section of the options of the area over its page: its everyday settings, and its advanced ones in place while few, else behind
-// a row of their own
+// Opens a section of the options of the area over its page: its everyday settings, and its advanced ones in place while few, otherwise
+// behind a row of their own
 func (p *page) sectionPage(key string) tea.Cmd {
 	t := p.kit.Env.Theme
 	info := p.options.Info(key)

@@ -10,3 +10,6 @@ func system() string {
 	}
 	return languages[0]
 }
+
+// Windows answers directly, with no program run
+func direct() string { return system() }

@@ -160,7 +160,7 @@ func (s *sheet) take(read *kanbanv1.TaskResponse) {
 	s.show(read)
 }
 
-// Shows the task as it is now: its title, and its rows made anew with the cursor kept on the row it was on
+// Shows the task as it is now: its title, and its rows made again with the cursor kept on the row it was on
 func (s *sheet) show(read *kanbanv1.TaskResponse) {
 	held := ""
 	if i := s.list.Index(); i >= 0 && i < len(s.entries) {
@@ -202,7 +202,7 @@ func (s *sheet) banner() string {
 	if s.err == nil {
 		return ""
 	}
-	return render.Warm("The task could not be read again, so the page shows it as it was. "+strs.Full(tui.Reason(s.err)), s.p.kit.Env.Theme)
+	return render.Warm("The task could not be refreshed, so the page shows its last known state. "+strs.Full(tui.Reason(s.err)), s.p.kit.Env.Theme)
 }
 
 // Buttons for the row in hand, then those of the task
@@ -259,10 +259,10 @@ func (s *sheet) made() []entry {
 		does("comment", "Comment", "Add a note to the task", "comment", func() tea.Cmd { return p.comment(s.task(), s.list) }),
 		does("assign", "Assign", "Assign to a profile", "assign", func() tea.Cmd { return p.assign(s.task(), s.list) }),
 		does("events", "Events", "Follow what happens to the task as it happens", "follow", func() tea.Cmd { return p.events(s.task()) }),
-		does("context", "Context", "Read what a worker of the task reads first", "read",
+		does("context", "Context", "Read the context given to the task's worker", "read",
 			func() tea.Cmd { return p.command("context "+s.id, s.board) }))
 	if s.task().GetStarted() != nil || len(s.read.GetRuns()) > 0 {
-		entries = append(entries, does("log", "Log", "Read what its workers wrote to the log of the task", "read",
+		entries = append(entries, does("log", "Log", "Read the task's worker log", "read",
 			func() tea.Cmd { return p.command("log "+s.id, s.board) }))
 	}
 	switch toggleOf(s.read.GetMoves()).GetVerb() {
@@ -282,7 +282,7 @@ func (s *sheet) made() []entry {
 		entries = append(entries, does("remove", "Delete", "Permanently delete the archived task", "delete",
 			func() tea.Cmd { return p.remove(s.task(), s.list) }))
 	} else {
-		entries = append(entries, does("remove", "Archive", "Take the task off the board; it can be reopened", "archive",
+		entries = append(entries, does("remove", "Archive", "Remove the task from the board (it can be reopened)", "archive",
 			func() tea.Cmd { return p.remove(s.task(), s.list) }))
 	}
 	for _, parent := range s.read.GetParents() {

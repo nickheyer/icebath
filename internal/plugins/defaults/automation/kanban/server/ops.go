@@ -38,7 +38,7 @@ const telling = time.Minute
 var chatKinds = []string{"dm", "group", "channel", "thread"}
 
 // Profile that writes up and splits the triage tasks of the boards: the planner the settings name when it is a profile of this computer,
-// else the default
+// otherwise the default
 func (v *Verbs) planner() string {
 	if name := strings.TrimSpace(v.config.GetString(kanbanconfig.Planner)); name != "" && v.config.Exists(name) {
 		return name
@@ -80,17 +80,17 @@ func (v *Verbs) session(ctx context.Context, from From) (*sessionsv1.Session, er
 }
 
 // Where a follow of the place the words were typed in goes, and the profile it is told through: the chat a chat app talks in, which hears
-// of the task and wakes its session, else the session itself, which hears of it; false when they were typed in no session there is
+// of the task and wakes its session, otherwise the session itself, which hears of it. false when they were typed in no session there is
 func (v *Verbs) place(ctx context.Context, from From) (board.Subscription, bool, error) {
 	session, err := v.session(ctx, from)
 	if err != nil || session == nil {
 		return board.Subscription{}, false, err
 	}
 	sub := board.Subscription{Profile: cmp.Or(session.GetProfile(), from.Profile)}
-	// A session a chat app has now follows in its chat; one the person took back to this computer follows in the session
+	// A session a chat app has now follows in its chat. One the user took back to this computer follows in the session
 	if peer, surface := session.GetPeer(), sessions.Surface(session); peer.GetChatId() != "" && !access.Local(surface) {
 		// The server or workspace the chat is part of, which an app posts into the chat through, is kept with where the session came
-		// from; an origin that does not read leaves it out
+		// from. An origin that does not read leaves it out
 		var origin struct {
 			Scope string `json:"scope_id"`
 		}
@@ -103,7 +103,7 @@ func (v *Verbs) place(ctx context.Context, from From) (board.Subscription, bool,
 	return sub, true, nil
 }
 
-// Has the place the words were typed in follow the task, when the profile they act as follows the tasks it makes; whether that place
+// Has the place the words were typed in follow the task, when the profile they act as follows the tasks it makes. Whether that place
 // follows it
 func (v *Verbs) follow(ctx context.Context, from From, store *board.Store, task string) bool {
 	if !v.boards.Settings(from.Profile).GetBool(kanbanconfig.Follow) {
@@ -121,14 +121,14 @@ func (v *Verbs) follow(ctx context.Context, from From, store *board.Store, task 
 	return ok
 }
 
-// Tells who ran the words something learned after they were answered: the chat of the chat app they were typed in, else a note in the
-// session they were typed in, else the person in front of the app on their profile
+// Tells who ran the words something learned after they were answered: the chat of the chat app they were typed in, otherwise a note in the
+// session they were typed in, otherwise the user in front of the app on their profile
 func (v *Verbs) tell(ctx context.Context, from From, text string) {
 	sub, ok, err := v.place(ctx, from)
 	switch {
 	case err != nil:
 		log.Debug().Str("session", from.Session).Err(err).
-			Msg("The place words of /kanban were typed in could not be read to tell what became of them")
+			Msg("The origin for a /kanban command could not be read to report its result")
 	case ok && sub.Place != board.PlaceSession:
 		address := sub.Place + ":" + sub.Chat
 		if sub.Thread != "" {
@@ -137,7 +137,7 @@ func (v *Verbs) tell(ctx context.Context, from From, text string) {
 		settled := func(problems string) {
 			if problems != "" {
 				log.Warn().Str("address", address).Str("problems", problems).
-					Msg("What became of words of /kanban was not told in the chat they were typed in")
+					Msg("A /kanban command's result was not reported in its chat")
 			}
 		}
 		v.host.Deliver(nil, v.boards.Settings(sub.Profile), address, runner.Delivery{Title: "Task board", Text: text, Source: board.Source,
@@ -149,7 +149,7 @@ func (v *Verbs) tell(ctx context.Context, from From, text string) {
 			return
 		}
 		log.Debug().Str("session", from.Session).Err(err).
-			Msg("What became of words of /kanban was not noted in the session they were typed in")
+			Msg("A /kanban command's result was not recorded in its session")
 	}
 	v.host.Tell(v.boards.Settings(from.Profile), text)
 }
@@ -161,13 +161,13 @@ func (v *Verbs) prepare(c *call) (string, error) {
 	}
 	names := v.boards.Profiles()
 	lines := []string{"Kanban DB initialized at " + v.file(c.slug), "",
-		fmt.Sprintf("Discovered %d profile(s) on disk; any of these can be an --assignee:", len(names))}
+		fmt.Sprintf("Discovered %d profile(s) on disk. Any of these can be an --assignee:", len(names))}
 	for _, name := range names {
 		lines = append(lines, "  "+name)
 	}
 	if v.config.GetBool(kanbanconfig.Enabled) {
-		lines = append(lines, "", fmt.Sprintf("Every icebath of this computer starts the ready tasks of the profiles it runs, looking every %s. "+
-			"/kanban dispatch looks now.", v.said(kanbanconfig.Interval)))
+		lines = append(lines, "", fmt.Sprintf("Every icebath on this computer starts ready tasks for its profiles, checking every %s. "+
+			"/kanban dispatch checks now.", v.said(kanbanconfig.Interval)))
 	}
 	var waits []string
 	for _, name := range names {
@@ -254,19 +254,19 @@ func (v *Verbs) sweep(c *call, work string) (string, error) {
 	}
 	switch {
 	case work == "specify" && all:
-		return fmt.Sprintf("Writing up %d task(s)…", len(pending)) + more, nil
+		return fmt.Sprintf("Writing up %d task(s)...", len(pending)) + more, nil
 	case work == "specify":
-		return fmt.Sprintf("Writing up %s; it moves on its own once written.", pending[0]), nil
+		return fmt.Sprintf("Writing up %s. It moves automatically when done.", pending[0]), nil
 	case all:
-		return fmt.Sprintf("Splitting %d task(s)…", len(pending)) + more, nil
+		return fmt.Sprintf("Splitting %d task(s)...", len(pending)) + more, nil
 	}
-	return fmt.Sprintf("Splitting %s; its subtasks show on the board once made.", pending[0]), nil
+	return fmt.Sprintf("Splitting %s. Its subtasks appear on the board when created.", pending[0]), nil
 }
 
-// What a person reads of the triage tasks an import parked, which --all leaves to them
+// What a user reads of the triage tasks an import parked, which --all leaves to them
 func parkedText(ids []string) string {
-	return fmt.Sprintf("Left in triage as an import parked them, their workspace a folder of the computer they came from: %s. Point each at "+
-		"one of this computer with /kanban workspace <id> dir:<path> or worktree:<path> first.", strs.And(ids))
+	return fmt.Sprintf("Left in triage because an import parked them. Their workspace is a folder on the exporting computer: %s. Point each at "+
+		"a local folder with /kanban workspace <id> dir:<path> or worktree:<path> first.", strs.And(ids))
 }
 
 // Writes up or splits the triage tasks one after another in the background, as work of the planner, each under the lock of the board's
@@ -290,7 +290,7 @@ func (v *Verbs) start(from From, store *board.Store, work string, pending []stri
 }
 
 // What specify and decompose answer with --json: each task written up or split in turn while the words wait for it, an object of each
-// saying how it went, the object alone for one task and the list of them for several; an error holding that JSON when the one task, or
+// saying how it went, the object alone for one task and the list of them for several. An error holding that JSON when the one task, or
 // every one of --all, was not written up or split, so a refusal reads as one
 func (v *Verbs) planning(c *call, work string, pending []string, all bool) (string, error) {
 	var results []object
@@ -324,7 +324,7 @@ func (v *Verbs) planning(c *call, work string, pending []string, all bool) (stri
 }
 
 // Writes up or splits one triage task under the lock of the board's triage, so no pass of the dispatcher splits it meanwhile: how it went,
-// with the title the task had as the work began; an error when the lock could not be had, as the context ended
+// with the title the task had as the work began. An error when the lock could not be had, as the context ended
 func (v *Verbs) plan(ctx context.Context, store *board.Store, work, id, author string) (triage.Outcome, string, error) {
 	release, err := fsx.Lock(ctx, filepath.Join(store.Folder(), "triage.lock"), -1)
 	if err != nil {
@@ -344,7 +344,7 @@ func unlocked(ctx context.Context, err error, ended string) string {
 	if ctx.Err() != nil {
 		return ended
 	}
-	return "the lock of the board's triage could not be taken: " + strings.TrimSuffix(strs.Line(err.Error()), ".")
+	return "the board's triage lock could not be acquired: " + strings.TrimSuffix(strs.Line(err.Error()), ".")
 }
 
 // What who asked reads of the triage tasks the work did not reach, and why
@@ -354,9 +354,9 @@ func left(work string, ids []string, why string) string {
 		done = "split"
 	}
 	if len(ids) > 1 {
-		return fmt.Sprintf("%s were not %s, as %s; they wait in triage.", strs.And(ids), done, why)
+		return fmt.Sprintf("%s were not %s because %s. They wait in triage.", strs.And(ids), done, why)
 	}
-	return fmt.Sprintf("%s was not %s, as %s; it waits in triage.", strs.And(ids), done, why)
+	return fmt.Sprintf("%s was not %s because %s. It waits in triage.", strs.And(ids), done, why)
 }
 
 // What who asked is told of a write-up or a split once it is done
@@ -369,7 +369,7 @@ func outcomeOf(work, id, title string, outcome triage.Outcome) string {
 	case !outcome.OK:
 		return fmt.Sprintf("kanban: %s %s: %s", work, id, outcome.Reason)
 	case work == "decompose" && len(outcome.Children) > 0:
-		return fmt.Sprintf("Decomposed %s → %d children (%s); root promoted to todo", id, len(outcome.Children),
+		return fmt.Sprintf("Decomposed %s → %d children (%s), root promoted to todo", id, len(outcome.Children),
 			strings.Join(outcome.Children, ", "))
 	case work == "decompose":
 		return "Specified " + id + " → todo (no fanout)" + retitled
@@ -377,7 +377,7 @@ func outcomeOf(work, id, title string, outcome triage.Outcome) string {
 	return "Specified " + id + " → todo" + retitled
 }
 
-// Counts of the board's tasks by column and by profile, and how long the first ready task made waited; with --json an object of the
+// Counts of the board's tasks by column and by profile, and how long the first ready task made waited. With --json an object of the
 // counts by status, the counts of each profile by status, that wait in seconds, null with no ready task, and the time it was counted at
 func (v *Verbs) stats(c *call) (string, error) {
 	if err := c.bare(); err != nil {
@@ -411,7 +411,7 @@ func (v *Verbs) stats(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// Profiles of this computer and those the tasks name, with whether each is here and its tasks by column; with --json the list of an
+// Profiles of this computer and those the tasks name, with whether each is here and its tasks by column. With --json the list of an
 // object of each: its name, whether it is on this computer, and its tasks by status
 func (v *Verbs) assignees(c *call) (string, error) {
 	if err := c.bare(); err != nil {
@@ -429,7 +429,7 @@ func (v *Verbs) assignees(c *call) (string, error) {
 		return jsonText(out)
 	}
 	if len(found) == 0 {
-		return "(no profiles — make one on the Profiles screen, /profiles)", nil
+		return "(no profiles, create one on the Profiles screen, /profiles)", nil
 	}
 	lines := []string{fmt.Sprintf("%-20s  %-8s  COUNTS", "NAME", "ON DISK")}
 	for _, assignee := range found {
@@ -442,7 +442,7 @@ func (v *Verbs) assignees(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// Warnings of the board's tasks, or of one, of the severity given or more urgent, task by task; with --json a row of each task with its
+// Warnings of the board's tasks, or of one, of the severity given or more urgent, task by task. With --json a row of each task with its
 // title, status, assignee and warnings, then a row of the profiles the board may start tasks as
 func (v *Verbs) diagnostics(c *call) (string, error) {
 	if err := c.bare(); err != nil {
@@ -510,10 +510,10 @@ func (v *Verbs) diagnostics(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// Attempts of the task, the first made first, with how each ended; those of the outcome asked alone when one is, and with --json the list
+// Attempts of the task, the first made first, with how each ended. Those of the outcome asked alone when one is, and with --json the list
 // of their objects
 func (v *Verbs) runs(c *call) (string, error) {
-	id, err := c.One("Name the task whose runs to list.")
+	id, err := c.One("Give the task to list runs for.")
 	if err != nil {
 		return "", err
 	}
@@ -559,9 +559,10 @@ func (v *Verbs) runs(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// Log of the task's worker, or its last bytes; for words typed in a session its last bytes when the words name none, so a long log does not flood it
+// Log of the task's worker, or its last bytes. For words typed in a session its last bytes when the words name none, so a long log does not
+// flood it
 func (v *Verbs) log(c *call) (string, error) {
-	id, err := c.One("Name the task whose log to read.")
+	id, err := c.One("Give the task to read the log for.")
 	if err != nil {
 		return "", err
 	}
@@ -584,10 +585,10 @@ func (v *Verbs) log(c *call) (string, error) {
 	case err != nil:
 		return "", err
 	case text == "":
-		return "", fmt.Errorf("(no log for %s — it has not started yet)", id)
+		return "", fmt.Errorf("(no log for %s, it has not started yet)", id)
 	}
 	if info, err := os.Stat(c.store.LogPath(id)); err == nil && !given && c.from.Chat && info.Size() > chatTail {
-		return fmt.Sprintf("(the end of the log of %s; /kanban log %s --tail N shows its last N bytes)\n%s", id, id,
+		return fmt.Sprintf("(log tail for %s. /kanban log %s --tail N shows its last N bytes)\n%s", id, id,
 			strings.TrimRight(text, "\n")), nil
 	}
 	return strings.TrimRight(text, "\n"), nil
@@ -595,7 +596,7 @@ func (v *Verbs) log(c *call) (string, error) {
 
 // What a worker of the task reads first
 func (v *Verbs) context(c *call) (string, error) {
-	id, err := c.One("Name the task whose worker context to show.")
+	id, err := c.One("Give the task to show the worker context for.")
 	if err != nil {
 		return "", err
 	}
@@ -613,7 +614,7 @@ func (v *Verbs) context(c *call) (string, error) {
 // event given
 func (v *Verbs) events(c *call) (string, error) {
 	if len(c.Words) > 1 {
-		return "", c.Wrong("Name one task, or none for the events of every task.")
+		return "", c.Wrong("Give one task, or omit it for every task's events.")
 	}
 	query := board.EventQuery{Assignee: c.Value("assignee"), Tenant: c.Value("tenant")}
 	if len(c.Words) == 1 {
@@ -662,8 +663,8 @@ func (v *Verbs) events(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// Where a follow the words name goes, and how a person reads where that is: the chat --app and --chat name, or the session --session
-// names, else the place the words were typed in. Words typed in a session or a chat app follow there alone
+// Where a follow the words name goes, and how a user reads where that is: the chat --app and --chat name, or the session --session
+// names, otherwise the place the words were typed in. Words typed in a session or a chat app follow there alone
 func (v *Verbs) target(c *call) (board.Subscription, string, error) {
 	app, chat, session, thread := strings.ToLower(c.Value("app")), c.Value("chat"), c.Value("session"), c.Value("thread")
 	as := cmp.Or(strings.TrimSpace(c.from.Profile), profile.Default)
@@ -681,7 +682,7 @@ func (v *Verbs) target(c *call) (board.Subscription, string, error) {
 		return board.Subscription{}, "", errors.New("Words typed in a session or a chat app follow a task there alone, so there /kanban takes no " +
 			"--app, --chat, --thread, --kind or --session.")
 	case session != "" && (app != "" || chat != "" || thread != "" || c.Has("kind")):
-		return board.Subscription{}, "", c.Wrong("Name a chat with --app and --chat, or a session with --session, not both.")
+		return board.Subscription{}, "", c.Wrong("Give a chat with --app and --chat, or a session with --session, not both.")
 	case session != "":
 		if err := v.host.Check(v.boards.Settings(as), "session:"+session); err != nil {
 			return board.Subscription{}, "", err
@@ -689,7 +690,7 @@ func (v *Verbs) target(c *call) (board.Subscription, string, error) {
 		sub := board.Subscription{Place: board.PlaceSession, Chat: session, Profile: as, Mode: board.ModeNotify}
 		return sub, "in the session " + session, nil
 	case app == "" || chat == "":
-		return board.Subscription{}, "", c.Wrong("Name the chat by its app and its id, such as --app telegram --chat 123456.")
+		return board.Subscription{}, "", c.Wrong("Give the chat's app and id, such as --app telegram --chat 123456.")
 	case app == board.PlaceSession:
 		return board.Subscription{}, "", c.Wrong("A session is named with --session, not as an app.")
 	case c.Has("kind") && !slices.Contains(chatKinds, strings.ToLower(c.Value("kind"))):
@@ -708,7 +709,7 @@ func (v *Verbs) target(c *call) (board.Subscription, string, error) {
 
 // Has the chat or the session the words were typed in follow the task, or the one the words name
 func (v *Verbs) subscribe(c *call) (string, error) {
-	id, err := c.One("Name the task to follow.")
+	id, err := c.One("Give the task to follow.")
 	if err != nil {
 		return "", err
 	}
@@ -717,8 +718,8 @@ func (v *Verbs) subscribe(c *call) (string, error) {
 	case err != nil:
 		return "", err
 	case where == "":
-		return "", errors.New("Nothing here can follow a task: run /kanban subscribe in the chat or the session that should hear of it, or " +
-			"name one with --app and --chat, or with --session.")
+		return "", errors.New("There is no chat or session here to follow the task. Run /kanban subscribe in the chat or session to notify, or " +
+			"set one with --app and --chat, or with --session.")
 	}
 	sub.Task = id
 	if mode := c.Value("mode"); mode != "" {
@@ -734,13 +735,13 @@ func (v *Verbs) subscribe(c *call) (string, error) {
 	return fmt.Sprintf("Following %s %s.", id, where), nil
 }
 
-// The chats and sessions that follow the tasks of the board, or one task; a person a chat app limits sees those of the chat they are in
-// alone, as the others are chats of other people. With --json an object of each: its task, the app, chat and thread, the person, the kind
+// The chats and sessions that follow the tasks of the board, or one task. A person a chat app limits sees those of the chat they are in
+// alone, as the others are chats of other people. With --json an object of each: its task, the app, chat and thread, the user, the kind
 // of chat, the profile it is told through, how it hears, when it was made, the last events it was told of and pinged for, then the server
 // or workspace of the chat and the deliveries that failed in a row
 func (v *Verbs) subscriptions(c *call) (string, error) {
 	if len(c.Words) > 1 {
-		return "", c.Wrong("Name one task, or none for the follows of every task.")
+		return "", c.Wrong("Give one task, or omit it for every task's follows.")
 	}
 	task := ""
 	if len(c.Words) == 1 {
@@ -794,7 +795,7 @@ func (v *Verbs) subscriptions(c *call) (string, error) {
 
 // Stops the chat or the session the words were typed in from following the task, or the one the words name
 func (v *Verbs) unsubscribe(c *call) (string, error) {
-	id, err := c.One("Name the task to stop following.")
+	id, err := c.One("Give the task to stop following.")
 	if err != nil {
 		return "", err
 	}
@@ -818,10 +819,10 @@ func (v *Verbs) unsubscribe(c *call) (string, error) {
 }
 
 // Passes over the board at once, as every icebath does on its own at each interval, starting nothing on a dry run and at most the tasks
-// --max gives, else as many as the settings allow. What the pass did, with the tasks of the attempts that crashed, timed out, went stale,
-// tripped or met a rate limit named, and the line of a board whose ready tasks have not started for several passes; with --json an object
-// of the same, those settled tasks as lists of their ids, the tasks woken, reconciled and interrupted as counts under the names the hooks
-// of a pass use, and that line as stuck, the name the screen's service uses
+// --max gives, otherwise as many as the settings allow. What the pass did, with the tasks of the attempts that crashed, timed out, went
+// stale, tripped or met a rate limit named, and the line of a board whose ready tasks have not started for several passes. With --json an
+// object of the same, those settled tasks as lists of their ids, the tasks woken, reconciled and interrupted as counts under the names the
+// hooks of a pass use, and that line as stuck, the name the screen's service uses
 func (v *Verbs) dispatch(c *call) (string, error) {
 	if err := c.bare(); err != nil {
 		return "", err
@@ -906,7 +907,7 @@ func (v *Verbs) dispatch(c *call) (string, error) {
 		lines = append(lines, fmt.Sprintf("Deferred (%s at per-profile cap, %d running): %s", capped.Assignee, capped.Running, capped.Task))
 	}
 	if len(result.Nonspawnable) > 0 {
-		lines = append(lines, "Skipped (non-spawnable assignee — terminal lane, OK): "+strings.Join(result.Nonspawnable, ", "))
+		lines = append(lines, "Skipped (non-spawnable assignee, terminal lane, OK): "+strings.Join(result.Nonspawnable, ", "))
 	}
 	for _, guarded := range result.Guarded {
 		lines = append(lines, fmt.Sprintf("Guarded (%s): %s", guarded.Reason, guarded.Task))
@@ -951,7 +952,7 @@ func (v *Verbs) gc(c *call) (string, error) {
 	return fmt.Sprintf("GC complete: %d workspace(s), %d event row(s), %d log file(s) removed", swept.Workspaces, swept.Events, swept.Logs), nil
 }
 
-// Checks the file of the board, and mends damage to its indexes alone once a copy of it is kept aside; with --json an object of how it
+// Checks the file of the board, and mends damage to its indexes alone once a copy of it is kept aside. With --json an object of how it
 // went, the file, what the check found, what it found once mended, the copy kept aside and the indexes made again, as an error holding
 // that JSON while the file stays damaged, so a damaged file reads as a failure
 func (v *Verbs) repair(c *call) (string, error) {
@@ -976,9 +977,9 @@ func (v *Verbs) repair(c *call) (string, error) {
 	}
 	switch report.Status {
 	case "missing":
-		return fmt.Sprintf("No kanban DB at %s — nothing to repair.", report.File), nil
+		return fmt.Sprintf("No kanban DB at %s, nothing to repair.", report.File), nil
 	case "ok":
-		return fmt.Sprintf("%s: integrity_check ok — no repair needed.", report.File), nil
+		return fmt.Sprintf("%s: integrity_check ok, no repair needed.", report.File), nil
 	case "repaired":
 		lines := []string{report.File + ": repaired.", "  reindexed: " + strings.Join(report.Reindexed, ", ")}
 		if report.Backup != "" {
@@ -996,12 +997,12 @@ func (v *Verbs) repair(c *call) (string, error) {
 			lines = append(lines, "    "+message)
 		}
 	} else {
-		lines = append(lines, "  Not an index-only failure — automatic REINDEX repair does not apply (fail-closed).")
+		lines = append(lines, "  Not an index-only failure, so automatic REINDEX repair does not apply (fail-closed).")
 	}
 	if report.Backup != "" {
 		lines = append(lines, "  corrupt copy quarantined at: "+report.Backup)
 	}
-	lines = append(lines, "  Recover manually (copy kanban.db aside FIRST, then run `sqlite3 <copy> \".recover\"` into a fresh file — never "+
+	lines = append(lines, "  Recover manually (copy kanban.db aside FIRST, then run `sqlite3 <copy> \".recover\"` into a fresh file, never "+
 		"against the live path, a WAL-reset-vulnerable sqlite3 CLI can corrupt it further) or move the file aside to start a new board.")
 	return "", errors.New(strings.Join(lines, "\n"))
 }

@@ -12,7 +12,7 @@ import (
 	uninstallconfig "github.com/nickheyer/icebath/v2/internal/uninstall/config"
 )
 
-// Part of icebath a leftover belongs to, which decides the uninstalls that remove it; a leftover may belong to both
+// Part of icebath a leftover belongs to, which decides the uninstalls that remove it. A leftover may belong to both
 type Part uint8
 
 const (
@@ -24,7 +24,7 @@ const (
 
 // One thing a feature left on the computer outside the folders of the profiles, which an uninstall stops or removes, or says why it stays
 type Leftover struct {
-	// What it is and where, as a person reads them, such as Sandbox container and its name, or Line adding icebath to PATH and the file
+	// What it is and where, as a user reads them, such as Sandbox container and its name, or Line adding icebath to PATH and the file
 	Title, Where string
 	Part         Part
 	// Profile it is of, empty for one of the whole installation
@@ -33,7 +33,7 @@ type Leftover struct {
 	Runs bool
 	// Why it stays whatever the uninstall, empty when it goes, such as a program a package manager owns with the command that removes it
 	Kept string
-	// Files and folders the host removes once Remove ran, never through a link at their root; one a running program holds is removed once
+	// Files and folders the host removes once Remove ran, never through a link at their root. One a running program holds is removed once
 	// this process ended. Empty folders of icebath above them go too
 	Paths []string
 	// Stops or removes it, nil for one whose Paths are all there is
@@ -46,7 +46,7 @@ type Registrant interface {
 	Leftovers(ctx context.Context, cfg *config.Config) []Leftover
 }
 
-// Registrant with words for the person once an uninstall of the scope ended, such as how to install icebath again
+// Registrant with words for the user once an uninstall of the scope ended, such as how to install icebath again
 type Teller interface {
 	Told(scope Scope) []string
 }
@@ -112,7 +112,7 @@ func (r *Registry) all() []Registrant {
 }
 
 // Window that asked for an uninstall: its id, and its process with the start time that proves it when that process runs on this computer.
-// Its process is spared until the person leaves the account, and what waits for this process to end waits for it too
+// Its process is spared until the user leaves the account, and what waits for this process to end waits for it too
 type Asker struct {
 	Window string
 	Pid    int
@@ -135,7 +135,7 @@ func AskerOf(ctx context.Context) Asker {
 type scopeKey struct{}
 
 // Scope of the uninstall whose leftovers are read with the context, which a registrant that stops several things at once reads to stop
-// only those the scope takes; none outside an uninstall
+// only those the scope takes. None outside an uninstall
 func ScopeOf(ctx context.Context) Scope {
 	scope, _ := ctx.Value(scopeKey{}).(Scope)
 	return scope
@@ -161,7 +161,7 @@ func New(cfg *config.Config, profiles *profile.Profiles) *Uninstall {
 	return &Uninstall{config: cfg, profiles: profiles}
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (u *Uninstall) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = u

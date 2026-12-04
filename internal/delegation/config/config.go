@@ -35,7 +35,7 @@ const (
 	WorktreeIsolation = Key + ".worktree_isolation"
 	// Subagents narrowed to some toolsets keep the parent's MCP servers
 	InheritMCPToolsets = Key + ".inherit_mcp_toolsets"
-	// Risky commands of subagents run without asking, else they are refused
+	// Risky commands of subagents run without asking, otherwise they are refused
 	SubagentAutoApprove = Key + ".subagent_auto_approve"
 	// The parent hears of the background processes its subagents start
 	SurfaceChildProcessNotifications = Key + ".surface_child_process_notifications"

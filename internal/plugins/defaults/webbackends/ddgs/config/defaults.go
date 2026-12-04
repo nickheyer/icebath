@@ -13,15 +13,17 @@ func Register(cfg *config.Config) {
 		About:  "Free multi-engine search without an API key",
 		Order:  80,
 		Settings: []config.Setting{
-			{Key: Region, Title: "Region", About: "Country and language for search results.", Default: "us-en", Options: config.Options(regions...)},
+			{Key: Region, Title: "Region", About: "Country and language for search results.",
+				Help: "Leave empty to use the country and language this computer is set to.", Default: "", Empty: true, Follows: Locale,
+				Options: config.Options(regions...)},
 			{Key: SafeSearch, Title: "SafeSearch", About: "Adult-content filter level.", Default: "moderate", Options: config.Options(
 				config.Option{Value: "on", Title: "Strict", About: "Filter all adult results"},
 				config.Option{Value: "moderate", Title: "Moderate", About: "Filter explicit results"},
 				config.Option{Value: "off", Title: "Off", About: "Disable filtering"},
 			)},
-			{Key: TimeLimit, Title: "Recency", About: "Date range for results.", Help: "Applies where the search engine supports date filters.",
-				Default: "", Options: config.Options(
-					config.Option{Value: "", Title: "Any time"},
+			{Key: TimeLimit, Title: "Recency", About: "Date range for results.",
+				Help: "Applies where the search engine supports date filters. Leave empty for results of any date.",
+				Default: "", Empty: true, Options: config.Options(
 					config.Option{Value: "d", Title: "Past day"},
 					config.Option{Value: "w", Title: "Past week"},
 					config.Option{Value: "m", Title: "Past month"},
@@ -102,5 +104,4 @@ var regions = []config.Option{
 	{Value: "ue-es", Title: "United States, Spanish"},
 	{Value: "ve-es", Title: "Venezuela"},
 	{Value: "vn-vi", Title: "Vietnam"},
-	{Value: "wt-wt", Title: "No region"},
 }

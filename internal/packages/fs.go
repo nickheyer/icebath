@@ -32,7 +32,7 @@ type keptFile[T any] struct {
 	value T
 }
 
-// What read makes of the file at the path, made again only once the file changed since; read runs each time for a file that is not there,
+// What read makes of the file at the path, made again only once the file changed since. Read runs each time for a file that is not there,
 // saying what that is, and a failure of read is never kept
 func (k *kept[T]) of(path string, read func() (T, error)) (T, error) {
 	version, settled := fsx.Settled(path)

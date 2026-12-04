@@ -39,7 +39,7 @@ func (s *service) hatchOf(ctx context.Context, profile, id string) (*config.Conf
 	return cfg, it, nil
 }
 
-// Whether a hatch draws the ways the pet looks too: as asked, else as the profile's setting says
+// Whether a hatch draws the ways the pet looks too: as asked, otherwise as the profile's setting says
 func looking(cfg *config.Config, asked *bool) bool {
 	if asked != nil {
 		return *asked

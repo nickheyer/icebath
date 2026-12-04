@@ -20,7 +20,7 @@ import (
 //	  kinds: [redaction]
 //
 // Expr is a regular expression of Go's syntax at most 256 characters long, every match of which starts with the same 3 characters or more,
-// which icebath looks for before it runs the pattern; a match is masked only from 8 to 512 bytes long and holding no space. A pattern
+// which icebath looks for before it runs the pattern. A match is masked only from 8 to 512 bytes long and holding no space. A pattern
 // icebath refuses is listed in the doctor with why. A whole extension that masks the keys of a build service:
 //
 //	func init() {
@@ -33,7 +33,7 @@ import (
 //
 //	func main() { extensionsdk.Main() }
 type RedactionPattern struct {
-	// Name of the pattern among those of the extension, and what it masks as a person reads it
+	// Name of the pattern among those of the extension, and what it masks as a user reads it
 	Name, Title string
 	Expr        string
 }
@@ -49,7 +49,7 @@ func (r RedactionPattern) bind() (*binding, error) {
 	}
 	compiled, err := regexp.Compile(expr)
 	if err != nil {
-		return nil, fmt.Errorf("redaction pattern %s is no regular expression: %w", name, err)
+		return nil, fmt.Errorf("redaction pattern %s is not a regular expression: %w", name, err)
 	}
 	if prefix, _ := compiled.LiteralPrefix(); len(prefix) < 3 {
 		return nil, fmt.Errorf("every match of redaction pattern %s must start with the same 3 characters or more", name)

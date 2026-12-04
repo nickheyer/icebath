@@ -20,7 +20,7 @@ func (tasks) Tasks() []auxiliary.Task {
 			Critical: true, Settings: []config.Setting{
 				{Key: visionconfig.Temperature, Title: "Temperature", About: "How much the descriptions of images and videos may vary.",
 					Help: "Low values give steadier descriptions.", Default: 0.1, Least: config.Num(0), Most: config.Num(2), Advanced: true},
-				{Key: visionconfig.DownloadTimeout, Title: "Timeout", About: "How long a download of an image or video may go without data.",
+				{Key: visionconfig.DownloadTimeout, Title: "Timeout", About: "Stall timeout for image and video downloads.",
 					Default: 30 * time.Second, Min: config.Bound(time.Second), Advanced: true},
 				{Key: visionconfig.MaxConcurrency, Title: "Parallel", About: "How many images are prepared at the same time.", Default: 0,
 					Follows: config.FollowsCores, Empty: true, Counts: "images", Least: config.Num(1), Advanced: true},

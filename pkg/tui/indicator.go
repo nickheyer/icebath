@@ -8,7 +8,7 @@ import (
 )
 
 // Has every spinner of the app, those of the windows and of the bar alike, turn through the frames of the busy indicator, the wheel of the
-// style worn for the unicode one; the style is worn again with them
+// style worn for the unicode one. The style is worn again with them
 func (k *Kit) Indicate(indicator string) tea.Cmd {
 	if k.indicator == indicator {
 		return nil

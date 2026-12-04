@@ -20,7 +20,7 @@ func (a *Agent) Reload(_ context.Context, id string) (string, error) {
 	path := settings.EnvPath()
 	values := settings.Dotenv()
 	if len(values) == 0 {
-		return "The profile's .env at `" + path + "` sets no variables. icebath reads it again whenever it changes.", nil
+		return "The profile's .env at `" + path + "` has no variables. icebath reloads it whenever it changes.", nil
 	}
 	names := slices.Sorted(maps.Keys(values))
 	return "The profile's .env at `" + path + "` sets " + strs.Count(len(names), "variable") + ": `" + strings.Join(names, "`, `") + "`. icebath " +

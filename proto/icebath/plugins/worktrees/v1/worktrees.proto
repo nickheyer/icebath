@@ -130,7 +130,7 @@ message PruneRequest {
   optional double older_than = 3;
   bool trees_only = 4;
   bool branches_only = 5;
-  // The automatic sweep and the registrations of missing trees first, as the command line runs it; the attended reclaim alone when false
+  // The automatic sweep and the registrations of missing trees first, as the command line runs it. The attended reclaim alone when false
   bool sweep = 6;
   // Tree never reclaimed, the one the session works in
   string keep = 7;

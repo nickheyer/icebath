@@ -31,14 +31,14 @@ const held = 64 << 10
 // Rows of output a line shows in a window, its last ones, the rest counted above them
 const shownRows = 40
 
-// Runs the lines a person types in a window after a !, in their own shell in the session's folder
+// Runs the lines a user types in a window after a !, in their own shell in the session's folder
 type lines struct{}
 
 func (lines) Views() []toolsapp.View { return nil }
 
 func (lines) Lines(conn *connect.Client) []toolsapp.Liner {
 	service := linesv1connect.NewLineServiceClient(conn)
-	// The person's usual shell, which the hint of every window names, is looked for on the disk once, here as the app starts rather than
+	// The user's usual shell, which the hint of every window names, is looked for on the disk once, here as the app starts rather than
 	// on the UI loop as the first window opens
 	go term.DefaultShell()
 	return []toolsapp.Liner{{
@@ -54,7 +54,7 @@ func (lines) Lines(conn *connect.Client) []toolsapp.Liner {
 	}}
 }
 
-// Starts the line on the server, telling what it printed as it comes and how it ended; the stop it answers ends the call, which stops it
+// Starts the line on the server, telling what it printed as it comes and how it ended. The stop it answers ends the call, which stops it
 func start(ctx context.Context, service linesv1connect.LineServiceClient, run toolsapp.Run, told func(toolsapp.Ran)) func() {
 	ctx, stop := context.WithCancel(ctx)
 	go func() {

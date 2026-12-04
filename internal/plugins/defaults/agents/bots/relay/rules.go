@@ -18,7 +18,7 @@ import (
 func (r *Relay) rules(ctx context.Context) {
 	names, err := r.bots.Profiles()
 	if err != nil {
-		log.Debug().Err(err).Msg("The profiles could not be listed to keep the prompts of their Bot Sessions in step")
+		log.Debug().Err(err).Msg("The profiles could not be listed to refresh their Bot Session prompts")
 		return
 	}
 	for _, name := range names {
@@ -30,16 +30,16 @@ func (r *Relay) rules(ctx context.Context) {
 			continue
 		}
 		if err := r.Rule(ctx, name); err != nil {
-			log.Warn().Str("profile", name).Err(err).Msg("The prompt of a Bot Session could not be built again for the roster as it stands")
+			log.Warn().Str("profile", name).Err(err).Msg("A Bot Session prompt could not be rebuilt for the current roster")
 			continue
 		}
-		log.Info().Str("profile", name).Msg("The prompt of a Bot Session is built again, as its teammates changed")
+		log.Info().Str("profile", name).Msg("A Bot Session prompt was rebuilt because its teammates changed")
 	}
 }
 
 // Whether the prompt kept for the Bot Session of the profile holds the teammate rules of its bot as they stand, and none when its bot has
-// none; true for a profile with no Bot Session or none of whose prompt is kept yet, which is built with the rules as they stand at its first
-// reply
+// none. true for a profile with no Bot Session or none of whose prompt is kept yet, which is built with the rules as they stand at its
+// first reply
 func (r *Relay) Ruled(ctx context.Context, name string) (bool, error) {
 	chat, err := r.Chat(ctx, name, false)
 	if err != nil || chat == nil {

@@ -39,7 +39,7 @@ func (a *Agent) Title(id, title string) (string, error) {
 			return "", err
 		}
 		if cleaned == "" {
-			return "", errors.New("Nothing of that title is left once characters that can't be shown are taken out. Use letters, digits or punctuation.")
+			return "", errors.New("That title has no displayable characters. Use letters, digits or punctuation.")
 		}
 		stored, err := store.SetTitle(a.ctx, id, cleaned, sessions.TitleUser)
 		if err != nil {
@@ -104,7 +104,7 @@ func resent(message *sessionsv1.Message) queued {
 	return queued{text: text, display: message.GetText()}
 }
 
-// Refusal of /retry in a session with no message of the person's
+// Refusal of /retry in a session with no message of the user's
 var errNothingToRetry = errors.New("You haven't sent a message in this session yet, so there is nothing to send again.")
 
 // Refusal of a command that needs the session idle
@@ -144,7 +144,7 @@ func (a *Agent) rewind(r *run, count int) (time.Time, error) {
 	case len(sent) == 0:
 		return time.Time{}, errors.New("You haven't sent a message in this session yet, so there is nothing to take back.")
 	case count > len(sent):
-		return time.Time{}, fmt.Errorf("This session holds only %s of yours to take back.", strs.Count(len(sent), "message"))
+		return time.Time{}, fmt.Errorf("This session only has %s from you to undo.", strs.Count(len(sent), "message"))
 	}
 	target := sent[len(sent)-count]
 	since := a.spanStart(r, target)
@@ -155,7 +155,7 @@ func (a *Agent) rewind(r *run, count int) (time.Time, error) {
 }
 
 // When a span of the session undone from the message began: the message's time, or the newest time of the messages before it when that
-// is later, summaries left out; zero when none is known
+// is later, summaries left out. Zero when none is known
 func (a *Agent) spanStart(r *run, target *sessionsv1.Message) time.Time {
 	var since time.Time
 	if target.GetTime() != nil {
@@ -179,7 +179,7 @@ func (a *Agent) spanStart(r *run, target *sessionsv1.Message) time.Time {
 }
 
 // Line naming the files of the session's project that changed since the span began, from the snapshot it began from, pointing at
-// /rollback; empty when none did or snapshots don't serve the session
+// /rollback. Empty when none did or snapshots don't serve the session
 func (a *Agent) undoHint(r *run, since time.Time) string {
 	if since.IsZero() {
 		return ""
@@ -323,9 +323,9 @@ func (a *Agent) EffortNow(id string) (string, error) {
 	}
 	said := "Reasoning effort is " + a.shownEffort(r)
 	if a.ownEffort(r) != "" {
-		said += ", " + a.effortSaid(r) + ","
+		said += " (" + a.effortSaid(r) + ")"
 	}
-	return said + " in this session. You can choose " + efforts() + ", or reset for the effort of new sessions; with --model the effort " +
+	return said + " in this session. You can choose " + efforts() + ", or reset to use the default for new sessions. With --model, the effort " +
 		"is set for this model in every session.", nil
 }
 
@@ -368,7 +368,7 @@ func (a *Agent) ModelNow(ctx context.Context, id string) (string, error) {
 	return out.String(), nil
 }
 
-// What the provider the switch lands on, the one named or the session's own, makes of the model it names; taken when the switch can't be
+// What the provider the switch lands on, the one named or the session's own, makes of the model it names. Taken when the switch can't be
 // routed yet, which the switch itself then says
 func (a *Agent) checkModel(ctx context.Context, r *run, name, model string) models.Verdict {
 	settings := a.settings(r)
@@ -388,8 +388,9 @@ func (a *Agent) checkModel(ctx context.Context, r *run, name, model string) mode
 	return a.models.Host().Validate(ctx, settings, route)
 }
 
-// Model of a route of the session as a person reads it, as the settings it was read from write it: the model the session holds to, or a
-// subagent's fixed one, as it is; else the one its settings name, a shortcut's as the shortcut writes it, else the default of its provider
+// Model of a route of the session as a user reads it, as the settings it was read from write it: the model the session holds to, or a
+// subagent's fixed one, as it is. Otherwise the one its settings name, a shortcut's as the shortcut writes it, otherwise the default of its
+// provider
 func (a *Agent) shownRoute(r *run, instance provider.Instance, route provider.Route) string {
 	r.mu.Lock()
 	own, c := r.model, r.child
@@ -400,7 +401,7 @@ func (a *Agent) shownRoute(r *run, instance provider.Instance, route provider.Ro
 	return shownModel(a.settings(r), instance, agentconfig.Model, route.Model)
 }
 
-// Model of a fallback route as the fallback models of the settings write it, every ${NAME} kept; as it is when none of them names it
+// Model of a fallback route as the fallback models of the settings write it, every ${NAME} kept. As it is when none of them names it
 func (a *Agent) shownFallback(settings *config.Config, route provider.Route) string {
 	resolver := a.resolver()
 	for _, item := range settings.Items(agentconfig.Fallbacks) {
@@ -500,7 +501,7 @@ func (a *Agent) Status(id string) (string, error) {
 	return out.String(), nil
 }
 
-// /approvals as the server runs it, for chat apps and icebath chat: alone it says When to ask and how the session stands against it; a mode
+// /approvals as the server runs it, for chat apps and icebath chat: alone it says When to ask and how the session stands against it. A mode
 // is the shortcut to When to ask, and with --session, or --session alone, to Skip approvals in this session. Each goes through the one function
 // of its control and answers with its note
 func (a *Agent) Approvals(id, argument string) (string, error) {
@@ -584,7 +585,7 @@ func (a *Agent) Profile(id, name string) (string, error) {
 	return "This session runs on the profile " + name + " from now on.", nil
 }
 
-// Refusal of /profile with a name no profile has, listing those the session can move to; with none other, outside this app it names the
+// Refusal of /profile with a name no profile has, listing those the session can move to. With none other, outside this app it names the
 // command that makes one
 func (a *Agent) noProfile(id, name, current string) error {
 	names, err := profile.Names(a.config)

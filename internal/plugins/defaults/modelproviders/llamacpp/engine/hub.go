@@ -240,7 +240,7 @@ func (e *Engine) Files(ctx context.Context, cfg *config.Config, repo string) ([]
 	return builds, nil
 }
 
-// Projector of images a repository ships, bf16 before the other precisions; empty for one that ships none
+// Projector of images a repository ships, bf16 before the other precisions. Empty for one that ships none
 func projectorOf(files map[string]HubFile) string {
 	var found []string
 	for p := range files {
@@ -273,7 +273,7 @@ func quantOf(name string) string {
 	return path.Base(name)
 }
 
-// Licence a repository's card gives its models, such as apache-2.0, kept a day; empty when it gives none or Hugging Face does not answer
+// Licence a repository's card gives its models, such as apache-2.0, kept a day. Empty when it gives none or Hugging Face does not answer
 func (e *Engine) License(ctx context.Context, cfg *config.Config, repo string) string {
 	hubHeld.mu.Lock()
 	if hubHeld.license == nil {

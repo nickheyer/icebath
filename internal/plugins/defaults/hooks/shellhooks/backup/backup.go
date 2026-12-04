@@ -13,7 +13,7 @@ func Register(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The shell hooks the person allowed to run, the hook folders the person dropped in for the profile and for every profile, and the record
+// The shell hooks the user allowed to run, the hook folders the user dropped in for the profile and for every profile, and the record
 // of the hooks' last runs, which only this computer's processes read
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{

@@ -49,7 +49,7 @@ func Short(description string, most int) string {
 	if at := strings.LastIndex(clipped, " "); at >= 0 {
 		clipped = clipped[:at]
 	}
-	return strings.TrimRight(clipped, ",;: ") + "…"
+	return strings.TrimRight(clipped, ",;: ") + "..."
 }
 
 // End of the first sentence of the text, past its closing mark: a full stop, question or exclamation mark before a space or the end, never
@@ -110,9 +110,9 @@ type Hidden struct {
 	Reason string
 }
 
-// The listing of the tools found by search that fits the budget of tokens as the count counts them: every tool with its summary, else
-// every tool by name, else the largest groups summarized first, else every group summarized; empty when not even that fits, unless
-// always is set, when every group is summarized whatever it takes. With the form it took
+// The listing of the tools found by search that fits the budget of tokens as the count counts them: every tool with its summary, otherwise
+// every tool by name, otherwise the largest groups summarized first, otherwise every group summarized. Empty when not even that fits,
+// unless always is set, when every group is summarized whatever it takes. With the form it took
 func Listing(groups []Group, hidden []Hidden, budget int, count func(text string) int, always bool) (string, Form) {
 	if count == nil {
 		count = Estimate
@@ -133,7 +133,7 @@ func Listing(groups []Group, hidden []Hidden, budget int, count func(text string
 	render := func(label string, form Form) string {
 		tools := byLabel[label]
 		if form == Groups {
-			return fmt.Sprintf("%s (%d tools — names not listed; discover via `%s`)", label, len(tools), SearchTool)
+			return fmt.Sprintf("%s (%d tools, names not listed, discover via `%s`)", label, len(tools), SearchTool)
 		}
 		var lines []string
 		switch {

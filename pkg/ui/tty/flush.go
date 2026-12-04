@@ -47,7 +47,7 @@ type FrameStat struct {
 	// Time the terminal took to accept the bytes
 	Write time.Duration
 	Bytes int
-	// The frame erased the whole screen and wrote it anew, pixel images with it
+	// The frame erased the whole screen and wrote it again, pixel images with it
 	Erased bool
 }
 
@@ -174,7 +174,7 @@ func (r *Renderer) compose(now time.Time) ([]byte, time.Duration) {
 	r.shown = &m
 	s := r.scr
 	s.out = s.out[:0]
-	// The table of the links shown so far is full: it starts over, the view parsed again into cells that name its links anew and the
+	// The table of the links shown so far is full: it starts over, the view parsed again into cells that name its links again and the
 	// whole screen written again, as the cells the screen holds name links by numbers that are gone
 	if r.parse.links.full() {
 		r.parse.links.reset()

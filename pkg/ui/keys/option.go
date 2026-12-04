@@ -11,7 +11,7 @@ import (
 const optionBase = "1234567890-=qwertyuiop[]\\asdfghjkl;'zxcvbnm,./"
 
 // Characters the Option key types over the base keys on a US Mac keyboard
-const optionRow = "¡™£¢∞§¶•ªº–≠œ∑´®†¥¨ˆøπ“‘«åß∂ƒ©˙∆˚¬…æΩ≈ç√∫˜µ≤≥÷"
+const optionRow = "¡™£¢∞§¶•ªº–≠œ∑´®†¥¨ˆøπ“‘«åß∂ƒ©˙∆˚¬\u2026æΩ≈ç√∫˜µ≤≥÷"
 
 // Characters Option and shift together type over the base keys on a US Mac keyboard
 const optionShiftRow = "⁄€‹›ﬁﬂ‡°·‚—±Œ„´‰ˇÁ¨ˆØ∏”'»ÅÍÎÏ˝ÓÔÒÚÆ¸˛Ç◊ı˜Â¯˘¿"

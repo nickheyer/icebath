@@ -10,17 +10,17 @@ const Beat = 1600 * time.Millisecond
 
 // What moves a pet: what the session it watches is doing, and when things last happened in it
 type Signals struct {
-	// A reply is under way, it waits on the person for an approval or an answer, it runs a tool, it thinks before it writes
+	// A reply is under way, it waits on the user for an approval or an answer, it runs a tool, it thinks before it writes
 	Busy, Waiting, Tool, Thinking bool
-	// When a reply last ended well, when one failed, when the person last wrote something fond to it and when anything last happened in
-	// it; zero for never
+	// When a reply last ended well, when one failed, when the user last wrote something fond to it and when anything last happened in
+	// it. Zero for never
 	Ended, Failed, Cheered, Last time.Time
 	// The reply that ended last left every task of its list done
 	Finished bool
 }
 
-// State the signals show at the moment, the most telling first: a failure, joy, a reply that ended well, a wait on the person, a tool at
-// work, thinking, any work; asleep once nothing happened for as long as sleep, never for no sleep; idle otherwise
+// State the signals show at the moment, the most telling first: a failure, joy, a reply that ended well, a wait on the user, a tool at
+// work, thinking, any work. Asleep once nothing happened for as long as sleep, never for no sleep. Idle otherwise
 func Mood(s Signals, now time.Time, sleep time.Duration) State {
 	recent := func(at time.Time) bool { return !at.IsZero() && now.Sub(at) < Beat && !now.Before(at) }
 	switch {
@@ -48,7 +48,7 @@ func Mood(s Signals, now time.Time, sleep time.Duration) State {
 var fond = regexp.MustCompile(`(?i)\bgood\s*bot\b|\bi\s*(?:love|luv)\s*(?:you|u|ya)\b|\b(?:love|luv)\s*(?:you|u|ya)\b|\bily(?:sm)?\b|` +
 	`\bthank\s*(?:you|u)\b|\b(?:thanks|thx|tysm|ty)\b|<3+|[❤♥🥰😍😘💕💖💗💞💛💜💚💙💓💘💝🩷]`)
 
-// Whether a message a person wrote is fond of the agent, which makes a pet jump for joy
+// Whether a message a user wrote is fond of the agent, which makes a pet jump for joy
 func Fond(text string) bool {
 	return fond.MatchString(text)
 }

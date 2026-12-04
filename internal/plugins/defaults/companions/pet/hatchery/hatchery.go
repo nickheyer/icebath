@@ -36,7 +36,7 @@ import (
 
 // How a hatch stands
 const (
-	// First looks are being drawn, they are drawn and wait for the person to pick one, the moves of the look picked are being drawn,
+	// First looks are being drawn, they are drawn and wait for the user to pick one, the moves of the look picked are being drawn,
 	// and the pet is made and waits to be kept or let go
 	Drawing  = "drawing"
 	Picking  = "picking"
@@ -44,7 +44,7 @@ const (
 	Ready    = "ready"
 	// The server ended while it drew, and it goes on from what it saved once asked
 	Stopped = "stopped"
-	// Ended: it failed, the person cancelled it, kept the pet or let it go
+	// Ended: it failed, the user cancelled it, kept the pet or let it go
 	Failed    = "failed"
 	Cancelled = "cancelled"
 	Kept      = "kept"
@@ -112,7 +112,7 @@ type Quote struct {
 	Service, Title, Model, Price string
 	// Pictures it draws at least and at most, three tries of a row being the most
 	Least, Most int
-	// Why it can't draw at all with the settings, in words; empty when it can
+	// Why it can't draw at all with the settings, in words. Empty when it can
 	Problem string
 }
 
@@ -125,7 +125,7 @@ type Hatchery struct {
 	mu       sync.Mutex
 	// Hatches this process runs, each with what stops it
 	runs map[string]*run
-	// Closed and made anew each time a hatch changed, which the watchers wait on
+	// Closed and made again each time a hatch changed, which the watchers wait on
 	changed chan struct{}
 }
 
@@ -185,7 +185,7 @@ func (h *Hatchery) held(id string) bool {
 	return false
 }
 
-// The hatches of the profile, newest first; ended ones past a day and untouched ones past a week swept away first
+// The hatches of the profile, newest first. Ended ones past a day and untouched ones past a week swept away first
 func (h *Hatchery) List(profile string) []Hatch {
 	h.sweep()
 	entries, _ := os.ReadDir(h.dir)
@@ -234,8 +234,8 @@ func (h *Hatchery) save(it *Hatch) error {
 	return err
 }
 
-// The image service the settings hatch with: the one Image service names, else the profile's; an error in words when it is not set up or
-// draws from no picture, which the moves of a pet are drawn from
+// The image service the settings hatch with: the one Image service names, otherwise the profile's. An error in words when it is not set up
+// or draws from no picture, which the moves of a pet are drawn from
 func (h *Hatchery) service(cfg *config.Config) (generation.Service, error) {
 	if name := strings.TrimSpace(cfg.GetString(petconfig.HatchService)); name != "" {
 		service, ok := h.services.Service(cfg, generation.Image, name)
@@ -296,7 +296,7 @@ func (h *Hatchery) Quote(ctx context.Context, cfg *config.Config, looks int, loo
 	return quote
 }
 
-// First looks a hatch draws: those asked for, else the setting, within one and four
+// First looks a hatch draws: those asked for, otherwise the setting, within one and four
 func looksOf(cfg *config.Config, looks int) int {
 	if looks <= 0 {
 		looks = cfg.GetInt(petconfig.HatchLooks)
@@ -323,7 +323,7 @@ func (h *Hatchery) Start(ctx context.Context, cfg *config.Config, concept, style
 	rand.Read(random[:])
 	it := Hatch{ID: hex.EncodeToString(random[:]), Profile: cfg.Profile(), Concept: concept, Style: style, Looks: looksOf(cfg, looks),
 		Title: cmp.Or(strings.TrimSpace(title), pet.TitleOf(concept), "Pet"), Service: service.Name, State: Drawing, Picked: -1,
-		Looking: looking, Total: hatch.Steps(looking), Step: "Drawing the first looks…", Created: time.Now()}
+		Looking: looking, Total: hatch.Steps(looking), Step: "Drawing the first looks...", Created: time.Now()}
 	it.Model, it.Price = model(ctx, cfg, service)
 	if err := os.MkdirAll(h.folder(it.ID), 0o700); err != nil {
 		return Hatch{}, err
@@ -371,7 +371,7 @@ func (h *Hatchery) run(cfg *config.Config, id string, saved func() (Hatch, error
 	return it, nil
 }
 
-// Draws the first looks the hatch lacks, saving each as it comes, then waits for the person to pick one
+// Draws the first looks the hatch lacks, saving each as it comes, then waits for the user to pick one
 func (h *Hatchery) looks(ctx context.Context, cfg *config.Config, id string) {
 	it, err := h.Get(id)
 	if err != nil {
@@ -395,7 +395,7 @@ func (h *Hatchery) looks(ctx context.Context, cfg *config.Config, id string) {
 		h.change(id, func(it *Hatch) {
 			it.Drawn = append(it.Drawn, look.Index)
 			sort.Ints(it.Drawn)
-			it.Step = fmt.Sprintf("Drew %d of %d first looks…", len(it.Drawn), it.Looks)
+			it.Step = fmt.Sprintf("Drew %d of %d first looks...", len(it.Drawn), it.Looks)
 		})
 	})
 	if ctx.Err() != nil {
@@ -443,7 +443,7 @@ func (h *Hatchery) change(id string, edit func(it *Hatch)) (Hatch, error) {
 	return it, err
 }
 
-// Marks the hatch failed with why, in words a person acts on, and tells monitoring
+// Marks the hatch failed with why, in words a user acts on, and tells monitoring
 func (h *Hatchery) fail(id string, err error) {
 	it, _ := h.change(id, func(it *Hatch) {
 		it.State, it.Error, it.Step = Failed, strs.Full(hatch.Explain(err)), ""
@@ -507,7 +507,7 @@ func (h *Hatchery) Pick(cfg *config.Config, id string, look int) (Hatch, error) 
 		return Hatch{}, errors.New("That look can't be picked: the hatch is not waiting for one, or has no look of that number.")
 	}
 	return h.run(cfg, id, func() (Hatch, error) {
-		return h.change(id, func(it *Hatch) { it.State, it.Picked, it.Done, it.Step = Hatching, look, 0, "Drawing the moves…" })
+		return h.change(id, func(it *Hatch) { it.State, it.Picked, it.Done, it.Step = Hatching, look, 0, "Drawing the moves..." })
 	}, h.rows)
 }
 
@@ -526,7 +526,7 @@ func (h *Hatchery) Another(cfg *config.Config, id string) (Hatch, error) {
 	return h.run(cfg, id, func() (Hatch, error) {
 		return h.change(id, func(it *Hatch) {
 			it.Looks++
-			it.State, it.Step = Drawing, "Drawing another look…"
+			it.State, it.Step = Drawing, "Drawing another look..."
 		})
 	}, h.looks)
 }
@@ -571,12 +571,12 @@ func (h *Hatchery) rows(ctx context.Context, cfg *config.Config, id string) {
 			switch step.Kind {
 			case hatch.StepRow:
 				it.Done = max(it.Done, step.Done)
-				it.Step = fmt.Sprintf("Drew the %s row, %d of %d…", step.State, step.Done, step.Total)
+				it.Step = fmt.Sprintf("Drew the %s row, %d of %d...", step.State, step.Done, step.Total)
 				if step.Failed != nil {
-					it.Step = fmt.Sprintf("The %s row could not be drawn, %d of %d…", step.State, step.Done, step.Total)
+					it.Step = fmt.Sprintf("The %s row could not be drawn, %d of %d...", step.State, step.Done, step.Total)
 				}
 			case hatch.StepCompose:
-				it.Step = "Putting the sheet together…"
+				it.Step = "Putting the sheet together..."
 			}
 		})
 	}
@@ -602,7 +602,7 @@ func (h *Hatchery) rows(ctx context.Context, cfg *config.Config, id string) {
 	})
 }
 
-// Frames of a row the hatch drew before, in their order; none when a frame is missing
+// Frames of a row the hatch drew before, in their order. None when a frame is missing
 func (h *Hatchery) frames(id, state string) []*image.NRGBA {
 	var frames []*image.NRGBA
 	for i := 0; ; i++ {
@@ -618,7 +618,7 @@ func (h *Hatchery) frames(id, state string) []*image.NRGBA {
 	}
 }
 
-// Keeps the pet a hatch made among the person's own pets under the title, the hatch's own when none is given
+// Keeps the pet a hatch made among the user's own pets under the title, the hatch's own when none is given
 func (h *Hatchery) Keep(id, title string) (Hatch, store.Installed, error) {
 	it, err := h.Get(id)
 	if err != nil {
@@ -713,11 +713,11 @@ func (h *Hatchery) Resume(cfg *config.Config, id string) (Hatch, error) {
 	switch {
 	case it.State == Stopped && it.Picked < 0, it.State == Failed && it.Picked < 0:
 		return h.run(cfg, id, func() (Hatch, error) {
-			return h.change(id, func(it *Hatch) { it.State, it.Error, it.Step = Drawing, "", "Drawing the first looks…" })
+			return h.change(id, func(it *Hatch) { it.State, it.Error, it.Step = Drawing, "", "Drawing the first looks..." })
 		}, h.looks)
 	case it.State == Stopped, it.State == Failed:
 		return h.run(cfg, id, func() (Hatch, error) {
-			return h.change(id, func(it *Hatch) { it.State, it.Error, it.Step = Hatching, "", "Drawing the moves…" })
+			return h.change(id, func(it *Hatch) { it.State, it.Error, it.Step = Hatching, "", "Drawing the moves..." })
 		}, h.rows)
 	}
 	return Hatch{}, errors.New("Only a hatch that stopped or failed can go on.")

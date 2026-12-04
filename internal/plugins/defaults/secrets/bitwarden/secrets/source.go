@@ -66,7 +66,7 @@ func (s *Store) TokenEnv(cfg *config.Config) string {
 	return s.Host().TokenEnv(cfg, s.Spec())
 }
 
-// Variable holding the access token for the profile as its setting is written, every ${NAME} kept: what a person is shown of it
+// Variable holding the access token for the profile as its setting is written, every ${NAME} kept: what a user is shown of it
 func (s *Store) WrittenTokenEnv(cfg *config.Config) string {
 	return s.Host().WrittenTokenEnv(cfg, s.Spec())
 }

@@ -17,11 +17,11 @@ type Metrics struct {
 	OriginalTurns   int     `json:"original_turns"`
 	CompressedTurns int     `json:"compressed_turns"`
 	TurnsRemoved    int     `json:"turns_removed"`
-	// The turns the summary took the place of, from Start up to End, -1 for none
+	// The turns the summary replaced, from Start up to End, -1 for none
 	Start  int `json:"start_idx"`
 	End    int `json:"end_idx"`
 	Region int `json:"turns_count"`
-	// A summary took the place of turns, it still holds more than the budget, or it held less than the budget so it was left as it was
+	// A summary replaced turns, it still holds more than the budget, or it held less than the budget so it was left as it was
 	Compressed bool `json:"was_compressed"`
 	OverLimit  bool `json:"still_over_limit"`
 	Skipped    bool `json:"skipped_under_target"`

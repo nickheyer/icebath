@@ -55,7 +55,7 @@ func privateIP(cfg *config.Config, host string) (private, ok bool) {
 	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.Is4() && cgnat.Contains(ip), true
 }
 
-// Whether the URL's host is or resolves to a private, LAN, loopback or carrier NAT address; a name that does not resolve is not private
+// Whether the URL's host is or resolves to a private, LAN, loopback or carrier NAT address. A name that does not resolve is not private
 func urlPrivate(cfg *config.Config, raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -141,7 +141,7 @@ func (r *registrant) policyError(cfg *config.Config, raw string, local bool) map
 	return nil
 }
 
-// Refusal of a URL the browser may not open, nil when it may; local relaxes only the private address floor
+// Refusal of a URL the browser may not open, nil when it may. Local relaxes only the private address floor
 func (r *registrant) urlSafety(cfg *config.Config, raw string, local bool) map[string]any {
 	refused := secretURL(raw)
 	if refused == nil {

@@ -22,7 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Where the person on a profile is told something once: a window on the profile shows it, a command of it prints it as it ends
+// Where the user on a profile is told something once: a window on the profile shows it, a command of it prints it as it ends
 type Teller interface {
 	TellIn(profile, text string)
 }
@@ -90,7 +90,7 @@ func mark(c *config.Config) string {
 	path := stampPath(c)
 	written := []byte(time.Now().UTC().Format(time.RFC3339Nano) + "\n")
 	if err := fsx.Write(path, written, 0o600); err != nil {
-		log.Debug().Err(err).Msg("The mark of a fetch of the secret stores could not be written")
+		log.Debug().Err(err).Msg("The secret store fetch marker could not be written")
 	}
 	version := fsx.Version(path)
 	if held, err := os.ReadFile(path); err != nil || !bytes.Equal(held, written) {
@@ -105,7 +105,7 @@ func (h *Secrets) scoped(c *config.Config) (Report, map[string]string) {
 	profile := c.Profile()
 	h.mu.Lock()
 	if !h.serving {
-		// A process that serves no profiles, such as the app of a backend elsewhere, asks no store; nor does one before it serves
+		// A process that serves no profiles, such as the app of a backend elsewhere, asks no store. Nor does one before it serves
 		h.mu.Unlock()
 		return Report{}, gaps(c)
 	}
@@ -170,8 +170,8 @@ func shown(report Report, dotenv map[string]string, name string) (string, string
 	return report.Values[name], applied.Source, true
 }
 
-// Value of the variable for the profile: what its stores set, else its .env, else the .env beside the icebath program when the profile has
-// none, else this process's, else its .op.env and the .env beside the program
+// Value of the variable for the profile: what its stores set, otherwise its .env, otherwise the .env beside the icebath program when the
+// profile has none, otherwise this process's, otherwise its .op.env and the .env beside the program
 func (h *Secrets) Lookup(c *config.Config, name string) (string, bool) {
 	report, gaps := h.scoped(c)
 	dotenv := c.Dotenv()
@@ -229,7 +229,7 @@ func (h *Secrets) Report(c *config.Config) Report {
 }
 
 // Asks the stores of every profile from now on, for a process that serves its own profiles: each profile's are fetched the first time a
-// variable of it is read, and the person on the profile is told through teller what went wrong in that first fetch. Serving again changes
+// variable of it is read, and the user on the profile is told through teller what went wrong in that first fetch. Serving again changes
 // nothing
 func (h *Secrets) Serve(teller Teller) {
 	h.mu.Lock()
@@ -283,7 +283,7 @@ func (h *Secrets) Export(c *config.Config, source string, values map[string]stri
 	s.keep(c)
 }
 
-// Credential with the characters outside ASCII taken out, which a header can't carry, the person on the profile told once for each
+// Credential with the characters outside ASCII taken out, which a header can't carry, the user on the profile told once for each
 // variable
 func (h *Secrets) clean(c *config.Config, name, value string) string {
 	if !config.Credential(name) || !strings.ContainsFunc(value, func(r rune) bool { return r > unicode.MaxASCII }) {
@@ -312,7 +312,7 @@ func (h *Secrets) clean(c *config.Config, name, value string) string {
 	h.warned[profile+"/"+name] = true
 	h.mu.Unlock()
 	if !warned {
-		text := fmt.Sprintf("%s held %s that a request can't carry: %s. icebath took them out of the key. This happens when a key is copied "+
+		text := fmt.Sprintf("%s had %s that can't be sent in a request: %s. icebath removed them from the key. This happens when a key is copied "+
 			"from a PDF, a word processor or a web page that swaps letters for ones that look the same. If the provider refuses the key, copy "+
 			"it again from the provider's website and set it again in /providers, or edit the keys file in a plain text editor.", name,
 			strs.Count(stripped, "character"), cmp.Or(strings.Join(odd, ", "), "characters that can't be printed"))
@@ -322,7 +322,7 @@ func (h *Secrets) clean(c *config.Config, name, value string) string {
 	return kept.String()
 }
 
-// Tells the person on the profile once, through the teller Serve was given, nothing in a process that serves no profiles
+// Tells the user on the profile once, through the teller Serve was given, nothing in a process that serves no profiles
 func (h *Secrets) tell(profile, text string) {
 	h.mu.Lock()
 	teller := h.teller
@@ -333,7 +333,7 @@ func (h *Secrets) tell(profile, text string) {
 }
 
 // Says what a fetch did in the log: what each store set, why it failed and how to fix that, its warnings, and the variables two stores
-// supplied. The person on the profile is told it too the first time its stores are fetched, when anything went wrong
+// supplied. The user on the profile is told it too the first time its stores are fetched, when anything went wrong
 func (h *Secrets) say(cfg *config.Config, report Report) {
 	var lines []string
 	trouble := len(report.Conflicts) > 0

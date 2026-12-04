@@ -85,8 +85,8 @@ func Loaded(p Profile, b Budget) Profile {
 	return p
 }
 
-// Profile of a model from its header: its layers by the sliding window pattern the file gives, else the share known of its architecture,
-// else all of them full attention
+// Profile of a model from its header: its layers by the sliding window pattern the file gives, otherwise the share known of its
+// architecture, else all of them full attention
 func ProfileOf(h *gguf.Header) Profile {
 	heads := h.KVHeads()
 	dk, dv := h.KeyLength(), h.ValueLength()
@@ -205,7 +205,7 @@ func Physics(p Profile, b Budget, floor int, flash bool, overhead int64) *Refusa
 		"about %s for models. A smaller model, or a smaller build of this one, fits.", p.Name, Size(needed), window/1024, Size(available))}
 }
 
-// Bytes as a person reads them, in the largest unit that fits as every screen of icebath says them
+// Bytes as a user reads them, in the largest unit that fits as every screen of icebath says them
 func Size(n int64) string {
 	return strs.Size(float64(max(n, 0)))
 }

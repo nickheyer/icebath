@@ -50,7 +50,7 @@ func scalar(value any) (string, bool) {
 	return text, true
 }
 
-// Whole milliseconds of a number that is none below zero; false for anything else
+// Whole milliseconds of a number that is none below zero. false for anything else
 func milliseconds(value any) (int64, bool) {
 	switch held := value.(type) {
 	case int:
@@ -101,7 +101,7 @@ func spaced(value any) (string, bool) {
 	return string(out), true
 }
 
-// A copy of an event that is well formed, its duration whole and its tool input and output cut to size; what is wrong with one that
+// A copy of an event that is well formed, its duration whole and its tool input and output cut to size. What is wrong with one that
 // is not
 func validated(value any) (map[string]any, error) {
 	source, ok := value.(map[string]any)
@@ -280,7 +280,7 @@ type Activity struct {
 	sessions, turns, prompted map[string]bool
 }
 
-// Has the events of the profile wait in the queue while its connection lasts; the function it gives ends that
+// Has the events of the profile wait in the queue while its connection lasts. The function it gives ends that
 func (a *Activity) join(profile string, q *queue) func() {
 	a.mu.Lock()
 	a.queues[profile] = q

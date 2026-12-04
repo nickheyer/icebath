@@ -56,7 +56,7 @@ func (r *registrant) terminalSchema(cfg *config.Config) map[string]any {
 		"background": map[string]any{"type": "boolean", "default": false, "description": "Keep running after this call returns, which returns a session_id."},
 		"timeout": map[string]any{"type": "integer", "minimum": 1, "description": fmt.Sprintf("Max seconds (default %d, foreground max %d). Finishing "+
 			"early returns at once, so set it generously. Above %ds the command runs as a tracked background process with notify_on_complete=true "+
-			"(the result says so, so do not re-run it).", seconds(cfg, hostconfig.Timeout), ceiling, ceiling)},
+			"(the result notes this, so do not re-run it).", seconds(cfg, hostconfig.Timeout), ceiling, ceiling)},
 		"workdir": tools.Property("string", "Absolute working directory for this command only."),
 		"pty": map[string]any{"type": "boolean", "default": false, "description": "With background=true: pseudo-terminal for interactive CLIs (REPLs, " +
 			"coding agents), driven with process_manage write/submit. Local backend only."},
@@ -343,7 +343,7 @@ func (r *registrant) handoff(call *tools.Call, command, cwd string) func(termina
 	return func(p terminal.Proc, soFar string) *terminal.Result {
 		host, ok := p.(*terminal.HostProc)
 		if !ok {
-			log.Warn().Str("handle", fmt.Sprintf("%T", p)).Msg("foreground command could not be handed to the background")
+			log.Warn().Str("handle", fmt.Sprintf("%T", p)).Msg("foreground command could not be moved to the background")
 			return nil
 		}
 		send := deliver(call.Env)

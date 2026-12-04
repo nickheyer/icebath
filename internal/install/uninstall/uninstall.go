@@ -31,7 +31,7 @@ const head = 16384
 type left struct {
 	terminal *terminal.Terminal
 	mu       sync.Mutex
-	// This process in the record of the icebath processes, through which an uninstall asks the others to end; nil until main.go hands it
+	// This process in the record of the icebath processes, through which an uninstall asks the others to end. nil until main.go hands it
 	// over, the others then ended without being asked
 	presence *install.Presence
 }
@@ -72,7 +72,7 @@ func (l *left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Le
 }
 
 // The folder the icebath processes of this user record themselves and their asks in, which goes with the program unless an icebath of
-// another install that the uninstall does not end still runs; this process and the window that asked take theirs out as they close
+// another install that the uninstall does not end still runs. This process and the window that asked take theirs out as they close
 func records(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	dir := filepath.Join(install.Cache(), "processes")
 	if !fsx.Lexists(dir) {
@@ -86,11 +86,11 @@ func records(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	for _, p := range all {
 		ended := scope.Takes(uninstall.Data, "") && slices.ContainsFunc(ofFolder, func(q install.Process) bool { return q.PID == p.PID })
 		if p.Install != own && p.PID != os.Getpid() && !spared(p, asker) && !ended {
-			return []uninstall.Leftover{{Title: "Records of the icebath processes", Where: dir, Part: uninstall.Program,
-				Kept: "An icebath of another installation on this computer still runs and keeps its record there."}}
+			return []uninstall.Leftover{{Title: "icebath process registry", Where: dir, Part: uninstall.Program,
+				Kept: "An icebath from another installation on this computer is still running and uses it."}}
 		}
 	}
-	return []uninstall.Leftover{{Title: "Records of the icebath processes", Where: dir, Part: uninstall.Program, Paths: []string{dir}}}
+	return []uninstall.Leftover{{Title: "icebath process registry", Where: dir, Part: uninstall.Program, Paths: []string{dir}}}
 }
 
 // How to install icebath again, and to have a terminal forget it, once an uninstall took a program icebath removes itself
@@ -138,11 +138,11 @@ func (l *left) processes(ctx context.Context, cfg *config.Config) []uninstall.Le
 	if len(going) == 0 {
 		return nil
 	}
-	return []uninstall.Leftover{{Title: "Other terminals and servers of icebath", Where: described(going), Part: part, Runs: true,
+	return []uninstall.Leftover{{Title: "Other icebath terminals and servers", Where: described(going), Part: part, Runs: true,
 		Remove: func(ctx context.Context) error { return l.end(ctx, cfg, going) }}}
 }
 
-// The processes as a person reads them: how many terminals and servers, and their process numbers
+// The processes as a user reads them: how many terminals and servers, and their process numbers
 func described(processes []install.Process) string {
 	servers, terminals := 0, 0
 	pids := make([]string, len(processes))
@@ -209,7 +209,7 @@ func (l *left) end(ctx context.Context, cfg *config.Config, processes []install.
 func program(cfg *config.Config, in install.Install) []uninstall.Leftover {
 	if in.Program == "" {
 		return []uninstall.Leftover{{Title: "The icebath program", Part: uninstall.Program,
-			Kept: "This computer does not say where the program of icebath is, so remove it yourself."}}
+			Kept: "The icebath program's location can't be determined, so remove it yourself."}}
 	}
 	if !in.Owned() {
 		return []uninstall.Leftover{{Title: "The icebath program", Where: in.Program, Part: uninstall.Program, Kept: in.Removal()}}
@@ -222,7 +222,7 @@ func program(cfg *config.Config, in install.Install) []uninstall.Leftover {
 		}
 		return []uninstall.Leftover{{Title: "The icebath program", Where: in.Program, Part: uninstall.Program, Paths: paths}}
 	}
-	return []uninstall.Leftover{{Title: "Folder icebath was installed in", Where: in.Tree, Part: uninstall.Program, Paths: []string{in.Tree}}}
+	return []uninstall.Leftover{{Title: "icebath install folder", Where: in.Tree, Part: uninstall.Program, Paths: []string{in.Tree}}}
 }
 
 // Names a command that runs icebath goes by in a folder of the PATH

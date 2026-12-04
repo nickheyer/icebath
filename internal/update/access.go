@@ -9,7 +9,7 @@ import (
 )
 
 // Gives the user back the settings folder an update run as administrator on Windows left to the administrators: every entry of its tree
-// the user lacks full control of, inherited by what comes to be in a folder, never through a link or a junction; nothing for an update
+// the user lacks full control of, inherited by what comes to be in a folder, never through a link or a junction. Nothing for an update
 // that is not elevated. What it did, or what it could not, is a step of the receipt, and what it left is owed to the doctor's repair
 func (r *run) giveBack() {
 	if !fsx.Elevated() {
@@ -33,7 +33,7 @@ func (r *run) giveBack() {
 		said += ", " + strs.Count(done.Granted, "entry") + " given back"
 	}
 	if len(done.Skips) > 0 {
-		said += "; " + strs.Count(len(done.Skips), "link") + " left as they are"
+		said += ", " + strs.Count(len(done.Skips), "link") + " skipped"
 	}
 	r.step("access", true, said+".")
 }

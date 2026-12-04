@@ -13,7 +13,7 @@ import (
 // One tool as the rule sees it where a session is
 type Tool struct {
 	Name string
-	// What a person calls the group of the tool, such as Terminal, which names the door the rule speaks of; the name when empty
+	// What a user calls the group of the tool, such as Terminal, which names the door the rule speaks of. The name when empty
 	Group string
 	// It runs the commands the model writes, such as the terminal
 	Commands bool
@@ -28,9 +28,9 @@ type Tool struct {
 
 // Why a session is offered no tool that runs commands
 type Why struct {
-	// Group of the first tool that runs commands as a sentence names it, lower case, such as terminal; empty when no tool runs commands
+	// Group of the first tool that runs commands as a sentence names it, lower case, such as terminal. Empty when no tool runs commands
 	Group string
-	// Every tool that runs commands is turned off where the session is: a person's choice
+	// Every tool that runs commands is turned off where the session is: a user's choice
 	Off bool
 	// One that is on and lacks nothing is left out of what the session is offered
 	Left bool
@@ -39,7 +39,7 @@ type Why struct {
 }
 
 // Places of the tools of the list a session offered them is held back from, and why: every tool that runs code, is on and lacks nothing,
-// while no tool that runs commands is on, lacks nothing and is offered; none while one is
+// while no tool that runs commands is on, lacks nothing and is offered. None while one is
 func Held(tools []Tool) ([]int, Why) {
 	why, shut := Shut(tools)
 	if !shut {
@@ -97,7 +97,7 @@ func (w Why) Said() string {
 	return "the " + w.Group + " is off"
 }
 
-// Why the tool is not offered, as a person reads it beside the tool: whole sentences
+// Why the tool is not offered, as a user reads it beside the tool: whole sentences
 func (w Why) Person() string {
 	if w.Group == "" {
 		return "It runs code the agent writes, which is running commands by another name, and nothing here runs commands, so it is not offered."

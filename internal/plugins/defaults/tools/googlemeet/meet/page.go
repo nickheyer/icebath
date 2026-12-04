@@ -259,7 +259,7 @@ func (l locator) until(op string, timeout time.Duration, act func(result map[str
 			reason = said
 		}
 		if l.p.gone() {
-			return errors.New("The page of the call closed.")
+			return errors.New("The call page closed.")
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("Nothing could be clicked there within %s (%s).", timeout, reason)
@@ -286,7 +286,7 @@ func (l locator) click(timeout time.Duration) error {
 	})
 }
 
-// Puts text into the first element the locator names in place of what it holds, as a person types it
+// Puts text into the first element the locator names in place of what it holds, as a user types it
 func (l locator) fill(value string, timeout time.Duration) error {
 	return l.until("fill", timeout, func(map[string]any) error {
 		if value != "" {
@@ -303,7 +303,7 @@ func (l locator) fill(value string, timeout time.Duration) error {
 	})
 }
 
-// Presses Enter in the page, as a person sends what they typed
+// Presses Enter in the page, as a user sends what they typed
 func (p *page) enter() error {
 	for _, kind := range []string{"keyDown", "keyUp"} {
 		event := map[string]any{"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13}

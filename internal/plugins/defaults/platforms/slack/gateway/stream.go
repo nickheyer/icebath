@@ -75,7 +75,7 @@ func (a *app) streams(place gateway.Chat) bool {
 }
 
 // Shows a reply being written as Slack streams it into a message of the thread, where Slack streams replies of the app: begun with the
-// start of the reply, the rest added as it grows. A reply written anew takes the place of what showed it. False where the reply can't be
+// start of the reply, the rest added as it grows. A reply written again replaces what showed it. False where the reply can't be
 // streamed, so it shows another way
 func (a *app) DraftRich(ctx context.Context, place gateway.Chat, markdown string) bool {
 	if !a.streams(place) || strings.TrimSpace(markdown) == "" {
@@ -104,7 +104,7 @@ func (a *app) DraftRich(ctx context.Context, place gateway.Chat, markdown string
 		return true
 	}
 	if !a.streamless(err) {
-		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A reply could not be streamed into its message of Slack")
+		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A reply could not be streamed into its Slack message")
 	}
 	return false
 }
@@ -114,9 +114,9 @@ func (a *app) streamless(err error) bool {
 	for _, word := range unstreamable {
 		if strings.Contains(err.Error(), word) {
 			if !a.unstreamed.Swap(true) {
-				a.link.Log().Warn().Err(err).Msg("Slack streams nothing of the app, so replies grow in messages and no card shows their " +
-					"tasks. Turn on Agents and AI Apps for your app at api.slack.com/apps, with the assistant write scope, to have them " +
-					"streamed")
+				a.link.Log().Warn().Err(err).Msg("Slack streaming is unavailable for the app, so replies update in messages and task cards are " +
+					"not shown. Turn on Agents and AI Apps for your app at api.slack.com/apps, with the assistant write scope, to enable " +
+					"streaming")
 			}
 			return true
 		}
@@ -129,7 +129,7 @@ func (a *app) streaming(w workspace, place gateway.Chat, piece string) []slack.M
 	return append([]slack.MsgOption{slack.MsgOptionTS(place.Thread), slack.MsgOptionMarkdownText(piece)}, a.recipients(w, place)...)
 }
 
-// Whom a stream in the thread is for, who wrote there last, which Slack needs of a stream in a channel; none where nobody is known
+// Whom a stream in the thread is for, who wrote there last, which Slack needs of a stream in a channel. None where nobody is known
 func (a *app) recipients(w workspace, place gateway.Chat) []slack.MsgOption {
 	a.mu.Lock()
 	asker, _ := a.askers.get(spot(place))
@@ -187,7 +187,7 @@ func (a *app) end(ctx context.Context, w workspace, place gateway.Chat, f *flow)
 // Takes what showed a reply back: its stream ends and its messages go
 func (a *app) gone(ctx context.Context, w workspace, place gateway.Chat, f *flow) {
 	if err := a.end(ctx, w, place, f); err != nil {
-		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A stream of Slack could not be ended")
+		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A Slack stream could not be ended")
 	}
 	for _, ts := range append(f.before, f.ts) {
 		if _, _, err := w.api.DeleteMessageContext(ctx, place.ID, ts); err != nil {
@@ -196,7 +196,7 @@ func (a *app) gone(ctx context.Context, w workspace, place gateway.Chat, f *flow
 	}
 }
 
-// Takes back what showed the reply being written in the chat, which a message of the reply posted another way takes the place of
+// Takes back what showed the reply being written in the chat, which a message of the reply posted another way replaces
 func (a *app) drop(ctx context.Context, place gateway.Chat) {
 	if f := a.flowOf(place); f != nil {
 		a.keep(place, nil)
@@ -219,7 +219,7 @@ func (a *app) idle(ctx context.Context) {
 		channel, thread, _ := strings.Cut(at, "\x00")
 		place := gateway.Chat{ID: channel, Thread: thread}
 		if err := a.end(ctx, a.at(place), place, f); err != nil {
-			a.link.Log().Debug().Str("chat", channel).Err(err).Msg("A stream of Slack could not be ended")
+			a.link.Log().Debug().Str("chat", channel).Err(err).Msg("A Slack stream could not be ended")
 		}
 	}
 }
@@ -234,7 +234,7 @@ func (a *app) seal(ctx context.Context) {
 		channel, thread, _ := strings.Cut(at, "\x00")
 		place := gateway.Chat{ID: channel, Thread: thread}
 		if err := a.end(ctx, a.at(place), place, f); err != nil {
-			a.link.Log().Debug().Str("chat", channel).Err(err).Msg("A stream of Slack could not be ended")
+			a.link.Log().Debug().Str("chat", channel).Err(err).Msg("A Slack stream could not be ended")
 		}
 	}
 	for _, at := range cards {
@@ -248,7 +248,7 @@ func (a *app) seal(ctx context.Context) {
 func (a *app) Draft(ctx context.Context, place gateway.Chat, text string) error {
 	f := a.flowOf(place)
 	if f != nil && f.native {
-		return errors.New("Slack streams the reply already, so it shows once it is whole.")
+		return errors.New("Slack already streams the reply, so it shows when it is complete.")
 	}
 	if strings.TrimSpace(text) == "" || f != nil && f.sent == text {
 		return nil

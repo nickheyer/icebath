@@ -1,6 +1,6 @@
-// Package firstrun is the plan of the first run of icebath: which steps of setting it up a person is shown, which of them this computer
-// and profile have done already, which the person skipped or went through, the step in view, and whether the first run opens by itself.
-// It reads nothing: the steps come with what their features found, and the progress with what the person did, as it is kept
+// Package firstrun is the plan of the first run of icebath: which steps of setting it up a user is shown, which of them this computer
+// and profile have done already, which the user skipped or went through, the step in view, and whether the first run opens by itself.
+// It reads nothing: the steps come with what their features found, and the progress with what the user did, as it is kept
 package firstrun
 
 import (
@@ -38,7 +38,7 @@ type Found struct {
 	Lacks bool
 	// The step does not apply here, such as the keys of a terminal icebath knows nothing of
 	Absent bool
-	// What was found, one line a person reads: "OpenAI's key is in the environment"
+	// What was found, one line a user reads: "OpenAI's key is in the environment"
 	Said string
 	// What was found that the step can take, each a phrase: "the key OPENAI_API_KEY", "the sign-in of Claude Code"
 	Offers []string
@@ -60,12 +60,12 @@ type Step struct {
 	First bool
 	// Shown in these ways besides the full one, such as the import step in the way that brings another agent's setup
 	Ways []string
-	// What opens the page of the step: the key of a setting changed with its own control, else the section of the settings menu, else the
-	// slash line of a screen of the app
+	// What opens the page of the step: the key of a setting changed with its own control, otherwise the section of the settings menu,
+	// otherwise the slash line of a screen of the app
 	Setting, Area, Slash string
 	// Of the computer the window runs on rather than of the profile, read by the window
 	Here bool
-	// The step can be tried, such as a model asked for one word, which the person is shown before the step is said to work
+	// The step can be tried, such as a model asked for one word, which the user is shown before the step is said to work
 	Proves bool
 	Found  Found
 }
@@ -78,21 +78,21 @@ const (
 	Hidden State = iota
 	// Set up here already
 	Done
-	// The person went through its page
+	// The user went through its page
 	Gone
-	// The person skipped it
+	// The user skipped it
 	Skipped
-	// Waiting for the person
+	// Waiting for the user
 	Due
 )
 
-// What the person did of the first run, kept for the profile
+// What the user did of the first run, kept for the profile
 type Progress struct {
 	// Way chosen, the quick one when empty
 	Way string `json:"way,omitempty"`
-	// Step in view when the person last moved, which an interrupted run comes back to
+	// Step in view when the user last moved, which an interrupted run comes back to
 	At string `json:"at,omitempty"`
-	// Steps the person skipped, went through, and tried with success
+	// Steps the user skipped, went through, and tried with success
 	Skipped []string `json:"skipped,omitempty"`
 	Gone    []string `json:"gone,omitempty"`
 	Proved  []string `json:"proved,omitempty"`
@@ -121,7 +121,7 @@ func (p *Progress) View(id string, now time.Time) {
 	p.start(now)
 }
 
-// Records that the person skipped the step
+// Records that the user skipped the step
 func (p *Progress) Skip(id string, now time.Time) {
 	p.Skipped = with(p.Skipped, id)
 	p.Gone = without(p.Gone, id)
@@ -134,7 +134,7 @@ func (p *Progress) Unskip(id string, now time.Time) {
 	p.start(now)
 }
 
-// Records that the person went through the step's page
+// Records that the user went through the step's page
 func (p *Progress) Go(id string, now time.Time) {
 	p.Gone = with(p.Gone, id)
 	p.Skipped = without(p.Skipped, id)
@@ -186,14 +186,14 @@ type Plan struct {
 	Current string
 	// The first run opens by itself: it is not finished, and it started already or a step icebath needs is not done
 	Due bool
-	// The person ended the first run
+	// The user ended the first run
 	Finished bool
-	// Steps icebath needs that are not done, in their order, whatever the way and whatever the person skipped
+	// Steps icebath needs that are not done, in their order, whatever the way and whatever the user skipped
 	Needs []Step
 }
 
 // Plan of the steps as the progress stands: every step in its order, the first ones before the rest, each shown or hidden by the way and
-// standing as what was found and what the person did say
+// standing as what was found and what the user did say
 func Make(steps []Step, progress Progress) Plan {
 	way := progress.Chosen()
 	ordered := slices.Clone(steps)
@@ -223,7 +223,7 @@ func Make(steps []Step, progress Progress) Plan {
 	return plan
 }
 
-// How the step stands in the way, as what was found and what the person did say: a step gone through that still lacks something, or that
+// How the step stands in the way, as what was found and what the user did say: a step gone through that still lacks something, or that
 // icebath needs and is still not set up, waits again
 func state(step Step, way string, progress Progress) State {
 	switch {
@@ -268,7 +268,7 @@ func (p Plan) Shown() []Row {
 	return slices.DeleteFunc(slices.Clone(p.Rows), func(r Row) bool { return r.State == Hidden })
 }
 
-// First step that waits after the one of the id, then from the top; empty when none waits but that one
+// First step that waits after the one of the id, then from the top. Empty when none waits but that one
 func (p Plan) Next(after string) string {
 	from := slices.IndexFunc(p.Rows, func(r Row) bool { return r.Step.ID == after }) + 1
 	for i := range p.Rows {

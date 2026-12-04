@@ -88,14 +88,14 @@ type Spec struct {
 	// depends on more of them
 	Resolve func(spec Spec, settings config.View) Spec
 	// Route of a request once its credential and model are known, for a kind whose API or address depends on them, such as the coding
-	// endpoint a Kimi coding key belongs to or the Bedrock API a model is served on; with the provider's settings, whose API setting, when
-	// set, is the person's choice of API
+	// endpoint a Kimi coding key belongs to or the Bedrock API a model is served on. With the provider's settings, whose API setting, when
+	// set, is the user's choice of API
 	Route func(route Route, settings config.View) Route
 	// Taken before any other kind when nothing names a provider and its credential is found, as an OpenRouter key is
 	AutoFirst bool
 	// Taken when nothing names a provider and no other kind has a credential, once its own is found outside icebath, as AWS's is
 	AutoLast bool
-	// Its accounts sign in, rather than keep an API key, unless the person gives one: one with none is Not signed in rather than Not
+	// Its accounts sign in, rather than keep an API key, unless the user gives one: one with none is Not signed in rather than Not
 	// connected
 	SignIn bool
 
@@ -143,7 +143,7 @@ type Spec struct {
 	Delisted []string
 	// Model a route of the kind lands on when none is picked and the online catalog names none
 	CatalogDefault string
-	// Context window the kind knows a model has on an endpoint, 0 when it doesn't; trusted before any probe
+	// Context window the kind knows a model has on an endpoint, 0 when it doesn't. Trusted before any probe
 	ContextLength func(model, baseURL string) int
 	// Published prices of the kind's models by id
 	Prices map[string]Price
@@ -153,7 +153,7 @@ type Spec struct {
 	// tiers as one share of every model's price rather than model by model, such as a decimal 0.5 for half
 	TierShares map[string]string
 	// Share of the published prices the requests of one provider of the kind bill at, as its settings say, such as a Foundry deployment in
-	// a data zone at 1.1; empty for the published prices; nil for a kind whose prices are the same for every provider
+	// a data zone at 1.1; empty for the published prices. nil for a kind whose prices are the same for every provider
 	Billed func(settings config.View, model string) string
 	// Domain of a first party API billed per token at the list prices models.dev keeps, for requests sent to it over https
 	ListPrices string
@@ -165,14 +165,14 @@ type Spec struct {
 	// without an account to ask about
 	AccountUsage func(ctx context.Context, cfg *config.Config, route Route) (*AccountUsage, error)
 	// Spends one banked reset of the account's limits in the environment of the profile the route was resolved for, unless they aren't
-	// spent and force is false; what came of it
+	// spent and force is false. What came of it
 	ResetUsage func(ctx context.Context, cfg *config.Config, route Route, force bool) string
 
-	// What the kind changes in the requests sent to it, each hook called by the wire that sends them; a nil hook changes nothing
+	// What the kind changes in the requests sent to it, each hook called by the wire that sends them. A nil hook changes nothing
 
 	// Messages as the wire sends them, rewritten for the kind, such as with fields its schema refuses taken out
 	Messages func(call *Call, messages []map[string]any) []map[string]any
-	// Reasoning a request that asks none is sent with; an ask that isn't set for none
+	// Reasoning a request that asks none is sent with. An ask that isn't set for none
 	DefaultReasoning func(call *Call) Ask
 	// Fields the kind sets for the request's reasoning and its own options: those added to the body after the request's own, and those put
 	// over its top fields, where extra_headers holds headers of the request
@@ -187,8 +187,8 @@ type Spec struct {
 	// Headers of one request, over the route's
 	RequestHeaders func(call *Call) map[string]string
 	// Readies what answers the request before it goes out, such as a server of this computer started and the model loaded, telling the
-	// person how it goes through emit; the route to send it on, which may name another address or key. The settings are the session's. A
-	// failure is the request's, said in words a person reads. Called by the transport host for the clients of every API; nil readies nothing
+	// person how it goes through emit. The route to send it on, which may name another address or key. The settings are the session's. A
+	// failure is the request's, said in words a user reads. Called by the transport host for the clients of every API. nil readies nothing
 	Prepare func(ctx context.Context, cfg *config.Config, route Route, request *Request, emit StreamFunc) (Route, error)
 	// Efforts the kind's model takes, false when the kind declares none
 	Efforts func(ctx context.Context, model string) ([]string, bool)
@@ -200,7 +200,7 @@ type Spec struct {
 	Replay func(call *Call, kept map[string]string) map[string]string
 	// Whether tool calls are replayed with the thought signatures of their functions
 	FunctionSignatures func(model, baseURL string) bool
-	// Model id as the kind names it, such as with the vendor an aggregator wants in front; given the kind itself
+	// Model id as the kind names it, such as with the vendor an aggregator wants in front. Given the kind itself
 	Native func(spec Spec, model string) string
 	// Lines added to the error of a refusal at the address with the status and message, such as what the address can't serve
 	RejectionHint func(status int, baseURL, message string) []string
@@ -208,10 +208,10 @@ type Spec struct {
 	// take in all, why it waits and the schedule's name, such as a longer schedule for an overload the kind reports. Every caller reads it
 	// through Spec.Retry, and ok false keeps the caller's own
 	Backoff func(route Route, model string, failure *APIError, attempt int, wait time.Duration) (retry Retry, ok bool)
-	// Status line once the route's credential was renewed for the reason, unauthorized or stale; empty for the generic one
+	// Status line once the route's credential was renewed for the reason, unauthorized or stale. Empty for the generic one
 	RefreshNotice func(reason string) string
 	// Reasoning fields of its replies it reads back: reasoning_content, reasoning, reasoning_details. Nil takes those of the kind claiming
-	// the address, else the default; empty replays none
+	// the address, otherwise the default. Empty replays none
 	Carriers []string
 	// Refuses a tool call turn whose replayed assistant message lacks its reasoning_content
 	EchoesReasoning bool
@@ -219,11 +219,11 @@ type Spec struct {
 	ReservedTools []string
 	// Takes only nine character tool call ids, as Mistral does
 	ShortToolIDs bool
-	// Model a side job on images runs on, for a kind whose helper model can't see; and whether none of the kind's models see images
+	// Model a side job on images runs on, for a kind whose helper model can't see. And whether none of the kind's models see images
 	VisionHelper string
 	Blind        bool
 	// Whether requests for the kind's model over the API carry prompt cache markers, and whether on their blocks as the Anthropic API
-	// places them; ok false leaves it to the wire
+	// places them. ok false leaves it to the wire
 	Caching func(model string, mode APIMode) (on, native, ok bool)
 	// Longest the kind keeps a prompt cache of the model when an hour is asked: 1h, or 5m for one that keeps it no longer
 	CacheTTL func(model string) string
@@ -231,7 +231,7 @@ type Spec struct {
 	DottedModels bool
 }
 
-// Price of a model in USD for a million tokens, as decimal text; an empty field is not known
+// Price of a model in USD for a million tokens, as decimal text. An empty field is not known
 type Price struct {
 	Input      string
 	Output     string
@@ -245,7 +245,7 @@ type Price struct {
 	// Where the prices are published, and which edition of them these are
 	URL     string
 	Version string
-	// The last moment these prices hold and the prices after it, for a vendor that published a change ahead; zero and nil for none
+	// The last moment these prices hold and the prices after it, for a vendor that published a change ahead. Zero and nil for none
 	Until time.Time
 	Then  *Price
 }
@@ -258,7 +258,7 @@ func (p Price) At(moment time.Time) Price {
 	return p
 }
 
-// Where a person adds credit for a vendor: its name, its billing page, and the hosts of its API when they differ from the kind's
+// Where a user adds credit for a vendor: its name, its billing page, and the hosts of its API when they differ from the kind's
 type Billing struct {
 	Label string
 	URL   string
@@ -318,14 +318,9 @@ func (s Spec) Label() string {
 	return s.Name
 }
 
-// Names of the efforts as a person reads them
+// Names of the efforts as a user reads them
 var effortTitles = map[string]string{"none": "No reasoning", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High",
 	"xhigh": "Extra high", "max": "Maximum"}
-
-// Choices of a setting of the reasoning effort: the one given for no effort, then every effort
-func EffortOptions(unset config.Option) []config.Option {
-	return append([]config.Option{unset}, EffortChoices()...)
-}
 
 // EffortChoices returns every reasoning effort as an option.
 func EffortChoices() []config.Option {
@@ -365,35 +360,35 @@ type Route struct {
 	Account string
 	// Signs a request whose provider takes a signature rather than a key, such as AWS SigV4; nil for every other route
 	Sign func(request *http.Request, body []byte) error
-	// Region the route's requests are signed for and served in, such as an AWS region; empty when its provider has none
+	// Region the route's requests are signed for and served in, such as an AWS region. Empty when its provider has none
 	Region string
 	// Address of another service of the route's provider in a region, by the service's name, resolved as the route's own address was with
-	// the person's choices, such as the control plane of Bedrock under FIPS; an error in words where none may be used. Nil for a provider
+	// the user's choices, such as the control plane of Bedrock under FIPS. An error in words where none may be used. Nil for a provider
 	// of one address
 	Endpoint func(service, region string) (string, error)
-	// Keeps the route's credential as requests go out with it; nil when nothing keeps it
+	// Keeps the route's credential as requests go out with it. nil when nothing keeps it
 	Keeper *Keeper
-	// Kind as the route's provider of the profile has it, its settings resolved, which whatever reads the kind of a route reads; nil for a
+	// Kind as the route's provider of the profile has it, its settings resolved, which whatever reads the kind of a route reads. nil for a
 	// route of no provider of the profile
 	Resolved *Spec
 	// Program a route that runs one starts and the arguments it starts it with, for a route that names them itself, such as one a
-	// subagent is given; one that names none runs what its provider says
+	// subagent is given. One that names none runs what its provider says
 	Command string
 	Args    []string
 }
 
-// Address of the route as a person reads it, as the settings it was read from write it, every ${NAME} kept
+// Address of the route as a user reads it, as the settings it was read from write it, every ${NAME} kept
 func (r Route) Shown() string {
 	return r.Address.Put(r.BaseURL)
 }
 
-// Text of a setting as a person wrote it, every ${NAME} kept, and the text it is read as for use
+// Text of a setting as a user wrote it, every ${NAME} kept, and the text it is read as for use
 type Written struct {
 	As   string
 	Read string
 }
 
-// The text as a person reads it: where it is what the setting is read as, or starts with it as an address made from it does, the setting is
+// The text as a user reads it: where it is what the setting is read as, or starts with it as an address made from it does, the setting is
 // put back in its place as it is written, so no variable's value is shown, logged or kept for a reference to it. Any other text is as it is
 func (w Written) Put(text string) string {
 	if w.Read == "" || w.As == "" || w.As == w.Read {
@@ -413,7 +408,7 @@ func (w Written) Put(text string) string {
 type Keeper struct {
 	// Forgets the limit the route's account ran into, once the provider says it lifted, such as after a banked reset was spent
 	Lifted func()
-	// Route to send the refused request again with, its credential renewed or another account's; false when none would do better, which
+	// Route to send the refused request again with, its credential renewed or another account's. false when none would do better, which
 	// leaves the failure to the caller's own retries and fallbacks
 	Recover func(ctx context.Context, failure *APIError) (Route, bool)
 }
@@ -431,7 +426,7 @@ type Request struct {
 	SessionID string
 	// Scope of the provider's caches the request shares, the session's own when empty: the first session of the chain of summaries the
 	// session goes on from, so a summary that continues the conversation in a new session keeps the cache of the system prompt and the
-	// tools; a helper call made for a session carries the session's
+	// tools. A helper call made for a session carries the session's
 	CacheScope string
 	// Sampling temperature, the model's own when nil
 	Temperature *float64
@@ -440,25 +435,25 @@ type Request struct {
 	// Fields put at the top of the request body as they are, over the ones the request sets, such as provider options a setting names
 	Extra map[string]any
 	// Start of the system prompt that stays the same from session to session, which a provider caching prompts in blocks caches on its
-	// own; empty when nothing is known to stay
+	// own. Empty when nothing is known to stay
 	StaticSystemPrefix string
 	// Backend the web_search tool of the request searches with, such as openai-native or xai, which a provider's own server side search
-	// stands in for; empty when the request has no web_search tool
+	// stands in for. Empty when the request has no web_search tool
 	WebSearch string
 	// Settings of the session the request is for, those of the profile in use when nil
 	Config *config.Config
-	// When the run the request is part of must end, which caps how long a silent stream is waited on; zero for no limit
+	// When the run the request is part of must end, which caps how long a silent stream is waited on. Zero for no limit
 	Deadline time.Time
-	// First request of a turn the person started, rather than one the agent makes after tool calls
+	// First request of a turn the user started, rather than one the agent makes after tool calls
 	UserTurn bool
 	// Where the session comes from, such as cli, tui, cron, subagent or oneshot, which paces how long a prompt cache is worth keeping;
 	// empty when not known
 	Source string
 	// Handed each failure of the request as the wire classified it, before the wire acts on it, so a plugin's classification may change
-	// it; nil for none
+	// it. nil for none
 	Classify func(failure *APIError)
 	// What the session of the request does for a provider that runs a turn of its own, such as an agent program that runs commands and
-	// changes files itself; nil for a request of no session's turn
+	// changes files itself. nil for a request of no session's turn
 	Session *Session
 }
 
@@ -491,11 +486,11 @@ type Response struct {
 	Header http.Header
 	// How the reply was cut before the model ended it, nil for a reply the model ended or stopped at its own length limit
 	Cut *Cut
-	// Model the provider says served the request, which a router may pick other than the one asked for; empty where the answer names
+	// Model the provider says served the request, which a router may pick other than the one asked for. Empty where the answer names
 	// none
 	Model string
 	// Faster tier the request asked for that the provider refused for the model on this account, such as Anthropic's fast mode with no
-	// capacity, the request then served at the usual tier; empty for none
+	// capacity, the request then served at the usual tier. Empty for none
 	Refused string
 }
 
@@ -541,7 +536,7 @@ type EventKind string
 const (
 	EventTextDelta      EventKind = "text_delta"
 	EventReasoningDelta EventKind = "reasoning_delta"
-	// Line the person is shown about the request, such as a stalled stream being dropped and asked again
+	// Line the user is shown about the request, such as a stalled stream being dropped and asked again
 	EventStatus EventKind = "status"
 	// Line shown in place while the request waits on the provider, replaced by the next one and cleared by an empty one
 	EventWait EventKind = "wait"
@@ -578,13 +573,13 @@ type Client interface {
 }
 
 // Client whose provider counts the tokens of a request itself, as the request would be sent, such as Anthropic's count_tokens or
-// OpenAI's input_tokens; ErrNoCount when the route's provider has no such counting
+// OpenAI's input_tokens. ErrNoCount when the route's provider has no such counting
 type Counter interface {
 	Count(ctx context.Context, request *Request) (int, error)
 }
 
 // The route's provider counts no tokens of its own
-var ErrNoCount = errors.New("The provider of this route counts no tokens itself.")
+var ErrNoCount = errors.New("This route's provider can't count tokens.")
 
 type ErrorKind string
 
@@ -611,13 +606,13 @@ type APIError struct {
 	RetryAfter time.Duration
 	Kind       ErrorKind
 	Err        error
-	// Error object of the provider's reply, with the type and code it names; nil and empty when it had none
+	// Error object of the provider's reply, with the type and code it names. nil and empty when it had none
 	Body map[string]any
 	Type string
 	Code string
-	// Reason a plugin classified the failure with, empty when none did, and what it decided: whether the request is tried again, the context
-	// compressed, the account rotated past and the session moved to its fallback, each nil to leave it to the kind; with what it adds of the
-	// failure
+	// Reason a plugin classified the failure with, empty when none did, and what it decided: whether the request is tried again, the
+	// context compressed, the account rotated past and the session moved to its fallback, each nil to leave it to the kind. With what it
+	// adds of the failure
 	Reason                            string
 	Retry, Compress, Rotate, Fallback *bool
 	Context                           map[string]any
@@ -648,7 +643,7 @@ func (e *APIError) Error() string {
 	case ErrModelNotFound:
 		lead = who + " does not have the model " + model + status + ". Type /model to pick another."
 	case ErrServer:
-		lead = who + " had a failure of its own" + status + ". Send your message again shortly."
+		lead = who + " had an internal error" + status + ". Send your message again shortly."
 	case ErrNetwork:
 		lead = "icebath could not get an answer from " + who + status + ". Check your connection, then send your message again."
 	case ErrContentFilter:
@@ -713,7 +708,7 @@ type Registrant interface {
 }
 
 // Registrant whose kinds come and go as it runs, such as those the extensions of the profiles register: its Specs has none, and the kinds it
-// offers are read again on every look after every fixed one's, as no index keeps them; one with a name or an alias a fixed kind has is left
+// offers are read again on every look after every fixed one's, as no index keeps them. One with a name or an alias a fixed kind has is left
 // out. Reading them reads no setting and starts nothing
 type Live interface {
 	Registrant
@@ -730,7 +725,7 @@ type Registry struct {
 	registrants []Registrant
 	// What keeps names of providers and accounts beyond the settings, told of each change of one
 	followers []Follower
-	// Registry this one was registered into, which holds what it registers; nil for the host's own
+	// Registry this one was registered into, which holds what it registers. nil for the host's own
 	host *Registry
 	// Plugin that gives each kind, made by one pass over the plugins and made again once more of them are registered
 	mu    sync.Mutex
@@ -738,7 +733,7 @@ type Registry struct {
 }
 
 // Plugin that gives each kind, by the kind's name and by each of its aliases, the first plugin to give one taking it, as one pass over the
-// plugins of the registry found them; with the count of plugins it was made from
+// plugins of the registry found them. With the count of plugins it was made from
 type kinds struct {
 	plugins        int
 	names, aliases map[string]Registrant
@@ -860,7 +855,7 @@ func (r *Registry) Live() []Spec {
 }
 
 // Keys of the settings new sessions take their provider and model from, as the registrant owning them declares them, those of registries
-// nested in this one included; false when none does
+// nested in this one included. false when none does
 func (r *Registry) Primary() (provider, model string, ok bool) {
 	for _, registrant := range r.leaves() {
 		if owner, owns := registrant.(Primary); owns {
@@ -876,7 +871,7 @@ type Shortcutted interface {
 	ShortcutsKey() string
 }
 
-// Key of the table of model shortcuts, as the registrant owning it declares it; empty when none does
+// Key of the table of model shortcuts, as the registrant owning it declares it. Empty when none does
 func (r *Registry) ShortcutsKey() string {
 	for _, registrant := range r.leaves() {
 		if owner, owns := registrant.(Shortcutted); owns {
@@ -921,7 +916,7 @@ func (r *Registry) CredentialEnv() []string {
 }
 
 // Kind of the route as its provider of the profile has it, its settings resolved: the one spec of a provider every reader of a route
-// reads; the kind as its plugin gives it for a route of no provider of the profile
+// reads. The kind as its plugin gives it for a route of no provider of the profile
 func (r *Registry) RouteSpec(route Route) (Spec, bool) {
 	if route.Resolved != nil {
 		return *route.Resolved, true

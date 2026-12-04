@@ -203,7 +203,7 @@ func prompt(query string, limit int) string {
 		`{"results": []}.` + "\n\nQuery: " + query
 }
 
-// Rows of the reply: the JSON object its text answers with, else its url_citation annotations, else its list of citations
+// Rows of the reply: the JSON object its text answers with, otherwise its url_citation annotations, otherwise its list of citations
 func results(answer reply, limit int) []web.Hit {
 	var texts []string
 	var annotations []annotation

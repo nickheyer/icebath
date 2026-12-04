@@ -157,7 +157,7 @@ func goalOf(session *sessionsv1.Session) *goalState {
 	return nil
 }
 
-// The goal the session's record keeps, one cleared too, which the Goals screen lists among those no longer worked on; nil for none
+// The goal the session's record keeps, one cleared too, which the Goals screen lists among those no longer worked on. nil for none
 func recordedGoal(session *sessionsv1.Session) *goalState {
 	var recorded struct {
 		Goal *goalState `json:"_goal"`
@@ -252,7 +252,7 @@ func (a *Agent) moveGoal(ctx context.Context, store sessions.Store, previous, ne
 		return
 	}
 	if err := store.Update(ctx, previous, sessions.Change{ModelConfig: map[string]any{goalKey: nil}}); err != nil {
-		log.Debug().Str("session", previous).Err(err).Msg("Could not let go of the goal of the compressed session")
+		log.Debug().Str("session", previous).Err(err).Msg("Could not release the compressed session's goal")
 	}
 }
 
@@ -375,7 +375,7 @@ func (a *Agent) Goals(ctx context.Context, profile string, all bool) ([]*agentv1
 }
 
 // Sessions the filter matches that may keep a goal, in the order the store lists them: those whose model settings hold the key of a goal,
-// where the store lists them without reading the others, else, or when that listing failed, every session the filter matches
+// where the store lists them without reading the others, otherwise, or when that listing failed, every session the filter matches
 func goalSessions(ctx context.Context, store sessions.Store, filter *sessionsv1.Filter) ([]*sessionsv1.Session, error) {
 	if found, err := store.Holding(ctx, filter, goalKey); err == nil {
 		return found, nil
@@ -393,7 +393,7 @@ type goalNext struct {
 // Refusal of a change of a goal the session does not have
 var errNoGoal = errors.New("No goal is set. Set one with /goal followed by what the agent should achieve.")
 
-// Queues the message that starts or goes on toward the goal after the note, starting the turn when none runs; the note alone when no
+// Queues the message that starts or goes on toward the goal after the note, starting the turn when none runs. The note alone when no
 // message follows
 func (a *Agent) goOn(ctx context.Context, r *run, note string, next goalNext) (string, error) {
 	if next.prompt == "" {
@@ -409,7 +409,7 @@ func (a *Agent) goOn(ctx context.Context, r *run, note string, next goalNext) (s
 	if next.display != "" {
 		item.admission = a.admit(r, next.prompt)
 	}
-	// The person changed the goal, so what the queue held goes in its turn again
+	// The user changed the goal, so what the queue held goes in its turn again
 	r.release()
 	r.push(item)
 	r.publishQueue()
@@ -470,7 +470,7 @@ func (a *Agent) pauseGoal(ctx context.Context, r *run) (string, goalNext, error)
 	note, next, err := a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
 		g.Status, g.PausedReason = agentconfig.GoalPaused, userPausedReason
 		g.clearWait()
-		return "Goal paused: " + g.Goal + "\n\nUse /goal resume to go on.", goalNext{}, nil
+		return "Goal paused: " + g.Goal + "\n\nUse /goal resume to continue.", goalNext{}, nil
 	})
 	if err == nil {
 		r.dropContinuations()
@@ -572,7 +572,7 @@ func (a *Agent) setGoal(ctx context.Context, r *run, text string, drafting, keep
 		lines = append(lines, "", "**Completion contract**", "", g.Contract.block())
 	}
 	if n := len(g.Subgoals) + len(g.Gates); n > 0 && keep {
-		lines = append(lines, "", "Its subgoals and quality gates stay as they were.")
+		lines = append(lines, "", "Its subgoals and quality gates are not changed.")
 	}
 	switch {
 	case drafting && drafted:
@@ -581,12 +581,12 @@ func (a *Agent) setGoal(ctx context.Context, r *run, text string, drafting, keep
 		lines = append(lines, "", "No contract could be drafted, because the model for Goal checks could not answer. The judge still checks the goal "+
 			"after each reply.")
 	default:
-		lines = append(lines, "", "A judge checks after each reply whether it is done. /goal status shows how it stands.")
+		lines = append(lines, "", "A judge checks after each reply whether it is done. /goal status shows its progress.")
 	}
 	return strings.Join(lines, "\n"), goalNext{prompt: kickoff(g.Goal, a.lastUserText(ctx, r)), display: g.Goal}, nil
 }
 
-// Text of the newest message the person sent in the session
+// Text of the newest message the user sent in the session
 func (a *Agent) lastUserText(ctx context.Context, r *run) string {
 	store, err := a.store()
 	if err != nil {

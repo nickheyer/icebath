@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The words of /update as the chat apps, the sessions and the Update page run them, answered in text a person reads
+// The words of /update as the chat apps, the sessions and the Update page run them, answered in text a user reads
 type Verbs struct {
 	config  *config.Config
 	updater *update.Updater
@@ -37,10 +37,10 @@ type From struct {
 const usage = "[check|plan|channel [<name>]|channels|history|show <id>|settle|id] [--yes] [--channel <name>] [--branch <name>] " +
 	"[--backup|--no-backup] [--no-restart] [--switch-branch] [--keep-stash]"
 
-// The words of /update a person uses, each with what it does
+// The words of /update a user uses, each with what it does
 const guide = "**/update** — install the latest build from your update channel.\n" +
 	"\n" +
-	"  `/update`                 Update now; asks before downgrading or closing windows (--yes confirms)\n" +
+	"  `/update`                 Update now. Asks before downgrading or closing windows (--yes confirms)\n" +
 	"  `check`                   Check for updates\n" +
 	"  `plan`                    Preview the update\n" +
 	"  `channel [<name>]`        Show or change the channel: stable, main or a custom name\n" +
@@ -55,7 +55,7 @@ const guide = "**/update** — install the latest build from your update channel
 // Longest answer one message of a chat app takes
 const chatLimit = 3500
 
-// Runs the line; what it answered, or an error the person reads
+// Runs the line. What it answered, or an error the user reads
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
 	said, err := v.answered(ctx, from, line)
 	if !from.Chat || err != nil {
@@ -108,7 +108,7 @@ func (v *Verbs) answered(ctx context.Context, from From, line string) (string, e
 			st := v.updater.Standing()
 			return "This icebath follows the " + st.Channel + " channel" + chosen(st) + ". /update channel <name> follows another.", nil
 		}
-		name, err := given.One("Name one channel, such as stable, main or canary.")
+		name, err := given.One("Give one channel, such as stable, main or canary.")
 		if err != nil {
 			return "", err
 		}
@@ -118,13 +118,13 @@ func (v *Verbs) answered(ctx context.Context, from From, line string) (string, e
 	case "history":
 		return v.history(), nil
 	case "show":
-		id, err := given.One("Name one update by its id, as /update history lists them.")
+		id, err := given.One("Give one update id from /update history.")
 		if err != nil {
 			return "", err
 		}
 		r, ok := v.updater.Receipt(id)
 		if !ok {
-			return "", fmt.Errorf("No update of this icebath has the id %s. /update history lists them.", strs.Typed(id))
+			return "", fmt.Errorf("This icebath has no update with the id %s. /update history lists them.", strs.Typed(id))
 		}
 		return Shown(r), nil
 	case "settle":
@@ -154,7 +154,7 @@ func chosen(st update.Standing) string {
 	return ", the default"
 }
 
-// Updates icebath as the options say, the steps said one a line; a question answered as what to send to go ahead
+// Updates icebath as the options say, the steps said one a line. A question answered as what to send to go ahead
 func (v *Verbs) apply(ctx context.Context, from From, given slash.Given) (string, error) {
 	opts := update.Options{Channel: given.Value("channel"), Branch: given.Value("branch"), Yes: given.Has("yes"),
 		NoRestart: given.Has("no-restart"), SwitchBranch: given.Has("switch-branch"), KeepStash: given.Has("keep-stash"), By: from.By,
@@ -229,7 +229,7 @@ func (v *Verbs) channels(ctx context.Context) (string, error) {
 func (v *Verbs) history() string {
 	receipts := v.updater.History()
 	if len(receipts) == 0 {
-		return "This icebath kept no update yet."
+		return "This icebath has no update history yet."
 	}
 	var lines []string
 	for _, r := range receipts {
@@ -242,10 +242,10 @@ func (v *Verbs) history() string {
 		}
 		lines = append(lines, line)
 	}
-	return "Updates of this icebath, newest first:\n" + strings.Join(lines, "\n") + "\n/update show <id> shows one whole."
+	return "This icebath's updates, newest first:\n" + strings.Join(lines, "\n") + "\n/update show <id> shows the details."
 }
 
-// One update whole as a person reads it: what it was, its steps, the other processes, what it owes and what the person has to do
+// One update whole as a user reads it: what it was, its steps, the other processes, what it owes and what the user has to do
 func Shown(r update.Receipt) string {
 	lines := []string{fmt.Sprintf("Update %s, %s, started %s by %s.", r.ID, r.Outcome, r.Started.Local().Format(time.DateTime), r.By)}
 	if r.To != nil {

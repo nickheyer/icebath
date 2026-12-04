@@ -331,7 +331,7 @@ func (p *profiles) act(l *cards.List, row *profilev1.Profile, kind string) tea.C
 	return nil
 }
 
-// Asks for a profile's description, saved at once; left empty, the description is taken away
+// Asks for a profile's description, saved at once. Left empty, the description is taken away
 func (p *profiles) describe(row *profilev1.Profile) tea.Cmd {
 	field := cards.Field{Label: "Description", Value: row.GetDescription(), Help: describeHelp, Select: true}
 	return p.kit.AskAny(p.hub, "Describe "+row.GetName(), field, "Save", func(text string) tea.Cmd {
@@ -352,7 +352,7 @@ func (p *profiles) describe(row *profilev1.Profile) tea.Cmd {
 	})
 }
 
-// Has the helper model write a profile's description from its skills and settings, asking first when it replaces one the person wrote
+// Has the helper model write a profile's description from its skills and settings, asking first when it replaces one the user wrote
 func (p *profiles) describeAuto(l *cards.List, row *profilev1.Profile) tea.Cmd {
 	write := func() tea.Cmd {
 		p.hub.Busy("The helper model is writing a description of " + row.GetName() + "...")
@@ -375,7 +375,7 @@ func (p *profiles) describeAuto(l *cards.List, row *profilev1.Profile) tea.Cmd {
 	return nil
 }
 
-// Renames a profile, the one this terminal uses included, or sets the name the default profile shows; its shell command follows. What
+// Renames a profile, the one this terminal uses included, or sets the name the default profile shows. Its shell command follows. What
 // failed is said
 func (p *profiles) rename(row *profilev1.Profile, page *cards.List) tea.Cmd {
 	field := cards.Field{Label: "Profile name", Value: row.GetName(), Select: true, Help: "Lowercase letters, digits and dashes.",
@@ -395,7 +395,7 @@ func (p *profiles) rename(row *profilev1.Profile, page *cards.List) tea.Cmd {
 		if name == row.GetName() && !row.GetDefault() || row.GetDefault() && name == row.GetDisplayName() {
 			return nil
 		}
-		// Renames it, going ahead while other terminals use it once the person said to; a rename that found terminals on it changed
+		// Renames it, going ahead while other terminals use it once the user said to. A rename that found terminals on it changed
 		// nothing, and asks whether they should follow it to the new name
 		var run func(others bool) tea.Cmd
 		run = func(others bool) tea.Cmd {
@@ -420,7 +420,7 @@ func (p *profiles) rename(row *profilev1.Profile, page *cards.List) tea.Cmd {
 	})
 }
 
-// Says how a rename went and moves the page and the screens that follow the profile in use to the new name; the server moved its shell
+// Says how a rename went and moves the page and the screens that follow the profile in use to the new name. The server moved its shell
 // command and says what failed
 func (p *profiles) renamed(row *profilev1.Profile, page *cards.List, done *profilev1.RenameResponse) tea.Cmd {
 	renamed := done.GetName()
@@ -463,7 +463,7 @@ func (p *profiles) remove(l *cards.List, row *profilev1.Profile, page *cards.Lis
 	if alias := p.aliases[name]; alias != "" {
 		what += ", plus the shell command " + alias
 	}
-	// Terminals on it the person was told of move to the default profile; more that came meanwhile have the person asked again
+	// Terminals on it the user was told of move to the default profile. More that came meanwhile have the user asked again
 	moving := func(windows int32) string {
 		return joined(elsewhere(&profilev1.Profile{Name: name, Windows: windows}), "They move to the default profile.")
 	}
@@ -585,7 +585,7 @@ func (p *profiles) info(row *profilev1.Profile) tea.Cmd {
 func (p *profiles) askUpdate(row *profilev1.Profile) tea.Cmd {
 	const keep, replace = "keep", "replace"
 	choices := []tui.Choice{
-		{ID: keep, Title: "Keep my settings", Detail: "config.yaml stays as it is"},
+		{ID: keep, Title: "Keep my settings", Detail: "config.yaml is not changed"},
 		{ID: replace, Title: "Replace settings", Detail: "The distribution's config.yaml replaces yours"},
 	}
 	intro := []string{"Get " + row.GetDistribution() + " again from where it came from. Its own files are replaced, and your sessions, memories and keys stay."}
@@ -603,7 +603,7 @@ func (p *profiles) update(row *profilev1.Profile, settings bool) tea.Cmd {
 		m := response.GetPlan().GetManifest()
 		told := "Updated " + m.GetName() + version(m.GetVersion()) + "."
 		if response.GetPlan().GetPreservesConfig() {
-			told += " Your settings in config.yaml stay as they were."
+			told += " Your settings in config.yaml were not changed."
 		} else {
 			told += " Its settings replaced yours in config.yaml."
 		}

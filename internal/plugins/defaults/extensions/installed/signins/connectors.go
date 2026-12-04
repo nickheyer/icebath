@@ -24,7 +24,7 @@ const listWait = 3 * time.Second
 type connectors struct{}
 
 // One connector for each kind of provider some sign-in of an extension of the window's profile signs in, each sign-in a way run on a page
-// of its own; none while the server can't say which there are
+// of its own. None while the server can't say which there are
 func (connectors) Connectors(conn *connect.Client) []providerapp.Connector {
 	client := signinsv1connect.NewSignInServiceClient(conn)
 	ctx, cancel := context.WithTimeout(context.Background(), listWait)

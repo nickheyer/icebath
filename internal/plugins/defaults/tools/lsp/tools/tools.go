@@ -97,7 +97,7 @@ func (m *Manager) active(cfg *config.Config) *service {
 	return nil
 }
 
-// Whether a server takes files of the extension, so a write keeps the text it replaces; the built in servers answer while checking is off
+// Whether a server takes files of the extension, so a write keeps the text it replaces. The built in servers answer while checking is off
 func (m *Manager) Handles(cfg *config.Config, extension string) bool {
 	if s := m.active(cfg); s != nil {
 		return s.handles(extension)
@@ -111,7 +111,7 @@ func (m *Manager) Checks(cfg *config.Config, path string) bool {
 	return s != nil && s.enabledFor(path)
 }
 
-// Diagnostics the edit brought in as a block the model reads; empty when there are none, or when the verdict comes after the write's
+// Diagnostics the edit brought in as a block the model reads. Empty when there are none, or when the verdict comes after the write's
 // budget, which then goes to the owner's notes
 func (m *Manager) Check(_ context.Context, cfg *config.Config, path string, before, after *string, owner string, started time.Time) string {
 	s := m.active(cfg)
@@ -173,7 +173,7 @@ func (m *Manager) offer(s *service, path, owner string) string {
 	return "No language server checked this file because " + srv.id + " is not installed. Offer the user to install it in /lsp."
 }
 
-// Keeps a verdict that came after its write returned for the owner; a superseded check keeps nothing, a failed one hands its notes back
+// Keeps a verdict that came after its write returned for the owner. A superseded check keeps nothing, a failed one hands its notes back
 func (m *Manager) late(owner, abs string, res *result, cancelled bool, err error, carry []carried) {
 	if err != nil || cancelled || res == nil {
 		m.notes.restore(owner, abs, carry)
@@ -236,7 +236,7 @@ func (m *Manager) Hooks() worktrees.Hooks {
 	return worktrees.Hooks{Release: func(tree string) { m.Release(tree) }}
 }
 
-// Stops the servers of a worktree about to be removed, and of every root under it, in every profile; how many
+// Stops the servers of a worktree about to be removed, and of every root under it, in every profile. How many
 func (m *Manager) Release(tree string) int {
 	released := 0
 	for _, s := range m.all() {

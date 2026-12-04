@@ -101,7 +101,7 @@ func mode(model string) provider.APIMode {
 }
 
 // The kind as one provider has it: a Foundry endpoint of Claude, which its address names with an anthropic path or its API setting names,
-// speaks the Anthropic Messages API whatever the model; every other takes chat completions and the Responses API by the model
+// speaks the Anthropic Messages API whatever the model. Every other takes chat completions and the Responses API by the model
 func resolve(spec provider.Spec, _ config.View) provider.Spec {
 	if spec.Mode == provider.ModeAnthropicMessages || provider.ModeForURL(spec.BaseURL) == provider.ModeAnthropicMessages {
 		spec.Mode, spec.PerModelMode = provider.ModeAnthropicMessages, nil

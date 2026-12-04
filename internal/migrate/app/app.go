@@ -34,8 +34,8 @@ const migrateContext = "migrate"
 var migrateKeys = []keys.Action{
 	{ID: "migrate.again", Context: migrateContext, Label: "again", Doc: "Bring in again what changed at the source since it was brought in",
 		Default: []string{"r"}},
-	{ID: "migrate.undo", Context: migrateContext, Label: "undo", Doc: "Take the newest import of the program back", Default: []string{"u"}},
-	{ID: "migrate.clean", Context: migrateContext, Label: "put aside", Doc: "Rename the program's folder so nothing takes it up again",
+	{ID: "migrate.undo", Context: migrateContext, Label: "undo", Doc: "Undo the program's newest import", Default: []string{"u"}},
+	{ID: "migrate.clean", Context: migrateContext, Label: "set aside", Doc: "Rename the program's folder so it is not imported again",
 		Default: []string{"c"}},
 	{ID: "migrate.prompt", Context: migrateContext, Label: "copy prompt", Doc: "Copy the message that asks the program for its export",
 		Default: []string{"y"}},
@@ -223,7 +223,7 @@ func (p *programs) look() tea.Cmd {
 	})
 }
 
-// Makes the rows anew: every place of every program found, then the programs found nowhere
+// Makes the rows again: every place of every program found, then the programs found nowhere
 func (p *programs) remake() {
 	var found, missing []place
 	for _, source := range p.sources {
@@ -256,7 +256,7 @@ func (p *programs) cells() [][]string {
 	return cells
 }
 
-// Where a place is, as a person reads it
+// Where a place is, as a user reads it
 func shownPath(at *migratev1.Place) string {
 	if at.GetPath() == "" {
 		return at.GetLabel()
@@ -327,7 +327,7 @@ func (p *programs) hints(r place) []wm.Hint {
 			hints = append(hints, wm.Hint{Action: "migrate.again", Label: "again"}, wm.Hint{Action: "migrate.undo", Label: "undo"})
 		}
 		if r.source.GetCleans() {
-			hints = append(hints, wm.Hint{Action: "migrate.clean", Label: "put aside"})
+			hints = append(hints, wm.Hint{Action: "migrate.clean", Label: "set aside"})
 		}
 	}
 	if r.source.GetPrompt() != "" {
@@ -361,7 +361,7 @@ func (p *programs) again(r place) tea.Cmd {
 	if r.place == nil || r.place.GetLast() == nil {
 		return p.hub.Say("This profile brought nothing in from it yet. Open its plan to bring it in.", cards.NoteInfo)
 	}
-	// Brought in again as asked, past the program running when anyway says so; one the program refused offers to go on anyway
+	// Brought in again as asked, past the program running when anyway says so. One the program refused offers to go on anyway
 	var bring func(anyway bool) tea.Cmd
 	bring = func(anyway bool) tea.Cmd {
 		request := &migratev1.AgainRequest{Profile: p.profile, Source: r.source.GetName(), Place: r.place.GetPath(), Anyway: anyway}
@@ -376,7 +376,7 @@ func (p *programs) again(r place) tea.Cmd {
 	return bring(false)
 }
 
-// Takes the newest import of the place back, once the person said so
+// Takes the newest import of the place back, once the user said so
 func (p *programs) undo(r place) tea.Cmd {
 	if r.place == nil || r.place.GetLast() == nil {
 		return p.hub.Say("This profile brought nothing in from it to take back.", cards.NoteInfo)
@@ -391,10 +391,10 @@ func (p *programs) undo(r place) tea.Cmd {
 	return nil
 }
 
-// Puts the program's folder aside once the person saw where it goes and what it holds
+// Puts the program's folder aside once the user saw where it goes and what it holds
 func (p *programs) clean(r place) tea.Cmd {
 	if r.place == nil || !r.source.GetCleans() {
-		return p.hub.Say("icebath leaves the folder of "+r.source.GetTitle()+" as it is.", cards.NoteInfo)
+		return p.hub.Say("icebath does not touch the "+r.source.GetTitle()+" folder.", cards.NoteInfo)
 	}
 	request := &migratev1.CleanRequest{Profile: p.profile, Source: r.source.GetName(), Place: r.place.GetPath(), Dry: true}
 	p.hub.Busy("Looking at the folder...")
@@ -413,7 +413,7 @@ func (p *programs) clean(r place) tea.Cmd {
 	})
 }
 
-// Renames the program's folder as the cleanup asks; one the program running refused asks whether to rename it anyway
+// Renames the program's folder as the cleanup asks. One the program running refused asks whether to rename it anyway
 func (p *programs) rename(r place, request *migratev1.CleanRequest) tea.Cmd {
 	p.hub.Busy("Renaming the folder...")
 	return tui.Async(func() func() tea.Cmd {
@@ -439,7 +439,7 @@ func (p *programs) rename(r place, request *migratev1.CleanRequest) tea.Cmd {
 // Copies the message that asks the program for its export
 func (p *programs) prompt(r place) tea.Cmd {
 	if r.source.GetPrompt() == "" {
-		return p.hub.Say(r.source.GetTitle()+" needs no export: icebath reads its files as they are.", cards.NoteInfo)
+		return p.hub.Say(r.source.GetTitle()+" needs no export. icebath reads its files directly.", cards.NoteInfo)
 	}
 	return tea.Batch(clip.Copy(r.source.GetPrompt()), p.hub.Done("Copied the message. Send it to each "+r.source.GetTitle()+
 		", then paste its reply here."))

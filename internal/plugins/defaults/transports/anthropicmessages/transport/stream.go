@@ -127,7 +127,7 @@ func (e *inputError) Error() string {
 	return fmt.Sprintf("expected value at line 1 column 1: tool_use %q input is not valid JSON (%s)", e.name, e.detail)
 }
 
-// Message with its tool inputs decoded; a strict pass reports the first input that isn't JSON
+// Message with its tool inputs decoded. A strict pass reports the first input that isn't JSON
 func (a *accumulator) finalize(strict bool) (map[string]any, error) {
 	var failure error
 	indexes := slices.Sorted(maps.Keys(a.blocks))
@@ -168,7 +168,7 @@ type stream struct {
 	// Tool calls still being written by their block, and those whose block ended
 	writing map[int]bool
 	whole   int
-	// Something of the reply reached the person
+	// Something of the reply reached the user
 	delivered bool
 	first     time.Time
 }

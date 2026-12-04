@@ -24,9 +24,9 @@ const nudges = 2
 
 // What a worker that ends its turn before it handed its task back is sent back with, the task's id filled in
 const handIn = "[System: You are an icebath board worker. A plain-text reply is NOT a terminal state for the board.\n\n" +
-	"Task `%s` has not been handed off: this session made no terminal board call (`kanban_complete` / `kanban_request_review` / " +
+	"Task `%s` has not been handed off: this session did not make a terminal board call (`kanban_complete` / `kanban_request_review` / " +
 	"`kanban_block`). Ending now causes a protocol violation (clean exit with the card still `running`).\n\n" +
-	"Do this immediately in your next response — do not narrate intent:\n" +
+	"Do this immediately in your next response, and do not narrate intent:\n" +
 	"1. Finish any remaining deliverable (write the required file(s) now).\n" +
 	"2. Call `kanban_complete(summary=..., artifacts=[...])` if the work is done and needs no review, `kanban_request_review(summary=...)` " +
 	"if it is a code change that needs same-card review, OR `kanban_block(reason=...)` if you are blocked. Reviewers approve with " +
@@ -36,7 +36,7 @@ const handIn = "[System: You are an icebath board worker. A plain-text reply is 
 
 // What a worker is told of handing its task back as the steps of one reply run low
 const remind = "While tools are still available, call kanban_complete only if all task requirements are verified, or " +
-	"kanban_request_review if it is ready for review; otherwise persist a kanban_comment handoff and continue. A diff or commit alone is " +
+	"kanban_request_review if it is ready for review. Otherwise persist a kanban_comment handoff and continue. A diff or commit alone is " +
 	"not completion evidence."
 
 // Sends a worker of the board back to hand its task in when it is about to end a turn of its own session with the task's run still open,
@@ -49,13 +49,13 @@ func (r registrant) Hold(ctx context.Context, env *tools.Env, ending tools.Endin
 	store, err := r.boards.Open(attempt.Board)
 	if err != nil {
 		log.Debug().Str("board", attempt.Board).Err(err).
-			Msg("The board of a worker could not be opened to see whether it handed its task in")
+			Msg("A worker's board could not be opened to check for a handoff")
 		return ""
 	}
 	run, open, err := store.Current(ctx, attempt.Task, attempt.Run)
 	if err != nil {
 		log.Debug().Str("board", attempt.Board).Str("task", attempt.Task).Int64("run", attempt.Run).Err(err).
-			Msg("The run of a worker could not be read to see whether it handed its task in")
+			Msg("A worker's run could not be read to check for a handoff")
 		return ""
 	}
 	// A session other than the one the run is bound to holds no turn of the worker, whatever its context carries
@@ -63,7 +63,7 @@ func (r registrant) Hold(ctx context.Context, env *tools.Env, ending tools.Endin
 		return ""
 	}
 	log.Info().Str("board", attempt.Board).Str("task", attempt.Task).Int("attempt", ending.Attempt+1).
-		Msg("A worker of the board was sent back to hand its task in")
+		Msg("A board worker was sent back to finish its handoff")
 	return fmt.Sprintf(handIn, attempt.Task)
 }
 
@@ -87,7 +87,7 @@ func (registrant) Remind(ctx context.Context, env *tools.Env, used, limit int) s
 }
 
 // A worker of the board is given the notice of steps running low at nine tenths of its steps while its profile sets no point of its own,
-// as nobody is there to tell it to save what it did; no other session is spoken for
+// as nobody is there to tell it to save what it did. No other session is spoken for
 func (registrant) Warns(ctx context.Context, env *tools.Env) float64 {
 	if !completes(ctx, env) {
 		return 0
@@ -100,7 +100,7 @@ func (registrant) Warns(ctx context.Context, env *tools.Env) float64 {
 func (r registrant) show(ctx context.Context, c *call) (string, error) {
 	id, ok := c.target()
 	if !ok {
-		return tools.JSON(ordered{{"current_task", nil}, {"hint", "This session has no task of its own to show. Call kanban_list to see " +
+		return tools.JSON(ordered{{"current_task", nil}, {"hint", "This session has no default task to show. Call kanban_list to see " +
 			"task ids, then kanban_show(task_id=<id>)."}}), nil
 	}
 	store, err := r.store(c)
@@ -205,7 +205,7 @@ func ids(tasks []board.Task) []string {
 	return out
 }
 
-// Marks the task done with its handoff, the files it declares kept as attachments; the attachments the task has then
+// Marks the task done with its handoff, the files it declares kept as attachments. The attachments the task has then
 func (r registrant) complete(ctx context.Context, c *call) (string, error) {
 	id, err := c.task(noTask)
 	if err != nil {
@@ -262,13 +262,13 @@ func (r registrant) complete(ctx context.Context, c *call) (string, error) {
 	// The task is done whatever a read of its files says now, so the copies the completion made stand for them when the read fails
 	kept, err := store.Attachments(ctx, id)
 	if err != nil {
-		log.Debug().Str("board", store.Slug()).Str("task", id).Err(err).Msg("The attachments of a completed task could not be read")
+		log.Debug().Str("board", store.Slug()).Str("task", id).Err(err).Msg("A completed task's attachments could not be read")
 		kept = made
 	}
 	return succeeded(field{"task_id", id}, field{"run_id", number(newest(ctx, store, landed))}, field{"attachments", files(kept)}), nil
 }
 
-// What a completion the board refused is told, each kind of refusal in words of its own, a task not on the board said so; any other
+// What a completion the board refused is told, each kind of refusal in words of its own, a task not on the board said so. Any other
 // error as it is
 func completion(id string, err error) error {
 	refusal, ok := errors.AsType[*board.Refusal](err)
@@ -299,7 +299,7 @@ func completion(id string, err error) error {
 	return refused(fmt.Sprintf("could not complete %s: %s", id, refusal.Message))
 }
 
-// Stops work on the task for the reason given, routed by the kind of wait; a goal task waits only on a parent or on a person
+// Stops work on the task for the reason given, routed by the kind of wait. A goal task waits only on a parent or on a person
 func (r registrant) block(ctx context.Context, c *call) (string, error) {
 	id, err := c.task(noTask)
 	if err != nil {
@@ -314,7 +314,7 @@ func (r registrant) block(ctx context.Context, c *call) (string, error) {
 	}
 	reason := c.kept("reason")
 	if reason == "" {
-		return "", refused("reason is required — explain what input you need")
+		return "", refused("reason is required: explain what input you need")
 	}
 	kind := strings.ToLower(c.text("kind"))
 	if kind != "" && !slices.Contains(blockKinds, kind) {
@@ -330,7 +330,7 @@ func (r registrant) block(ctx context.Context, c *call) (string, error) {
 	}
 	if task.Goal && kind != board.Dependency && kind != board.NeedsInput {
 		return "", refused(fmt.Sprintf("goal_mode tasks can only block with kind in dependency, needs_input (got %s). If the task is "+
-			"actually finished or cannot proceed for another reason, call kanban_complete instead — the completion judge will evaluate it.",
+			"actually finished or cannot proceed for another reason, call kanban_complete instead. The completion judge will evaluate it.",
 			cmp.Or(kind, "nothing")))
 	}
 	landed, err := store.Block(ctx, id, board.Blocking{Run: run, Reason: reason, Kind: kind, Actor: c.actor})
@@ -393,7 +393,7 @@ func (r registrant) schedule(ctx context.Context, c *call) (string, error) {
 // Ways a time of day the until argument names may be written without its zone, read in the zone of this computer
 var moments = []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02 15:04", "2006-01-02"}
 
-// Time the until argument names, which must be still to come; zero when it is left out
+// Time the until argument names, which must be still to come. Zero when it is left out
 func (c *call) until() (time.Time, error) {
 	text := c.text("until")
 	if text == "" {
@@ -412,7 +412,7 @@ func (c *call) until() (time.Time, error) {
 	return at, nil
 }
 
-// Time the text names: an RFC 3339 time, one with no zone read in the zone of this computer, or a length from now; false for none
+// Time the text names: an RFC 3339 time, one with no zone read in the zone of this computer, or a length from now. false for none
 func when(text string) (time.Time, bool) {
 	if at, err := time.Parse(time.RFC3339, text); err == nil {
 		return at, true
@@ -443,7 +443,7 @@ func (r registrant) review(ctx context.Context, c *call) (string, error) {
 	}
 	summary := c.kept("summary")
 	if summary == "" {
-		return "", refused("summary is required — describe what was implemented and how it was verified so the reviewer has context")
+		return "", refused("summary is required: describe what was implemented and how it was verified so the reviewer has context")
 	}
 	metadata, err := c.metadata(true)
 	if err != nil {
@@ -510,7 +510,7 @@ func (r registrant) changes(ctx context.Context, c *call) (string, error) {
 	}
 	reason := c.kept("reason")
 	if reason == "" {
-		return "", refused("reason is required — describe the changes needed")
+		return "", refused("reason is required: describe the changes needed")
 	}
 	store, err := r.store(c)
 	if err != nil {
@@ -523,7 +523,7 @@ func (r registrant) changes(ctx context.Context, c *call) (string, error) {
 	return moved(ctx, store, landed, field{"implementer", strs.Nullable(implementer)}), nil
 }
 
-// Notes that the work on the task goes on, with an event of the board that carries the note; a task a worker runs now only from the
+// Notes that the work on the task goes on, with an event of the board that carries the note. A task a worker runs now only from the
 // session of its run
 func (r registrant) heartbeat(ctx context.Context, c *call) (string, error) {
 	id, err := c.task(noTask)
@@ -551,8 +551,8 @@ func (r registrant) heartbeat(ctx context.Context, c *call) (string, error) {
 				return "", err
 			}
 			if held.Session == "" || held.Session != c.SessionID {
-				return "", refused(fmt.Sprintf("could not heartbeat %s: a worker is running it now, and only that worker tells the board "+
-					"its work goes on", id))
+				return "", refused(fmt.Sprintf("could not heartbeat %s: a worker is running it now, and only that worker can send "+
+					"its heartbeat", id))
 			}
 			run = task.Run
 		}

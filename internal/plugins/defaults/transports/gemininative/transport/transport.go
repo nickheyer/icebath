@@ -183,7 +183,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 
 // Tier a streamed answer was served at: the one the x-gemini-service-tier header names, which says standard where priority's overflow went
 // to the usual tier ("monitor the x-gemini-service-tier header ... to detect downgrades", aistudio.google.com/docs/priority-inference);
-// else the one asked, since the flex tier is never left for another by Google's side; empty for the usual tier
+// otherwise the one asked, since the flex tier is never left for another by Google's side. Empty for the usual tier
 func servedTier(asked string, header http.Header) string {
 	return cmp.Or(strings.ToLower(strings.TrimSpace(header.Get("x-gemini-service-tier"))), asked)
 }

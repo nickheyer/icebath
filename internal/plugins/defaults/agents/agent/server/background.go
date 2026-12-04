@@ -75,7 +75,7 @@ func (a *Agent) backgrounded(run *runs.Run, chat, shown string) {
 	var text string
 	switch {
 	case reply.Waiting:
-		text = "It stopped to ask something nobody was there to answer. Open its session to answer it and go on."
+		text = "It stopped to ask a question while nobody was available. Open its session to answer and continue."
 	case run.State == runs.Done:
 		text = cmp.Or(strings.TrimSpace(reply.Text), "It ended without an answer.")
 	default:

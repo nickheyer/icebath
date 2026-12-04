@@ -31,7 +31,7 @@ func (a *App) layoutKey() string {
 func (a *App) windows() *wm.Layout {
 	kept, err := fsx.ReadJSON[map[string]wm.Layout](a.layoutsPath())
 	if err != nil {
-		log.Warn().Err(err).Msg("The windows of the last run could not be read")
+		log.Warn().Err(err).Msg("Windows from the last run could not be read")
 		return nil
 	}
 	layout, ok := kept[a.layoutKey()]
@@ -41,7 +41,7 @@ func (a *App) windows() *wm.Layout {
 	return &layout
 }
 
-// Saves the layout under this terminal's key, leaving the others; called on every change and at quit
+// Saves the layout under this terminal's key, leaving the others. Called on every change and at quit
 func (a *App) keepWindows(layout wm.Layout) {
 	err := fsx.UpdateJSON(a.layoutsPath(), 0o600, func(kept *map[string]wm.Layout) error {
 		if *kept == nil {
@@ -51,7 +51,7 @@ func (a *App) keepWindows(layout wm.Layout) {
 		return nil
 	})
 	if err != nil {
-		log.Warn().Err(err).Msg("The windows of the app were not kept for the next start")
+		log.Warn().Err(err).Msg("Open windows were not saved for the next start")
 	}
 }
 

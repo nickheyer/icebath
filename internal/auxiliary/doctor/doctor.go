@@ -38,8 +38,8 @@ func (c checks) speeds(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 		case word == "":
 			continue
 		case err != nil || tier != "" && !provider.StaticTier(tier):
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Speed of " + strs.Lower(task.Title) + " is " + word + ", which is no " +
-				"speed icebath knows, so its calls go at normal speed", Key: "speed:" + task.Name,
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: strs.Capital(task.Title) + " speed is " + word + ", which is not " +
+				"a known speed, so its calls run at normal speed", Key: "speed:" + task.Name,
 				Fix: "Pick Normal, Slow, Fast or Ultrafast for Speed of " + strs.Lower(task.Title) + " under Helper models in /settings."})
 			continue
 		case tier == "":
@@ -58,7 +58,7 @@ func (c checks) speeds(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 }
 
 // The model and where the task's calls go when they lack the tier there, as its settings hold them and its calls name them: a provider of
-// the profile with its model, the profile's own model for a job run as a session that names none; false where the model has the tier, or
+// the profile with its model, the profile's own model for a job run as a session that names none. false where the model has the tier, or
 // the route is picked at each call, the session's model first
 func (c checks) untiered(cfg *config.Config, task auxiliary.Task, word, tier string) (string, string, bool) {
 	model := strings.TrimSpace(cfg.GetString(task.Key(auxiliaryconfig.Model)))
@@ -75,7 +75,7 @@ func (c checks) untiered(cfg *config.Config, task auxiliary.Task, word, tier str
 	return c.providers.Untiered(cfg, name, model, word)
 }
 
-// Side jobs whose settings name a provider the profile does not have, which then run on the main model; the setting is cleared on repair,
+// Side jobs whose settings name a provider the profile does not have, which then run on the main model. The setting is cleared on repair,
 // so they do so by choice
 func (c checks) tasks(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
@@ -85,7 +85,7 @@ func (c checks) tasks(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 			continue
 		}
 		key := task.Key(auxiliaryconfig.Provider)
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: task.Title + " names the provider " + held.Missing + ", which the profile does " +
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: task.Title + " uses the provider " + held.Missing + ", which the profile does " +
 			"not have", Detail: "it runs on the main model", Key: "missing:" + task.Name,
 			Fix: "Pick a provider for " + strs.Lower(task.Title) + " under Helper models in /settings, or add " + held.Missing + " in /providers.",
 			Repair: func(context.Context) (string, error) {

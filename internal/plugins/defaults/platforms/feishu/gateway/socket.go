@@ -45,7 +45,7 @@ const maxPost = 4 << 20
 var refused = map[int]string{
 	403:        "the app may not open a connection. Turn on receiving events through a long connection in the developer console",
 	514:        "the platform does not take the app's id and secret",
-	1000040350: "the app has as many connections open as it may. Stop the other program that uses this app",
+	1000040350: "the app reached its connection limit. Stop the other program that uses this app",
 }
 
 // One frame of the socket, as the platform's own wire format lays it out
@@ -191,10 +191,10 @@ func (b *bot) dial(ctx context.Context) (*websocket.Conn, socketSettings, error)
 		return nil, socketSettings{}, fmt.Errorf("Feishu can't be asked for a connection: %w. It is asked again after a wait.", err)
 	}
 	if why, ok := refused[answer.Code]; ok {
-		return nil, socketSettings{}, &wire.Fatal{Err: fmt.Errorf("Feishu gave no connection: %s.", why)}
+		return nil, socketSettings{}, &wire.Fatal{Err: fmt.Errorf("Feishu refused the connection: %s.", why)}
 	}
 	if answer.Code != 0 || answer.Data.URL == "" {
-		return nil, socketSettings{}, fmt.Errorf("Feishu gave no connection: %s.", strs.Filled(answer.Message, strconv.Itoa(answer.Code)))
+		return nil, socketSettings{}, fmt.Errorf("Feishu refused the connection: %s.", strs.Filled(answer.Message, strconv.Itoa(answer.Code)))
 	}
 	conn, err := wire.Dial(ctx, b.link.Env(), answer.Data.URL, nil)
 	if err != nil {
@@ -355,7 +355,7 @@ func assemble(waiting map[string]*pieces, f frame) ([]byte, bool) {
 // proves whose it is, and answered with what the kind of post waits for. A bot that hears over the connection it keeps open takes none
 func (b *bot) Posted(w http.ResponseWriter, r *http.Request) {
 	if !b.hooked {
-		http.Error(w, "This bot hears over a connection of its own and takes no posts.", http.StatusNotFound)
+		http.Error(w, "This bot uses its own connection and does not accept posts.", http.StatusNotFound)
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxPost))
@@ -390,7 +390,7 @@ func (b *bot) Posted(w http.ResponseWriter, r *http.Request) {
 		} `json:"header"`
 	}
 	if json.Unmarshal(body, &post) != nil {
-		http.Error(w, "That is no post of Feishu's.", http.StatusBadRequest)
+		http.Error(w, "That is not a Feishu post.", http.StatusBadRequest)
 		return
 	}
 	// A post proves whose it is by being encrypted with the app's key, or by the word it carries

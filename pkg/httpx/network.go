@@ -86,7 +86,7 @@ type authorities struct {
 const rootsLook = time.Second
 
 // Versions of the files of certificates and of each folder and every file in it, so a certificate rewritten in place in a folder, which
-// moves no time of the folder, is read again; and whether every one was settled
+// moves no time of the folder, is read again. And whether every one was settled
 func certificateVersions(files, dirs []string) (string, bool) {
 	var b strings.Builder
 	all := true
@@ -170,7 +170,7 @@ func Roots(env Env) *x509.CertPool {
 func trust(pool *x509.CertPool, path string) {
 	data, err := os.ReadFile(path)
 	if err == nil && !pool.AppendCertsFromPEM(data) {
-		err = fmt.Errorf("it holds no PEM certificate")
+		err = fmt.Errorf("it has no PEM certificate")
 	}
 	if err != nil {
 		log.Warn().Str("file", path).Err(err).
@@ -188,7 +188,7 @@ func system() *x509.CertPool {
 }
 
 // Pool of the authorities the environment trusts that a caller adds its own to, such as the certificate a provider's settings name: a
-// copy of Roots, else of the system's
+// copy of Roots, otherwise of the system's
 func Pool(env Env) *x509.CertPool {
 	if pool := Roots(env); pool != nil {
 		return pool.Clone()

@@ -12,7 +12,7 @@ import (
 
 // A Python set the scripts of a skill run on, as it stands on this computer
 type PythonSet struct {
-	// Name the skill gives it, which installing it takes, and what a person calls it
+	// Name the skill gives it, which installing it takes, and what a user calls it
 	Name, Title string
 	// Its interpreter, empty while it is not installed
 	Python string
@@ -20,7 +20,7 @@ type PythonSet struct {
 	Unsupported string
 }
 
-// The Python set a dependency of a skill names, read without installing anything; false for one naming a program or nothing icebath
+// The Python set a dependency of a skill names, read without installing anything. false for one naming a program or nothing icebath
 // declares
 func (s *Scope) pythonSet(dep string) (PythonSet, bool) {
 	pm := s.registry.shared().packages
@@ -79,7 +79,7 @@ func pythonSets(fm Frontmatter, find func(dep string) (PythonSet, bool)) []Pytho
 // Provides what a skill declares it needs where its commands run, answering the interpreter of the first Python set ready, which
 // ${ICEBATH_PYTHON} becomes, and a note naming what could not be had and how to get it, empty when all is there. On this machine the
 // programs of the package manager and the Python sets are installed when missing and the profile lets features download what they need,
-// and any other program is looked for on the search path of the skill's commands; a remote backend can use nothing of this machine, so
+// and any other program is looked for on the search path of the skill's commands. A remote backend can use nothing of this machine, so
 // the note says to set them up there
 func (s *Scope) provide(ctx context.Context, fm Frontmatter, skill string) (string, string) {
 	pm := s.registry.shared().packages
@@ -144,8 +144,8 @@ func (s *Scope) provide(ctx context.Context, fm Frontmatter, skill string) (stri
 	}
 	if s.Remote != "" {
 		if len(sets) > 0 {
-			notes = append(notes, "Its scripts need "+strs.And(sets)+", which icebath keeps on this computer, out of reach of the commands "+
-				s.Remote+" runs. Set up what they need inside "+s.Remote+" as the skill says.")
+			notes = append(notes, "Its scripts need "+strs.And(sets)+", which icebath installs on this computer, where commands run in "+
+				s.Remote+" can't reach it. Follow the skill's instructions to set them up inside "+s.Remote+".")
 		}
 		if len(programs) > 0 {
 			notes = append(notes, "Commands run on "+s.Remote+", so "+strs.And(programs)+" must be installed there.")
@@ -162,7 +162,7 @@ func cause(err error) string {
 	return strs.Full(err.Error())
 }
 
-// What the person can do about a failed install, as a sentence after its cause, for a program no page offers to install: empty when the
+// What the user can do about a failed install, as a sentence after its cause, for a program no page offers to install: empty when the
 // failure says nothing they can act on
 func remedy(err error) string {
 	if ie, ok := errors.AsType[*packages.InstallError](err); ok {

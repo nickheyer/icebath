@@ -24,13 +24,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the person is told once a write of a skill waits for them, the same each time so it is told once while it waits to be shown
-const waitingNotice = "Changes to skills wait for your approval. Review them with /skills pending, or on the Waiting page of /skills."
+// What the user is told once a write of a skill waits for them, the same each time so it is told once while it waits to be shown
+const waitingNotice = "Skill changes are waiting for your approval. Review them with /skills pending, or on the Waiting page in /skills."
 
 // Error of a held write that is no longer waiting: applied, refused or expired
 var ErrNotWaiting = pending.ErrGone
 
-// The queue of the profile's skill writes held for the person's approval
+// The queue of the profile's skill writes held for the user's approval
 func (s *Scope) Queue() pending.Queue {
 	return pending.Of(s.Home(), pending.Skills)
 }
@@ -39,7 +39,7 @@ func (s *Scope) Queue() pending.Queue {
 type Waiting struct {
 	pending.Record
 	Ops []Op
-	// Unified diff of what the write would change, each operation against what those before it left; why it can't be read where it can't
+	// Unified diff of what the write would change, each operation against what those before it left. Why it can't be read where it can't
 	Diff string
 }
 
@@ -86,7 +86,7 @@ func payloadOf(ops []Op) (json.RawMessage, string, string, error) {
 	return data, action, strings.Join(names, ","), err
 }
 
-// Holds the operations for the person's approval, answering the tool what became of them, and tells the person once that something waits
+// Holds the operations for the user's approval, answering the tool what became of them, and tells the user once that something waits
 func (s *Scope) stage(ctx context.Context, ops []Op, summary, reason string) Result {
 	payload, action, target, err := payloadOf(ops)
 	if err != nil {
@@ -112,9 +112,9 @@ func (s *Scope) stage(ctx context.Context, ops []Op, summary, reason string) Res
 			"with /skills pending."}
 }
 
-// What becomes of a write that may need the person's approval: nil to go ahead, else what the tool answers, a refusal or the write held
-// for approval. A person's own write needs none; a review or the curator holds its writes, as nobody it runs for watches it; the agent
-// asks the person, and holds the write where nobody can be asked or nobody answered
+// What becomes of a write that may need the user's approval: nil to go ahead, otherwise what the tool answers, a refusal or the write held
+// for approval. A user's own write needs none. A review or the curator holds its writes, as nobody it runs for watches it. The agent
+// asks the user, and holds the write where nobody can be asked or nobody answered
 func (s *Scope) approve(ctx context.Context, gist string, ops []Op) Result {
 	if !s.Config.GetBool(skillsconfig.WriteApproval) || actor(ctx) == ActorUser {
 		return nil
@@ -152,7 +152,7 @@ func (s *Scope) expire(ctx context.Context) {
 	}
 }
 
-// The skill writes of the profile waiting for approval, oldest first, each with what it would change; those held longer than the settings
+// The skill writes of the profile waiting for approval, oldest first, each with what it would change. Those held longer than the settings
 // keep them are dropped first. A person reading them marks the queue looked at, which Doctor reads
 func (s *Scope) Waiting(ctx context.Context, looked bool) ([]Waiting, error) {
 	s.expire(ctx)
@@ -193,7 +193,7 @@ func (s *Scope) fileOf(name, file string) string {
 	return string(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
 }
 
-// File of its skill an operation writes: SKILL.md for a whole skill, else the supporting file it names
+// File of its skill an operation writes: SKILL.md for a whole skill, otherwise the supporting file it names
 func fileOfOp(op Op) string {
 	if op.Action == "create" || op.Action == "edit" || op.Action == "patch" && set(op.Content) || !set(op.FilePath) {
 		return "SKILL.md"
@@ -201,8 +201,8 @@ func fileOfOp(op Op) string {
 	return path.Clean(strings.TrimLeft(*op.FilePath, "/"))
 }
 
-// What the operations would change, alpha's diff: each operation against what the ones before it in the write left of its file, else the
-// file as it is now; a removal and a deletion said in words, a patch that would not apply said so
+// What the operations would change, alpha's diff: each operation against what the ones before it in the write left of its file, otherwise
+// the file as it is now. A removal and a deletion said in words, a patch that would not apply said so
 func (s *Scope) diffOf(ops []Op) string {
 	left := map[[2]string]*string{}
 	base := func(name, file string) string {
@@ -244,7 +244,7 @@ func (s *Scope) diffOf(ops []Op) string {
 		}
 		if said == "" {
 			if said = diff.Files(before, after, op.Name+"/"+file); said == "" {
-				said = "The text stays as it is."
+				said = "The text is unchanged."
 			}
 			kept := after
 			left[key] = &kept
@@ -259,7 +259,7 @@ func (s *Scope) diffOf(ops []Op) string {
 
 // Applies the held write of the id through the one write path, its guard scan and the change log, as its origin made it: the writes to the
 // same skills held before it first, oldest first. Where one of them can't be applied, as a skill changed since, it and every later write to
-// those skills are refused together, the reason said. What was applied, as a sentence a person reads
+// those skills are refused together, the reason said. What was applied, as a sentence a user reads
 func (s *Scope) Allow(ctx context.Context, id string) (string, error) {
 	s.expire(ctx)
 	q := s.Queue()
@@ -324,7 +324,7 @@ func (s *Scope) Refuse(ctx context.Context, id string) error {
 	return s.Queue().Discard(ctx, id)
 }
 
-// Operations of a write as a person writes them in JSON: a list of skill_manage operations, or one alone
+// Operations of a write as a user writes them in JSON: a list of skill_manage operations, or one alone
 func ReadOps(text string) ([]Op, error) {
 	var ops []Op
 	if err := json.Unmarshal([]byte(text), &ops); err == nil {
@@ -337,7 +337,7 @@ func ReadOps(text string) ([]Op, error) {
 	return []Op{op}, nil
 }
 
-// Puts the operations a person changed in place of the held write's, checked as skill_manage checks them, its summary said again
+// Puts the operations a user changed in place of the held write's, checked as skill_manage checks them, its summary said again
 func (s *Scope) Revise(ctx context.Context, id string, ops []Op) (pending.Record, error) {
 	if len(ops) == 0 {
 		return pending.Record{}, errors.New("A write needs at least one operation.")

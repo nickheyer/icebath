@@ -73,14 +73,14 @@ func (p *cpuProfile) run(ctx context.Context) {
 	}
 }
 
-// Ends the part being taken, adds it to the file and starts the next part when asked; whether profiling goes on
+// Ends the part being taken, adds it to the file and starts the next part when asked. Whether profiling goes on
 func (p *cpuProfile) rotate(again bool) bool {
 	pprof.StopCPUProfile()
 	part := bytes.Clone(p.part.Bytes())
 	p.part.Reset()
 	if again {
 		if err := pprof.StartCPUProfile(&p.part); err != nil {
-			log.Warn().Err(err).Msg("The CPU profile could not go on")
+			log.Warn().Err(err).Msg("The CPU profile could not continue")
 			again = false
 		}
 	}
@@ -94,7 +94,7 @@ func (p *cpuProfile) rotate(again bool) bool {
 	return again
 }
 
-// Adds a finished part to the profile and writes the file anew with all of it
+// Adds a finished part to the profile and writes the file again with all of it
 func (p *cpuProfile) fold(part []byte) error {
 	if err := p.merged.add(part); err != nil {
 		return err

@@ -52,7 +52,7 @@ var (
 		"uvx": {"--python", "-p", "--with", "--index-url", "--extra-index-url", "-i"}, "pipx": {"--python", "--pip-args", "--index-url", "-i"}}
 )
 
-// Package a launch of npx, uvx or pipx runs: the value of the launcher's package option, else the first argument that is no option or
+// Package a launch of npx, uvx or pipx runs: the value of the launcher's package option, otherwise the first argument that is no option or
 // its value, pipx's subcommand left out
 func Launched(command string, args []string) string {
 	launcher := strings.ToLower(filepath.Base(strings.ReplaceAll(command, `\`, "/")))
@@ -100,7 +100,7 @@ func Launch(ctx context.Context, cfg *config.Config, command string, args []stri
 }
 
 // Name and version of a package as a launcher or an installer of the ecosystem writes it: name@version for npm, name[extras]==version for
-// PyPI; the version empty unless it names one release
+// PyPI. The version empty unless it names one release
 func Parse(ecosystem, token string) (string, string) {
 	name, version := token, ""
 	switch {
@@ -186,7 +186,7 @@ func store(path, key string, value answer, now float64) {
 }
 
 // Message refusing a package of the ecosystem, npm or PyPI, written as a launcher or installer writes it, when OSV lists malware
-// advisories for it; empty when it is clean or could not be checked, the check never standing in the way of a package it cannot reach
+// advisories for it. Empty when it is clean or could not be checked, the check never standing in the way of a package it cannot reach
 func Check(ctx context.Context, cfg *config.Config, ecosystem, token string) string {
 	name, version := Parse(ecosystem, token)
 	if name == "" {

@@ -24,10 +24,10 @@ import (
 )
 
 // Lock of a tree icebath made: by the process using it, named by its record where it has one, or kept for the session working in it.
-// A db= folder is the icebath whose sessions say whether the tree is still worked in; an at= folder only holds the record of the process
+// A db= folder is the icebath whose sessions say whether the tree is still worked in. An at= folder only holds the record of the process
 var icebathLock = regexp.MustCompile(`(?s)^icebath (?:pid=(\d+)(?: process=(\S+))?|session=\S+)(?: (db|at)=(.+))?$`)
 
-// Lock reason of a tree the process of the pid uses; a launch's tree names the folder whose sessions keep it after the process ends
+// Lock reason of a tree the process of the pid uses. A launch's tree names the folder whose sessions keep it after the process ends
 func (w *Worktrees) pidLock(pid int, launch bool) string {
 	reason, kind := fmt.Sprintf("icebath pid=%d", pid), "at"
 	if launch {
@@ -42,7 +42,7 @@ func (w *Worktrees) pidLock(pid int, launch bool) string {
 	return reason
 }
 
-// Key of the record of the icebath process of the pid on this computer, among the processes of the settings folder; empty for none
+// Key of the record of the icebath process of the pid on this computer, among the processes of the settings folder. Empty for none
 func (w *Worktrees) processOf(pid int) string {
 	if self := w.sessions.Self(); self != nil && pid == os.Getpid() {
 		return self.Key()
@@ -163,7 +163,7 @@ func (w *Worktrees) lockState(ctx context.Context, repo, tree string, timeout ti
 }
 
 // Sessions of the store whose folder is the tree or lies under it, by the tree as given and as its links resolve, each once in the order
-// first listed; none read for its preview, which none of the callers looks at
+// first listed. None read for its preview, which none of the callers looks at
 func (w *Worktrees) inside(ctx context.Context, tree string) ([]*sessionsv1.Session, error) {
 	store, err := w.sessions.Current()
 	if err != nil {
@@ -196,7 +196,7 @@ func (w *Worktrees) inside(ctx context.Context, tree string) ([]*sessionsv1.Sess
 func (w *Worktrees) retained(ctx context.Context, tree string, pendingOnly bool) bool {
 	found, err := w.inside(ctx, tree)
 	if err != nil {
-		log.Debug().Err(err).Msg("retained worktree session check failed; keeping tree")
+		log.Debug().Err(err).Msg("retained worktree session check failed, keeping tree")
 		return true
 	}
 	store, err := w.sessions.Current()
@@ -216,13 +216,13 @@ func (w *Worktrees) retained(ctx context.Context, tree string, pendingOnly bool)
 }
 
 // Why the tree is still worked in: a session there that another process runs, one in the middle of a turn, one a messaging chat, a
-// schedule or an agent keeps going, the store unreadable, or what a feature that works in trees says; empty when nothing serves it. A
+// schedule or an agent keeps going, the store unreadable, or what a feature that works in trees says. Empty when nothing serves it. A
 // session of the app or the command line this process leaves idle as it ends is no reason
 func (w *Worktrees) served(tree string) string {
 	ctx := context.Background()
 	found, err := w.inside(ctx, tree)
 	if err != nil {
-		log.Debug().Err(err).Msg("retained worktree serve check failed; keeping tree")
+		log.Debug().Err(err).Msg("retained worktree serve check failed, keeping tree")
 		return "unreadable"
 	}
 	for _, session := range found {
@@ -307,7 +307,7 @@ func pids(found []int) string {
 }
 
 // Latest time anything happened in the tree: its HEAD and that log moved, a changed or new file was written, or the folder of a deleted
-// one changed; now when git can't tell
+// one changed. Now when git can't tell
 func lastActivity(tree string) time.Time {
 	ctx := context.Background()
 	env := repoEnv(ctx, tree)
@@ -359,7 +359,7 @@ func lastActivity(tree string) time.Time {
 	return newest
 }
 
-// Why the tree must not be removed now: a process working in it, or a change at or after the time; empty while it sits idle
+// Why the tree must not be removed now: a process working in it, or a change at or after the time. Empty while it sits idle
 func inUseSince(tree string, since time.Time, exclude ...int) string {
 	if found := Live([]string{tree}, exclude...)[tree]; len(found) > 0 {
 		return "it is in use by process " + pids(found)

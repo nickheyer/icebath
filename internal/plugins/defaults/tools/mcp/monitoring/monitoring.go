@@ -15,7 +15,7 @@ type measures struct {
 }
 
 // What the MCP servers measure of themselves: the servers of each profile by how they stand, and the tools those connected give. A server's
-// name is a person's word, so it is never a label
+// name is a user's word, so it is never a label
 func Register(registry *monitoring.Registry, cfg *config.Config, manager *tools.Manager) {
 	registry.Register(measures{config: cfg, manager: manager})
 }
@@ -45,7 +45,7 @@ func (m measures) standing(ctx context.Context) map[string]map[string]int {
 func (m measures) Metrics() []monitoring.Metric {
 	profiled := monitoring.Label{Name: "profile", Opaque: true}
 	return []monitoring.Metric{
-		{Name: "icebath.mcp.servers", About: "MCP servers of each profile by how they stand", Unit: "{server}", Kind: monitoring.Gauge,
+		{Name: "icebath.mcp.servers", About: "MCP servers per profile, by status", Unit: "{server}", Kind: monitoring.Gauge,
 			Labels: []monitoring.Label{profiled, {Name: "state"}}, Read: func(ctx context.Context) []monitoring.Point {
 				var out []monitoring.Point
 				for name, counts := range m.standing(ctx) {
@@ -57,7 +57,7 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.mcp.tools", About: "Tools the connected MCP servers of each profile give", Unit: "{tool}", Kind: monitoring.Gauge,
+		{Name: "icebath.mcp.tools", About: "Tools from connected MCP servers, per profile", Unit: "{tool}", Kind: monitoring.Gauge,
 			Labels: []monitoring.Label{profiled}, Read: func(ctx context.Context) []monitoring.Point {
 				var out []monitoring.Point
 				for name, counts := range m.standing(ctx) {
@@ -65,7 +65,7 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.mcp.events.subscriptions", About: "Subscriptions to events of MCP servers of each profile by how they stand",
+		{Name: "icebath.mcp.events.subscriptions", About: "MCP server event subscriptions per profile, by status",
 			Unit: "{subscription}", Kind: monitoring.Gauge, Labels: []monitoring.Label{profiled, {Name: "state", Values: subscriptionStates}},
 			Read: func(ctx context.Context) []monitoring.Point {
 				var out []monitoring.Point
@@ -78,7 +78,7 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.mcp.events.deliveries", About: "Occurrences MCP servers delivered to the subscriptions of each profile, kept across restarts",
+		{Name: "icebath.mcp.events.deliveries", About: "Events delivered by MCP servers to each profile's subscriptions, kept across restarts",
 			Unit: "{delivery}", Kind: monitoring.Gauge, Labels: []monitoring.Label{profiled}, Read: func(ctx context.Context) []monitoring.Point {
 				var out []monitoring.Point
 				for name, counts := range m.subscribed(ctx) {

@@ -42,8 +42,8 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "pm",
 		GroupID: cli.GroupApp,
 		Short:   "Install and repair the programs icebath downloads",
-		Long: "icebath downloads some programs its features need, such as Python, Node and Chromium, and keeps them in one place every profile " +
-			"of this computer shares. These commands do what Programs does in the app.",
+		Long: "icebath downloads programs that its features need, such as Python, Node and Chromium, and stores them in one place shared by every " +
+			"profile on this computer. These commands match the Programs page in the app.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
@@ -159,8 +159,8 @@ func follow(p printer, receive func() (*packagesv1.Event, error)) (bool, string,
 	}
 }
 
-// Runs a streamed job with its output on standard output, ending with status 1 when it did not do all it was asked; a failure it did not say
-// goes to standard error
+// Runs a streamed job with its output on standard output, ending with status 1 when it did not do all it was asked. A failure it did not
+// say goes to standard error
 func streamed[S interface {
 	Receive() (*packagesv1.Event, error)
 	Close() error
@@ -205,7 +205,7 @@ func (console) status(string) {}
 func (console) clear() {}
 
 // Installs programs for a profile as Programs does, for a feature's own command, each line of the install said on its console in its tone
-// as it comes; the error says why when they did not all install
+// as it comes. The error says why when they did not all install
 func Install(c *cli.Console, service packagesv1connect.PackageServiceClient, profile string, names ...string) error {
 	stream, err := service.Install(c.Context(), &packagesv1.InstallRequest{Profile: profile, Names: names})
 	if err != nil {
@@ -232,7 +232,7 @@ func list(service packagesv1connect.PackageServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "List managed programs and their status",
-		Long:  "Lists every program icebath can install on this computer, under the feature that needs it, with how each stands.",
+		Long:  "Lists every program that icebath can install on this computer, grouped by feature, with its status.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			listed, err := service.List(cmd.Context(), &packagesv1.ListRequest{})
@@ -306,10 +306,9 @@ func update(service packagesv1connect.PackageServiceClient) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update [names...]",
 		Short: "Update programs to their latest versions",
-		Long: "Moves the programs you name to the newest versions upstream offers and installs them. A program made of Python packages moves " +
-			"to the newest packages it allows. With no names, update moves every program, installs again those built with older Python packages " +
-			"than icebath pins, and updates the Python and Node packages the features of the profile installed. --check says what would change " +
-			"and changes nothing.",
+		Long: "Updates the given programs to the newest upstream versions. A program built from Python packages gets the newest compatible " +
+			"packages. With no names, update covers every program, reinstalls programs built with older Python packages than icebath pins, " +
+			"and updates the Python and Node packages installed by the profile's features. --check reports the changes without making them.",
 		Example: "  icebath pm update --check\n  icebath pm update chromium",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if look {
@@ -421,7 +420,7 @@ func history(service packagesv1connect.PackageServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "history",
 		Short: "Show installation, check and update history",
-		Long:  "Prints what each past run of the profile did, newest first: each step, any warning or refusal, and how it ended.",
+		Long:  "Prints the profile's past runs, newest first: each step, any warning or refusal, and the result.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			response, err := service.History(cmd.Context(), &packagesv1.HistoryRequest{})

@@ -6,7 +6,7 @@ import "google/protobuf/timestamp.proto";
 
 service CodexAppService {
   // How the Codex app stands for the profile: the program and its release, the providers of the profile and which run on it, the app
-  // servers running for its sessions; the program is looked at only when asked
+  // servers running for its sessions. The program is looked at only when asked
   rpc Status(StatusRequest) returns (StatusResponse);
   // Has a provider of the profile run on the Codex app, or on its own request format again, for the profile or for one session
   rpc Use(UseRequest) returns (UseResponse);
@@ -14,7 +14,7 @@ service CodexAppService {
   rpc Install(InstallRequest) returns (InstallResponse);
   // What Codex's own sign-in signs in, read from Codex
   rpc Account(AccountRequest) returns (AccountResponse);
-  // Starts a sign-in of Codex's own, which the person finishes where the answer says
+  // Starts a sign-in of Codex's own, which the user finishes where the answer says
   rpc SignIn(SignInRequest) returns (SignInResponse);
   // Signs Codex's own sign-in out
   rpc SignOut(SignOutRequest) returns (SignOutResponse);
@@ -50,7 +50,7 @@ message StatusResponse {
 
 // A provider of the profile
 message Provider {
-  // Name in the profile, and the title a person knows it by
+  // Name in the profile, and the title a user knows it by
   string name = 1;
   string title = 2;
   // Its request format is the Codex app
@@ -129,7 +129,7 @@ message SignInRequest {
 }
 
 message SignInResponse {
-  // Where the person signs in, and the code they type there for a sign-in by code
+  // Where the user signs in, and the code they type there for a sign-in by code
   string url = 1;
   string code = 2;
 }

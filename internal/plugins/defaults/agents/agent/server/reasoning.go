@@ -20,7 +20,7 @@ type refusals struct {
 }
 
 // Effort a request sends once the route turned reasoning down: an effort refused leaves the route's default, off refused takes the weakest
-// effort where the route must reason, else its default
+// effort where the route must reason, otherwise its default
 func (f refusals) apply(effort string) string {
 	switch {
 	case f.effort && effort != "" && effort != "none":
@@ -43,7 +43,7 @@ func reasoningMandatory(err error) bool {
 		auxiliary.ReasoningRefused(err) || auxiliary.ReasoningRequired(err)
 }
 
-// Learns for the session what of its reasoning the route refused, so the request goes again without it, telling its windows; false when the
+// Learns for the session what of its reasoning the route refused, so the request goes again without it, telling its windows. false when the
 // failure is no such refusal or the session learned it already
 func (a *Agent) refuseReasoning(r *run, route provider.Route, err error) bool {
 	if !reasoningMandatory(err) {

@@ -35,7 +35,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		case float64:
 			return math.Abs(x), nil
 		}
-		return nil, fmt.Errorf("chat: abs of a %s", kind(v))
+		return nil, fmt.Errorf("chat: abs is not defined for a %s", kind(v))
 	case "attr":
 		return getattr(v, text(c.arg(0, "name", "")))
 	case "capitalize":
@@ -65,7 +65,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 	case "dictsort":
 		d, ok := v.(*Dict)
 		if !ok {
-			return nil, fmt.Errorf("chat: dictsort of a %s", kind(v))
+			return nil, fmt.Errorf("chat: dictsort is not defined for a %s", kind(v))
 		}
 		pairs := items(d)
 		byValue := text(c.arg(1, "by", "key")) == "value"
@@ -155,7 +155,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		case Undefined, nil:
 			return &List{}, nil
 		}
-		return nil, fmt.Errorf("chat: items of a %s", kind(v))
+		return nil, fmt.Errorf("chat: items is not defined for a %s", kind(v))
 	case "join":
 		var parts []string
 		attribute := c.arg(1, "attribute", nil)
@@ -602,7 +602,7 @@ func (r *renderer) builtins() map[string]any {
 				return nil, errors.New("chat: range takes one to three numbers")
 			}
 			if step == 0 {
-				return nil, errors.New("chat: range takes no step of zero")
+				return nil, errors.New("chat: the range step can't be zero")
 			}
 			out := &List{}
 			for i := start; step > 0 && i < stop || step < 0 && i > stop; i += step {

@@ -39,7 +39,7 @@ type convertError struct {
 
 func (e *convertError) Error() string { return e.message }
 
-// Compiled converter, compiled on first use with its native code cached under the user cache folder; a failed compile is tried
+// Compiled converter, compiled on first use with its native code cached under the user cache folder. A failed compile is tried
 // again by the next call
 func (r *Reader) module(ctx context.Context) (wazero.Runtime, wazero.CompiledModule, error) {
 	r.mu.Lock()

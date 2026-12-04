@@ -22,7 +22,7 @@ type landers struct {
 }
 
 // Skills of another agent's setup, brought in through the pipeline a skill from the hub goes through: set aside, scanned with the guard of
-// the hub as a skill of the community, then placed and recorded; one the scan finds risky patterns in comes only when the person takes it
+// the hub as a skill of the community, then placed and recorded. One the scan finds risky patterns in comes only when the user takes it
 func Register(registry *migrate.Registry, skillset *skills.Registry, h *hub.Hub) {
 	l := landers{skills: skillset, hub: h}
 	registry.Register(migrate.Landers{{Kind: migrate.Skill{}.Kind(), Plan: l.plan, Land: l.land, Undo: l.undo}})
@@ -38,7 +38,7 @@ func local(v migrate.Skill, named, source string) hub.Local {
 	return hub.Local{Name: named, Folder: v.Folder, Files: v.Files, Category: v.Category, Source: source}
 }
 
-// Program a skill comes from, as the lock and the audit name its source: the category it goes in, else imported
+// Program a skill comes from, as the lock and the audit name its source: the category it goes in, otherwise imported
 func source(v migrate.Skill) string {
 	if v.Category != "" {
 		return v.Category

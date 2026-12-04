@@ -323,7 +323,7 @@ func closeGracefully(conn *websocket.Conn, peerClosed bool) {
 	conn.Close()
 }
 
-// Why text is not UTF-8 and where, as a decoder words it; false for valid text
+// Why text is not UTF-8 and where, as a decoder words it. false for valid text
 func invalidUTF8(data []byte) (string, bool) {
 	for i := 0; i < len(data); {
 		r, size := utf8.DecodeRune(data[i:])
@@ -373,7 +373,7 @@ func utf8Failure(seq []byte) string {
 	return "invalid continuation byte"
 }
 
-// Live transcription through xAI's speech socket with interim results; none without XAI_API_KEY
+// Live transcription through xAI's speech socket with interim results. None without XAI_API_KEY
 func live(ctx context.Context, job *speech.Job, hints speech.Hints, partial func(string)) (speech.Live, error) {
 	key := job.Getenv(config.KeyEnv)
 	if key == "" {

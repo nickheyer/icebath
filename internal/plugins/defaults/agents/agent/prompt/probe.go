@@ -117,7 +117,7 @@ func (p *probe) line(ctx context.Context, env *prompt.Env, vars map[string]strin
 		p.late = true
 		p.mu.Unlock()
 		if first {
-			env.Notify("The check of your Python setup did not finish in time, so the agent starts without it.")
+			env.Notify("The Python setup check did not finish in time, so the agent starts without it.")
 		}
 	case <-ctx.Done():
 	}
@@ -157,7 +157,7 @@ func pythonVersion(vars map[string]string, program string) string {
 }
 
 // What is off about python3, python, pip and uv in the environment: a missing pip, pip bound to another Python, an externally managed
-// Python without uv; empty when nothing is
+// Python without uv. Empty when nothing is
 func toolchain(vars map[string]string) string {
 	python3, python := pythonVersion(vars, "python3"), pythonVersion(vars, "python")
 	pip := false

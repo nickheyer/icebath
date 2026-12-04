@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
-// A saved shortcut the keys of this app refuse, and why in a sentence a person reads
+// A saved shortcut the keys of this app refuse, and why in a sentence a user reads
 type Refused struct {
 	Action string
 	Chords []string
@@ -21,7 +21,7 @@ type Refused struct {
 
 // The keys of this app as the settings leave them: the kit's actions at their default keys with the saved shortcuts over them, the saved
 // shortcuts the keys refuse, and how many saved ones differ from their defaults. A saved shortcut of an action only a screen brings is not
-// judged here, as the screens are the window's; one that can't be read at all is the error
+// judged here, as the screens are the window's. One that can't be read at all is the error
 func Shortcuts(cfg *config.Config) (*keys.Map, []Refused, int, error) {
 	bound := keys.Default()
 	held := cfg.Get(appconfig.Keys)
@@ -74,7 +74,7 @@ func Shortcuts(cfg *config.Config) (*keys.Map, []Refused, int, error) {
 	return bound, refused, changed, nil
 }
 
-// Why the keys refused a shortcut, as a sentence a person reads
+// Why the keys refused a shortcut, as a sentence a user reads
 func refusal(err error) string {
 	why := strings.TrimSpace(strings.TrimPrefix(err.Error(), "keys: "))
 	if why == "" {

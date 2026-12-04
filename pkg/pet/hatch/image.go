@@ -129,7 +129,7 @@ func copyImage(img *image.NRGBA) *image.NRGBA {
 	return out
 }
 
-// Coordinate of a sample as Pillow takes it: minus one for one before the picture, else the whole part
+// Coordinate of a sample as Pillow takes it: minus one for one before the picture, otherwise the whole part
 func pilCoord(v float64) int {
 	if v < 0 {
 		return -1

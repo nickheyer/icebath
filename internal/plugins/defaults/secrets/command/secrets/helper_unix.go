@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Runs the helper through sh -c in a session of its own, killed with everything it started at the timeout; its stdout, false after
+// Runs the helper through sh -c in a session of its own, killed with everything it started at the timeout. Its stdout, false after
 // logging only how it failed, never what it printed
 func helper(ctx context.Context, command string, timeout time.Duration, env map[string]string) (string, bool) {
 	child := maps.Clone(env)

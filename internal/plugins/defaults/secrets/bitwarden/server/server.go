@@ -46,7 +46,7 @@ func (s *service) stored(cfg *config.Config) string {
 	return strings.TrimSpace(s.store.Host().Existing(cfg)[s.store.TokenEnv(cfg)])
 }
 
-// Text of a setting of the profile as a person wrote it, every ${NAME} kept: what a person is shown of it and what is sent back to keep it
+// Text of a setting of the profile as a user wrote it, every ${NAME} kept: what a user is shown of it and what is sent back to keep it
 func written(cfg *config.Config, key string) string {
 	return strings.TrimSpace(cast.ToString(cfg.Written(key)))
 }
@@ -102,7 +102,7 @@ func (s *service) Validate(ctx context.Context, request *bitwardenv1.ValidateReq
 }
 
 // Keeps the token in the profile's .env under the variable its setting names, the profile reading it from then on, the pulls kept for the
-// token before it forgotten; the variable comes back as its setting is written, to be said
+// token before it forgotten. The variable comes back as its setting is written, to be said
 func (s *service) save(cfg *config.Config, token string) (string, error) {
 	if err := cfg.SaveEnv(s.store.TokenEnv(cfg), token); err != nil {
 		return "", err
@@ -171,7 +171,7 @@ func (s *service) Projects(ctx context.Context, request *bitwardenv1.ProjectsReq
 }
 
 // Projects a token sees, the one the profile loads now listed by its setting as written, so that picking it again sends back the setting as
-// it is and keeps it so, a reference and all; or why Bitwarden would not list them
+// it is and keeps it so, a reference and all. Or why Bitwarden would not list them
 func listed(cfg *config.Config, projects []bitwardensecrets.Project, refusal *bitwardensecrets.Refusal) *bitwardenv1.ProjectsResponse {
 	response := &bitwardenv1.ProjectsResponse{Failure: failure(refusal)}
 	inUse := written(cfg, bitwardenconfig.ProjectID)
@@ -217,7 +217,7 @@ func (s *service) Setup(ctx context.Context, request *bitwardenv1.SetupRequest) 
 	if err != nil {
 		return nil, err
 	}
-	// The project and the server are sent as a person writes them, the state having said them so, and read as a fetch reads them
+	// The project and the server are sent as a user writes them, the state having said them so, and read as a fetch reads them
 	pulled, warnings, err := s.store.Pull(ctx, cfg, bitwardensecrets.Pull{Token: token, Project: secrets.Expand(cfg, project),
 		Server: secrets.Expand(cfg, address), Binary: binary, Dir: cfg.ProfileDir(cfg.Profile()), Env: env})
 	if err != nil {
@@ -253,7 +253,7 @@ func hidden(cfg *config.Config, projects []bitwardensecrets.Project) string {
 	return project
 }
 
-// Keeps what a setup chose: Bitwarden on, with the project and the server each as a person wrote it. One sent as the profile writes it now
+// Keeps what a setup chose: Bitwarden on, with the project and the server each as a user wrote it. One sent as the profile writes it now
 // leaves the settings file as it is, a reference and all, and no address puts the US cloud back
 func chosen(cfg *config.Config, project, address string) error {
 	var server any

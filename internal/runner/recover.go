@@ -50,9 +50,9 @@ type Taking struct {
 	// What the run that takes it up is asked, for TakeResume and TakeRerun, such as the cut's Resumed or Again with what the feature keeps
 	// in memory handed again
 	Request Request
-	// Why it is not taken up, for TakeFail: whole sentences whoever waited for the run reads; the runner's own words when empty
+	// Why it is not taken up, for TakeFail: whole sentences whoever waited for the run reads. The runner's own words when empty
 	Why string
-	// Told the run that took it up once it ended, as Dispatch tells its caller; nil for none
+	// Told the run that took it up once it ended, as Dispatch tells its caller. nil for none
 	Ended func(run *Run)
 }
 
@@ -68,7 +68,7 @@ type Recoverer interface {
 const resumed = "icebath stopped while you were working on this, before you finished. Pick up where you left off: look at what was " +
 	"already done, then finish the task."
 
-// The request that takes the run up where it was: in the session it ran in, told it was cut off and to finish; the request as it was
+// The request that takes the run up where it was: in the session it ran in, told it was cut off and to finish. The request as it was
 // asked when no session was made for it yet
 func (c Cut) Resumed() Request {
 	request := c.Request
@@ -251,9 +251,9 @@ func (r *Runner) takeUp(ctx context.Context, cfg *config.Config) {
 	}
 }
 
-// Takes up the cut run of the id, its lock held: one that ended after all, or whose record does not read, has its files let go; else its
-// attempt is closed as interrupted, and the run goes on as its feature asks, as its next attempt under the same id, or is told as cut off.
-// One a stop was asked of is never taken up: it is told as cut off with the stop, its feature not asked
+// Takes up the cut run of the id, its lock held: one that ended after all, or whose record does not read, has its files let go. Otherwise
+// its attempt is closed as interrupted, and the run goes on as its feature asks, as its next attempt under the same id, or is told as cut
+// off. One a stop was asked of is never taken up: it is told as cut off with the stop, its feature not asked
 func (r *Runner) takeUpOne(ctx context.Context, cfg *config.Config, id string, held func()) {
 	profile := cfg.Profile()
 	record, request, stopped, ok := r.claimCut(profile, id, held)
@@ -291,7 +291,7 @@ const unfinished = "The icebath that ran it ended before the run did, so it was 
 
 // What a cut run a stop was asked of is told with the stop's words: the stop was asked, and the icebath that ran it ended before anyone saw
 // the run end, so whether it stopped where it was asked to is not known
-const unseen = "The icebath that ran it ended before the run did, so nothing tells how far it got or what it left half done."
+const unseen = "The icebath running it exited before the run finished, so its progress and any half-finished work are unknown."
 
 // Why a cut run a stop was asked of ended, the stop's words first, as whoever asked it reads them
 func stoppedCut(stopped string) string {
@@ -375,7 +375,7 @@ func (r *Runner) taking(ctx context.Context, cfg *config.Config, cut Cut) (takin
 	return Taking{Way: TakeFail}
 }
 
-// When the run last showed it moved: the heartbeat of its newest attempt in the ledger, else when it started
+// When the run last showed it moved: the heartbeat of its newest attempt in the ledger, otherwise when it started
 func (r *Runner) lastMoved(profile string, record Record) time.Time {
 	since := record.Started
 	db, err := r.ledger(profile)
@@ -413,9 +413,9 @@ func (r *Runner) letGoOf(profile, id string, held func()) {
 func (r *Runner) cutOff(cfg *config.Config, record Record, request Request, why, halt string, held func()) {
 	profile := cfg.Profile()
 	now := time.Now()
-	told := " was cut off as the icebath running it ended. "
+	told := " was cut off when the icebath running it exited. "
 	if halt == HaltAsked {
-		told = " is not taken up again, as a stop was asked of it. "
+		told = " will not resume because a stop was requested. "
 	}
 	run := &Run{Request: request, ID: record.ID, Started: record.Started, Ended: now, State: Interrupted, ctx: context.Background(),
 		cancel: func() {}, host: r, over: make(chan struct{}), asked: request,

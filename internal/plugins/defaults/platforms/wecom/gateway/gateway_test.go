@@ -127,7 +127,7 @@ func TestWeComBot(t *testing.T) {
 	server := httptest.NewServer(api)
 	defer server.Close()
 	address := "ws" + strings.TrimPrefix(server.URL, "http")
-	// A file a person sends is kept encrypted at an address, with its key in the message
+	// A file a user sends is kept encrypted at an address, with its key in the message
 	key := bytes.Repeat([]byte{9}, 32)
 	plain := append([]byte("png bytes"), bytes.Repeat([]byte{23}, 23)...)
 	block, _ := aes.NewCipher(key)
@@ -164,7 +164,7 @@ func TestWeComBot(t *testing.T) {
 		t.Errorf("the picture's bytes came as %q", data)
 	}
 
-	// A reply that is still being written grows in the answer to the person's message, which is closed once the reply is whole
+	// A reply that is still being written grows in the answer to the user's message, which is closed once the reply is whole
 	ctx := context.Background()
 	sent, err := b.Send(ctx, got.Chat, gateway.Outgoing{Text: "Look", Reply: "m1", Growing: true})
 	if err != nil || !strings.HasPrefix(sent.ID(), growing+"REQ1|") {
@@ -179,7 +179,7 @@ func TestWeComBot(t *testing.T) {
 	if err := b.Edit(ctx, got.Chat, sent.ID(), gateway.Outgoing{Text: "too late"}); err == nil {
 		t.Error("a reply that was closed was changed")
 	}
-	// The message of a person takes one reply that grows, so the next is posted whole; and so is one that is whole from the start
+	// The message of a user takes one reply that grows, so the next is posted whole. And so is one that is whole from the start
 	second, err := b.Send(ctx, got.Chat, gateway.Outgoing{Text: "More", Reply: "m1", Growing: true})
 	if err != nil || strings.HasPrefix(second.ID(), growing) {
 		t.Errorf("a second growing reply to one message = %v, %v", second, err)
@@ -214,7 +214,7 @@ func TestWeComBot(t *testing.T) {
 		t.Errorf("the upload went as %v in %d pieces", begun, len(pieces))
 	}
 
-	// A reply WeCom closed by itself is posted anew by the host, which the refusal tells it to
+	// A reply WeCom closed by itself is posted again by the host, which the refusal tells it to
 	api.frames <- map[string]any{"cmd": callback, "headers": map[string]string{"req_id": "REQ2"}, "body": map[string]any{"msgid": "m2",
 		"from": map[string]string{"userid": "ada"}, "chattype": "single", "msgtype": "voice", "voice": map[string]string{"content": "call me"}}}
 	voice := heard.Next(t)

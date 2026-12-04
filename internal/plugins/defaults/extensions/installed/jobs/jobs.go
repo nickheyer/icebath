@@ -1,4 +1,4 @@
-// Scheduled jobs the manifests of the extensions of a profile offer, among the blueprints of Jobs a person starts a job from, each marked
+// Scheduled jobs the manifests of the extensions of a profile offer, among the blueprints of Jobs a user starts a job from, each marked
 // with the extension it comes from
 package jobs
 

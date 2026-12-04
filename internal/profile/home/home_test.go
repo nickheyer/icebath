@@ -15,7 +15,7 @@ func TestTheHomeIsWorkedOutFromTheVariables(t *testing.T) {
 		name  string
 		vars  map[string]string
 		facts Facts
-		// The process runs as root; any other runs as the user 1001 unless its facts name a user
+		// The process runs as root. Any other runs as the user 1001 unless its facts name a user
 		asRoot bool
 		// The folder and the profile it pins, the suffix taken, and an error naming what when no folder can be named
 		root, pinned, suffix, err string
@@ -58,14 +58,14 @@ func TestTheHomeIsWorkedOutFromTheVariables(t *testing.T) {
 		{name: "a mode with 0o and set-group is taken", vars: map[string]string{ModeVariable: "0o2770"}, root: filepath.Join(config, "icebath"),
 			mode: 0o770 | fs.ModeSetgid, asked: true, uid: -1, gid: -1},
 		{name: "a mode that is no octal is refused", vars: map[string]string{ModeVariable: "rwx"}, root: filepath.Join(config, "icebath"),
-			mode: 0o700, uid: -1, gid: -1, refused: []string{ModeVariable, "no mode in octal"}},
+			mode: 0o700, uid: -1, gid: -1, refused: []string{ModeVariable, "not an octal mode"}},
 		{name: "a mode past 7777 is refused", vars: map[string]string{ModeVariable: "17777"}, root: filepath.Join(config, "icebath"),
-			mode: 0o700, uid: -1, gid: -1, refused: []string{"past 7777"}},
+			mode: 0o700, uid: -1, gid: -1, refused: []string{"over 7777"}},
 		{name: "a mode that shuts the owner out is refused", vars: map[string]string{ModeVariable: "0644"}, root: filepath.Join(config, "icebath"),
 			mode: 0o700, uid: -1, gid: -1, refused: []string{"keeps the owner from"}},
 		{name: "a package manager keeps the modes whatever is asked", vars: map[string]string{ModeVariable: "0755"},
 			facts: Facts{Managed: "nixos"}, root: filepath.Join(config, "icebath"), mode: 0o700, kept: "the package manager nixos", uid: -1,
-			gid: -1, refused: []string{"nixos keeps the install"}},
+			gid: -1, refused: []string{"nixos manages the install"}},
 		{name: "a container leaves the modes to the deployment", facts: Facts{Contained: true}, root: filepath.Join(config, "icebath"),
 			mode: 0o700, kept: "the container", uid: -1, gid: -1},
 		{name: "ICEBATH_CONTAINER does too", vars: map[string]string{ContainerVariable: "1"}, root: filepath.Join(config, "icebath"),
@@ -85,7 +85,7 @@ func TestTheHomeIsWorkedOutFromTheVariables(t *testing.T) {
 		{name: "ICEBATH_UID goes before PUID", vars: map[string]string{"ICEBATH_UID": "1000", "PUID": "1026"}, asRoot: true,
 			root: filepath.Join(config, "icebath"), mode: 0o700, uid: 1000, gid: -1, by: "ICEBATH_UID"},
 		{name: "an id that is no number is refused", vars: map[string]string{"ICEBATH_UID": "ann"}, asRoot: true,
-			root: filepath.Join(config, "icebath"), mode: 0o700, uid: -1, gid: -1, refused: []string{"ICEBATH_UID", "no whole number"}},
+			root: filepath.Join(config, "icebath"), mode: 0o700, uid: -1, gid: -1, refused: []string{"ICEBATH_UID", "not a whole number"}},
 		{name: "an id out of range is refused", vars: map[string]string{"ICEBATH_GID": "-2"}, asRoot: true,
 			root: filepath.Join(config, "icebath"), mode: 0o700, uid: -1, gid: -1, refused: []string{"ICEBATH_GID", "outside the ids"}},
 		{name: "a user asking for another owner is told it can't give files away", vars: map[string]string{"ICEBATH_UID": "1000"},
@@ -93,7 +93,7 @@ func TestTheHomeIsWorkedOutFromTheVariables(t *testing.T) {
 			refused: []string{"runs as the user 1001", "can't give files away"}},
 		{name: "a user asking for itself changes nothing", vars: map[string]string{"ICEBATH_UID": "1001"}, facts: Facts{UID: 1001},
 			root: filepath.Join(config, "icebath"), mode: 0o700, uid: -1, gid: -1},
-		{name: "root in a person's folder gives what it makes to that person", asRoot: true, facts: Facts{OwnerUID: 1000, OwnerGID: 1000},
+		{name: "root in a user's folder gives what it makes to that person", asRoot: true, facts: Facts{OwnerUID: 1000, OwnerGID: 1000},
 			root: filepath.Join(config, "icebath"), mode: 0o700, uid: 1000, gid: 1000, by: "the owner of the folder"},
 		{name: "in the image the ids are its start's", vars: map[string]string{"ICEBATH_UID": "0"}, facts: Facts{UID: 10000, Imaged: true,
 			Contained: true}, root: filepath.Join(config, "icebath"), mode: 0o700, kept: "the container", uid: -1, gid: -1},

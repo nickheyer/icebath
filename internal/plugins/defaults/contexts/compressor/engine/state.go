@@ -78,7 +78,7 @@ func (c *compressor) modelConfig(ctx context.Context) map[string]any {
 	return config
 }
 
-// Writes one key of the session's model settings, nil removing it; false when it could not be stored
+// Writes one key of the session's model settings, nil removing it. false when it could not be stored
 func (c *compressor) setModelConfig(ctx context.Context, key string, value any) bool {
 	if c.store == nil || c.session == "" {
 		return false
@@ -90,7 +90,7 @@ func (c *compressor) setModelConfig(ctx context.Context, key string, value any) 
 	return true
 }
 
-// Stores the cooldown, the streaks and the recovery deadline as they are now; false when they could not be
+// Stores the cooldown, the streaks and the recovery deadline as they are now. false when they could not be
 func (c *compressor) persist(ctx context.Context) bool {
 	if c.store == nil || c.session == "" {
 		return false

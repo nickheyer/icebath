@@ -89,7 +89,7 @@ func references(cfg *config.Config, change Change) ([]string, error) {
 	return said, nil
 }
 
-// Changes one value that picks a provider, a model or an account, as the change asks; whether it changed it
+// Changes one value that picks a provider, a model or an account, as the change asks. Whether it changed it
 func carry(v held, setting config.Setting, key string, change Change, done map[string]bool) (bool, error) {
 	// A setting that lists the models of some providers alone picks a model all the same
 	setting.Picks = providerconfig.Kind(setting.Picks)
@@ -103,7 +103,7 @@ func carry(v held, setting config.Setting, key string, change Change, done map[s
 	if value == nil || done[key] || v.locked(key) {
 		return false, nil
 	}
-	// A list or a table names providers, or models each with its provider; accounts are named one by one, beside their provider
+	// A list or a table names providers, or models each with its provider. Accounts are named one by one, beside their provider
 	whole := change.Account == ""
 	if _, text := value.(string); !text && setting.Picks == providerconfig.PickAccount {
 		return false, nil
@@ -228,7 +228,7 @@ func modelOf(key string) string {
 	return ""
 }
 
-// Changes the fields of each entry of a table that pick a provider, a model or an account, as the change asks; an entry is removed once
+// Changes the fields of each entry of a table that pick a provider, a model or an account, as the change asks. An entry is removed once
 // a field it is nothing without is cleared. The names of the entries changed
 func carryEntries(v held, setting config.Setting, change Change, done map[string]bool) ([]string, error) {
 	table, _ := v.get(setting.Key).(map[string]any)
@@ -289,7 +289,7 @@ func (f file) set(key string, value any) error { return f.cfg.Set(key, value) }
 func (f file) locked(key string) bool          { return f.cfg.Lock(key) != nil }
 
 // Renames each entry in place, as the settings file keeps a rename: its place among the others, its comments and every reference in it
-// stay as the person wrote them. An entry the table held under the new name already gives way to the one renamed, as the rename carries
+// stay as the user wrote them. An entry the table held under the new name already gives way to the one renamed, as the rename carries
 // it over. A name that holds a dot, as many models do, can't be one part of a key, which is split on its dots, so no move can name it:
 // entries of such names are renamed in one write of the whole table as the file holds it, as written, which keeps every other entry where
 // it is and puts them after the rest

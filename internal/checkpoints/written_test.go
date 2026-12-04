@@ -33,10 +33,10 @@ func TestLimitsAreSaidAsWritten(t *testing.T) {
 		t.Fatalf("the store may take %d MB", s.totalMB)
 	}
 	note := s.footprint(2 << 20)
-	if !strings.Contains(note, "the limit of ${ICEBATH_TEST_DISK}") {
+	if !strings.Contains(note, "more than the ${ICEBATH_TEST_DISK} limit") {
 		t.Fatalf("a store over its limit says %q", note)
 	}
 	if got := s.told(checkpointsconfig.MaxFileSize, "10 MB"); got != "10 MB" {
-		t.Fatalf("a limit written as it is is said as %q", got)
+		t.Fatalf("a literal limit is shown as %q", got)
 	}
 }

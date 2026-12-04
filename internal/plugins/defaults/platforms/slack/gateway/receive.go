@@ -32,7 +32,7 @@ const (
 	videoWait    = 750 * time.Millisecond
 )
 
-// Prompts Slack shows a person who opens a talk with the app, and the characters of the title of one that show
+// Prompts Slack shows a user who opens a talk with the app, and the characters of the title of one that show
 const (
 	mostPrompts = 4
 	promptTitle = 75
@@ -101,7 +101,7 @@ func told(m slack.Message) posted {
 	return out
 }
 
-// A talk a person opened with the app as an agent of Slack's: who opened it, the direct chat and the thread it is in, and what the person
+// A talk a user opened with the app as an agent of Slack's: who opened it, the direct chat and the thread it is in, and what the user
 // looks at beside it
 type opened struct {
 	User    string  `json:"user_id"`
@@ -110,7 +110,7 @@ type opened struct {
 	Context *viewed `json:"context"`
 }
 
-// What a person looks at in Slack beside a talk with the app
+// What a user looks at in Slack beside a talk with the app
 type viewed struct {
 	Channel  string `json:"channel_id"`
 	Entities []struct {
@@ -119,7 +119,7 @@ type viewed struct {
 	} `json:"entities"`
 }
 
-// The channel the person looks at, empty for none
+// The channel the user looks at, empty for none
 func (v *viewed) channel() string {
 	if v == nil {
 		return ""
@@ -168,7 +168,7 @@ type envelope struct {
 		File      struct {
 			ID string `json:"id"`
 		} `json:"file"`
-		// A talk a person opened with the app as an agent of Slack's, what the person looks at beside it, and the tab of the app they opened
+		// A talk a user opened with the app as an agent of Slack's, what the user looks at beside it, and the tab of the app they opened
 		Opened  *opened `json:"assistant_thread"`
 		Context *viewed `json:"context"`
 		Viewing *viewed `json:"app_context"`
@@ -207,7 +207,7 @@ func (a *app) message(w workspace, e envelope) {
 	edited := false
 	switch m.SubType {
 	case "message_deleted":
-		// What the app takes back itself, such as a part of a reply it wrote again, is no person's doing
+		// What the app takes back itself, such as a part of a reply it wrote again, is no user's doing
 		gone := e.Event.Previous
 		if e.Event.Deleted == "" || m.Channel == "" || gone != nil && a.ours(gone.User, gone.BotID) {
 			return
@@ -268,10 +268,10 @@ func (a *app) message(w workspace, e envelope) {
 		a.firstNamed(place, out.Text)
 	}
 	a.rooted(w, &out)
-	// A person who looks at a channel beside their talk with the app in a direct chat has the agent told which
+	// A user who looks at a channel beside their talk with the app in a direct chat has the agent told which
 	if looking := a.beside(w, from.ID, e); place.Kind == gateway.Direct && looking != "" && looking != place.ID && !command {
 		at := a.place(w, looking, "")
-		out.Text = fmt.Sprintf("[The person looks at %s in Slack beside this talk]\n\n%s", strs.Filled(at.Title, "#"+looking), out.Text)
+		out.Text = fmt.Sprintf("[The user looks at %s in Slack beside this talk]\n\n%s", strs.Filled(at.Title, "#"+looking), out.Text)
 	}
 	a.asked(place, m.TS, from.ID)
 	a.link.Receive(out)
@@ -310,7 +310,7 @@ func (a *app) firstNamed(place gateway.Chat, text string) {
 		ctx, cancel := context.WithTimeout(a.link.Context(), 15*time.Second)
 		defer cancel()
 		if err := a.title(ctx, place, text); err != nil {
-			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Slack did not name a thread of a direct chat")
+			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Slack did not return a direct chat thread")
 		}
 	}()
 }
@@ -329,7 +329,7 @@ func (a *app) asked(place gateway.Chat, ts, person string) {
 }
 
 // Hands the host a mark a person set on a message, or took off it, in the thread that message is in, and hands the message to the agent
-// where the profile has marks of the kind do that. The marks of the app itself are no person's
+// where the profile has marks of the kind do that. The marks of the app itself are no user's
 func (a *app) reacted(w workspace, e envelope) {
 	event := e.Event
 	if event.Item.Type != "message" || event.User == "" || event.Item.TS == "" || event.Item.Channel == "" || event.Reaction == "" ||
@@ -359,7 +359,7 @@ func (a *app) reacted(w workspace, e envelope) {
 	if !a.triggers(event.Reaction, a.ours(event.ItemUser, "") || item != nil && a.ours(item.User, item.BotID)) {
 		return
 	}
-	// A reaction that hands its message to the agent, as the profile asks, is said by the person who set it about the message it is on: in
+	// A reaction that hands its message to the agent, as the profile asks, is said by the user who set it about the message it is on: in
 	// the thread of that message or under it, or where the profile sends such reactions
 	out := gateway.Message{ID: strings.Join([]string{"reaction", event.Item.TS, event.User, event.Reaction, event.Type, event.Stamp}, ":"),
 		Chat: place, From: from, Text: "reacted with " + emoji, Mentioned: true, Reply: &gateway.Quote{ID: event.Item.TS}}
@@ -401,7 +401,7 @@ func (a *app) triggers(name string, own bool) bool {
 	return every && own
 }
 
-// Hands on a video a person shared that Slack told of only as a file shared, as it does for a video it is still working on: the message
+// Hands on a video a user shared that Slack told of only as a file shared, as it does for a video it is still working on: the message
 // it was shared with is waited for a moment, and the video goes on as that message where none came with it
 func (a *app) filed(w workspace, e envelope) {
 	event := e.Event
@@ -413,7 +413,7 @@ func (a *app) filed(w workspace, e envelope) {
 	defer cancel()
 	file, _, _, err := w.api.GetFileInfoContext(ctx, id, 0, 0)
 	if err != nil || file == nil {
-		a.link.Log().Debug().Str("file", id).Err(err).Msg("Slack did not tell of a file shared")
+		a.link.Log().Debug().Str("file", id).Err(err).Msg("Slack did not return a shared file's details")
 		return
 	}
 	user := strs.Filled(event.UserID, file.User)
@@ -444,8 +444,8 @@ func (a *app) filed(w workspace, e envelope) {
 	a.link.Receive(out)
 }
 
-// Where a file was shared: in the chat given where it was shared there, else in the first chat it was shared in, with the thread of the
-// message it came with
+// Where a file was shared: in the chat given where it was shared there, otherwise in the first chat it was shared in, with the thread of
+// the message it came with
 func shareOf(shares slack.Share, channel string) (ts, thread string) {
 	var first *slack.ShareFileInfo
 	for _, kind := range []map[string][]slack.ShareFileInfo{shares.Public, shares.Private} {
@@ -468,7 +468,7 @@ func shareOf(shares slack.Share, channel string) (ts, thread string) {
 	return first.Ts, first.ThreadTs
 }
 
-// Keeps what a person looks at beside a talk they opened with the app as an agent of Slack's, and offers them the suggested prompts of
+// Keeps what a user looks at beside a talk they opened with the app as an agent of Slack's, and offers them the suggested prompts of
 // the profile in that talk
 func (a *app) started(w workspace, e envelope) {
 	talk := e.Event.Opened
@@ -481,7 +481,7 @@ func (a *app) started(w workspace, e envelope) {
 	a.suggest(w, talk.Channel, talk.Thread)
 }
 
-// Keeps what a person looks at beside their talk with the app as an agent of Slack's. The direct chat with the app a person opened has
+// Keeps what a user looks at beside their talk with the app as an agent of Slack's. The direct chat with the app a user opened has
 // its session readied and the suggested prompts of the profile offered
 func (a *app) looked(w workspace, e envelope) {
 	event := e.Event
@@ -497,7 +497,7 @@ func (a *app) looked(w workspace, e envelope) {
 	}
 }
 
-// Has the host ready the session of a direct chat with the app, or of a thread of it, that a person opened without writing there yet,
+// Has the host ready the session of a direct chat with the app, or of a thread of it, that a user opened without writing there yet,
 // as their first message would
 func (a *app) readied(w workspace, channel, thread, person string) {
 	if person == "" || a.ours(person, "") {
@@ -509,7 +509,7 @@ func (a *app) readied(w workspace, channel, thread, person string) {
 	a.link.Opened(place, a.person(w, person))
 }
 
-// Keeps the channel a person looks at beside their talk with the app, none for empty
+// Keeps the channel a user looks at beside their talk with the app, none for empty
 func (a *app) look(w workspace, person, channel string) {
 	if person == "" {
 		return
@@ -519,7 +519,7 @@ func (a *app) look(w workspace, person, channel string) {
 	a.mu.Unlock()
 }
 
-// The channel a person looks at beside their talk with the app, as the event tells it or as Slack told it last, empty for none
+// The channel a user looks at beside their talk with the app, as the event tells it or as Slack told it last, empty for none
 func (a *app) beside(w workspace, person string, e envelope) string {
 	if looking := strs.Filled(e.Event.Context.channel(), e.Event.Viewing.channel()); looking != "" {
 		return looking
@@ -562,8 +562,8 @@ func (a *app) suggest(w workspace, channel, thread string) {
 	}
 }
 
-// Who wrote a message: a person as Slack knows them, or a bot by the name it shows. A message with a bot's profile, of a writer Slack
-// says is a bot, and one an app posted with no id of a message a person typed are a bot's too, but for the people the profile has their
+// Who wrote a message: a user as Slack knows them, or a bot by the name it shows. A message with a bot's profile, of a writer Slack
+// says is a bot, and one an app posted with no id of a message a user typed are a bot's too, but for the people the profile has their
 // messages posted through Slack's API count as their own
 func (a *app) writer(w workspace, m posted) gateway.Person {
 	if m.User == "" {
@@ -580,7 +580,7 @@ func (a *app) writer(w workspace, m posted) gateway.Person {
 }
 
 // The text Slack wrote with its own marks, as the text they stand for: a name that calls the app is dropped, any other name is the
-// person's, a group, a workspace and a date are their own words. Where a message is given, a name of the app says the message calls it,
+// user's, a group, a workspace and a date are their own words. Where a message is given, a name of the app says the message calls it,
 // and one that opens the message by calling another person makes it one to them where the profile has such messages left to them
 func (a *app) written(w workspace, text string, out *gateway.Message) string {
 	opened := strings.TrimSpace(text)
@@ -623,7 +623,7 @@ func (a *app) written(w workspace, text string, out *gateway.Message) string {
 	return unescape.Replace(done)
 }
 
-// What Slack writes in place of the marks of its own that a person typed
+// What Slack writes in place of the marks of its own that a user typed
 var unescape = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&")
 
 // When a message was written, which its id says
@@ -757,7 +757,7 @@ func (a *app) placed(w workspace, channel, kind string) (gateway.Chat, bool) {
 	}
 	switch {
 	case info.IsIM:
-		// A direct chat is called after the person the app talks with there, as the list of its chats calls it
+		// A direct chat is called after the user the app talks with there, as the list of its chats calls it
 		place.Kind = gateway.Direct
 		if info.User != "" {
 			place.Title = a.person(w, info.User).Name
@@ -777,7 +777,7 @@ func (a *app) placed(w workspace, channel, kind string) (gateway.Chat, bool) {
 	return place, true
 }
 
-// The person of the id as Slack knows them in the workspace: what they are called, their handle and their email address
+// The user of the id as Slack knows them in the workspace: what they are called, their handle and their email address
 func (a *app) person(w workspace, id string) gateway.Person {
 	key := w.team + "\x00" + id
 	a.mu.Lock()
@@ -981,7 +981,7 @@ func running(payload json.RawMessage) map[string]any {
 		return nil
 	}
 	shown := strings.ReplaceAll(strs.Clip(strs.Line(typed.Command+" "+typed.Text), 80), "`", "'")
-	return map[string]any{"response_type": "ephemeral", "text": "Running `" + shown + "`…"}
+	return map[string]any{"response_type": "ephemeral", "text": "Running `" + shown + "`..."}
 }
 
 // Hands a slash command of the app to the host as a message that calls the bot, whose answer goes to the one who typed it alone where

@@ -1,4 +1,4 @@
-// Package references reads the @ references a person writes in a message, such as @file:main.go or @diff, and attaches what each names for
+// Package references reads the @ references a user writes in a message, such as @file:main.go or @diff, and attaches what each names for
 // the model: the prefixes the plugins bring, the one expansion every message goes through before the model reads it, with its limits on
 // how many a message holds and how much of the model's window what they attach may take, and the completion of what is typed after an @
 package references
@@ -28,7 +28,7 @@ type Reference struct {
 	Raw string
 	// Prefix it was written with, lower case, such as file or diff
 	Kind string
-	// What follows the prefix, its quotes and escapes taken off and a line range left out; empty for a prefix that takes nothing
+	// What follows the prefix, its quotes and escapes taken off and a line range left out. Empty for a prefix that takes nothing
 	Target string
 	// First and last line of the range a reference names, 0 for none
 	Start, End int
@@ -44,11 +44,11 @@ type Ask struct {
 	Session string
 	// Folder the session works in: what a path is read against and must lie in
 	Folder string
-	// Surface the person wrote on, such as tui, telegram or cron
+	// Surface the user wrote on, such as tui, telegram or cron
 	Surface string
-	// The person wrote in a chat app, so what the message attaches is held to what that person may reach
+	// The user wrote in a chat app, so what the message attaches is held to what that person may reach
 	Chat bool
-	// Asks the person to allow what a reference needs beyond the folder, such as a file outside it; nil where nobody can be asked
+	// Asks the user to allow what a reference needs beyond the folder, such as a file outside it. nil where nobody can be asked
 	Gate func(ctx context.Context, gate tools.Gate) error
 	// Tokens the session's model takes in at once
 	Window int
@@ -72,9 +72,9 @@ type Prefix struct {
 	Name string
 	// What a reference with it attaches, a short phrase completion shows beside it: "A file of the folder"
 	About string
-	// The prefix written as a person types it, such as @git:5, which completion and help show; @name: or @name when empty
+	// The prefix written as a user types it, such as @git:5, which completion and help show; @name: or @name when empty
 	Example string
-	// What brings it, as a person reads it, such as icebath or the extension jira
+	// What brings it, as a user reads it, such as icebath or the extension jira
 	From string
 	// Written alone, with no value after a colon, as @diff is
 	Bare bool
@@ -82,16 +82,16 @@ type Prefix struct {
 	Lines bool
 	// The block the reference attaches, made with Block, or an error saying in a sentence why it attaches nothing
 	Expand func(ctx context.Context, ask Ask, ref Reference) (string, error)
-	// Values that complete what is typed after the prefix, each offer's text the whole reference; nil for a prefix that completes none
+	// Values that complete what is typed after the prefix, each offer's text the whole reference. nil for a prefix that completes none
 	Complete func(ctx context.Context, ask Ask, typed string, limit int) []Offer
-	// References a word typed after an @ with no prefix matches, such as the files of the folder whose names hold it; nil for none
+	// References a word typed after an @ with no prefix matches, such as the files of the folder whose names hold it. nil for none
 	Matches func(ctx context.Context, ask Ask, typed string, limit int) []Offer
-	// Why its references attach nothing for the profile of the settings and what to do about it, whole sentences in a person's words,
-	// such as "git is not installed. Install git to attach diffs."; empty when they can, nil for a prefix that always can
+	// Why its references attach nothing for the profile of the settings and what to do about it, whole sentences in a user's words,
+	// such as "git is not installed. Install git to attach diffs.". Empty when they can, nil for a prefix that always can
 	Lacks func(cfg *config.Config) string
 }
 
-// The prefix as a person types it
+// The prefix as a user types it
 func (p Prefix) Written() string {
 	switch {
 	case p.Example != "":
@@ -104,7 +104,7 @@ func (p Prefix) Written() string {
 
 // One completion of what is typed after an @
 type Offer struct {
-	// Text that takes the place of the word typed, such as @file:src/main.go
+	// Text that replaces the word typed, such as @file:src/main.go
 	Text string
 	// What the row shows, the text when empty
 	Display string
@@ -174,7 +174,7 @@ func New(cfg *config.Config) *References {
 	return h
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (h *References) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = h
@@ -192,7 +192,7 @@ type Expanded struct {
 	Tokens int
 }
 
-// Hands every message expanded from now on to observe, such as monitoring's count of them; observe never blocks
+// Hands every message expanded from now on to observe, such as monitoring's count of them. Observe never blocks
 func (h *References) Observing(observe func(Expanded)) {
 	h.observe.Store(&observe)
 }
@@ -215,13 +215,13 @@ func (h *References) sorted(cfg *config.Config) ([]Prefix, []string) {
 		from := cmp.Or(prefix.From, "a plugin")
 		switch {
 		case !named.MatchString(prefix.Name):
-			left = append(left, fmt.Sprintf("The prefix %q of %s is not read, as a prefix is a lower case letter followed by lower case letters, "+
+			left = append(left, fmt.Sprintf("The prefix %q from %s is ignored because a prefix must be a lower case letter followed by lower case letters, "+
 				"digits, dashes and underscores.", prefix.Name, from))
 		case prefix.Expand == nil:
-			left = append(left, fmt.Sprintf("The prefix @%s of %s is not read, as it attaches nothing.", prefix.Name, from))
+			left = append(left, fmt.Sprintf("The prefix @%s from %s is ignored because it attaches nothing.", prefix.Name, from))
 		case slices.Contains(known, prefix.Name):
 			taken := out[slices.Index(known, prefix.Name)]
-			left = append(left, fmt.Sprintf("The prefix @%s of %s is not read, as %s brings it too and came first.", prefix.Name, from,
+			left = append(left, fmt.Sprintf("The prefix @%s from %s is ignored because %s also provides it and was loaded first.", prefix.Name, from,
 				cmp.Or(taken.From, "another plugin")))
 		default:
 			known = append(known, prefix.Name)
@@ -252,7 +252,7 @@ func (h *References) Holds(cfg *config.Config, text string) bool {
 }
 
 // The text without its references that name something after a colon, such as @file:main.go, for what reads what a message is about, such
-// as its title; a bare one such as @diff stays a word of it
+// as its title. A bare one such as @diff stays a word of it
 func (h *References) Stripped(cfg *config.Config, text string) string {
 	if cfg == nil || !strings.Contains(text, "@") {
 		return text
@@ -296,23 +296,23 @@ type Attachment struct {
 	Kind string
 	// Tokens of what it attached, 0 for one that attached nothing
 	Tokens int
-	// Why it attached nothing, a sentence; empty for one that attached
+	// Why it attached nothing, a sentence. Empty for one that attached
 	Failure string
 }
 
 // What the references of a message attach for the model
 type Expansion struct {
-	// What goes after the message for the model: the warnings of its references, then the blocks they attached; empty for a message
+	// What goes after the message for the model: the warnings of its references, then the blocks they attached. Empty for a message
 	// whose references attached nothing and raised nothing, or one with none
 	Added string
 	// Each reference in the order written, what it attached or why it attached nothing
 	Attached []Attachment
 	// Tokens of what was attached
 	Tokens int
-	// What was attached takes more of the model's window than the share the settings warn at, a sentence; empty when it does not
+	// What was attached takes more of the model's window than the share the settings warn at, a sentence. Empty when it does not
 	Warning string
 	// What was attached takes more of the model's window than the share the settings refuse at, so the message is not sent, a sentence
-	// saying so; nothing is attached then
+	// saying so. Nothing is attached then
 	Refused string
 }
 
@@ -341,8 +341,8 @@ const (
 	attachedHeading = "--- Attached Context ---"
 )
 
-// What the references of the message as the person wrote it attach, each expanded at the same time as the others, the first ones the
-// settings allow alone: every block made with the session's budget, every failure said for the model and kept for the person, and nothing
+// What the references of the message as the user wrote it attach, each expanded at the same time as the others, the first ones the
+// settings allow alone: every block made with the session's budget, every failure said for the model and kept for the user, and nothing
 // at all once what they attach takes more of the window than the share the settings refuse at
 func (h *References) Expand(ctx context.Context, ask Ask, written string) Expansion {
 	cfg := ask.Config
@@ -377,7 +377,7 @@ func (h *References) Expand(ctx context.Context, ask Ask, written string) Expans
 		case ask.Chat && !cfg.GetBool(referencesconfig.Chats):
 			out.Attached[i].Failure = "People in chat apps can't attach with @ here, as References in chat apps is off in /settings references."
 		case i >= most:
-			out.Attached[i].Failure = fmt.Sprintf("A message attaches %s at most, and this one holds %d.", strs.Count(most, "reference"), len(refs))
+			out.Attached[i].Failure = fmt.Sprintf("A message can attach %s at most, and this message has %d.", strs.Count(most, "reference"), len(refs))
 		default:
 			wg.Go(func() {
 				block, err := expand(ctx, ask, known[ref.Kind], ref)
@@ -417,22 +417,21 @@ func (h *References) Expand(ctx context.Context, ask Ask, written string) Expans
 	}
 	switch {
 	case out.Tokens > refuse:
-		out.Refused = fmt.Sprintf("What the references of the message attach takes %s tokens, %s of the model's window of %s, more than the %s "+
-			"a message may attach, so the message was not sent. Attach less, such as a few lines with @file:path:10-80, or raise Refuse at "+
+		out.Refused = fmt.Sprintf("The message's references attach %s tokens, %s of the model's %s window, which is over the %s "+
+			"limit, so the message was not sent. Attach less, such as a few lines with @file:path:10-80, or raise Refuse at "+
 			"share in /settings references.", strs.Thousands(out.Tokens), part(out.Tokens), strs.Thousands(window), part(refuse))
 		said.Refused, said.Attached, said.Failed = true, nil, append(said.Failed, said.Attached...)
 		for i := range out.Attached {
 			if out.Attached[i].Failure == "" {
 				out.Attached[i].Tokens = 0
-				out.Attached[i].Failure = "Not sent, as what the references of the message attach takes more of the model's window than a " +
-					"message may."
+				out.Attached[i].Failure = "Not sent because the message's references are over the attachment limit."
 			}
 		}
 		h.told(said)
 		return out
 	case out.Tokens > warn:
-		out.Warning = fmt.Sprintf("What the references of the message attach takes %s tokens, %s of the model's window of %s, more than "+
-			"the %s at which icebath warns.", strs.Thousands(out.Tokens), part(out.Tokens), strs.Thousands(window), part(warn))
+		out.Warning = fmt.Sprintf("The message's references attach %s tokens, %s of the model's %s window, which is over "+
+			"the %s warning threshold.", strs.Thousands(out.Tokens), part(out.Tokens), strs.Thousands(window), part(warn))
 		warnings = append(warnings, "- "+out.Warning)
 	}
 	var parts []string
@@ -489,7 +488,7 @@ func (h *References) told(said Expanded) {
 }
 
 // What a word typed after an @ completes to, at most limit: the prefixes it starts, and with a word long enough the references it matches
-// with no prefix, such as files whose names hold it; once a prefix is typed with its colon, the values it completes
+// with no prefix, such as files whose names hold it. Once a prefix is typed with its colon, the values it completes
 func (h *References) Complete(ctx context.Context, ask Ask, word string, limit int) []Offer {
 	typed, ok := strings.CutPrefix(word, "@")
 	if !ok || ask.Config == nil || !ask.Config.GetBool(referencesconfig.Enabled) || limit <= 0 {

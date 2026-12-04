@@ -23,16 +23,16 @@ type filler struct {
 	tools *tools.Tools
 }
 
-// Registers what fills the holes of /tools as a person completes its line: the tools and toolsets it turns on or off, the groups of tools
-// and the places a person sets the tools of
+// Registers what fills the holes of /tools as a user completes its line: the tools and toolsets it turns on or off, the groups of tools
+// and the places a user sets the tools of
 func Register(host *slash.Slash, t *tools.Tools) {
 	host.Register(filler{tools: t})
 }
 
 func (filler) Commands(*config.Config) []slash.Command { return nil }
 
-// After enable, the toolsets and the tools that are off, after disable those that are on, none named on the line yet; the groups of tools
-// by their titles, which open the page of one; the places a person sets the tools of, by their names
+// After enable, the toolsets and the tools that are off, after disable those that are on, none named on the line yet. The groups of tools
+// by their titles, which open the page of one. The places a user sets the tools of, by their names
 func (f filler) Fill(_ context.Context, ask slash.Ask) ([]slash.Value, bool) {
 	if ask.Command != command || ask.Config == nil {
 		return nil, false

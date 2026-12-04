@@ -15,9 +15,9 @@ import (
 )
 
 // Words a settled operation's head ends with, by how it settled
-var settledWords = map[string]string{"continue": "the agent went on", "deadline": "time ran out", "interrupt": "it was stopped"}
+var settledWords = map[string]string{"continue": "the agent continued", "deadline": "time ran out", "interrupt": "it was stopped"}
 
-// How a window shows the MCP tools: the tools of the servers by the content of their results, its pictures drawn; manage_connections its
+// How a window shows the MCP tools: the tools of the servers by the content of their results, its pictures drawn. manage_connections its
 // action and servers on its line and each server's outcome under it
 type results struct{}
 
@@ -28,8 +28,8 @@ func (r *results) Views() []toolsapp.View {
 	}
 }
 
-// What a server's tool handed back, by the content types of MCP, as the call kept it for the person, else as the text and structured
-// content the model was handed; a call that failed before the server answered as the sentence that says why
+// What a server's tool handed back, by the content types of MCP, as the call kept it for the user, otherwise as the text and structured
+// content the model was handed. A call that failed before the server answered as the sentence that says why
 func (r *results) content(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var result mcp.CallToolResult
 	if strings.TrimSpace(call.Display) != "" && json.Unmarshal([]byte(call.Display), &result) == nil {

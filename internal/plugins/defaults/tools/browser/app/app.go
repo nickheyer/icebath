@@ -33,7 +33,7 @@ const Screen = "browser"
 // Address a connect tries when given none: the debugging port of a browser on this computer
 const defaultURL = "http://127.0.0.1:9222"
 
-// Options of Browser in the order a person sets them up; any other everyday option of the browser follows them
+// Options of Browser in the order a user sets them up. Any other everyday option of the browser follows them
 var firstOptions = []string{browserconfig.CloudProvider, browserconfig.Engine, browserconfig.Headed, browserconfig.UseRealProfile,
 	browserconfig.DialogPolicy}
 
@@ -90,7 +90,7 @@ type page struct {
 	opened bool
 	// Reads of the browser asked for so far and the newest of them taken, so a read that answers after a later one is dropped
 	reads, heard int
-	// The read the person asked for, its spinner shown until it is in; zero for none
+	// The read the user asked for, its spinner shown until it is in. Zero for none
 	asked int
 }
 
@@ -182,8 +182,8 @@ func (p *page) open(argument string) tea.Cmd {
 				return read
 			},
 		},
-		// Back on top once a view over it closed, it reads the browser again, which the options changed there may have changed; those options
-		// are kept as they were changed, so they are not read again
+		// Back on top once a view over it closed, it reads the browser again, which the options changed there may have changed. Those
+		// options are kept as they were changed, so they are not read again
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !p.opened || p.hub.Depth() > 0 {
 				return nil
@@ -204,12 +204,12 @@ func (p *page) open(argument string) tea.Cmd {
 func (p *page) intro() []string {
 	lines := []string{"The browser the agent uses to open web pages."}
 	if variable := p.status.GetVariable(); p.loaded && variable != "" {
-		lines = append(lines, render.Warm(variable+" names the browser the agent uses, which wins while it is set.", p.kit.Env.Theme))
+		lines = append(lines, render.Warm(variable+" sets the agent's browser and overrides this page while it is set.", p.kit.Env.Theme))
 	}
 	return lines
 }
 
-// Runs what the command names: connecting, disconnecting, closing your browser, or the page of a service; nothing more for the state
+// Runs what the command names: connecting, disconnecting, closing your browser, or the page of a service. Nothing more for the state
 func (p *page) run(argument string) tea.Cmd {
 	words := strings.Fields(argument)
 	if len(words) == 0 {
@@ -259,7 +259,7 @@ func (p *page) rows() ([]row, []string) {
 	return rows, advanced
 }
 
-// Options of the browser in the order a person sets them up, and the cells of the row of the advanced ones with what it opens; the advanced
+// Options of the browser in the order a user sets them up, and the cells of the row of the advanced ones with what it opens. The advanced
 // ones in place, no row, while they are few
 func (p *page) browserOptions() (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	everyday, rare := p.options.Section(browserconfig.Key)
@@ -310,10 +310,10 @@ func (p *page) detail(r row, cut bool) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.own && p.status.GetConnected():
-		return []string{"Every session of the agent browses in your browser, signed in as you are.",
-			render.Dim("Disconnecting lets the agent open a browser of its own again.", t)}
+		return []string{"Every agent session browses in your browser with your sign-ins.",
+			render.Dim("After you disconnect, the agent opens its own browser again.", t)}
 	case r.own:
-		return []string{"Let the agent browse in a browser of yours, such as Chrome with remote debugging on, where you are signed in."}
+		return []string{"Let the agent browse in your browser, such as Chrome with remote debugging on, with your sign-ins."}
 	case r.close:
 		return []string{"Close the browser that holds your profile, so the agent can copy your sign-ins.",
 			render.Dim("It asks first, since tabs you didn't save are lost.", t)}
@@ -393,8 +393,8 @@ func (p *page) ask() tea.Cmd {
 	var form *cards.Form
 	form = cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title: "Connect",
-		Fields: []cards.Field{{ID: "url", Label: "Address", Help: "The address of a Chrome, Edge or Brave browser with remote debugging on, " +
-			"such as " + defaultURL + ". Leave it empty to find or start the one on this computer."}},
+		Fields: []cards.Field{{ID: "url", Label: "Address", Help: "The address for a Chrome, Edge or Brave browser with remote debugging on, " +
+			"such as " + defaultURL + ". Leave it empty to find or start a local browser."}},
 		Submit: "Connect",
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
 			return tea.Batch(p.hub.Close(form), p.connect(strings.TrimSpace(values["url"])))
@@ -471,7 +471,7 @@ func (p *page) confirmClose(l *cards.List) tea.Cmd {
 		if len(programs) < 2 {
 			return ask("", "Your browser")
 		}
-		choices := []tui.Choice{{ID: "", Title: "System browser", Detail: cmp.Or(response.GetBrowser(), "The one this computer opens links in")}}
+		choices := []tui.Choice{{ID: "", Title: "System browser", Detail: response.GetBrowser()}}
 		for _, program := range programs {
 			choices = append(choices, tui.Choice{ID: program.GetKey(), Title: program.GetTitle(), Detail: program.GetPath()})
 		}

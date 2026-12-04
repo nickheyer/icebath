@@ -55,11 +55,11 @@ func recoveryText(id, failure string, attempt, most int) string {
 	if words == "" {
 		words = "provider stream failure"
 	}
-	return "[System: the previous turn ended UNFINISHED — the API call failed after " +
+	return "[System: the previous turn ended UNFINISHED: the API call failed after " +
 		fmt.Sprintf("all retries and the turn was interrupted (recovery attempt %d/%d). ", attempt, most) +
 		fmt.Sprintf("Error: %s.\n\n", words) +
 		fmt.Sprintf("Task `%s` is still `running`. This is the SAME session, with your full ", id) +
-		"context — nothing you already read, wrote, or computed is lost. Do NOT start over.\n\n" +
+		"context. Nothing you already read, wrote, or computed is lost. Do NOT start over.\n\n" +
 		"Do this immediately:\n" +
 		"1. If the interrupted turn was mid tool-call, re-check the on-disk state of " +
 		"whatever it was writing before continuing (the action may not have executed).\n" +
@@ -72,14 +72,14 @@ func recoveryText(id, failure string, attempt, most int) string {
 func recoveryWords(text string, limit int) string {
 	text = strings.ReplaceAll(strings.TrimSpace(text), "\n", " ")
 	if utf8.RuneCountInString(text) > limit {
-		return strs.Head(text, limit-1) + "…"
+		return strs.Head(text, limit-3) + "..."
 	}
 	return text
 }
 
 // Lines logged as a worker goes on in place, and as it no longer may
 const (
-	recoveringLine = "provider failure on %s — retrying the turn in place (attempt %d/%d) after %ds; session context preserved"
+	recoveringLine = "provider failure on %s, retrying the turn in place (attempt %d/%d) after %ds with session context preserved"
 	skippedLine    = "in-place recovery skipped for %s: this worker no longer holds a live run/claim (already settled, reclaimed, or " +
 		"unverifiable)"
 )
@@ -105,7 +105,7 @@ func notesText(comments []board.Comment) string {
 
 // Text a goal-mode worker is sent after a turn the judge found not done yet
 func continueText(reason string) string {
-	return "[Continuing toward this kanban task — judge says it is not done yet]\nReason: " + clipped(reason, 400) + "\n\nTake the next " +
+	return "[Continuing toward this kanban task: judge says it is not done yet]\nReason: " + clipped(reason, 400) + "\n\nTake the next " +
 		"concrete step toward completing the task. When the work is genuinely finished, call kanban_complete with a summary. If it is a " +
 		"code change that needs same-card review before counting as done, call kanban_request_review with a summary instead. If you are " +
 		"blocked and need human input, call kanban_block with a reason. Do not stop without calling one of them."
@@ -139,15 +139,15 @@ func clipped(text string, limit int) string {
 	if text == "" || utf8.RuneCountInString(text) <= limit {
 		return text
 	}
-	return strs.Head(text, limit) + "… [truncated]"
+	return strs.Head(text, limit) + "... [truncated]"
 }
 
 // Words of a run that ended clean with no handoff
 const violationWords = "worker exited cleanly (rc=0) without kanban_complete, kanban_block " +
-	"or kanban_request_review — protocol violation. " +
+	"or kanban_request_review. That is a protocol violation. " +
 	"If the prior run already did the work, verify it and " +
-	"report it via kanban_complete (or kanban_request_review); " +
-	"a run without a terminal kanban call counts as failed no " +
+	"report it via kanban_complete (or kanban_request_review). " +
+	"A run without a terminal kanban call counts as failed no " +
 	"matter what it did."
 
 // Most characters of the end of the worker's last reply a crash keeps
@@ -169,15 +169,15 @@ const (
 	deadWords       = "The icebath that ran the task stopped before it ended."
 	shutdownWords   = "icebath stopped, so the worker was stopped before its next turn."
 	movedWords      = "The profile's folder moved or went, so the worker was stopped."
-	reassignedWords = "The task was given to another profile as it was claimed, so it starts again as that profile."
-	exhaustedWords  = "The worker used every step it may take in one reply without handing the task back."
+	reassignedWords = "The task was reassigned to another profile while it was being claimed, so it restarts under that profile."
+	exhaustedWords  = "The worker reached its step limit for one reply without finishing the task."
 	questionWords   = "The worker asked a question nobody was there to answer: "
 )
 
-// Words of a run a person stopped from the list of runs
+// Words of a run a user stopped from the list of runs
 func stoppedWords(failure string) string { return "Stopped from the list of runs: " + failure }
 
-// Words of a run a person stopped in its own session
+// Words of a run a user stopped in its own session
 func stoppedInSessionWords(failure string) string { return "Stopped in its session: " + failure }
 
 // Words of a run that went past the most a run of its task may take
@@ -187,12 +187,12 @@ func timedOutWords(elapsed, limit int64) string {
 
 // Words of a run the provider limited
 func limitedWords(failure string) string {
-	return fmt.Sprintf("The provider limited requests (%s); the task starts again after the pause.", strings.TrimSuffix(failure, "."))
+	return fmt.Sprintf("The provider rate limited requests (%s). The task restarts after the pause.", strings.TrimSuffix(failure, "."))
 }
 
 // Words of a run whose provider refused the credential or the model of its profile
 func refusedWords(profile, failure, id string) string {
-	return fmt.Sprintf("The provider refused the credential or the model of the profile %s (%s). Fix the profile in /providers, then "+
+	return fmt.Sprintf("The provider refused the credential or model for the profile %s (%s). Fix the profile in /providers, then "+
 		"/kanban unblock %s.", profile, strings.TrimSuffix(failure, "."), id)
 }
 
@@ -211,8 +211,8 @@ func staleWords(elapsed, age int64, beat bool) string {
 // past the most its task may take, or it showed no progress for longer than the stale limit
 const (
 	changedWhy = "The task changed on the board, so its worker was stopped."
-	handedWhy  = "The worker handed its task back, so its turn was stopped."
-	limitWhy   = "The task went past the most time it may run, so its worker was stopped."
+	handedWhy  = "The worker finished its task, so its turn was stopped."
+	limitWhy   = "The task exceeded its time limit, so its worker was stopped."
 	staleWhy   = "The worker showed no progress for longer than the stale limit, so it was stopped."
 )
 
@@ -242,7 +242,7 @@ func failedWords(slug string, p any) error {
 
 // Error of a pass that could not take the lock every icebath passes over the board under
 func lockWords(slug string, err error) error {
-	return fmt.Errorf("The pass over the board %s could not take its lock: %s. Check that icebath may write the folder of the boards, the "+
+	return fmt.Errorf("The pass over the board %s could not acquire its lock: %s. Check that icebath can write to the boards folder, the "+
 		"Folder under Task board in /settings.", slug, strings.TrimSuffix(err.Error(), "."))
 }
 
@@ -251,9 +251,9 @@ const undrivenLine = "The task %s did not start: nothing runs sessions in this i
 
 // Lines logged as low memory begins to hold back the starts of a board, and as the cap on running tasks that the memory gives changes
 const (
-	criticalLine = "Memory is almost full, so the board %s starts no tasks until some is freed. None is dropped while waiting."
+	criticalLine = "Memory is almost full, so the board %s does not start tasks until some is freed. Waiting tasks are not dropped."
 	elevatedLine = "Memory is low, so the board %s starts one task at a time until some is freed."
-	resizedLine  = "The boards now run at most %d tasks at once, not %d, as the memory icebath may use changed."
+	resizedLine  = "The boards now run at most %d tasks at once, not %d, because icebath's memory limit changed."
 )
 
 // Lines logged of the splits the dispatcher starts on its own: one that made children, one that left a single task, one that did not
@@ -267,7 +267,7 @@ const (
 // Line logged once of a board whose file can't be opened, the line a board where ready work waits on and on is warned of with, and what
 // that line tells of what the last pass held back
 const (
-	brokenLine = "The board %s can't be opened (%s), so no task of it starts until its file changes."
+	brokenLine = "The board %s can't be opened (%s), so its tasks do not start until its file changes."
 	stuckLine  = "The board %s has had tasks ready for %d passes and none started.%s Look at /kanban diagnostics."
 	heldLine   = " The last pass held back: %s."
 )
@@ -295,13 +295,13 @@ const (
 func holdsText(held []*attempt) string {
 	first := held[0]
 	if len(held) == 1 {
-		return fmt.Sprintf("A worker of the task board runs the task %s of the board %s as the profile. Wait for it to end, or stop it "+
+		return fmt.Sprintf("A task board worker is running the task %s on the board %s under the profile. Wait for it to finish, or stop it "+
 			"with /kanban --board %s reclaim %s.", first.task.ID, first.slug, first.slug, first.task.ID)
 	}
-	return fmt.Sprintf("%d workers of the task board run tasks as the profile, among them %s of the board %s. Wait for them to end, or "+
+	return fmt.Sprintf("%d task board workers are running tasks under the profile, including %s on the board %s. Wait for them to finish, or "+
 		"stop them with /kanban reclaim.", len(held), first.task.ID, first.slug)
 }
 
 // Failure of a stop of a profile whose attempts did not end in time
-const unstoppedWords = "Workers of the task board that run as the profile did not stop in time. /kanban list --status running shows " +
+const unstoppedWords = "Task board workers running under the profile did not stop in time. /kanban list --status running shows " +
 	"their tasks, and /kanban reclaim stops one."

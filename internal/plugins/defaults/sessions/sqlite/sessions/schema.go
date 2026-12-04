@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// Characters of a tool result the search index holds; the rest of a long output is only found by scanning
+// Characters of a tool result the search index holds. The rest of a long output is only found by scanning
 const toolContentPrefix = 8192
 
 // Sources whose sessions the trigram index leaves out: automation, whose text is rarely searched in other scripts
@@ -204,7 +204,7 @@ CREATE INDEX IF NOT EXISTS ` + goalIndex + ` ON sessions(profile)
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
 CREATE INDEX IF NOT EXISTS idx_messages_session_active ON messages(session_id, active, id);
 CREATE INDEX IF NOT EXISTS idx_messages_session_uid ON messages(session_id, message_uid);
--- A session's messages in order with what tells which of them a person sees, so those are counted from the index alone
+-- A session's messages in order with what tells which of them a user sees, so those are counted from the index alone
 CREATE INDEX IF NOT EXISTS idx_messages_session_shown ON messages(session_id, id, model_only, active, compacted);
 -- Messages by time, which a scan for a search walks newest or oldest first so it stops once it found enough
 CREATE INDEX IF NOT EXISTS ` + timeIndex + ` ON messages(timestamp, id);
@@ -264,7 +264,7 @@ const (
 // Index of the messages by time
 const timeIndex = "idx_messages_time"
 
-// Triggers counting the messages each session stores; a file without all of them counts them again as they are made
+// Triggers counting the messages each session stores. A file without all of them counts them again as they are made
 const (
 	storedInsert = "messages_stored_insert"
 	storedDelete = "messages_stored_delete"
@@ -295,7 +295,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
 `
 
 // Whether the triggers of an index keep the message of the id in step: one past the ids a backfill of it indexes itself, or one it
-// already did; every message when no backfill runs
+// already did. Every message when no backfill runs
 func untouched(prefix, id string) string {
 	return "(" + id + " > COALESCE((SELECT CAST(value AS INTEGER) FROM state_meta WHERE key = '" + prefix + "_high_water'), -1) OR " + id +
 		" <= COALESCE((SELECT CAST(value AS INTEGER) FROM state_meta WHERE key = '" + prefix + "_progress'), -1))"

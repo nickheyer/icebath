@@ -31,7 +31,7 @@ type measures struct {
 }
 
 // What the agent measures of the sessions it holds open: how many each profile has, those with a reply running, those that wait on the
-// person or on a failing provider, and the windows that watch them; and each reply it sends back to work and each end of its waits for a
+// person or on a failing provider, and the windows that watch them. And each reply it sends back to work and each end of its waits for a
 // failing provider, told as events as they happen
 func Register(registry *monitoring.Registry, cfg *config.Config, agent *server.Agent, hints *agenttools.Hints) {
 	registry.Register(measures{config: cfg, agent: agent})
@@ -114,11 +114,11 @@ func one(on bool) int {
 func (m measures) Metrics() []monitoring.Metric {
 	labels := []monitoring.Label{{Name: "profile", Opaque: true}}
 	return []monitoring.Metric{
-		{Name: "icebath.sessions.open", About: "Sessions the agent holds open", Unit: "{session}", Kind: monitoring.Gauge, Labels: labels,
+		{Name: "icebath.sessions.open", About: "Open agent sessions", Unit: "{session}", Kind: monitoring.Gauge, Labels: labels,
 			Read: m.each(func(*agentv1.LiveSession) int { return 1 })},
-		{Name: "icebath.sessions.busy", About: "Sessions with a reply of the agent running", Unit: "{session}", Kind: monitoring.Gauge,
+		{Name: "icebath.sessions.busy", About: "Sessions with a running agent reply", Unit: "{session}", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(s *agentv1.LiveSession) int { return one(s.GetBusy()) })},
-		{Name: "icebath.sessions.waiting", About: "Sessions that wait on the person for an answer", Unit: "{session}", Kind: monitoring.Gauge,
+		{Name: "icebath.sessions.waiting", About: "Sessions that wait on the user for an answer", Unit: "{session}", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(s *agentv1.LiveSession) int { return one(s.GetWaiting()) })},
 		{Name: "icebath.sessions.watchers", About: "Windows and chats that watch the open sessions", Unit: "{watcher}", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(s *agentv1.LiveSession) int { return int(s.GetWatchers()) })},

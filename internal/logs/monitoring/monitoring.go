@@ -19,7 +19,7 @@ func Register(host *monitoring.Monitoring, lg *logs.Logs) {
 
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.log.failing", About: "Log files of icebath whose writes fail", Unit: "{file}", Kind: monitoring.Gauge,
+		{Name: "icebath.log.failing", About: "icebath log files with failing writes", Unit: "{file}", Kind: monitoring.Gauge,
 			Read: func(context.Context) []monitoring.Point {
 				return []monitoring.Point{{Value: float64(len(m.logs.Failing()))}}
 			}},

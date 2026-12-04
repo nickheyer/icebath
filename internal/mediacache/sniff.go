@@ -8,11 +8,11 @@ import (
 
 // What the bytes of a file are, as far as its first bytes tell
 type sniffed struct {
-	// Media type, the kind of thing it is, and how files of it end; all empty when the bytes tell nothing
+	// Media type, the kind of thing it is, and how files of it end. All empty when the bytes tell nothing
 	mime, kind, ext string
 	// The bytes hold a container that carries sound alone as well as pictures that move, so what the sender calls it decides
 	either bool
-	// The bytes are text a person can read
+	// The bytes are text a user can read
 	text bool
 }
 
@@ -109,7 +109,7 @@ func sniff(head []byte, audio bool) sniffed {
 	return sniffed{}
 }
 
-// Whether the bytes are text a person can read, and whether that text is a page
+// Whether the bytes are text a user can read, and whether that text is a page
 func written(head []byte) (text, page bool) {
 	if len(head) == 0 || bytes.ContainsFunc(head, func(r rune) bool { return r < ' ' && !strings.ContainsRune("\t\n\r\f", r) || r == 0x7f }) {
 		return false, false

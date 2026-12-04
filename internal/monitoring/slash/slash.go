@@ -38,12 +38,12 @@ func Register(registry *slash.Slash, mo *monitoring.Monitoring, srv *server.Serv
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "monitoring", Usage: usage, Help: "See what icebath sends to a collector and how it stands", Run: c.run}}
+	return []slash.Command{{Name: "monitoring", Usage: usage, Help: "Show what icebath sends to a collector and the export status", Run: c.run}}
 }
 
-// /monitoring says how the export and the scrape stand; measures lists the measures as they stand, those whose names hold the word given;
-// events lists the events told lately; test sends what the export would send now. Outside the terminal app what a person named is said as
-// the id it leaves as, so a chat several people read learns no profile's name from it; a person a chat app limits to some commands may not send
+// /monitoring says how the export and the scrape stand. Measures lists the measures as they stand, those whose names hold the word given;
+// events lists the events told lately. Test sends what the export would send now. Outside the terminal app what a user named is said as the
+// id it leaves as, so a chat several people read learns no profile's name from it. A person a chat app limits to some commands may not send
 // a test, which sends data to another computer
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
@@ -70,8 +70,8 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return c.events(local), nil
 	case verb == "test" && len(given.Words) == 1:
 		if call.Commands != nil {
-			return "", errors.New("A test sends what icebath measures to another computer, so this chat does not offer it. Send /monitoring " +
-				"test in a terminal of icebath, or where you may run every command.")
+			return "", errors.New("A test sends icebath's metrics to another computer, so it is not available in this chat. Run /monitoring " +
+				"test in an icebath terminal, or in a chat where you may run every command.")
 		}
 		return c.test(ctx), nil
 	}
@@ -81,10 +81,10 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 // What /monitoring takes and does
 func help() string {
 	return "/monitoring " + usage + "\n" +
-		"Says what icebath sends to an OpenTelemetry collector, how each signal went last, and whether /metrics is served.\n" +
-		"  measures [word]: the measures as they stand now, those whose names hold the word\n" +
-		"  events: the events told lately\n" +
-		"  test: sends the measures and a test event now, whether the export is on or not\n" +
+		"Shows what icebath sends to an OpenTelemetry collector, the last result per signal, and whether /metrics is served.\n" +
+		"  measures [word]: current metrics, filtered to names containing the word\n" +
+		"  events: recent events\n" +
+		"  test: sends the metrics and a test event now, even with the export off\n" +
 		"Turn the export on and set where it goes in /settings monitoring."
 }
 
@@ -96,7 +96,7 @@ func (c commands) status(local bool) string {
 	var b strings.Builder
 	b.WriteString("**Monitoring**\n\n")
 	if plan.On {
-		fmt.Fprintf(&b, "The export is on: the measures every %s, the events as they come.\n", strs.Span(plan.Interval))
+		fmt.Fprintf(&b, "The export is on: metrics every %s, events immediately.\n", strs.Span(plan.Interval))
 	} else {
 		b.WriteString(plan.Off + "\n")
 	}
@@ -128,7 +128,7 @@ func (c commands) status(local bool) string {
 	}
 	b.WriteString("\n")
 	if cfg.GetBool(monitoringconfig.Scrape) {
-		at := "/metrics of icebath server"
+		at := "/metrics on icebath server"
 		if served, _ := c.server.Serving(); served != "" {
 			at = "http://" + served + monitoring.ScrapePath
 		}
@@ -145,7 +145,7 @@ func (c commands) status(local bool) string {
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("\nPrompts, messages, what tools read or write, paths and names a person gave never leave this computer.")
+	b.WriteString("\nPrompts, messages, tool input and output, paths and user-chosen names never leave this computer.")
 	return b.String()
 }
 
@@ -222,7 +222,7 @@ func unit(given string) string {
 func (c commands) events(local bool) string {
 	recent := c.monitoring.Recent()
 	if len(recent) == 0 {
-		return "No event was told since this process started."
+		return "No events have been reported since this process started."
 	}
 	var b strings.Builder
 	b.WriteString("**Events, the newest first**\n\n")

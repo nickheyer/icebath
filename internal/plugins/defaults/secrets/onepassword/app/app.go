@@ -46,7 +46,7 @@ func (stores) Stores(conn *connect.Client) []secretsapp.Store {
 // Picker of a 1Password account: what is in effect with none first, then the accounts op knows on this computer, read as it opens, then the
 // account the setting names now as it is written when it is none of those, the one in use in hand
 func (o *onepassword) pickAccount(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
-	// The accounts come as a list over the view that asked for them, unless the person left that view while op was asked
+	// The accounts come as a list over the view that asked for them, unless the user left that view while op was asked
 	asking := hub.Top()
 	hub.Busy("Reading the accounts of op...")
 	return tui.Call(hub, func() (*onepasswordv1.AccountsResponse, error) {
@@ -67,19 +67,17 @@ func (o *onepassword) pickAccount(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea
 		var held string
 		_ = yaml.Unmarshal([]byte(ask.Values[ask.Key]), &held)
 		held = strings.TrimSpace(held)
-		choices := withHeld(slices.Clone(ask.First), listed.GetAccounts(), held)
+		choices := withHeld(listed.GetAccounts(), held)
 		return kit.PickAsked(hub, ask, ask.Title, ask.Intro, "choose", choices, held, func(choice tui.Choice) tea.Cmd {
-			if choice.ID == "" {
-				return ask.Done(map[string]string{ask.Key: "null"})
-			}
 			return ask.Done(map[string]string{ask.Key: strconv.Quote(choice.ID)})
 		})
 	})
 }
 
-// Choices of an account: those before the accounts, then each account op knows, then the account the settings name now as they write it
-// when it is none of those, such as one named by a variable, so picking it keeps the setting as it is written
-func withHeld(choices []tui.Choice, accounts []*onepasswordv1.Account, held string) []tui.Choice {
+// Choices of an account: each account op knows, then the account the settings name now as they write it when it is none of those, such
+// as one named by a variable, so picking it keeps the setting as it is written
+func withHeld(accounts []*onepasswordv1.Account, held string) []tui.Choice {
+	var choices []tui.Choice
 	for _, account := range accounts {
 		choices = append(choices, tui.Choice{ID: account.GetAddress(), Title: account.GetEmail(), Detail: account.GetAddress()})
 	}
@@ -132,7 +130,7 @@ type known struct {
 
 // accountStep asks which known account op signs in to.
 func (o *onepassword) accountStep(p *secretsapp.Page, f *tui.Flow) tea.Cmd {
-	// The accounts come as the next step of the job, unless the person left the job while op was asked
+	// The accounts come as the next step of the job, unless the user left the job while op was asked
 	asking := p.Hub.Top()
 	p.Hub.Busy("Reading the accounts of op...")
 	return tui.Call(p.Hub, func() (known, error) {
@@ -162,14 +160,14 @@ func (o *onepassword) accountStep(p *secretsapp.Page, f *tui.Flow) tea.Cmd {
 		if p.Hub.Top() != asking {
 			return nil
 		}
-		choices := withHeld(nil, listed.GetAccounts(), found.held)
+		choices := withHeld(listed.GetAccounts(), found.held)
 		return f.PickVerb("Which account op signs in to.", choices, strings.TrimSpace(found.held), "Set up", func(choice tui.Choice) tea.Cmd {
 			return o.run(p, f, &onepasswordv1.SetupRequest{Account: choice.ID}, false)
 		})
 	})
 }
 
-// Sets 1Password up as the steps asked, ending the job once op signed in; a refusal is said and the job stays on its last step
+// Sets 1Password up as the steps asked, ending the job once op signed in. A refusal is said and the job stays on its last step
 func (o *onepassword) run(p *secretsapp.Page, f *tui.Flow, request *onepasswordv1.SetupRequest, token bool) tea.Cmd {
 	request.Profile = p.Profile
 	p.Hub.Busy("Setting up 1Password...")

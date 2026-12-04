@@ -47,7 +47,7 @@ const (
 )
 
 // Recovers a turn from a provider's refusal of its request for its size: the output cap clamped to the room the provider states, the
-// window the provider names adopted, the session compressed, the pictures shrunk; the reply the turn ends with when nothing helps
+// window the provider names adopted, the session compressed, the pictures shrunk. The reply the turn ends with when nothing helps
 func (a *Agent) recover(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, failure error,
 	request []*sessionsv1.Message, tokens int) (recovery, string, error) {
 	refusal := contexts.Refused(failure, contexts.Load{Tokens: tokens, Window: env.Window, Messages: len(request)})
@@ -82,7 +82,7 @@ func (a *Agent) recover(ctx context.Context, r *run, settings *config.Config, en
 		r.mu.Lock()
 		r.cx.shrink = 0
 		r.mu.Unlock()
-		log.Info().Msg("image-shrink recovery: no data-URL image parts found or shrink didn't reduce size; surfacing original error.")
+		log.Info().Msg("image-shrink recovery: no data-URL image parts found or shrink didn't reduce size, surfacing original error.")
 		return unrecovered, "", nil
 	case contexts.TooLarge:
 		return a.recoverTooLarge(ctx, r, settings, env, engine, request, tokens, model)
@@ -92,7 +92,7 @@ func (a *Agent) recover(ctx context.Context, r *run, settings *config.Config, en
 	return unrecovered, "", nil
 }
 
-// Counts one compression against the turn's attempts; the reply the turn ends with once they are spent
+// Counts one compression against the turn's attempts. The reply the turn ends with once they are spent
 func (a *Agent) spend(r *run, settings *config.Config, tooLarge bool, model string) (string, bool) {
 	limit := max(settings.GetInt(contextsconfig.MaxAttempts), 1)
 	r.mu.Lock()
@@ -112,7 +112,7 @@ func (a *Agent) spend(r *run, settings *config.Config, tooLarge bool, model stri
 	return fmt.Sprintf(overflowCopy, model), true
 }
 
-// One compression of a refused request that waits for no cooldown; the reply the turn ends with when the compression was held off for a
+// One compression of a refused request that waits for no cooldown. The reply the turn ends with when the compression was held off for a
 // moment or timed out
 func (a *Agent) squeeze(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, tokens int,
 	failOnTimeout bool) (compressed, string, error) {
@@ -138,18 +138,18 @@ func (a *Agent) squeeze(ctx context.Context, r *run, settings *config.Config, en
 }
 
 // Reply of a turn whose compression was held off for a moment, by another compression of the session or a cooldown, which does not count
-// as running out of attempts; false when none was
+// as running out of attempts. false when none was
 func (a *Agent) deferredReply(r *run) (string, bool) {
 	r.mu.Lock()
 	deferred := r.cx.deferred
 	r.mu.Unlock()
 	switch {
 	case strings.HasPrefix(deferred, "lock:"):
-		log.Info().Msgf("turn deferred: compression lock held by another path (session=%s holder=%s) — not counting as compression "+
+		log.Info().Msgf("turn deferred: compression lock held by another path (session=%s holder=%s), not counting as compression "+
 			"exhaustion", r.sessionID(), strings.TrimPrefix(deferred, "lock:"))
 		return lockedReply, true
 	case strings.HasPrefix(deferred, "transient:"):
-		log.Info().Msgf("turn deferred: compression transiently blocked (%s) (session=%s) — not counting as compression exhaustion",
+		log.Info().Msgf("turn deferred: compression transiently blocked (%s) (session=%s), not counting as compression exhaustion",
 			strings.TrimPrefix(deferred, "transient:"), r.sessionID())
 		return transientReply, true
 	}
@@ -218,7 +218,7 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 			if ctx.Err() != nil {
 				return ended, "", err
 			}
-			log.Warn().Err(err).Msg("Output-cap compression hit an error; retrying on max_tokens only.")
+			log.Warn().Err(err).Msg("Output-cap compression hit an error, retrying on max_tokens only.")
 		} else if reply != "" {
 			return ended, reply, nil
 		}
@@ -233,7 +233,7 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 	}
 	adopted := 0
 	if lower, ok := models.LowerContextLimit(message, window); ok && refusal == contexts.Overflow {
-		a.tell(r, fmt.Sprintf("The provider says the model reads at most %s tokens, not %s, so icebath uses that from now on.", strs.Thousands(lower),
+		a.tell(r, fmt.Sprintf("The provider reports a context window of %s tokens, not %s, so icebath now uses the reported size.", strs.Thousands(lower),
 			strs.Thousands(window)))
 		if host := a.models.Host(); host != nil {
 			host.SaveContext(settings, env.Route.Model, env.Route.BaseURL, lower, env.Route.Shown())
@@ -248,9 +248,9 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 			"assuming %s tokens.", strs.Thousands(window)))
 	}
 	if models.Local(env.Route.BaseURL) && !quotedCount.MatchString(message) && env.Window > 0 && float64(tokens) < float64(env.Window)*unexplainedShare {
-		a.tell(r, fmt.Sprintf("⚠ The model server refused the request as too large, though it holds only about %s of %s tokens, so the session is "+
+		a.tell(r, fmt.Sprintf("⚠ The model server refused the request as too large, though it only uses about %s out of %s tokens, so the session is "+
 			"not summarized.", strs.Thousands(tokens), strs.Thousands(env.Window)))
-		log.Error().Msgf("Provider context rejection not explained by request size (~%s of %s tokens); skipping compression: %s",
+		log.Error().Msgf("Provider context rejection not explained by request size (~%s of %s tokens), skipping compression: %s",
 			strs.Thousands(tokens), strs.Thousands(env.Window), strs.Head(message, 200))
 		// The server may run the model with a smaller window than the one kept for it, so the next turn asks it again
 		if host := a.models.Host(); host != nil {
@@ -359,7 +359,7 @@ func nativeCompaction(settings *config.Config, route provider.Route) []map[strin
 	return []map[string]any{{"type": "compaction", "compact_threshold": settings.GetInt(contextsconfig.CodexCompactThreshold)}}
 }
 
-// The compact threshold of native compaction: the one set, held under the local trigger with room to spare; the room under the trigger
+// The compact threshold of native compaction: the one set, held under the local trigger with room to spare. The room under the trigger
 // when none is set, the default when no trigger is known either
 func nativeThreshold(set, trigger int) int {
 	upper := 0

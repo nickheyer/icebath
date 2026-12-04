@@ -62,7 +62,7 @@ type incoming struct {
 	call   *waiting
 }
 
-// What came in for the turn, in the order it came, which the turn takes as it goes; never blocks whoever puts
+// What came in for the turn, in the order it came, which the turn takes as it goes. Never blocks whoever puts
 type inbox struct {
 	mu    sync.Mutex
 	items []incoming
@@ -206,13 +206,13 @@ func (t *thread) retire(why string) *appserver.Program {
 	return prog
 }
 
-// The program the profile runs the Codex app with: the one its settings name, else the one the package manager finds, installed now when
-// the settings allow; an error that says what to do when there is none
+// The program the profile runs the Codex app with: the one its settings name, otherwise the one the package manager finds, installed now
+// when the settings allow. An error that says what to do when there is none
 func (c *Codex) program(ctx context.Context, cfg *config.Config) (string, error) {
 	return c.find(ctx, cfg, cfg.GetBool(codexappconfig.Install))
 }
 
-// The program Program names, else the one the package manager keeps, installed now when install says so
+// The program Program names, otherwise the one the package manager keeps, installed now when install says so
 func (c *Codex) find(ctx context.Context, cfg *config.Config, install bool) (string, error) {
 	env := c.terminal.Host().ChildEnv(cfg, nil)
 	path := ""
@@ -241,7 +241,7 @@ func (c *Codex) find(ctx context.Context, cfg *config.Config, install bool) (str
 }
 
 // Release of the program, read once while the program file stays the same, and on each look while it changed a moment ago, as an update
-// may put another file in its place with the same time; an error when it does not run, names no release or is older than the runtime takes
+// may put another file in its place with the same time. An error when it does not run, names no release or is older than the runtime takes
 func (c *Codex) release(ctx context.Context, cfg *config.Config, command string) (appserver.Version, error) {
 	if _, err := os.Stat(command); err != nil {
 		return appserver.Version{}, fmt.Errorf("The program %s can't be read: %v.", command, err)
@@ -269,8 +269,8 @@ func (c *Codex) release(ctx context.Context, cfg *config.Config, command string)
 	return seen.version, nil
 }
 
-// Folder Codex keeps its threads and settings in for the profile: the one its settings name, else what CODEX_HOME names, else .codex in
-// the home folder
+// Folder Codex keeps its threads and settings in for the profile: the one its settings name, otherwise what CODEX_HOME names, otherwise
+// .codex in the home folder
 func (c *Codex) folder(cfg *config.Config) string {
 	if named := strings.TrimSpace(cfg.GetString(codexappconfig.Folder)); named != "" {
 		return named
@@ -539,7 +539,7 @@ func (c *Codex) keep(ctx context.Context, cfg *config.Config, session string, th
 	}
 }
 
-// Folder the session works in, as its record keeps it; empty when it can't be read
+// Folder the session works in, as its record keeps it. Empty when it can't be read
 func (c *Codex) directory(ctx context.Context, cfg *config.Config, session string) string {
 	store, err := c.sessions.Of(cfg)
 	if err != nil {

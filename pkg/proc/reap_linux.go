@@ -60,7 +60,7 @@ func Main(program func()) {
 		defer close(done)
 		program()
 	}()
-	// The init of this package kept the main goroutine on the first thread; were it not there, nothing could be reaped without the risk
+	// The init of this package kept the main goroutine on the first thread. Were it not there, nothing could be reaped without the risk
 	// of taking a child the program waits for, and nothing is
 	if unix.Gettid() != unix.Getpid() {
 		<-done
@@ -114,7 +114,7 @@ func begin(as Reaping) {
 	pass()
 }
 
-// Runs the job on the first thread between two passes of the reaper and waits for it; false when Main keeps no first thread apart. Never
+// Runs the job on the first thread between two passes of the reaper and waits for it. false when Main keeps no first thread apart. Never
 // called from the first thread itself, which alone runs the jobs
 func onFirst(job func()) bool {
 	reaper.mu.Lock()
@@ -133,7 +133,7 @@ func onFirst(job func()) bool {
 }
 
 // Makes this process the reaper of its descendants, unless it is the first process of its container already, and reaps what is handed
-// to it from now on; how it takes up orphans
+// to it from now on. How it takes up orphans
 func Adopt() (Reaping, error) {
 	reaper.mu.Lock()
 	as, kept := reaper.as, reaper.work != nil
@@ -187,7 +187,7 @@ func pass() {
 	}
 }
 
-// Children of the first thread, the orphans handed to this process: the kernel's list of them where it keeps one, else those of the
+// Children of the first thread, the orphans handed to this process: the kernel's list of them where it keeps one, otherwise those of the
 // processes whose parent this one is that a look of the first thread alone finds its own. Called on the first thread
 func orphans() []int {
 	self := unix.Getpid()
@@ -233,7 +233,7 @@ func processes() []int {
 	return out
 }
 
-// Fields of /proc/<pid>/stat after the name of the command, the state first and the parent second; nil when it can't be read
+// Fields of /proc/<pid>/stat after the name of the command, the state first and the parent second. nil when it can't be read
 func stat(pid int) []string {
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
@@ -258,7 +258,7 @@ func Unreaped(parent int) int {
 	return count
 }
 
-// Name of the program the process with the pid runs, as the system keeps it; empty when it can't be read
+// Name of the program the process with the pid runs, as the system keeps it. Empty when it can't be read
 func Command(pid int) string {
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
 	if err != nil {
@@ -311,7 +311,7 @@ func holding() map[int]bool {
 	return held
 }
 
-// Pid the thread is blocked waiting for by wait4, or by waitid with P_PID, as /proc tells the system call it is in; false for a thread
+// Pid the thread is blocked waiting for by wait4, or by waitid with P_PID, as /proc tells the system call it is in. false for a thread
 // that waits for none
 func awaited(tid string) (int, bool) {
 	data, err := os.ReadFile("/proc/self/task/" + tid + "/syscall")
@@ -351,7 +351,7 @@ func awaited(tid string) (int, bool) {
 
 // Ends the processes left once the program stopped what it owns: the first process of a container every other process in it at once, a
 // subreaper each orphan it took up and each handed to it meanwhile. They are told to end, and to go on if stopped so they hear it, given the
-// grace while what is handed over is reaped as it ends, then killed and given a second more. Answers how many were told to end; none for
+// grace while what is handed over is reaped as it ends, then killed and given a second more. Answers how many were told to end. None for
 // a process that takes up nothing
 func Sweep(grace time.Duration) int {
 	reaper.mu.Lock()

@@ -23,7 +23,7 @@ type commands struct {
 	earlier slash.Registry
 }
 
-// Registers the commands of skills, the commands registered before them kept from skills; what says a name is taken in a profile
+// Registers the commands of skills, the commands registered before them kept from skills. What says a name is taken in a profile
 func Register(registry *slash.Registry, skillset *skills.Registry) skills.TakenIn {
 	c := &commands{skills: skillset, earlier: *registry}
 	registry.Register(c)

@@ -21,10 +21,10 @@ func (a *Agent) Refers(host *references.References) {
 	a.references = host
 }
 
-// What the @ references the person wrote in the message attach, as the turn about to send it takes them: the text the model is sent, what
-// each reference attached or why it attached nothing, which the message keeps, the person told of each that failed; an error, the text as
+// What the @ references the user wrote in the message attach, as the turn about to send it takes them: the text the model is sent, what
+// each reference attached or why it attached nothing, which the message keeps, the user told of each that failed. An error, the text as
 // written and the message not sent, when what they attach takes more of the model's window than the settings let a message take.
-// Notices, prompts of icebath's own, compactions and the tasks of subagents attach nothing; a command the person typed, such as /plan,
+// Notices, prompts of icebath's own, compactions and the tasks of subagents attach nothing. A command the user typed, such as /plan,
 // attaches what the words they typed after it name
 func (a *Agent) refer(ctx context.Context, r *run, settings *config.Config, session *sessionsv1.Session, env *tools.Env, route provider.Route,
 	q queued) (string, []*sessionsv1.Attachment, error) {
@@ -38,7 +38,7 @@ func (a *Agent) refer(ctx context.Context, r *run, settings *config.Config, sess
 	return strings.TrimSpace(q.text + "\n\n" + added), attached, nil
 }
 
-// Has the guidance the person sends while the turn runs attach what its references name as the turn's own message did, until the function
+// Has the guidance the user sends while the turn runs attach what its references name as the turn's own message did, until the function
 // given back is called as the turn ends
 func (a *Agent) referSteers(ctx context.Context, r *run, settings *config.Config, session *sessionsv1.Session, env *tools.Env,
 	route provider.Route) func() {
@@ -57,8 +57,8 @@ func (a *Agent) referSteers(ctx context.Context, r *run, settings *config.Config
 	}
 }
 
-// What the references of the words a person wrote attach, said for the model after their message, and what each attached for the message
-// to keep; the person told of each that attached nothing and of what was attached past the share of the window the settings warn at. An
+// What the references of the words a user wrote attach, said for the model after their message, and what each attached for the message
+// to keep. The user told of each that attached nothing and of what was attached past the share of the window the settings warn at. An
 // error saying why when the message is not sent
 func (a *Agent) attachReferences(ctx context.Context, r *run, settings *config.Config, session *sessionsv1.Session, env *tools.Env,
 	route provider.Route, written string) (string, []*sessionsv1.Attachment, error) {

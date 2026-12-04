@@ -33,9 +33,9 @@ const (
 	typingOff = 2
 )
 
-// Posts items to a person or a group as a whole message of the account's, with what the person's last message carried, without which
+// Posts items to a person or a group as a whole message of the account's, with what the user's last message carried, without which
 // the service takes an answer only for a while. One message goes out at a time, the next to a chat no sooner than the gap the settings
-// give after the last. An answer the service refuses for a session that ran out goes again without what the message carried; one that
+// give after the last. An answer the service refuses for a session that ran out goes again without what the message carried. One that
 // failed, or that the service refused as too much, is tried again a few times after a wait that grows, and refusals of too much pause
 // all sending for a while
 func (a *account) post(ctx context.Context, to string, items []map[string]any) (string, error) {
@@ -132,7 +132,7 @@ func (a *account) pause() time.Duration {
 }
 
 // Posts the message: its text as the messages it reads best in, then each file encrypted and put where the service keeps files, a
-// recording WeChat does not play said to come as a file. Once the answer went out the person is no longer shown it is being written
+// recording WeChat does not play said to come as a file. Once the answer went out the user is no longer shown it is being written
 func (a *account) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	var sent gateway.Sent
 	if strings.TrimSpace(out.Text) != "" {
@@ -182,7 +182,7 @@ func (a *account) file(ctx context.Context, chat gateway.Chat, file gateway.File
 		return "", gateway.Refuse(fmt.Errorf("The file is more than the %s that is sent to WeChat.", strs.Size(uploadLimit)))
 	}
 	if len(plain) == 0 {
-		return "", gateway.Refuse(errors.New("The file holds nothing, and WeChat takes no such file."))
+		return "", gateway.Refuse(errors.New("The file is empty, and WeChat does not accept empty files."))
 	}
 	keptAs, shownAs, field := keptFile, itemFile, "file_item"
 	switch {
@@ -252,7 +252,7 @@ func (a *account) file(ctx context.Context, chat gateway.Chat, file gateway.File
 	return a.post(ctx, chat.ID, []map[string]any{{"type": shownAs, field: shown}})
 }
 
-// The ticket that showing a person an answer is being written takes, asked of the service when the one kept is too old; empty when the
+// The ticket that showing a person an answer is being written takes, asked of the service when the one kept is too old. Empty when the
 // service gives none
 func (a *account) ticket(ctx context.Context, to string) (string, error) {
 	a.mu.Lock()
@@ -291,7 +291,7 @@ func (a *account) Typing(ctx context.Context, chat gateway.Chat) error {
 		callLimit)
 }
 
-// Shows the person that no answer is being written any more, where a ticket to show that it was is kept
+// Shows the user that no answer is being written any more, where a ticket to show that it was is kept
 func (a *account) quiet(ctx context.Context, chat gateway.Chat) {
 	a.mu.Lock()
 	held := a.tickets[chat.ID]

@@ -43,11 +43,11 @@ const claimLook = time.Minute
 // How often a wait for services looks again at whether each is ready, and at the services of another icebath
 const awaitPoll = 250 * time.Millisecond
 
-// What a person asks of a service
+// What a user asks of a service
 const (
 	// Wanted up from now on and started at once, whatever kept it down
 	VerbUp = "up"
-	// Taken down, which every icebath of this computer keeps until a person brings it up
+	// Taken down, which every icebath of this computer keeps until a user brings it up
 	VerbDown = "down"
 	// Started for one run, or let run on, and not started again once that run ends
 	VerbOnce = "once"
@@ -55,7 +55,7 @@ const (
 	VerbRestart = "restart"
 )
 
-// What a person may ask of a service, in the order the words are offered
+// What a user may ask of a service, in the order the words are offered
 var Verbs = []string{VerbUp, VerbDown, VerbOnce, VerbRestart}
 
 // What a wait for services waits for
@@ -81,7 +81,7 @@ const (
 	EndFailed = "failed"
 	// It failed with a fault, a panic of the code
 	EndPanicked = "panicked"
-	// It said it must stay down until a person brings it up
+	// It said it must stay down until a user brings it up
 	EndDown = "down"
 )
 
@@ -108,7 +108,7 @@ type Standing struct {
 	PID       int  `json:"pid"`
 	Server    bool `json:"server,omitempty"`
 	Elsewhere bool `json:"-"`
-	// It is wanted up, and a person took it down, which every icebath of this computer keeps until they bring it up
+	// It is wanted up, and a user took it down, which every icebath of this computer keeps until they bring it up
 	Wanted bool `json:"wanted"`
 	Held   bool `json:"held,omitempty"`
 	// A run of it goes on, its Start not returned yet, and since when it is up or down
@@ -123,7 +123,7 @@ type Standing struct {
 	Unready    string    `json:"unready,omitempty"`
 	// It is not started again once its run ends
 	Once bool `json:"once,omitempty"`
-	// Why it stays down until a person brings it up, as it said; empty when it does not
+	// Why it stays down until a user brings it up, as it said. Empty when it does not
 	Gone string `json:"gone,omitempty"`
 	// Runs started in that icebath, those that died, and how many in a row died before they lasted ten seconds
 	Starts  int `json:"starts"`
@@ -137,8 +137,8 @@ type Standing struct {
 	Profiles []string `json:"profiles,omitempty"`
 }
 
-// Why the service is not well, a sentence a person reads; empty when it is: up and ready, or down because a person took it down or ran
-// it once. A service that says it must stay down is not well until a person brings it up
+// Why the service is not well, a sentence a user reads. Empty when it is: up and ready, or down because a user took it down or ran
+// it once. A service that says it must stay down is not well until a user brings it up
 func (s Standing) Unwell() string {
 	switch {
 	case s.Gone != "":
@@ -157,7 +157,7 @@ func (s Standing) Unwell() string {
 	return ""
 }
 
-// How the service stands, in words a person reads with no trailing period, such as "Up for 3 hours, ready" or "Down, started again in 8
+// How the service stands, in words a user reads with no trailing period, such as "Up for 3 hours, ready" or "Down, started again in 8
 // seconds"
 func (s Standing) Said() string {
 	since := strs.Rounded(time.Since(s.Since))
@@ -218,7 +218,7 @@ type tended struct {
 	starter Starter
 	// Name it is kept under, its own unless that was no name or taken
 	name string
-	// Wanted up; a person took it down, as the mark in the settings folder said at the last look; not started again once its run ends;
+	// Wanted up. A user took it down, as the mark in the settings folder said at the last look. Not started again once its run ends;
 	// why it stays down, as it said
 	wanted, held, once bool
 	gone               string
@@ -243,7 +243,7 @@ type tended struct {
 // Names a service may have: lower case letters, digits, dots and dashes, a letter first
 var serviceName = regexp.MustCompile(`^[a-z][a-z0-9.-]*$`)
 
-// Starts keeping the services of the Starters going: each up unless a person took it down, and the watch every while after
+// Starts keeping the services of the Starters going: each up unless a user took it down, and the watch every while after
 func (r *Runner) supervise() {
 	starters := r.starters()
 	s := &r.services
@@ -258,7 +258,7 @@ func (r *Runner) supervise() {
 	for i, starter := range starters {
 		name := starter.Service().Name
 		if !serviceName.MatchString(name) || taken[name] {
-			log.Error().Str("service", name).Int("place", i+1).Msg("A service has no name of its own, so it is kept under its place")
+			log.Error().Str("service", name).Int("place", i+1).Msg("A service has no name, so it is registered under its position")
 			name = "service-" + strconv.Itoa(i+1)
 		}
 		taken[name] = true
@@ -267,14 +267,14 @@ func (r *Runner) supervise() {
 		s.tended = append(s.tended, t)
 	}
 	if err := r.present(); err != nil {
-		log.Warn().Err(err).Msg("The state of the services could not be kept for the other icebaths of this computer")
+		log.Warn().Err(err).Msg("The service state could not be saved for the other icebaths on this computer")
 	}
 	for _, t := range s.tended {
 		if t.wanted {
 			r.launch(t)
 			continue
 		}
-		log.Info().Str("service", t.name).Msg("A service stays down, as a person took it down")
+		log.Info().Str("service", t.name).Msg("A service stays down because a user stopped it")
 	}
 	r.changed()
 	ctx, quit := context.WithCancel(context.Background())
@@ -483,15 +483,15 @@ func (r *Runner) call(t *tended, ctx context.Context) (panicked bool, err error)
 	defer func() {
 		if p := recover(); p != nil {
 			log.Error().Str("service", t.name).Str("panic", fmt.Sprint(p)).Str("stack", string(debug.Stack())).
-				Msg("A service failed with a fault")
+				Msg("A service crashed")
 			panicked, err = true, fmt.Errorf("%v", p)
 		}
 	}()
 	return false, t.starter.Start(ctx, r)
 }
 
-// Records how the run ended and what comes after it: after a death of a service still wanted, the next start on the ladder; after a stop
-// of a service wanted again, such as one started again, the next start at once; nothing as icebath stops
+// Records how the run ended and what comes after it: after a death of a service still wanted, the next start on the ladder. After a stop
+// of a service wanted again, such as one started again, the next start at once. Nothing as icebath stops
 func (r *Runner) returned(t *tended, panicked bool, err error) {
 	s := &r.services
 	s.mu.Lock()
@@ -506,7 +506,7 @@ func (r *Runner) returned(t *tended, panicked bool, err error) {
 		end.Kind, end.Cause = EndStopped, cmp.Or(t.why, "It was asked to stop.")
 	case panicked:
 		// What the fault carried is quoted as the code made it, on one line, such as runtime error: index out of range
-		end.Kind, end.Cause = EndPanicked, "It failed with a fault: "+strs.Sentence(cmp.Or(strs.Line(err.Error()), "it said nothing"))
+		end.Kind, end.Cause = EndPanicked, "It crashed: "+strs.Sentence(cmp.Or(strs.Line(err.Error()), "no message"))
 	case isDown(err):
 		end.Kind, end.Cause = EndDown, strs.Full(strs.Line(err.Error()))
 		t.gone, t.wanted = end.Cause, false
@@ -548,8 +548,8 @@ func (r *Runner) returned(t *tended, panicked bool, err error) {
 }
 
 // Wait before the next start of the service that died after running so long, as the ladder goes: after a run of ten seconds or more the
-// ladder starts over and the start goes at once, a second after the last start having passed; else a second, then twice the wait before
-// each time, never more than a minute. Called under the lock of the services
+// ladder starts over and the start goes at once, a second after the last start having passed. Otherwise a second, then twice the wait
+// before each time, never more than a minute. Called under the lock of the services
 func (r *Runner) delay(t *tended, ran time.Duration) time.Duration {
 	if ran >= healthyRun {
 		t.backoff = 0
@@ -588,15 +588,15 @@ func (r *Runner) unschedule(t *tended) {
 	t.next = time.Time{}
 }
 
-// Longest the service may take to stop: its own time, else the stop wait of the settings
+// Longest the service may take to stop: its own time, otherwise the stop wait of the settings
 func (r *Runner) limit(t *tended) time.Duration {
 	return max(cmp.Or(t.starter.Service().Limit, r.config.GetDuration(runnerconfig.ServiceStop)), time.Second)
 }
 
-// Why icebath ended the context of a service as it stops, as context.Cause tells it the Starter, which a stop of a person's tells apart
+// Why icebath ended the context of a service as it stops, as context.Cause tells it the Starter, which a stop of a user's tells apart
 var ErrShutdown = errors.New("icebath stopped.")
 
-// Ends the run of the service going on, its context ended with why as its cause, and drops its next start; its end is recorded once its
+// Ends the run of the service going on, its context ended with why as its cause, and drops its next start. Its end is recorded once its
 // Start returned, and a run that goes past the time it may take to stop is said in the log. Called under the lock of the services
 func (r *Runner) quit(t *tended, why error) {
 	r.unschedule(t)
@@ -664,8 +664,8 @@ func unknownService(name string, standings []Standing) error {
 	return fmt.Errorf("There is no service named %s. The services are %s.", name, strs.And(names))
 }
 
-// Does what a person asks of the service: up, down, once or restart. Up and down hold for every icebath of this computer, through the
-// mark in the settings folder; once and restart for this icebath, or the icebath of the process given, which is asked to and does it
+// Does what a user asks of the service: up, down, once or restart. Up and down hold for every icebath of this computer, through the
+// mark in the settings folder. Once and restart for this icebath, or the icebath of the process given, which is asked to and does it
 // within a few seconds, as it does up, which there also brings up a service that stays down for good. What was done, a sentence
 func (r *Runner) Control(name, verb string, pid int) (string, error) {
 	verb = strings.ToLower(strings.TrimSpace(verb))
@@ -695,7 +695,7 @@ func (r *Runner) Control(name, verb string, pid int) (string, error) {
 	switch verb {
 	case VerbUp:
 		if err := r.unmark(t.name); err != nil {
-			return "", fmt.Errorf("%s could not be brought up for every icebath of this computer: %v.", title, err)
+			return "", fmt.Errorf("%s could not be brought up for every icebath on this computer: %v.", title, err)
 		}
 		t.held = false
 		t.wanted, t.once, t.gone, t.backoff, t.failing = true, false, "", 0, 0
@@ -710,13 +710,13 @@ func (r *Runner) Control(name, verb string, pid int) (string, error) {
 		return title + " is starting.", nil
 	case VerbDown:
 		if err := r.mark(t.name); err != nil {
-			return "", fmt.Errorf("%s could not be taken down for every icebath of this computer: %v.", title, err)
+			return "", fmt.Errorf("%s could not be stopped for every icebath on this computer: %v.", title, err)
 		}
 		t.held = true
 		t.wanted, t.once = false, false
-		r.quit(t, errors.New("A person took it down."))
+		r.quit(t, errors.New("A user took it down."))
 		r.changed()
-		return title + " is going down, and stays down in every icebath of this computer until it is brought up.", nil
+		return title + " is stopping, and stays down in every icebath on this computer until it is brought up.", nil
 	case VerbOnce:
 		t.wanted, t.once, t.gone = true, true, ""
 		r.changed()
@@ -732,7 +732,7 @@ func (r *Runner) Control(name, verb string, pid int) (string, error) {
 	t.once, t.backoff, t.failing = false, 0, 0
 	r.changed()
 	if t.up {
-		r.quit(t, errors.New("A person started it again."))
+		r.quit(t, errors.New("A user started it again."))
 		return title + " is stopping, and starts again once it stopped.", nil
 	}
 	r.unschedule(t)
@@ -745,17 +745,17 @@ func (r *Runner) Control(name, verb string, pid int) (string, error) {
 func (r *Runner) markOther(other Standing, verb string) (string, error) {
 	if verb == VerbUp {
 		if err := r.unmark(other.Name); err != nil {
-			return "", fmt.Errorf("%s could not be brought up for every icebath of this computer: %v.", other.Title, err)
+			return "", fmt.Errorf("%s could not be brought up for every icebath on this computer: %v.", other.Title, err)
 		}
-		return other.Title + " is brought up in every icebath of this computer within a few seconds.", nil
+		return other.Title + " starts in every icebath on this computer within a few seconds.", nil
 	}
 	if err := r.mark(other.Name); err != nil {
-		return "", fmt.Errorf("%s could not be taken down for every icebath of this computer: %v.", other.Title, err)
+		return "", fmt.Errorf("%s could not be stopped for every icebath on this computer: %v.", other.Title, err)
 	}
-	return other.Title + " goes down in every icebath of this computer within a few seconds, and stays down until it is brought up.", nil
+	return other.Title + " stops in every icebath on this computer within a few seconds, and stays down until it is brought up.", nil
 }
 
-// Takes down the services a person took down in another icebath since the last look, and brings up those brought up there
+// Takes down the services a user took down in another icebath since the last look, and brings up those brought up there
 func (r *Runner) marks() {
 	s := &r.services
 	s.mu.Lock()
@@ -772,7 +772,7 @@ func (r *Runner) marks() {
 		r.changed()
 		if marked {
 			t.wanted, t.once = false, false
-			r.quit(t, errors.New("A person took it down in another icebath."))
+			r.quit(t, errors.New("A user took it down in another icebath."))
 			log.Info().Str("service", t.name).Msg("A service was taken down in another icebath")
 			continue
 		}
@@ -886,7 +886,7 @@ func (r *Runner) Services() []Standing {
 }
 
 // Waits until the services named are up, ready or down, every one of them or any, or the context ends: how they stand then and whether
-// the wait was met. Every service of the icebath is waited for when none is named; the services of another icebath are named with the
+// the wait was met. Every service of the icebath is waited for when none is named. The services of another icebath are named with the
 // process of that icebath
 func (r *Runner) Await(ctx context.Context, names []string, until string, any bool, pid int) ([]Standing, bool, error) {
 	until = strings.ToLower(strings.TrimSpace(until))
@@ -896,7 +896,7 @@ func (r *Runner) Await(ctx context.Context, names []string, until string, any bo
 	elsewhere := pid != 0 && pid != os.Getpid()
 	for {
 		var standings []Standing
-		// Another icebath's services are read again every little while; this one's wake the wait as they change
+		// Another icebath's services are read again every little while. This one's wake the wait as they change
 		var wake <-chan struct{}
 		if elsewhere {
 			page, _, ok := r.pageOf(pid)
@@ -976,7 +976,7 @@ func (r *Runner) halting() (first, last []*tended) {
 }
 
 // Ends the run of every service of the group at once and waits for each within its time: those that did not stop in time, each as an
-// error a person reads
+// error a user reads
 func (r *Runner) stopEach(group []*tended) []error {
 	type waiting struct {
 		title string

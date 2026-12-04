@@ -126,7 +126,7 @@ func (m *Model) layoutOf(ws *Workspace) WorkspaceLayout {
 }
 
 // Workspace with every key of a card passed through rename, keys it returns empty for left out along with their tree leaves, focus, zoom
-// and saved state. The key of a tab group is the manager's own and stays, its tabs renamed and the tab it showed with them; a group none of
+// and saved state. The key of a tab group is the manager's own and stays, its tabs renamed and the tab it showed with them. A group none of
 // whose tabs is left is left out
 func (l WorkspaceLayout) Rekeyed(id string, rename func(key string) string) WorkspaceLayout {
 	out := WorkspaceLayout{ID: id, Mode: l.Mode, Ratio: l.Ratio, Main: l.Main}
@@ -310,7 +310,7 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 	for _, e := range ws.entries() {
 		have[e.key()] = e
 	}
-	// Card made for a saved key with the state it kept, started; nil where resolve makes none
+	// Card made for a saved key with the state it kept, started. nil where resolve makes none
 	made := func(key string) Card {
 		if key == "" || m.Has(key) {
 			return nil

@@ -21,7 +21,7 @@ const (
 	inheritOnly = 0x8
 )
 
-// Groups whose members are anyone who uses this computer, by what a person calls them
+// Groups whose members are anyone who uses this computer, by what a user calls them
 var broad = []struct {
 	kind windows.WELL_KNOWN_SID_TYPE
 	who  string
@@ -29,11 +29,11 @@ var broad = []struct {
 	{windows.WinWorldSid, "everyone"},
 	{windows.WinAuthenticatedUserSid, "every user of this computer"},
 	{windows.WinBuiltinUsersSid, "every user of this computer"},
-	{windows.WinBuiltinGuestsSid, "the guests of this computer"},
+	{windows.WinBuiltinGuestsSid, "this computer's guests"},
 	{windows.WinAnonymousSid, "anyone who reaches this computer"},
 }
 
-// What the entries of the access list of the file or folder grant groups whose members are anyone who uses this computer; everyone may do
+// What the entries of the access list of the file or folder grant groups whose members are anyone who uses this computer. Everyone may do
 // anything with one that has no list at all
 func others(path string, info os.FileInfo) (Reach, error) {
 	return granted(path, readRights, writeRights)
@@ -77,7 +77,7 @@ func granted(path string, read, write windows.ACCESS_MASK) (Reach, error) {
 }
 
 // Gives the file or folder an access list of its own, inheriting nothing: its owner, the administrators and the system may do anything
-// with it, nobody else anything, and for a folder what is inside it the same; written by the one writer of access lists, pkg/fsx
+// with it, nobody else anything, and for a folder what is inside it the same. Written by the one writer of access lists, pkg/fsx
 func private(path string, dir bool) error {
 	return fsx.Protect(path, dir, false)
 }

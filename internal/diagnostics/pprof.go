@@ -121,7 +121,7 @@ func (m *merger) add(data []byte) error {
 	}
 	var p profile
 	if err := p.read(data); err != nil {
-		return fmt.Errorf("a part of the CPU profile does not read: %w", err)
+		return fmt.Errorf("a part of the CPU profile is unreadable: %w", err)
 	}
 	text := func(i int64) int64 {
 		if i <= 0 || int(i) >= len(p.strings) {

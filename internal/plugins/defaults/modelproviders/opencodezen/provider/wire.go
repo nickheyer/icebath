@@ -12,7 +12,7 @@ import (
 // Most output of the Go models whose cap is above the default, by id
 var goCaps = map[string]int{"mimo-v2.5-pro": 131072}
 
-// Efforts of the free x-preview model, with the level a missing one maps to; the efforts of Kimi K2
+// Efforts of the free x-preview model, with the level a missing one maps to. The efforts of Kimi K2
 var (
 	previewEfforts   = []string{"low", "high", "max"}
 	previewOverrides = map[string]string{"xhigh": "max"}
@@ -66,7 +66,7 @@ func goShape(call *provider.Call) (map[string]any, map[string]any) {
 	return nil, nil
 }
 
-// Output cap of a Go model: the one asked, else the model's own, else the kind's default
+// Output cap of a Go model: the one asked, otherwise the model's own, otherwise the kind's default
 func goCap(call *provider.Call, requested int) int {
 	if requested > 0 {
 		return requested

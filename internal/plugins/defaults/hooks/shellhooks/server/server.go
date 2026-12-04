@@ -40,7 +40,7 @@ func (s *service) Mount(services *connect.Server) {
 	hooksv1connect.RegisterHooksServiceHandler(services, s)
 }
 
-// Error of a change refused for what was asked, its message as it is; any other failure as it is
+// Error of a change refused for what was asked, its message as it is. Any other failure as it is
 func refused(err error) error {
 	if refusal, ok := errors.AsType[*shellhooks.Refusal](err); ok {
 		return connect.NewError(connect.CodeFailedPrecondition, refusal.Message)
@@ -112,7 +112,7 @@ func (s *service) listing(cfg *config.Config) (*hooksv1.ListResponse, error) {
 	return out, nil
 }
 
-// One hook point as a person is told of it: what a shell hook of it reads on its input as JSON, the event itself for a point no command
+// One hook point as a user is told of it: what a shell hook of it reads on its input as JSON, the event itself for a point no command
 // runs on, what its answer may do, and what fires it here
 func (s *service) described(cfg *config.Config, name string) *hooksv1.Point {
 	point := &hooksv1.Point{Name: name, Answers: hooks.Answers(name)}
@@ -182,7 +182,7 @@ func fields(request *hooksv1.EditRequest) map[string]any {
 }
 
 // The hooks after a change of the profile's, with what the change did: what it took out, what it says and the key of the webhook it made or
-// changed; its refusal in the person's words when it failed
+// changed. Its refusal in the user's words when it failed
 func (s *service) changed(cfg *config.Config, removed int, said, key string, err error) (*hooksv1.ChangeResponse, error) {
 	if err != nil {
 		return nil, refused(err)

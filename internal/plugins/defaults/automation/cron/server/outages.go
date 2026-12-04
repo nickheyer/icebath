@@ -44,8 +44,8 @@ func (s *Store) changeHolds(ctx context.Context, change func(book *outages.Book)
 	return fsx.Write(s.holdsPath(), book.Bytes(), 0o600)
 }
 
-// Provider the job's runs go to as the settings name it: the job's own when it names a model or a provider, else the one the settings
-// give jobs; empty for the main model's provider
+// Provider the job's runs go to as the settings name it: the job's own when it names a model or a provider, otherwise the one the settings
+// give jobs. Empty for the main model's provider
 func providerOf(cfg *config.Config, job *Job) string {
 	if job.Model != "" || job.Provider != "" {
 		return job.Provider
@@ -58,13 +58,13 @@ func holdOf(book *outages.Book, cfg *config.Config, job *Job, now time.Time) *ou
 	return book.Holding(providerOf(cfg, job), now)
 }
 
-// The hold that holds the job of the profile now, as the screens and the checks read it; nil while none does
+// The hold that holds the job of the profile now, as the screens and the checks read it. nil while none does
 func (s *Scheduler) Holding(cfg *config.Config, job *Job) *outages.Hold {
 	return holdOf(s.Holds(cfg), cfg, job, time.Now())
 }
 
 // How the failed run is taken, by the provider host's own kinds of failure: unreachable for a network failure before the model answered a
-// call, limited for a rate limit or a quota with the time it lifts; any other failure, and a run that went well, as neither
+// call, limited for a rate limit or a quota with the time it lifts. Any other failure, and a run that went well, as neither
 func failureOf(result outcome, ran *runner.Run) outages.Failure {
 	if result.status != statusError || ran == nil {
 		return outages.Other
@@ -87,7 +87,7 @@ func ladderOn(cfg *config.Config, job *Job) bool {
 	return cfg.GetBool(cronconfig.RetryUnreachable) && job.Schedule.Recurring() && job.Runnable()
 }
 
-// Whether runs of the job missed are made up once: the job's own word, else the profile's setting
+// Whether runs of the job missed are made up once: the job's own word, otherwise the profile's setting
 func catchesUp(cfg *config.Config, job *Job) bool {
 	if job.CatchUp != nil {
 		return *job.CatchUp
@@ -140,7 +140,7 @@ func (j *Job) unpark() {
 // it holds, the rungs taken when the ladder ended on this run, and whether a run was set apart from the schedule for the job
 type outage struct {
 	failure outages.Failure
-	// The run fired its schedule rather than ran by hand; and it was the rung of the ladder, or the run made up after a hold, each fired
+	// The run fired its schedule rather than ran by hand. And it was the rung of the ladder, or the run made up after a hold, each fired
 	// from its parked moment
 	fired, retried, recovering bool
 	hold                       *outages.Hold
@@ -171,7 +171,7 @@ func (s *Scheduler) outaged(ctx context.Context, cfg *config.Config, job *Job, r
 }
 
 // What the run does to the stored job's ladder and to a run made up after its hold, as the run is kept: a rung set apart while the model
-// could not be reached, the ladder ended otherwise; a run made up at the hold's end by the misfire rule. The job's next run is the one
+// could not be reached, the ladder ended otherwise. A run made up at the hold's end by the misfire rule. The job's next run is the one
 // set apart while one waits, its schedule's otherwise
 func (o *outage) plan(cfg *config.Config, stored *Job, now time.Time) {
 	next := natural(cfg, stored, now)
@@ -194,7 +194,7 @@ func (o *outage) plan(cfg *config.Config, stored *Job, now time.Time) {
 		stored.QuotaHoldUntil, stored.QuotaHoldExpr, stored.NextRunAt = o.hold.Until, stored.Schedule.key(), o.hold.Until
 		o.parked = true
 		log.Info().Str("job", stored.ID).Time("at", o.hold.Until).
-			Msg("The job's run that met a provider's limit is made up once the hold ends")
+			Msg("A job run that hit a provider limit is caught up when the delay ends")
 	default:
 		if o.ended > 0 {
 			log.Warn().Str("job", stored.ID).Int("rungs", o.ended).Time("next", next).
@@ -219,11 +219,11 @@ func (o *outage) said(cfg *config.Config, job *Job, now time.Time) string {
 }
 
 // Holds the jobs of the provider the run's limit is on until a minute past the time it said it takes requests again: the hold as it is
-// after, and how many other jobs of the profile it holds; nil where no provider was named or the hold could not be kept
+// after, and how many other jobs of the profile it holds. nil where no provider was named or the hold could not be kept
 func (s *Scheduler) holdProvider(ctx context.Context, cfg *config.Config, job *Job, reply runner.Reply, failure string) (*outages.Hold, int) {
 	name := cmp.Or(reply.Provider, providerOf(cfg, job))
 	if name == "" {
-		log.Warn().Str("job", job.ID).Msg("A job met a provider's limit that named no provider, so its jobs are not held")
+		log.Warn().Str("job", job.ID).Msg("A job hit a provider limit without a provider name, so no jobs are delayed")
 		return nil, 0
 	}
 	now := time.Now()
@@ -235,7 +235,7 @@ func (s *Scheduler) holdProvider(ctx context.Context, cfg *config.Config, job *J
 		return nil
 	})
 	if err != nil {
-		log.Warn().Str("job", job.ID).Err(err).Msg("The hold on a provider whose limit a job met could not be kept")
+		log.Warn().Str("job", job.ID).Err(err).Msg("The delay for a provider limit hit by a job could not be saved")
 		return nil, 0
 	}
 	others := 0
@@ -248,7 +248,7 @@ func (s *Scheduler) holdProvider(ctx context.Context, cfg *config.Config, job *J
 		}
 	}
 	log.Warn().Str("job", job.ID).Str("provider", name).Time("until", hold.Until).Int("others", others).
-		Msg("A provider's usage window closed, so its jobs are held until it opens rather than failing on every run")
+		Msg("A provider's usage window closed, so its jobs are delayed until it opens rather than failing on every run")
 	// The jobs it holds run next once it ends, which an outside clock is told
 	s.changed(cfg)
 	return &hold, others
@@ -265,14 +265,14 @@ func (s *Scheduler) reached(ctx context.Context, cfg *config.Config, job *Job) {
 		book.Lift(name)
 		return nil
 	}); err != nil {
-		log.Warn().Str("job", job.ID).Err(err).Msg("Could not lift the hold on a provider a job reached again")
+		log.Warn().Str("job", job.ID).Err(err).Msg("Could not lift the delay on a provider after a job reached it again")
 		return
 	}
-	log.Info().Str("job", job.ID).Str("provider", name).Msg("A job reached its model, so the hold on its provider was lifted")
+	log.Info().Str("job", job.ID).Str("provider", name).Msg("A job reached its model, so the delay on its provider was lifted")
 	s.changed(cfg)
 }
 
-// Lifts the hold of the provider as a person asks, so its jobs run again at the next look, each missed run as its misfire rule says; the
+// Lifts the hold of the provider as a user asks, so its jobs run again at the next look, each missed run as its misfire rule says; the
 // hold that was lifted
 func (s *Scheduler) Lift(ctx context.Context, cfg *config.Config, name string) (*outages.Hold, error) {
 	var lifted *outages.Hold
@@ -289,7 +289,7 @@ func (s *Scheduler) Lift(ctx context.Context, cfg *config.Config, name string) (
 	if err != nil {
 		return nil, err
 	}
-	log.Info().Str("profile", cfg.Profile()).Str("provider", name).Msg("A person lifted the hold on a provider's jobs")
+	log.Info().Str("profile", cfg.Profile()).Str("provider", name).Msg("A user lifted the delay on a provider's jobs")
 	s.changed(cfg)
 	return lifted, nil
 }
@@ -298,5 +298,5 @@ func (s *Scheduler) Lift(ctx context.Context, cfg *config.Config, name string) (
 type errNoHold string
 
 func (e errNoHold) Error() string {
-	return "No limit holds the jobs of " + cmp.Or(string(e), "that provider") + ". /cron holds lists the holds there are."
+	return "No limit is delaying jobs for " + cmp.Or(string(e), "that provider") + ". /cron delays lists the active delays."
 }

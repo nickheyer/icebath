@@ -275,7 +275,7 @@ func TestFeishuSocket(t *testing.T) {
 		t.Error("the socket was never checked, though the platform asked for a check every second")
 	}
 
-	// An answer into a thread answers a message of the thread; text goes as a formatted message, choices as a card
+	// An answer into a thread answers a message of the thread. Text goes as a formatted message, choices as a card
 	ctx := context.Background()
 	sent, err := b.Send(ctx, got.Chat, gateway.Outgoing{Text: "**Sure**"})
 	if err != nil || sent.ID() == "" {

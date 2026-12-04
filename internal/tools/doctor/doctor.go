@@ -34,12 +34,12 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 func (c checks) schemas(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, unfit := range c.tools.Unfit(cfg) {
-		fix := "Tell the maker of the tool its schema is no valid JSON schema."
+		fix := "Report to the tool's author that its schema is not a valid JSON schema."
 		if unfit.Def.MCP != "" {
-			fix = "Tell the maker of the " + unfit.Def.MCP + " MCP server its tool's input schema is no valid JSON schema."
+			fix = "Report to the " + unfit.Def.MCP + " MCP server's author that its tool's input schema is not a valid JSON schema."
 		}
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The schema of " + unfit.Def.Label() + " can't be made valid, so the agent " +
-			"is not told its arguments", Detail: unfit.Why, Key: "unfit:" + unfit.Def.Name, Fix: fix + " Or turn the tool off in /tools.",
+			"can't see its arguments", Detail: unfit.Why, Key: "unfit:" + unfit.Def.Name, Fix: fix + " Or turn the tool off in /tools.",
 			Repair: func(context.Context) (string, error) {
 				turned, err := c.tools.Turn(cfg, []string{unfit.Def.Name}, false)
 				return turned.Said, err
@@ -51,21 +51,21 @@ func (c checks) schemas(_ context.Context, cfg *config.Config) ([]doctor.Finding
 	return out, nil
 }
 
-// Toolsets that hold themselves, which are refused, and members that name nothing; places whose changes name nothing, and places whose
+// Toolsets that hold themselves, which are refused, and members that name nothing. Places whose changes name nothing, and places whose
 // sessions get no tool at all
 func (c checks) toolsets(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	sets := c.tools.Sets(cfg)
 	var out []doctor.Finding
 	for _, set := range sets.List() {
 		if set.Cycle != "" {
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The toolset " + set.Name + " holds itself, so it is refused",
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The toolset " + set.Name + " includes itself, so it is refused",
 				Detail: strings.TrimSuffix(set.Cycle, "."), Key: "cycle:" + set.Name,
 				Fix: "Take " + set.Name + " out of the toolsets it is made of, in Own toolsets under Tools in /settings."})
 		}
 		for _, member := range set.Missing {
-			found := doctor.Finding{Status: doctor.Warn, Text: "The toolset " + set.Name + " holds " + member + ", which names no toolset or tool",
+			found := doctor.Finding{Status: doctor.Warn, Text: "The toolset " + set.Name + " includes " + member + ", which is not a toolset or tool",
 				Key: "missing:" + set.Name + ":" + member,
-				Fix: "Name a toolset or a tool there, or take " + member + " out of " + set.Name + " in Own toolsets under Tools in /settings."}
+				Fix: "Replace it with a toolset or a tool, or remove " + member + " from " + set.Name + " in Own toolsets under Tools in /settings."}
 			if set.Own {
 				found.Repair = func(context.Context) (string, error) {
 					key := toolsconfig.Toolsets + "." + set.Name + "." + toolsconfig.SetMembers
@@ -122,21 +122,21 @@ func (c checks) search(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 			" it would find are sent with every message", Detail: "about " + strs.Count(assembly.Tokens, "token"), Key: "off",
 			Fix: "Set When to Automatic under Tool search in /settings, so the agent finds rarely used tools by search and every message is smaller.",
 			Repair: func(context.Context) (string, error) {
-				return "Set When of Tool search to Automatic.", cfg.Set(toolsconfig.SearchEnabled, toolsconfig.SearchAuto)
+				return "Set When under Tool search to Automatic.", cfg.Set(toolsconfig.SearchEnabled, toolsconfig.SearchAuto)
 			}}}, nil
 	case assembly.Muted:
-		return []doctor.Finding{{Status: doctor.Warn, Text: "The tools of tool search are turned off, so it is off whatever its settings say",
+		return []doctor.Finding{{Status: doctor.Warn, Text: "The tool search tools are turned off, so tool search is off regardless of its settings",
 			Key: "tools", Fix: "Turn the Tool search tools on in /tools, or set When to Never under Tool search in /settings.",
 			Repair: func(context.Context) (string, error) {
 				turned, err := c.tools.Turn(cfg, []string{"Tool search"}, true)
 				return turned.Said, err
 			}}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "Tool search stands as its settings say"}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "Tool search matches its settings"}}, nil
 }
 
 // Tools turned on for the profile whose checks say they can't run, those that lack the same thing told together, as the agent is
-// offered them; and names of turned off tools no tool has
+// offered them. And names of turned off tools no tool has
 func (c checks) ready(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	disabled := cfg.GetStringSlice(toolsconfig.Disabled)
 	var defs []tools.Def
@@ -209,7 +209,7 @@ func (c checks) ready(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	return out, nil
 }
 
-// Tools that run code and are turned on, held back from every session while the tools that run commands are off or can't run; false while
+// Tools that run code and are turned on, held back from every session while the tools that run commands are off or can't run. false while
 // none is
 func (c checks) held(cfg *config.Config) (doctor.Finding, bool) {
 	held, why := c.tools.Withheld(cfg)

@@ -17,10 +17,10 @@ import (
 )
 
 // Registries the index icebath.app publishes covers, as its entries name their source, in the order the index writes them; well-known
-// sites are left out, as a person names each one, and the official skills too, which the official source answers for
+// sites are left out, as a user names each one, and the official skills too, which the official source answers for
 var registries = []string{"clawhub", "skills.sh", "github", "lobehub", "browse-sh"}
 
-// Names of the registries of the index as a person reads them
+// Names of the registries of the index as a user reads them
 var registryTitles = map[string]string{"clawhub": "ClawHub", "skills.sh": "skills.sh", "github": "GitHub", "lobehub": "LobeHub",
 	"browse-sh": "browse.sh"}
 
@@ -32,7 +32,7 @@ const lastWait = 2 * time.Minute
 
 // What a rebuild of the index found of one registry
 type Listed struct {
-	// Registry as the index names it, and as a person reads it
+	// Registry as the index names it, and as a user reads it
 	Source, Title string
 	// Skills of it the index holds now
 	Skills int
@@ -46,7 +46,7 @@ type Listed struct {
 // The index icebath.app publishes, rebuilt now from the registries it covers, each listed over HTTP through the client at once within
 // ctx and its budget, GitHub read with the token when one is given. A registry that does not answer whole keeps, beside what it listed,
 // what the index published now held of it, or the index icebath ships when the published one can't be read. Every entry is one the reader
-// of the index takes, none repeated, ordered by registry then identifier; the index read back by that reader before it is given. Also what
+// of the index takes, none repeated, ordered by registry then identifier. The index read back by that reader before it is given. Also what
 // was found of each registry
 func Rebuild(ctx context.Context, client *http.Client, token string) ([]byte, []Listed, error) {
 	direct := *client
@@ -118,7 +118,7 @@ func listRegistry(ctx context.Context, source string, at *reach, gh *github) ([]
 	return nil, false
 }
 
-// The index icebath.app publishes now, else the one icebath ships, else none; and which it is in words
+// The index icebath.app publishes now, otherwise the one icebath ships, otherwise none. And which it is in words
 func lastIndex(ctx context.Context, at *reach) (*index, string) {
 	resp, err := at.get(ctx, IndexURL, request{timeout: lastWait, follow: true})
 	if err == nil && resp.ok() {
@@ -134,7 +134,7 @@ func lastIndex(ctx context.Context, at *reach) (*index, string) {
 }
 
 // Entries of one registry by identifier: what it lists now, each keeping the GitHub identifier the index before resolved for it, and while
-// it did not answer whole, what the index before held of it that it did not list now; every one an entry the reader takes. Also how many
+// it did not answer whole, what the index before held of it that it did not list now. Every one an entry the reader takes. Also how many
 // came from the index before alone
 func merged(fresh []Meta, whole bool, before []indexEntry) ([]indexEntry, int) {
 	prior := map[string]indexEntry{}

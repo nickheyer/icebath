@@ -22,7 +22,7 @@ type command struct {
 	// Its whole environment, such as the profile's that the program works for, the variables of this machine alone when nil
 	env     map[string]string
 	timeout time.Duration
-	// What goes on its stdin, such as the password sudo reads there; no input when empty
+	// What goes on its stdin, such as the password sudo reads there. No input when empty
 	stdin string
 }
 
@@ -71,7 +71,7 @@ func run(ctx context.Context, c command) (result, error) {
 	return out, err
 }
 
-// Executable a name resolves to on a search path, Windows trying its program extensions; empty when none
+// Executable a name resolves to on a search path, Windows trying its program extensions. Empty when none
 func Which(name, path string) string {
 	names := []string{name}
 	if runtime.GOOS == "windows" {
@@ -113,7 +113,7 @@ func Which(name, path string) string {
 }
 
 // Path of the program of the name on the search path of the environment a child is given, PATH as Windows spells it there too, the one
-// the child finds; the name itself, for this process to find, when that search path has none
+// the child finds. The name itself, for this process to find, when that search path has none
 func Lookup(name string, env map[string]string) string {
 	for key, value := range env {
 		if key == "PATH" || runtime.GOOS == "windows" && strings.EqualFold(key, "PATH") {

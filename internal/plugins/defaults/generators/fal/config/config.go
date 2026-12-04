@@ -4,7 +4,7 @@ import generationconfig "github.com/nickheyer/icebath/v2/internal/generation/con
 
 const (
 	Key = generationconfig.ImageKey + ".fal"
-	// Key of FAL, else the id and secret of one
+	// Key of FAL, otherwise the id and secret of one
 	APIKey    = Key + ".api_key"
 	KeyID     = Key + ".key_id"
 	KeySecret = Key + ".key_secret"

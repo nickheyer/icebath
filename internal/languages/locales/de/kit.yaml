@@ -105,7 +105,7 @@
 "%s line ⟨plural⟩ %s lines":
   one: "%s Zeile"
   other: "%s Zeilen"
-"%s message put aside ⟨plural⟩ %s messages put aside":
+"%s stashed message ⟨plural⟩ %s stashed messages":
   one: "%s Nachricht zurückgelegt"
   other: "%s Nachrichten zurückgelegt"
 "just now": "gerade eben"
@@ -115,13 +115,13 @@
 "%s day ago ⟨plural⟩ %s days ago":
   one: "vor %s Tag"
   other: "vor %s Tagen"
-"Deleted the message put aside: %s": "Zurückgelegte Nachricht gelöscht: %s"
-"No message is put aside.": "Keine Nachricht ist zurückgelegt."
-"Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
+"Deleted the stashed message: %s": "Zurückgelegte Nachricht gelöscht: %s"
+"No stashed messages.": "Keine Nachricht ist zurückgelegt."
+"Deleted %s stashed message. ⟨plural⟩ Deleted %s stashed messages.":
   one: "%s zurückgelegte Nachricht gelöscht."
   other: "%s zurückgelegte Nachrichten gelöscht."
 "%s brings back: %s": "%s holt zurück: %s"
-"%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
+"%[1]s browses %[2]s stashed message ⟨plural⟩ %[1]s browses %[2]s stashed messages":
   one: "%[1]s blättert durch %[2]s zurückgelegte Nachricht"
   other: "%[1]s blättert durch %[2]s zurückgelegte Nachrichten"
 "(images only)": "(nur Bilder)"
@@ -163,13 +163,13 @@
 "%s is done.": "%s ist fertig."
 "Press %s again to quit.": "Drücke %s erneut, um zu beenden."
 "icebath has been suspended. Run `fg` to bring icebath back.": "icebath wurde angehalten. Führe `fg` aus, um icebath zurückzuholen."
-"Replies under way wait until then.": "Laufende Antworten warten bis dahin."
+"Replies in progress wait until then.": "Laufende Antworten warten bis dahin."
 "Suspending to the shell is not supported on Windows.": "Anhalten in die Shell wird unter Windows nicht unterstützt."
 "%s session ⟨plural⟩ %s sessions":
   one: "%s Sitzung"
   other: "%s Sitzungen"
 "The desktop clipboard is unavailable.": "Von diesem Terminal aus ist keine Zwischenablage des Desktops erreichbar."
-"The image is %s; the limit is %s.": "Es ist %s groß, mehr als die %s, die ein Bild haben darf."
+"The image is %s, and the limit is %s.": "Es ist %s groß, mehr als die %s, die ein Bild haben darf."
 "Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "Es ist kein Bild, das das Modell lesen kann, etwa PNG, JPEG, GIF, WebP, BMP oder TIFF."
 "The image is %s by %s pixels and exceeds the pixel limit.": "Es hat %s × %s Pixel, mehr als ein Bild haben darf."
 "Could not read the image.": "Es konnte nicht als Bild gelesen werden."

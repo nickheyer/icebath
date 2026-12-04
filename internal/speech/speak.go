@@ -51,7 +51,7 @@ func (j *Job) Streams() bool {
 	return ok
 }
 
-// Speaks one sentence of speech text for the app to play: as PCM while it is made when asked and a voice streams, else as the files
+// Speaks one sentence of speech text for the app to play: as PCM while it is made when asked and a voice streams, otherwise as the files
 // text_to_speech writes, each sent as a clip and removed. The app cleaned the sentence with the whole of its reply, as Spoken does, so it is
 // read as it is: cleaning a sentence alone again would read it unlike the reply it was cut from
 func (j *Job) Speak(ctx context.Context, text string, live bool, sink Sink) error {

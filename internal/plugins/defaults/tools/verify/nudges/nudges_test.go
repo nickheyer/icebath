@@ -53,8 +53,8 @@ func TestWhichWordsTheAgentIsTold(t *testing.T) {
 		name, project, own, want string
 	}{
 		{"the built-in words", "", "", builtIn},
-		{"the person's", "", "Run make test and say what failed.", "Run make test and say what failed."},
-		{"the project's over the person's", "Run ./check.sh first.", "Run make test.", "Run ./check.sh first."},
+		{"the user's", "", "Run make test and say what failed.", "Run make test and say what failed."},
+		{"the project's over the user's", "Run ./check.sh first.", "Run make test.", "Run ./check.sh first."},
 		{"a project file of blanks", "  \n ", "Run make test.", "Run make test."},
 	} {
 		if got := Words(c.project, c.own, builtIn); got != c.want {

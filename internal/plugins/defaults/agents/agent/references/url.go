@@ -13,7 +13,7 @@ import (
 )
 
 // Why @url attaches nothing for the profile of the settings: nothing reads pages in this build, or no service the profile has can read
-// one; empty when a page can be read
+// one. Empty when a page can be read
 func (b *builtin) reading(cfg *config.Config) string {
 	if b.pages == nil || !b.pages.Reads() {
 		return web.ErrNoReader.Error()

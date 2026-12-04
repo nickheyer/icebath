@@ -13,11 +13,11 @@ type Counter interface {
 	Messages(messages []*sessionsv1.Message) (int, bool)
 	// Tokens of a whole request: the system prompt, the messages and the tool definitions
 	Request(system string, messages []*sessionsv1.Message, definitions []map[string]any) (int, bool)
-	// What counts the model, such as Qwen/Qwen3-8B or o200k_base; empty while its counts are estimated
+	// What counts the model, such as Qwen/Qwen3-8B or o200k_base. Empty while its counts are estimated
 	By() string
 }
 
-// Tokens of messages, counted where the counter has the model's tokenizer, else estimated; whether they were counted
+// Tokens of messages, counted where the counter has the model's tokenizer, otherwise estimated. Whether they were counted
 func Count(counter Counter, messages []*sessionsv1.Message) (int, bool) {
 	if counter != nil {
 		if n, exact := counter.Messages(messages); exact {
@@ -28,7 +28,7 @@ func Count(counter Counter, messages []*sessionsv1.Message) (int, bool) {
 }
 
 // Size of the context the messages make as Tokens gives it, the messages since the anchor's count counted with the model's tokenizer
-// where the counter has it; whether the anchor still holds for them, and whether any of it is estimated
+// where the counter has it. Whether the anchor still holds for them, and whether any of it is estimated
 func (a *Anchor) Counted(messages []*sessionsv1.Message, counter Counter) (int, bool, bool) {
 	if !a.matches(messages) {
 		return 0, false, false

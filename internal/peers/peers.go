@@ -1,6 +1,6 @@
 // Package peers keeps the other icebaths each profile reaches over their HTTP API, by the name the profile gives each: the address of the
 // server, the profile there and the key that profile takes. Features reach a peer through it with that key, as the rooms do when they
-// seat a profile of a peer or share a room with one, and a person starts runs there, follows them and stops them
+// seat a profile of a peer or share a room with one, and a user starts runs there, follows them and stops them
 package peers
 
 import (
@@ -30,10 +30,10 @@ const (
 var shape = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // No peer of the name is in the registry of the profile
-var ErrNoPeer = errors.New("There is no peer of that name. /peers lists the peers of this profile.")
+var ErrNoPeer = errors.New("There is no peer with that name. /peers lists this profile's peers.")
 
 type Registrant interface {
-	// What of the feature counts on the peer of the profile, each in words a person reads, such as a room shared with it; none for a
+	// What of the feature counts on the peer of the profile, each in words a user reads, such as a room shared with it. None for a
 	// feature that counts on none. A peer something counts on is not removed
 	Needs(cfg *config.Config, peer string) []string
 }
@@ -108,7 +108,7 @@ func New(cfg *config.Config) *Peers {
 	return p
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (p *Peers) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = p
@@ -132,7 +132,7 @@ type Peer struct {
 // A bot of a peer as a request reaches it
 type Target struct {
 	Peer Peer
-	// Profile addressed there: the one the target named, else the peer's own; empty for the one its server runs on
+	// Profile addressed there: the one the target named, otherwise the peer's own. Empty for the one its server runs on
 	Profile string
 	// Address the routes of that profile are under: the peer's URL, with /p/<profile> when a profile is addressed
 	Base string
@@ -141,7 +141,7 @@ type Target struct {
 	cfg *config.Config
 }
 
-// What a target is called as a person reads it: the peer, and the profile after a slash where one is addressed
+// What a target is called as a user reads it: the peer, and the profile after a slash where one is addressed
 func (t Target) String() string {
 	if t.Profile == "" || t.Profile == t.Peer.Profile {
 		return t.Peer.Name
@@ -154,7 +154,7 @@ func KeyVariable(name string) string {
 	return peersconfig.KeyPrefix + strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "_KEY"
 }
 
-// The name of a peer as typed, in lower case; a refusal for one that can't be a name
+// The name of a peer as typed, in lower case. A refusal for one that can't be a name
 func named(text string) (string, error) {
 	name := strings.ToLower(strings.TrimSpace(text))
 	if !shape.MatchString(name) {
@@ -164,18 +164,18 @@ func named(text string) (string, error) {
 	return name, nil
 }
 
-// The address of a server as typed, with no slash at the end; a refusal for one that is no http or https address of a host
+// The address of a server as typed, with no slash at the end. A refusal for one that is no http or https address of a host
 func Address(text string) (string, error) {
 	trimmed := strings.TrimRight(strings.TrimSpace(text), "/")
 	parsed, err := url.Parse(trimmed)
 	switch {
 	case err != nil, parsed.Scheme != "http" && parsed.Scheme != "https", parsed.Host == "":
-		return "", fmt.Errorf("%s is no address of a server. Give it as http:// or https:// and the host, such as http://spark.lan:7433.",
+		return "", fmt.Errorf("%s is not a server address. Use http:// or https:// and the host, such as http://spark.lan:7433.",
 			strs.Typed(text))
 	case parsed.User != nil:
-		return "", errors.New("The address of a peer holds no user or password. Its key goes in its own field.")
+		return "", errors.New("A peer address can't include a user or password. Its key goes in its own field.")
 	case parsed.RawQuery != "" || parsed.Fragment != "":
-		return "", errors.New("The address of a peer ends at its host and path, with no ? or # part.")
+		return "", errors.New("A peer address ends at its host and path, with no ? or # part.")
 	}
 	return trimmed, nil
 }
@@ -203,7 +203,7 @@ func entry(cfg *config.Config, name string, value any) Peer {
 		Keyed: strings.TrimSpace(cfg.Getenv(KeyVariable(name))) != ""}
 }
 
-// The peer of the name in the registry of the profile; ErrNoPeer when there is none
+// The peer of the name in the registry of the profile. ErrNoPeer when there is none
 func (p *Peers) Peer(cfg *config.Config, name string) (Peer, error) {
 	name, err := named(name)
 	if err != nil {
@@ -211,7 +211,7 @@ func (p *Peers) Peer(cfg *config.Config, name string) (Peer, error) {
 	}
 	value, ok := cast.ToStringMap(cfg.Get(peersconfig.List))[name]
 	if !ok {
-		return Peer{}, absent(fmt.Sprintf("There is no peer %s in the profile %s. /peers lists the peers of the profile.", name,
+		return Peer{}, absent(fmt.Sprintf("There is no peer %s in the profile %s. /peers lists the profile's peers.", name,
 			cfg.Profile()))
 	}
 	return entry(cfg, name, value), nil
@@ -223,7 +223,7 @@ type absent string
 func (a absent) Error() string      { return string(a) }
 func (absent) Is(target error) bool { return target == ErrNoPeer }
 
-// Adds the peer to the registry of the profile, or changes the one of its name, and keeps the key given in the profile's .env; a key
+// Adds the peer to the registry of the profile, or changes the one of its name, and keeps the key given in the profile's .env. A key
 // left empty keeps the one kept. The peer as kept, and whether it is new
 func (p *Peers) Save(cfg *config.Config, peer Peer, key string) (Peer, bool, error) {
 	name, err := named(peer.Name)
@@ -241,14 +241,14 @@ func (p *Peers) Save(cfg *config.Config, peer Peer, key string) (Peer, bool, err
 	}
 	note := strings.TrimSpace(peer.Note)
 	if len([]rune(note)) > maxNote {
-		return Peer{}, false, fmt.Errorf("The note of a peer has %d characters at most.", maxNote)
+		return Peer{}, false, fmt.Errorf("A peer note has %d characters at most.", maxNote)
 	}
 	key = strings.TrimSpace(key)
 	switch {
 	case len(key) > maxKey:
-		return Peer{}, false, fmt.Errorf("The key of a peer has %d characters at most.", maxKey)
+		return Peer{}, false, fmt.Errorf("A peer key has %d characters at most.", maxKey)
 	case strings.ContainsAny(key, "\r\n\t "):
-		return Peer{}, false, errors.New("The key of a peer is one word, with no space or line break in it.")
+		return Peer{}, false, errors.New("A peer key is one word, with no space or line break in it.")
 	}
 	_, known := cast.ToStringMap(cfg.Get(peersconfig.List))[name]
 	fields := map[string]any{peersconfig.URL: address}
@@ -263,7 +263,7 @@ func (p *Peers) Save(cfg *config.Config, peer Peer, key string) (Peer, bool, err
 	}
 	if key != "" {
 		if err := cfg.SaveEnv(KeyVariable(name), key); err != nil {
-			return Peer{}, false, fmt.Errorf("The peer %s was kept, but its key could not be written to the .env of the profile: %s", name,
+			return Peer{}, false, fmt.Errorf("The peer %s was saved, but its key could not be written to the profile's .env: %s", name,
 				strs.Sentence(err.Error()))
 		}
 	}
@@ -271,31 +271,31 @@ func (p *Peers) Save(cfg *config.Config, peer Peer, key string) (Peer, bool, err
 	return saved, !known, err
 }
 
-// Takes the peer out of the registry of the profile with its key; refused while something counts on it, which the refusal names
+// Takes the peer out of the registry of the profile with its key. Refused while something counts on it, which the refusal names
 func (p *Peers) Remove(cfg *config.Config, name string) error {
 	found, err := p.Peer(cfg, name)
 	if err != nil {
 		return err
 	}
 	if needs := p.Needs(cfg, found.Name); len(needs) > 0 {
-		return fmt.Errorf("The peer %s is not removed while %s counts on it. Let go of that first.", found.Name, strs.And(needs))
+		return fmt.Errorf("The peer %s can't be removed while %s uses it. Remove that first.", found.Name, strs.And(needs))
 	}
 	if err := cfg.SetNamed(peersconfig.List, nil, found.Name); err != nil {
 		return err
 	}
 	if _, err := cfg.RemoveEnv(KeyVariable(found.Name)); err != nil {
-		return fmt.Errorf("The peer %s was removed, but its key stays in the .env of the profile as %s: %s", found.Name,
+		return fmt.Errorf("The peer %s was removed, but its key stays in the profile's .env as %s: %s", found.Name,
 			KeyVariable(found.Name), strs.Sentence(err.Error()))
 	}
 	return nil
 }
 
-// The bot of a peer that the words name: the peer by its name, and the profile there after a slash, else the peer's own. Refused for a
+// The bot of a peer that the words name: the peer by its name, and the profile there after a slash, otherwise the peer's own. Refused for a
 // peer that is not there, a profile that can't be one, and a peer whose key is not kept
 func (p *Peers) Target(cfg *config.Config, spec string) (Target, error) {
 	name, there, _ := strings.Cut(strings.TrimSpace(spec), "/")
 	if strings.TrimSpace(name) == "" {
-		return Target{}, errors.New("Name the peer, and the profile there after a slash where it is not the peer's own, such as spark/coder.")
+		return Target{}, errors.New("Give the peer, and add a profile after a slash to use a profile other than its default, such as spark/coder.")
 	}
 	found, err := p.Peer(cfg, name)
 	if err != nil {
@@ -303,15 +303,15 @@ func (p *Peers) Target(cfg *config.Config, spec string) (Target, error) {
 	}
 	there = strings.ToLower(strings.TrimSpace(there))
 	if there != "" && !config.Named(there) {
-		return Target{}, fmt.Errorf("%s can't be the name of a profile of %s.", strs.Typed(there), found.Name)
+		return Target{}, fmt.Errorf("%s is not a valid profile name on %s.", strs.Typed(there), found.Name)
 	}
 	if found.URL == "" {
 		return Target{}, fmt.Errorf("The peer %s has no address. Give it one in /peers set %s.", found.Name, found.Name)
 	}
 	key := strings.TrimSpace(cfg.Getenv(KeyVariable(found.Name)))
 	if key == "" {
-		return Target{}, fmt.Errorf("No key is kept for the peer %s. Give it the key its profile takes in /peers set %s --key, or put it in "+
-			"the .env of the profile %s as %s.", found.Name, found.Name, cfg.Profile(), KeyVariable(found.Name))
+		return Target{}, fmt.Errorf("The peer %s has no key. Set its profile's key with /peers set %s --key, or put it in "+
+			"the .env for the profile %s as %s.", found.Name, found.Name, cfg.Profile(), KeyVariable(found.Name))
 	}
 	target := Target{Peer: found, Profile: strs.Filled(there, found.Profile), Base: found.URL, key: key, cfg: cfg}
 	if target.Profile != "" {

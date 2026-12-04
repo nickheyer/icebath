@@ -102,7 +102,7 @@ func TestEvent(t *testing.T) {
 		t.Errorf("the file came as %+v", got.Files)
 	}
 
-	// The app's own messages, a change that carries no message and notes never arrive; a direct chat needs no name
+	// The app's own messages, a change that carries no message and notes never arrive. A direct chat needs no name
 	a.event(event(map[string]any{"type": "message", "user": "UBOT", "channel": "C1", "ts": "1.1", "text": "mine"}))
 	a.event(event(map[string]any{"type": "message", "bot_id": "BBOT", "channel": "C1", "ts": "1.2", "text": "mine too"}))
 	a.event(event(map[string]any{"type": "message", "subtype": "message_changed", "user": "UADA", "channel": "C1", "ts": "1.3", "text": "edit"}))

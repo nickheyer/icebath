@@ -94,7 +94,7 @@ type Wire interface {
 	Open(socket *Socket) error
 	Ready() bool
 	Send(socket *Socket, chunk []byte) error
-	// Ends the audio; a transcript it answers finishes the session at once, such as an empty one when no audio was sent
+	// Ends the audio. A transcript it answers finishes the session at once, such as an empty one when no audio was sent
 	End(socket *Socket) (*Transcript, error)
 	// Final transcript the event carries, nil while the session goes on
 	Event(session *Session, event map[string]any) (*Transcript, error)
@@ -150,7 +150,7 @@ type Session struct {
 }
 
 // Live session of a service at a websocket address, reached through the proxy and authorities of the environment, the profile's, fed
-// audio at the rate given; its worker starts at once
+// audio at the rate given. Its worker starts at once
 func Socketed(ctx context.Context, env httpx.Env, provider, url string, headers http.Header, rate int, wire Wire, partial func(string)) *Session {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	if env == nil {
@@ -358,7 +358,7 @@ func (s *Session) loop(socket *Socket) (Transcript, error) {
 	}
 }
 
-// Sends or holds back every queued chunk; true once the end of the audio was sent on, with the transcript the wire finished with then
+// Sends or holds back every queued chunk. true once the end of the audio was sent on, with the transcript the wire finished with then
 func (s *Session) drain(socket *Socket) (bool, *Transcript, error) {
 	for {
 		select {

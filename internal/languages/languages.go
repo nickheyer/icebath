@@ -30,7 +30,7 @@ import (
 //go:embed locales
 var bundledFiles embed.FS
 
-// Folder of a profile, and of a catalog folder, that holds a person's own catalogs: a folder of YAML files or one YAML file per language
+// Folder of a profile, and of a catalog folder, that holds a user's own catalogs: a folder of YAML files or one YAML file per language
 const Folder = "locales"
 
 // File of the bundled catalogs that names the domain file of each folder of the tree, and the folders whose texts are all messages
@@ -41,10 +41,10 @@ const Domains = "domains.yaml"
 type Pack struct {
 	// Id of the language, one of the bundled ones or a new one
 	Language string
-	// What a new language calls itself and whether it is written right to left; the bundled ones keep their own
+	// What a new language calls itself and whether it is written right to left. The bundled ones keep their own
 	Endonym string
 	RTL     bool
-	// What brought it, as a person reads it, such as the extension of its name
+	// What brought it, as a user reads it, such as the extension of its name
 	Source  lang.Text
 	Catalog lang.Catalog
 	// Fingerprint of what its words were read from, which changes once they do, so a language made with it is made again
@@ -84,7 +84,7 @@ func (r *Registry) Host() *Languages {
 	return r.host
 }
 
-// Bundled catalogs by language, merged from their domain files, with what was wrong in them; read once
+// Bundled catalogs by language, merged from their domain files, with what was wrong in them. Read once
 var bundled = sync.OnceValue(func() layer {
 	sub, err := fs.Sub(bundledFiles, Folder)
 	if err != nil {
@@ -129,7 +129,7 @@ type layer struct {
 	catalogs map[string]lang.Catalog
 	problems []Problem
 	files    string
-	// Where the catalogs are, as a person reads it
+	// Where the catalogs are, as a user reads it
 	where lang.Text
 }
 
@@ -166,14 +166,14 @@ func New(cfg *config.Config) *Languages {
 			return nil
 		}
 		if _, ok := l.Resolve(values, id); !ok {
-			return lang.Errorf("%s is no language icebath has. Pick one of %s.", id, lang.List(l.Ids(values)...))
+			return lang.Errorf("%s is not an available language. Pick one of %s.", id, lang.List(l.Ids(values)...))
 		}
 		return nil
 	}})
 	return l
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (l *Languages) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = l
@@ -181,7 +181,7 @@ func (l *Languages) Register(registrant Registrant) {
 	l.Registry.Register(registrant)
 }
 
-// Catalogs of a file tree: a folder of YAML files for each language, or one YAML file named for the language; what does not read is a
+// Catalogs of a file tree: a folder of YAML files for each language, or one YAML file named for the language. What does not read is a
 // problem of the layer and is left out
 func readFolder(tree fs.FS, where lang.Text) layer {
 	out := layer{catalogs: map[string]lang.Catalog{}, where: where}
@@ -223,7 +223,7 @@ func (l *layer) add(tree fs.FS, file, id string, where lang.Text) {
 	}
 	catalog, err := lang.Parse(data)
 	if err != nil {
-		l.problems = append(l.problems, Problem{Where: shown, Language: id, Text: lang.T("The file does not read as a catalog: %s", err)})
+		l.problems = append(l.problems, Problem{Where: shown, Language: id, Text: lang.T("The file is not a valid catalog: %s", err)})
 		return
 	}
 	kept := l.catalogs[id]
@@ -256,7 +256,7 @@ func agrees(key string, entry lang.Entry) (lang.Text, bool) {
 		return lang.Text{}, true
 	}
 	if !plural {
-		return lang.T("%q is no text whose words follow a count, and its entry gives forms of a plural.", key), false
+		return lang.T("%q is not a counted text, but its entry has plural forms.", key), false
 	}
 	for form, words := range entry.Forms {
 		if !lang.Agree(english, words, form, true) {
@@ -288,7 +288,7 @@ func structural(key string) bool {
 }
 
 // Plural entries of a catalog of the language whose forms are not those its CLDR rules use for whole numbers and no other, the rule the
-// bundled catalogs are held to: the forms each has, by key; none when every one keeps it. lang.Needed says the forms the language needs
+// bundled catalogs are held to: the forms each has, by key. None when every one keeps it. lang.Needed says the forms the language needs
 func Unformed(id string, catalog lang.Catalog) map[string][]plural.Form {
 	needed := lang.Needed(lang.Normalize(id))
 	out := map[string][]plural.Form{}
@@ -305,14 +305,14 @@ func Speaks(id string) bool {
 	return slices.ContainsFunc(lang.Fallbacks(lang.Normalize(id)), Carries)
 }
 
-// Whether words a pack brings for the text of the key in the language would take the place of icebath's own: the language is one icebath
+// Whether words a pack brings for the text of the key in the language would replace icebath's own: the language is one icebath
 // speaks and the text one it carries words for. A pack leaves those out, so none changes what icebath itself says, its approval prompts
 // among it, in a language icebath speaks, nor in one that falls back to such a language and that a computer could pick on its own
 func Replaces(id, key string) bool {
 	return Speaks(id) && carriedKeys()[key]
 }
 
-// Keys of every bundled catalog: the texts icebath carries words for; read once
+// Keys of every bundled catalog: the texts icebath carries words for. Read once
 var carriedKeys = sync.OnceValue(func() map[string]bool {
 	keys := map[string]bool{}
 	for _, catalog := range bundled().catalogs {
@@ -350,7 +350,7 @@ func (l *Languages) folder(dir string, where lang.Text) layer {
 	return read.layer
 }
 
-// Names and versions of the YAML files of a folder of catalogs, one level of folders deep (fsx.Settled); empty for a folder that is not
+// Names and versions of the YAML files of a folder of catalogs, one level of folders deep (fsx.Settled). Empty for a folder that is not
 // there. While a file changed a moment ago, as a change right after it may keep its version, the fingerprint ends in the time of the look,
 // so no two looks then are taken for the same files and what was read is read again
 func listing(dir string) string {
@@ -385,7 +385,7 @@ type Words struct {
 	Files    string
 }
 
-// Words of a folder of catalogs as its files are now, where saying where they are as a person reads it
+// Words of a folder of catalogs as its files are now, where saying where they are as a user reads it
 func ReadWords(dir string, where lang.Text) Words {
 	read := Words{Catalogs: map[string]lang.Catalog{}, Files: listing(dir)}
 	if read.Files != "" {
@@ -395,7 +395,7 @@ func ReadWords(dir string, where lang.Text) Words {
 	return read
 }
 
-// Words of a folder of catalogs as the host keeps them, read again once its files changed and at most every few seconds; the catalogs
+// Words of a folder of catalogs as the host keeps them, read again once its files changed and at most every few seconds. The catalogs
 // are the host's, which a caller copies before it changes them
 func (l *Languages) Kept(dir string, where lang.Text) Words {
 	got := l.folder(dir, where)
@@ -407,7 +407,7 @@ func (l *Languages) own(cfg *config.Config) layer {
 	return l.folder(filepath.Join(cfg.ProfileDir(cfg.Profile()), Folder), lang.T("the profile's own catalogs"))
 }
 
-// Catalogs in place of the bundled ones: those of the catalog folder the settings name when it is a folder, else the bundled ones
+// Catalogs in place of the bundled ones: those of the catalog folder the settings name when it is a folder, otherwise the bundled ones
 func (l *Languages) base(cfg *config.Config) layer {
 	if dir := strings.TrimSpace(cfg.GetString(languagesconfig.Folder)); dir != "" {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
@@ -464,7 +464,7 @@ func (l *Languages) Language(cfg *config.Config, id string) *lang.Language {
 	return spoken
 }
 
-// The layers a language of a profile speaks with, first wins, where their words come from as a person reads each, what the language is,
+// The layers a language of a profile speaks with, first wins, where their words come from as a user reads each, what the language is,
 // and a fingerprint of what they were read from
 type stack struct {
 	known   lang.Known
@@ -521,7 +521,7 @@ func (l *Languages) Entries(cfg *config.Config, id string) lang.Catalog {
 	return merged
 }
 
-// Where the words of the language of the profile come from, as a person reads each
+// Where the words of the language of the profile come from, as a user reads each
 func (l *Languages) Sources(cfg *config.Config, id string) []lang.Text {
 	return l.layered(cfg, lang.Normalize(id)).sources
 }
@@ -535,8 +535,8 @@ func (l *Languages) Chosen(cfg *config.Config) string {
 	return id
 }
 
-// The language the profile of the settings speaks to a person: the one it chose, else the first of those told of the person that it has
-// (what a chat app says of them, what a program accepts), else this computer's, else English
+// The language the profile of the settings speaks to a person: the one it chose, otherwise the first of those told of the user that it has
+// (what a chat app says of them, what a program accepts), otherwise this computer's, otherwise English
 func (l *Languages) For(cfg *config.Config, told ...string) *lang.Language {
 	if id := l.Chosen(cfg); id != "" {
 		return l.Language(cfg, id)
@@ -549,8 +549,8 @@ func (l *Languages) For(cfg *config.Config, told ...string) *lang.Language {
 	return l.Language(cfg, "en")
 }
 
-// The language a request of a window speaks: the one the window names, which it resolved itself, else what the profile the window works
-// on speaks; the profile in use when the window names none
+// The language a request of a window speaks: the one the window names, which it resolved itself, otherwise what the profile the window
+// works on speaks. The profile in use when the window names none
 func (l *Languages) Asked(profile, named string) *lang.Language {
 	cfg := l.config.In(profile)
 	if !l.config.Exists(cfg.Profile()) && profile != "" {
@@ -588,7 +588,7 @@ func (l *Languages) options(values *config.Config) []config.Option {
 	return options
 }
 
-// Folders of the profile's catalogs a person writes: its own, and the catalog folder its settings name
+// Folders of the profile's catalogs a user writes: its own, and the catalog folder its settings name
 func (l *Languages) Folders(cfg *config.Config) []string {
 	folders := []string{filepath.Join(cfg.ProfileDir(cfg.Profile()), Folder)}
 	if dir := strings.TrimSpace(cfg.GetString(languagesconfig.Folder)); dir != "" {
@@ -612,7 +612,7 @@ func (l *Languages) Problems(cfg *config.Config) []Problem {
 		id := lang.Normalize(pack.Language)
 		if !lang.Valid(id) {
 			problems = append(problems, Problem{Where: pack.Source, Language: pack.Language,
-				Text: lang.T("%q is no language id, so the pack is left out.", pack.Language)})
+				Text: lang.T("%q is not a language id, so the pack is skipped.", pack.Language)})
 			continue
 		}
 		for key, entry := range pack.Catalog {
@@ -637,8 +637,8 @@ func orphans(reference map[string]bool, catalog lang.Catalog, where lang.Text, i
 		return nil
 	}
 	slices.Sort(named)
-	return []Problem{{Where: where, Language: id, Text: lang.N(len(named), "%[1]d text names nothing icebath says: %[2]q.",
-		"%[1]d texts name nothing icebath says, such as %[2]q.", len(named), named[0])}}
+	return []Problem{{Where: where, Language: id, Text: lang.N(len(named), "%[1]d text is not an icebath message: %[2]q.",
+		"%[1]d texts are not icebath messages, such as %[2]q.", len(named), named[0])}}
 }
 
 // Every text icebath says that the profile knows of: the keys of every bundled language, and the copy of the settings of the profile by
@@ -688,7 +688,7 @@ func copied(texts map[string]bool, words ...string) {
 	}
 }
 
-// How many of the texts of the reference the language of the profile says in its own words; English says every one
+// How many of the texts of the reference the language of the profile says in its own words. English says every one
 func (l *Languages) Said(cfg *config.Config, id string, reference map[string]bool) int {
 	if id == "en" {
 		return len(reference)
@@ -703,7 +703,7 @@ func (l *Languages) Said(cfg *config.Config, id string, reference map[string]boo
 }
 
 // Writes the texts the language of the profile lacks into the profile's own folder of catalogs, each with no words, for a translator to
-// fill in; the file and how many texts it holds
+// fill in. The file and how many texts it holds
 func (l *Languages) Export(cfg *config.Config, id string) (string, int, error) {
 	spoken := l.Language(cfg, id)
 	var lacking []string
@@ -716,7 +716,7 @@ func (l *Languages) Export(cfg *config.Config, id string) (string, int, error) {
 	dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), Folder, id)
 	file := filepath.Join(dir, "untranslated.yaml")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", 0, lang.Errorf("The folder of the profile's own catalogs could not be made: %w", err)
+		return "", 0, lang.Errorf("The profile's catalog folder could not be created: %w", err)
 	}
 	var b strings.Builder
 	b.WriteString("# Texts " + known(id).English + " lacks: write each one's words after it, and icebath says them from then on\n")

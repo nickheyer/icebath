@@ -110,7 +110,7 @@ func (s *scopes) argv(binary, unit string, memory int64, argv ...string) []strin
 }
 
 // Command wrapped in a scope of its own, its unit named after the suffix and recorded on the job, with the environment that reaches the
-// user's systemd; unchanged when this process puts no command in a scope
+// user's systemd. Unchanged when this process puts no command in a scope
 func (r *Jobs) scope(cfg *config.Config, j *Job, command Command, suffix, label string) Command {
 	if !r.scoped(label) {
 		return command

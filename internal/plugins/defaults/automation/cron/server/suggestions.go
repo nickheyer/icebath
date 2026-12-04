@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A job offered to the person that runs only once they take it: one of the starters icebath offers, or one the agent proposed
+// A job offered to the user that runs only once they take it: one of the starters icebath offers, or one the agent proposed
 type Suggestion struct {
 	ID          string `json:"id"`
 	Key         string `json:"key,omitempty"`

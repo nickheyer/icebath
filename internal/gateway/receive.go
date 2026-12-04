@@ -23,7 +23,7 @@ import (
 // are answered by the chat itself (routing.go)
 const commandStop = "stop"
 
-// Most of a message answered that the agent is shown before what the person wrote
+// Most of a message answered that the agent is shown before what the user wrote
 const quoteLimit = 500
 
 // The kind of chat as the access engine names it
@@ -41,8 +41,8 @@ func kindOf(kind string) string {
 // registrant that posted it, a message the profile does not let in is dropped or told so, and any other goes to the session its chat
 // talks to
 func (g *Gateway) receive(link *Link, message Message) {
-	// What is done for the message speaks the language the profile chose, else the one the app says its writer uses, until its session is
-	// known
+	// What is done for the message speaks the language the profile chose, otherwise the one the app says its writer uses, until its session
+	// is known
 	ctx := lang.With(link.ctx, g.language(link.ctx, link.Config, "", message.From))
 	// A chat its person opened before writing there has its session readied, and nothing more
 	if message.opening {
@@ -68,7 +68,7 @@ func (g *Gateway) receive(link *Link, message Message) {
 	if message.Edited && !g.reworded(ctx, link, message) {
 		return
 	}
-	// The hooks of the profile may drop or reword a message before who wrote it is let in; what was said aloud in a room is theirs once
+	// The hooks of the profile may drop or reword a message before who wrote it is let in. What was said aloud in a room is theirs once
 	// it is heard
 	if !message.Spoken {
 		var goes bool
@@ -95,7 +95,7 @@ func (g *Gateway) receive(link *Link, message Message) {
 		}
 		if reply := strings.TrimSpace(decision.Reply); reply != "" && decision.Verdict != access.Ignore {
 			if err := g.reply(ctx, link, message, reply, false); err != nil {
-				link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("A person who was not let in could not be told so")
+				link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("An unapproved user could not be notified")
 			}
 		}
 		return
@@ -129,13 +129,13 @@ func (g *Gateway) receive(link *Link, message Message) {
 		message = voice
 	}
 	if err := g.converse(ctx, link, message, decision.Named, decision.Commands); err != nil {
-		link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("A message of a chat was not handled")
+		link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("A chat message was not handled")
 		if message.Press != nil {
 			g.acknowledge(ctx, link, *message.Press, strs.Full(err.Error()))
 			return
 		}
 		if err := g.reply(ctx, link, message, strs.Full(err.Error()), false); err != nil {
-			link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("A person was not told why their message was not handled")
+			link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("Could not tell a user why their message was not handled")
 		}
 	}
 }
@@ -181,14 +181,14 @@ func (g *Gateway) acted(ctx context.Context, link *Link, message Message) bool {
 	told, err := actions.Act(ctx, Action{Profile: answering.Profile(), App: link.Platform.Name, Chat: message.Chat, From: message.From,
 		Press: *message.Press, Connection: conn})
 	if err != nil {
-		link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("The press of a button a plugin posted was not answered")
+		link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("A plugin button press was not answered")
 		told = strs.Full(err.Error())
 	}
 	g.acknowledge(ctx, link, *message.Press, told)
 	return true
 }
 
-// Readies the session of a chat a person opened without writing there yet, as their first message would, where the profile lets them in:
+// Readies the session of a chat a user opened without writing there yet, as their first message would, where the profile lets them in:
 // the chat's session is found or made and brought up to what became of it, then followed where the agent holds it already. The agent is
 // told nothing and nothing is posted: what the chat would be told of starting over waits for that first message, and the chat counts as
 // used as it was opened, so its session rests from then on
@@ -200,12 +200,12 @@ func (g *Gateway) ready(ctx context.Context, link *Link, message Message) {
 	g.met(ctx, link, message.Chat, message.From)
 	r, err := g.route(ctx, link, message)
 	if err != nil {
-		link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("The session of a chat that was opened could not be readied")
+		link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("An opened chat's session could not be prepared")
 		return
 	}
 	started, err := g.settle(ctx, link, r, time.Now())
 	if err != nil {
-		link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("The session of a chat that was opened could not be brought up to date")
+		link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("An opened chat's session could not be refreshed")
 		return
 	}
 	r.mu.Lock()
@@ -221,14 +221,14 @@ func (g *Gateway) ready(ctx context.Context, link *Link, message Message) {
 }
 
 // The word of a command a message starts with, in small letters, without its slash and whatever names the bot after an at sign, and the
-// rest of the message after the blank space that ends the word; empty for a message that is no command
+// rest of the message after the blank space that ends the word. Empty for a message that is no command
 func command(text string) (word, rest string) {
 	word, rest = spelled(text)
 	return strings.ToLower(word), rest
 }
 
 // The word of a command a message starts with as it was typed, without its slash and whatever names the bot after an at sign, and the
-// rest of the message; empty for a message that is no command
+// rest of the message. Empty for a message that is no command
 func spelled(text string) (word, rest string) {
 	text = strings.TrimSpace(text)
 	if !strings.HasPrefix(text, "/") {
@@ -242,7 +242,7 @@ func spelled(text string) (word, rest string) {
 	return word, strings.TrimSpace(text[end:])
 }
 
-// Sends what a person wrote to the session their chat talks to, followed so the chat hears what comes of it. A word that starts the chat
+// Sends what a user wrote to the session their chat talks to, followed so the chat hears what comes of it. A word that starts the chat
 // over starts it over, /stop stops the reply at once, an answer to a question of the agent goes to the question, and a session that is
 // gone gives way to a new one. Named says the message named the bot or was written to it alone, so a reply is waited for, and commands
 // names the commands the sender may run there where the profile limits theirs, nil for every one
@@ -259,7 +259,7 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 	if err != nil {
 		return err
 	}
-	// The chat speaks what its session chose, else what the profile chose, else the language the app says the person who wrote uses
+	// The chat speaks what its session chose, otherwise what the profile chose, otherwise the language the app says the user who wrote uses
 	ctx = g.inLanguage(ctx, link, r, message.From)
 	if thread != "" {
 		// A thread the host started is the host's to name, after the session once that has a title
@@ -333,7 +333,7 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 		return nil
 	}
 	files, problems := g.take(ctx, link, message.Files)
-	// The voice messages among them are turned into text, which the agent reads as what the person said
+	// The voice messages among them are turned into text, which the agent reads as what the user said
 	heard := g.listen(ctx, link, message, files)
 	spoke := message.Spoken || len(heard) > 0
 	said := Said{Text: wording(message, files, problems, heard, g.shown(link.Config), true), ID: message.ID, Files: files, Known: answers(link.Config),
@@ -405,7 +405,7 @@ const (
 	markFailed  = "❌"
 )
 
-// Marks the person's message as being worked on, where the profile asks for it and the app marks messages
+// Marks the user's message as being worked on, where the profile asks for it and the app marks messages
 func (g *Gateway) working(ctx context.Context, link *Link, r *route, message string) {
 	if message == "" || !link.Config.GetBool(gatewayconfig.Reactions(link.Platform.Name)) {
 		return
@@ -499,7 +499,7 @@ func wording(message Message, files []File, problems []string, heard map[string]
 	for _, file := range files {
 		// A voice message is read as what it says, as far as that was heard
 		if made, listened := heard[file.Path]; listened && file.Kind == Voice {
-			lines = append(lines, made.line("The person", at(file.Path)))
+			lines = append(lines, made.line("The user", at(file.Path)))
 			continue
 		}
 		what := "a file"
@@ -513,12 +513,12 @@ func wording(message Message, files []File, problems []string, heard map[string]
 		case Video, Animation:
 			what = "a video"
 		}
-		line := fmt.Sprintf("[The person sent %s, kept at %s", what, at(file.Path))
-		// A file is told by the name the person gave it, which says what it is
+		line := fmt.Sprintf("[The user sent %s, kept at %s", what, at(file.Path))
+		// A file is told by the name the user gave it, which says what it is
 		if file.Kind == Document && strings.TrimSpace(file.Name) != "" {
-			line = fmt.Sprintf("[The person sent the file %s, kept at %s", strs.Line(file.Name), at(file.Path))
+			line = fmt.Sprintf("[The user sent the file %s, kept at %s", strs.Line(file.Name), at(file.Path))
 		}
-		// A small file of text is told with what it says, after whatever the person wrote beside it
+		// A small file of text is told with what it says, after whatever the user wrote beside it
 		words := ""
 		if read && file.Kind == Document {
 			words, _ = mediacache.Text(mediacache.Kept{Path: file.Path, Kind: mediacache.Document, MIME: file.MIME, Size: file.Size})

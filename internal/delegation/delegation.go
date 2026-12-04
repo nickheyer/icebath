@@ -33,7 +33,7 @@ type Task struct {
 	Params map[string]any
 }
 
-// Where one task's subagent runs; every field left empty takes what the agent that delegated runs on
+// Where one task's subagent runs. Every field left empty takes what the agent that delegated runs on
 type Route struct {
 	Model string
 	// Provider of the profile, by its id
@@ -45,7 +45,7 @@ type Route struct {
 	// Speed tier its requests ask for, such as fast, the task refused where the model on its route has none
 	ServiceTier string
 	// Speed its requests ask for where ServiceTier names none, such as the one the subagent settings give: normal speed where the model on
-	// its route has no such tier; empty for the speed of the session that started it
+	// its route has no such tier. Empty for the speed of the session that started it
 	Speed string
 	// Fallback models as provider:model, where nil takes the Fallbacks choice and empty means none
 	Fallbacks []string
@@ -54,12 +54,12 @@ type Route struct {
 	// Name of the route in the results, such as the name of a pool
 	Label string
 	// The backend runs the subagent its own way, such as on another agent program or a fleet of machines it reaches: the subagent runs
-	// on the provider route the run names, every field above left aside; nil for a subagent of the agent of icebath
+	// on the provider route the run names, every field above left aside. nil for a subagent of the agent of icebath
 	Runs *Run
 }
 
 // A subagent a backend runs its own way: the request format whose transport carries its turns, the address that transport finds what runs
-// them by, the model it names, and what a person calls it, which the results and the screens say in place of the address
+// them by, the model it names, and what a user calls it, which the results and the screens say in place of the address
 type Run struct {
 	Mode    provider.APIMode
 	Address string
@@ -99,13 +99,13 @@ type Backend struct {
 	Title string
 	// Line describing it in pickers
 	Summary string
-	// Whether it can run here; nil for always
+	// Whether it can run here. nil for always
 	Available func(cfg *config.Config) bool
-	// Why it can't run here, a sentence, for a backend that tells it, such as a variable it needs unset; nil for one that tells nothing
+	// Why it can't run here, a sentence, for a backend that tells it, such as a variable it needs unset. nil for one that tells nothing
 	Unavailable func(cfg *config.Config) string
-	// Parameters it adds to each task of delegate_task; nil for none
+	// Parameters it adds to each task of delegate_task. nil for none
 	Parameters func(cfg *config.Config) []Parameter
-	// What it adds to delegate_task's description; nil for nothing
+	// What it adds to delegate_task's description. nil for nothing
 	Description func(cfg *config.Config) string
 	// Route of one task, a *Refusal refusing that task alone
 	Route func(cfg *config.Config, task Task) (Route, error)
@@ -114,7 +114,7 @@ type Backend struct {
 	Fields []config.Setting
 }
 
-// Settings of the backend under delegation.backends, by its name; none when unset
+// Settings of the backend under delegation.backends, by its name. None when unset
 func (b Backend) Settings(cfg *config.Config) map[string]any {
 	backends, _ := cfg.Get(delegationconfig.Backends).(map[string]any)
 	own, _ := backends[b.Name].(map[string]any)
@@ -135,8 +135,8 @@ func (b Backend) Declared(cfg *config.Config) []Parameter {
 	var out []Parameter
 	for _, p := range b.Parameters(cfg) {
 		if !parameterName.MatchString(p.Name) || Reserved[p.Name] {
-			log.Warn().Str("method", b.Name).Str("parameter", p.Name).Msg("A method of subagents declares a task parameter of a name " +
-				"delegate_task keeps for itself or can't take, so its tasks never get it")
+			log.Warn().Str("method", b.Name).Str("parameter", p.Name).Msg("A subagent method declares a task parameter with a name that " +
+				"delegate_task reserves or rejects, so its tasks never receive it")
 			continue
 		}
 		if p.Schema == nil {
@@ -219,7 +219,7 @@ func (r *Registry) Backend(name string) (Backend, bool) {
 	return Backend{}, false
 }
 
-// Backend of the name the profile of the settings has, one its extensions bring among them; false when it has none
+// Backend of the name the profile of the settings has, one its extensions bring among them. false when it has none
 func (r *Registry) BackendOf(cfg *config.Config, name string) (Backend, bool) {
 	for _, backend := range r.Of(cfg) {
 		if strings.EqualFold(backend.Name, name) {

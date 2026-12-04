@@ -39,14 +39,18 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			automatic++
 			continue
 		}
-		value := strs.Filled(model, "Its default model")
+		// The job says the model and the provider it names, and nothing for one it leaves to be picked
+		where := ""
 		switch name {
 		case "", auxiliaryconfig.Auto:
-			value += ", on the provider it picks"
 		case auxiliaryconfig.Main:
-			value += ", on the session's provider"
+			where = "the session's provider"
 		default:
-			value += " on " + r.auxiliary.ProviderTitle(cfg, name)
+			where = r.auxiliary.ProviderTitle(cfg, name)
+		}
+		value := strs.Filled(model, where)
+		if model != "" && where != "" {
+			value = model + " on " + where
 		}
 		job := status.Row{Label: task.Title, Value: value}
 		if task.From != "" {

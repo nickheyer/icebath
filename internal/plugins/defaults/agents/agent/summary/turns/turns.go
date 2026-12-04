@@ -7,7 +7,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The line closing the turn whose messages these are, the person's message first: each tool call that ended counted by its result, a call
+// The line closing the turn whose messages these are, the user's message first: each tool call that ended counted by its result, a call
 // through tool search as the tool it ran, the time from the first message to the last, and the tokens and the cost the replies carry;
 // empty for a turn that gets none
 func Line(messages []*sessionsv1.Message) string {
@@ -24,7 +24,7 @@ func Line(messages []*sessionsv1.Message) string {
 
 // What the tool calls of the messages did and what their model calls took, as the line closing a reply counts them: each call that ended
 // by its result, a call through tool search as the tool it ran, and the tokens and the cost the replies carry, the provider's cost where it
-// gave one; the messages of a turn, or of a whole session
+// gave one. The messages of a turn, or of a whole session
 func Tallied(messages []*sessionsv1.Message) (*summary.Tally, summary.Spent) {
 	results := map[string]*sessionsv1.Message{}
 	for _, message := range messages {

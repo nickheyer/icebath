@@ -22,7 +22,7 @@ import (
 // Keys after the leader that open terminals, as alpha has them: in a window of its own, and as a tab of the window in hand
 var leaderKeys = []keys.Action{
 	keys.Leading("session", "open.terminal", "terminal", "Open a terminal in this space", "t"),
-	keys.Leading("session", "open.terminal.tab", "terminal tab", "Open a terminal as a tab of this window", "T"),
+	keys.Leading("session", "open.terminal.tab", "terminal tab", "Open a terminal in a new tab", "T"),
 }
 
 type screens struct{}
@@ -59,8 +59,8 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				}
 				return kit.WM.OpenHere(kit.Terminal())
 			},
-			// A shell of the windows the last run kept, a new one that starts in the folder the old one was in; a window that ran one command
-			// keeps no state and does not come back
+			// A shell of the windows the last run kept, a new one that starts in the folder the old one was in. A window that ran one
+			// command keeps no state and does not come back
 			Reopen: func(kit *tui.Kit, key string, state json.RawMessage) wm.Card {
 				var kept struct {
 					Dir string `json:"dir"`
@@ -89,7 +89,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Group: tui.GroupApp,
 			Order: 30,
 			Title: "New terminal tab",
-			Short: "Open a shell in a new tab of this window",
+			Short: "Open a shell in a new tab",
 			Open:  func(kit *tui.Kit, _ string) tea.Cmd { return kit.WM.OpenTab(kit.Terminal()) },
 		},
 	}

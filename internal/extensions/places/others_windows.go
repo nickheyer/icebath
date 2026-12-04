@@ -17,7 +17,7 @@ const (
 	inheritOnly = 0x8
 )
 
-// Groups whose members are anyone who uses this computer, by what a person calls them
+// Groups whose members are anyone who uses this computer, by what a user calls them
 var broad = []struct {
 	kind windows.WELL_KNOWN_SID_TYPE
 	who  string
@@ -25,7 +25,7 @@ var broad = []struct {
 	{windows.WinWorldSid, "everyone"},
 	{windows.WinAuthenticatedUserSid, "every user of this computer"},
 	{windows.WinBuiltinUsersSid, "every user of this computer"},
-	{windows.WinBuiltinGuestsSid, "the guests of this computer"},
+	{windows.WinBuiltinGuestsSid, "this computer's guests"},
 	{windows.WinAnonymousSid, "anyone who reaches this computer"},
 }
 

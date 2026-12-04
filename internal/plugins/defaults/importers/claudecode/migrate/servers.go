@@ -46,7 +46,7 @@ func (r *reading) denying(server migrate.Server) (migrate.Server, string) {
 	return server, ""
 }
 
-// A thing of a server, the rules that deny it applied, under the key given or the one of its name, with what the person should know of it
+// A thing of a server, the rules that deny it applied, under the key given or the one of its name, with what the user should know of it
 func (r *reading) server(server migrate.Server, from, option, key, note string) {
 	server, said := r.denying(server)
 	thing := migrate.ServerThing(server, from, option)
@@ -57,7 +57,7 @@ func (r *reading) server(server migrate.Server, from, option, key, note string) 
 	r.add(thing)
 }
 
-// Your MCP servers, of its state and of its settings, the state's first; those of the projects it worked in, its own of each and those of
+// Your MCP servers, of its state and of its settings, the state's first. Those of the projects it worked in, its own of each and those of
 // each project's .mcp.json, those Claude Code was not told to start coming off
 func (r *reading) servers() {
 	seen := map[string]bool{}

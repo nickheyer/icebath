@@ -54,7 +54,7 @@ var pyKeywords = map[string]bool{
 var pyOperators = []string{"**=", "//=", ">>=", "<<=", "...", "->", ":=", "==", "!=", "<=", ">=", "**", "//", "<<", ">>", "+=", "-=", "*=", "/=",
 	"%=", "&=", "|=", "^=", "@="}
 
-// Tokens of Python source and, apart, the tokens of each expression its formatted strings hold; the line of the first given
+// Tokens of Python source and, apart, the tokens of each expression its formatted strings hold. The line of the first given
 type pyLexer struct {
 	src    []rune
 	at     int

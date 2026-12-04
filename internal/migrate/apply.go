@@ -21,24 +21,24 @@ import (
 type Outcome struct {
 	Key, Title string
 	Kind       Kind
-	// What was done, a sentence; why it failed for one that did
+	// What was done, a sentence. Why it failed for one that did
 	Said   string
 	Failed bool
 }
 
 // What came of an import or an undo
 type Result struct {
-	// Which import it was, the profile it came into, the snapshot taken before it and the folder of what it kept for the person
+	// Which import it was, the profile it came into, the snapshot taken before it and the folder of what it kept for the user
 	ID, Profile, Snapshot, Folder string
 	Outcomes                      []Outcome
 	// Things that failed
 	Failed int
 }
 
-// Told as an import or an undo goes: a line a person reads, or what came of one thing
+// Told as an import or an undo goes: a line a user reads, or what came of one thing
 type Progress func(line string, outcome *Outcome)
 
-// Refusal of an import, or of putting a program's folder aside, while the program runs: done all the same once the person says so
+// Refusal of an import, or of putting a program's folder aside, while the program runs: done all the same once the user says so
 type Busy struct {
 	Said string
 }
@@ -48,7 +48,7 @@ func (b *Busy) Error() string { return b.Said }
 // Key of the context an import hands the host's own lander, the folder of the import
 type folderKey struct{}
 
-// Folder of the import going on, which the files kept for the person go in
+// Folder of the import going on, which the files kept for the user go in
 func folderIn(ctx context.Context) string {
 	folder, _ := ctx.Value(folderKey{}).(string)
 	return folder
@@ -60,7 +60,7 @@ func (m *Migrate) hold(cfg *config.Config) (func(), error) {
 	m.mu.Lock()
 	if m.busy[path] {
 		m.mu.Unlock()
-		return nil, errors.New("Another import into this profile is under way. Wait for it to end, then try again.")
+		return nil, errors.New("Another import into this profile is running. Wait for it to finish, then try again.")
 	}
 	m.busy[path] = true
 	m.mu.Unlock()
@@ -85,7 +85,7 @@ func (m *Migrate) hold(cfg *config.Config) (func(), error) {
 
 // Brings in what the plan of the ask takes, into the profile of the settings or the one the ask makes: the snapshot first when the
 // settings ask for one, then each thing through the feature that takes it, the record written before the first and after each. A digest
-// given is the plan the person saw, and the import is refused when the plan is no longer that one
+// given is the plan the user saw, and the import is refused when the plan is no longer that one
 func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest string, say Progress) (Result, error) {
 	if say == nil {
 		say = func(string, *Outcome) {}
@@ -106,7 +106,7 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 		return Result{Profile: plan.Profile}, nil
 	}
 	if plan.Made {
-		say("Making the profile "+plan.Profile+"…", nil)
+		say("Making the profile "+plan.Profile+"...", nil)
 		if _, err := m.profiles.Create(profile.Request{Name: plan.Profile, NoCredentials: true, Launch: cfg.Profile()}); err != nil {
 			return Result{}, err
 		}
@@ -133,7 +133,7 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 		Settle: ask.Settle, State: Running, Things: map[string]Held{}}
 	result := Result{ID: imp.ID, Profile: plan.Profile}
 	if into.GetBool(migrateconfig.Snapshot) {
-		say("Taking a snapshot of every profile before anything changes…", nil)
+		say("Taking a snapshot of every profile before anything changes...", nil)
 		snapshot, err := m.backup.Snapshot(ctx, "before importing "+plan.Source.Title)
 		if err != nil {
 			return Result{}, fmt.Errorf("The snapshot taken before an import could not be taken, so nothing was imported. %s Turn Snapshot first "+
@@ -158,7 +158,7 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 	}
 	result.Folder = Folder(into, imp.ID)
 	ctx = context.WithValue(ctx, folderKey{}, result.Folder)
-	say(fmt.Sprintf("Bringing in %s of %s…", strs.Count(len(taken), "thing"), plan.Source.Title), nil)
+	say(fmt.Sprintf("Bringing in %s of %s...", strs.Count(len(taken), "thing"), plan.Source.Title), nil)
 	for turn, item := range taken {
 		outcome := m.land(ctx, into, item)
 		held := imp.Things[item.Thing.Key]
@@ -184,7 +184,7 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 		return result, err
 	}
 	if err := m.report(into, plan, result); err != nil {
-		say("The account of the import could not be written: "+strs.Sentence(err.Error()), nil)
+		say("The import record could not be written: "+strs.Sentence(err.Error()), nil)
 	}
 	return result, nil
 }
@@ -206,7 +206,7 @@ func (m *Migrate) land(ctx context.Context, cfg *config.Config, item Item) (out 
 	}()
 	lander, ok := m.lander(thing.Kind())
 	if !ok {
-		out.Said, out.Failed = "Nothing of icebath takes it in.", true
+		out.Said, out.Failed = "No icebath feature can import it.", true
 		return out
 	}
 	landed, err := lander.Land(ctx, cfg, thing, item.Landing())
@@ -275,7 +275,7 @@ func (m *Migrate) report(cfg *config.Config, plan Plan, result Result) error {
 // Name of the account of an import in its folder
 const reportName = "report.md"
 
-// Says where a setup is read from, as a person reads it
+// Says where a setup is read from, as a user reads it
 func Where(p Place) string {
 	if p.Path == "" {
 		return p.Label

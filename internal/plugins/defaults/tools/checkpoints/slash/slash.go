@@ -120,7 +120,7 @@ func (c commands) diff(ctx context.Context, scope *checkpoints.Scope, reference 
 			body, cut = strs.Head(body, 3000), true
 		}
 		if cut {
-			body += "\n…"
+			body += "\n..."
 			parts = append(parts, "```diff\n"+body+"\n```", "The diff is cut here. It has "+strs.Count(len(lines), "line")+
 				" in all, and /rollback diff in icebath in your terminal shows all of it.")
 			return strings.Join(parts, "\n\n"), nil
@@ -140,7 +140,7 @@ func list(entries []checkpoints.Entry, directory string) string {
 	if len(entries) == 0 {
 		return none(directory)
 	}
-	lines := []string{"Checkpoints of " + directory + ":\n"}
+	lines := []string{"Checkpoints for " + directory + ":\n"}
 	for i, entry := range entries {
 		when := render.When(entry.When)
 		stat := ""

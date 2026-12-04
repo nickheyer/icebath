@@ -159,7 +159,7 @@ func sitemap(ctx context.Context, at *reach, raw string, timeout time.Duration) 
 	return string(resp.body), true
 }
 
-// Every skill the sitemap's shards list, cached only when every shard answered; the homepage's featured skills when the sitemap has none
+// Every skill the sitemap's shards list, cached only when every shard answered. The homepage's featured skills when the sitemap has none
 func (s *skillsSh) catalog(ctx context.Context, limit int) []Meta {
 	const key = "skills_sh_sitemap_v1"
 	trim := func(results []Meta) []Meta {
@@ -182,7 +182,7 @@ func (s *skillsSh) catalog(ctx context.Context, limit int) []Meta {
 	return trim(results)
 }
 
-// Every skill the shards of the sitemap at the address list, each shard tried a few times until ctx ends; whole is false when the root
+// Every skill the shards of the sitemap at the address list, each shard tried a few times until ctx ends. Whole is false when the root
 // or a shard did not answer
 func skillsShCatalog(ctx context.Context, at *reach, address string) (results []Meta, whole bool) {
 	root, ok := sitemap(ctx, at, address, 20*time.Second)
@@ -350,7 +350,7 @@ func skillsShCandidates(canonical string) []string {
 	return out
 }
 
-// The skill from GitHub at the first candidate that answers, else where its repository holds it, kept as a skills.sh install
+// The skill from GitHub at the first candidate that answers, otherwise where its repository holds it, kept as a skills.sh install
 func (s *skillsSh) Fetch(ctx context.Context, identifier string) *Bundle {
 	canonical := skillsShCanonical(identifier)
 	d := s.detail(ctx, canonical)
@@ -445,7 +445,7 @@ func skillsShMetadata(canonical string, d *detail) map[string]any {
 }
 
 // Identifier of the skill in its repository: under a usual skills folder, anywhere in its tree, at its root, or in a folder of its own
-// at the top; empty when it is nowhere
+// at the top. Empty when it is nowhere
 func (s *skillsSh) discover(ctx context.Context, canonical string, d *detail) string {
 	repo, path, ok := splitRepo(canonical)
 	if !ok {

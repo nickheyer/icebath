@@ -216,7 +216,7 @@ func TestBuzz(t *testing.T) {
 		t.Fatalf("the message's files came as %+v", got.Files)
 	}
 	// The link's own client does not trust the test's server, so the file of another host is read through the account alone when it
-	// is the relay's; the relay's file is fetched by the program and checked against what the message said
+	// is the relay's. The relay's file is fetched by the program and checked against what the message said
 	a.mu.Lock()
 	relayDigest := sha256.Sum256([]byte("relay bytes"))
 	a.digests[relayFile] = hex.EncodeToString(relayDigest[:])
@@ -235,7 +235,7 @@ func TestBuzz(t *testing.T) {
 	if _, err := a.Fetch(context.Background(), got.Files[1]); err == nil {
 		t.Error("a file that is not the one the message named was taken")
 	}
-	// A message that names nobody is still handed on, for the host to keep; someone who gets a mark and no answer gets the mark
+	// A message that names nobody is still handed on, for the host to keep. Someone who gets a mark and no answer gets the mark
 	if unaddressed := heard.Next(t); unaddressed.ID != "m2" || unaddressed.Mentioned {
 		t.Errorf("the message that names nobody came as %+v", unaddressed)
 	}

@@ -319,7 +319,7 @@ func TestRaftQueue(t *testing.T) {
 	}
 }
 
-// The raft program is really run, with a script of the test's own in its place: one that ends is started anew, hints it could pass
+// The raft program is really run, with a script of the test's own in its place: one that ends is started again, hints it could pass
 // on arrive, and it is told to end with the connection
 func TestRaftProgram(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -348,7 +348,7 @@ func TestRaftProgram(t *testing.T) {
 	}
 	for deadline := time.Now().Add(20 * time.Second); len(lines()) < 2; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the raft program was not started anew after it ended; it ran as %q", lines())
+			t.Fatalf("the raft program was not started again after it ended; it ran as %q", lines())
 		}
 	}
 	ran := strings.Fields(lines()[1])

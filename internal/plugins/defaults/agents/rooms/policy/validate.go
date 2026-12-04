@@ -24,14 +24,14 @@ func seats(found room.Room) error {
 	for _, member := range found.Members {
 		handle := strings.ToLower(member.Handle)
 		if !shaped(member.Handle) || everyone[handle] || handles[handle] {
-			return broken("The member %s of the room has no handle of its own to be addressed by.", member.ID)
+			return broken("The room member %s has no handle.", member.ID)
 		}
 		handles[handle] = true
 	}
 	return nil
 }
 
-// Where a reply stands, for the payload of an event of a reply; false for any other
+// Where a reply stands, for the payload of an event of a reply. false for any other
 func coordinatesOf(payload room.Payload) (room.Coordinates, bool) {
 	switch said := payload.(type) {
 	case room.Reply:
@@ -76,16 +76,16 @@ func placed(found room.Room, at room.Coordinates) (turn, error) {
 	parsed, ok := parseTurn(at.Turn)
 	switch {
 	case !ok || !taskShape.MatchString(at.Task) || !messageShape.MatchString(at.Discussion) || !shaped(at.Thread):
-		return turn{}, broken("The log holds a reply of @%s under ids no reply of a room is made under.", member.Handle)
+		return turn{}, broken("The log has a reply from @%s with invalid reply ids.", member.Handle)
 	case parsed.round != at.Round || parsed.index != at.Index || parsed.member != memberDigest(member):
-		return turn{}, broken("The log holds a reply of @%s whose turn %s puts it elsewhere than the reply says it stands.", member.Handle,
+		return turn{}, broken("The log has a reply from @%s, but its turn %s does not match the reply's position.", member.Handle,
 			at.Turn)
 	}
 	return parsed, nil
 }
 
 // Refusal of events no decision can be made from: each of the room, after the one before it, under an id of its own, written as the
-// room's writers write its kind, and well formed as the policy writes it; a reply that settled with a reply of its own turn, and no
+// room's writers write its kind, and well formed as the policy writes it. A reply that settled with a reply of its own turn, and no
 // reply told twice how it ended
 func follow(found room.Room, events []room.Event) error {
 	written := map[string]room.Event{}
@@ -96,23 +96,23 @@ func follow(found room.Room, events []room.Event) error {
 		case event.Payload == nil:
 			return broken("The log holds the event %s, which says nothing.", event.ID)
 		case event.Room != found.ID:
-			return broken("The log handed over holds an event of the room %s, not of %s.", event.Room, found.ID)
+			return broken("The given log has an event from the room %s, not from %s.", event.Room, found.ID)
 		case event.Seq <= last:
-			return broken("The log handed over is not in the order it was written, at the event %d.", event.Seq)
+			return broken("The given log is out of order at the event %d.", event.Seq)
 		case event.Epoch < 1 || event.Epoch > found.Epoch:
-			return broken("The log holds the event %d from a time the room was not hosted at.", event.Seq)
+			return broken("The log has the event %d from an epoch with no host.", event.Seq)
 		}
 		if _, twice := written[event.ID]; twice {
-			return broken("The log holds two events of the id %s.", event.ID)
+			return broken("The log has two events with the id %s.", event.ID)
 		}
 		last = event.Seq
 		kind := event.Kind()
 		author, known := authors[kind]
 		switch {
 		case !known:
-			return broken("The log holds an event of the kind %s, which no room writes.", kind)
+			return broken("The log has an event with the unknown kind %s.", kind)
 		case event.Actor.Kind != author:
-			return broken("The log holds an event of the kind %s written by a %s.", kind, event.Actor.Kind)
+			return broken("The log has a %s event written by a %s.", kind, event.Actor.Kind)
 		case author == room.ActorHost && event.Epoch == found.Epoch && event.Actor.ID != found.Authority:
 			return broken("The log holds the event %d, written by another icebath than the one that hosts the room.", event.Seq)
 		}
@@ -127,7 +127,7 @@ func follow(found room.Room, events []room.Event) error {
 	return nil
 }
 
-// Refusal of an event that is not as the policy and the person write its kind; written holds the events before it
+// Refusal of an event that is not as the policy and the user write its kind. Written holds the events before it
 func formed(found room.Room, event room.Event, written map[string]room.Event) error {
 	if at, ok := coordinatesOf(event.Payload); ok {
 		parsed, err := placed(found, at)
@@ -142,11 +142,11 @@ func formed(found room.Room, event room.Event, written map[string]room.Event) er
 	case room.Message:
 		switch {
 		case !messageShape.MatchString(event.ID):
-			return broken("The log holds a message of the person under the id %s, which no message is sent under.", event.ID)
+			return broken("The log has a user message with the invalid id %s.", event.ID)
 		case !shaped(said.Thread):
-			return broken("The log holds a message of the person on a thread no message is sent on.")
+			return broken("The log has a user message on an invalid thread.")
 		case len(said.Text) > MaxTextBytes:
-			return broken("The log holds a message of the person longer than a message may be.")
+			return broken("The log has a user message over the message size limit.")
 		}
 	case room.Reply:
 		member, _ := found.Member(said.Member)
@@ -158,7 +158,7 @@ func formed(found room.Room, event room.Event, written map[string]room.Event) er
 		case Passed(said.Text) && len(said.Files) == 0:
 			return broken("The log holds a reply of @%s that says nothing and shares nothing.", member.Handle)
 		case len(said.Text) > MaxTextBytes:
-			return broken("The log holds a reply of @%s longer than a reply may be.", member.Handle)
+			return broken("The log has a reply from @%s over the reply size limit.", member.Handle)
 		}
 		for _, to := range said.To {
 			if _, ok := found.Member(to); !ok {
@@ -177,7 +177,7 @@ func formed(found room.Room, event room.Event, written map[string]room.Event) er
 		}
 	case room.Failure:
 		if said.Reason != "" && !kinds[said.Reason] {
-			return broken("The log tells a failure as %s, which is no word a failure is told by.", said.Reason)
+			return broken("The log has the unknown failure kind %s.", said.Reason)
 		}
 	case room.Continuation:
 		if !messageShape.MatchString(said.Discussion) || event.ID != continueID(said.Discussion, said.Grant) {
@@ -185,7 +185,7 @@ func formed(found room.Room, event room.Event, written map[string]room.Event) er
 		}
 	case room.Activity:
 		if !messageShape.MatchString(said.Discussion) {
-			return broken("The log tells a discussion came to rest that is no discussion of the room.")
+			return broken("The log settles a discussion that is not in the room.")
 		}
 	}
 	return nil
@@ -209,7 +209,7 @@ func matches(event room.Event, at room.Coordinates, parsed turn) error {
 		return nil
 	}
 	if seen != parsed.seen || event.ID != id {
-		return broken("The log tells how the reply %s ended under another id or turn than its task gives it.", at.Task)
+		return broken("The log's outcome for the reply %s has a different id or turn than its task.", at.Task)
 	}
 	return nil
 }

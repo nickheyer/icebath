@@ -14,7 +14,7 @@ import (
 const stashUsage = "[list|pop [n]|drop [n]|clear]"
 
 // Folder the messages each session's window put aside are kept in: icebath's own, as the ids of sessions are unique across its profiles and
-// what is put aside is of this computer's windows; empty when icebath has no folder here
+// what is put aside is of this computer's windows. Empty when icebath has no folder here
 func stashFolder() string {
 	root, _, err := profile.Home()
 	if err != nil {
@@ -24,7 +24,7 @@ func stashFolder() string {
 }
 
 // Binds the prompt's stash to the session's file while this window may write the session, so only the terminal that runs a session keeps
-// its file; in memory while the window has no session, or another terminal or the server runs it
+// its file. In memory while the window has no session, or another terminal or the server runs it
 func (c *chat) stashIn() tea.Cmd {
 	if c.id == "" || c.log.state == nil || !c.log.state.GetMine() {
 		return c.composer.StashIn("", "")
@@ -32,7 +32,7 @@ func (c *chat) stashIn() tea.Cmd {
 	return c.composer.StashIn(c.desk.stashes, c.id)
 }
 
-// /stash: brings back the message put aside, or opens the list of several, as the stash key does on an empty prompt; list opens them,
+// /stash: brings back the message put aside, or opens the list of several, as the stash key does on an empty prompt. List opens them,
 // pop brings back the one n back, drop deletes it, clear deletes them all
 func (c *chat) stash(argument string) (tea.Cmd, bool) {
 	words := strings.Fields(argument)
@@ -48,7 +48,7 @@ func (c *chat) stash(argument string) (tea.Cmd, bool) {
 		return 0, false
 	}
 	usage := func() (tea.Cmd, bool) {
-		c.say(strings.TrimSpace("/stash "+argument), "Usage: /stash "+stashUsage+". Bare, it brings back the message you put aside, "+
+		c.say(strings.TrimSpace("/stash "+argument), "Usage: /stash "+stashUsage+". With no arguments, it restores your stashed message, "+
 			"or lists them when there are several.")
 		return nil, true
 	}

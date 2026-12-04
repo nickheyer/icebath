@@ -19,7 +19,7 @@ var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 // Variables a terminal multiplexer or emulator names its pane or window by, first set first
 var paneVariables = []string{"ZELLIJ_PANE_ID", "TMUX_PANE", "KITTY_WINDOW_ID", "WEZTERM_PANE", "TERM_SESSION_ID", "WT_SESSION"}
 
-// Name of the terminal this process runs in: the device of its input or output, else the pane its multiplexer or emulator names;
+// Name of the terminal this process runs in: the device of its input or output, otherwise the pane its multiplexer or emulator names;
 // empty when it runs in none
 func TerminalID() string {
 	for _, fd := range []string{"/proc/self/fd/0", "/proc/self/fd/1"} {

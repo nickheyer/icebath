@@ -185,8 +185,9 @@ func (s *screen) switchSkills(names []string, on bool, where string) tea.Cmd {
 	})
 }
 
-// The switches of every skill of a category: in every app, off while each of them that can be turned off is on, else on; then in each app
-// alone, this one first, for those of them on in every app, off while each of those is on there, else on. None when every one is always on
+// The switches of every skill of a category: in every app, off while each of them that can be turned off is on, otherwise on. Then in each
+// app alone, this one first, for those of them on in every app, off while each of those is on there, otherwise on. None when every one is
+// always on
 func (s *screen) turnEvery(list []*skillsv1.Skill) []*act {
 	var names, enabled []string
 	for _, skill := range list {
@@ -331,7 +332,7 @@ func (s *screen) skillState(skill *skillsv1.Skill) []string {
 	return append([]string{said}, s.facts(skill)...)
 }
 
-// The apps besides this one a skill is turned off in alone, by what a person calls them
+// The apps besides this one a skill is turned off in alone, by what a user calls them
 func (s *screen) offIn(skill *skillsv1.Skill) string {
 	var titles []string
 	for _, known := range s.state.GetSurfaces() {
@@ -423,7 +424,7 @@ func used(skill *skillsv1.Skill) string {
 	return said
 }
 
-// Titles of Python sets, as a person lists them
+// Titles of Python sets, as a user lists them
 func setTitles(sets []*skillsv1.PythonSet) string {
 	titles := make([]string, len(sets))
 	for i, set := range sets {
@@ -473,7 +474,7 @@ func (s *screen) missingPython(skill *skillsv1.Skill) []*skillsv1.PythonSet {
 }
 
 // Installs the Python sets a skill's scripts need, on the computer the server runs on, as Programs installs them, on a job page carried on
-// to its end when the page is closed; the skills are read again once it ends
+// to its end when the page is closed. The skills are read again once it ends
 func (s *screen) installPython(sets []*skillsv1.PythonSet) tea.Cmd {
 	names := make([]string, len(sets))
 	for i, set := range sets {
@@ -684,7 +685,7 @@ func (s *screen) uninstall(l *cards.List, skill *skillsv1.Skill) tea.Cmd {
 			if !response.GetOk() {
 				return s.hub.Fail(response.GetMessage())
 			}
-			// The page of a skill that is gone goes with it; a list it was uninstalled from stays, and says it is done once it no longer
+			// The page of a skill that is gone goes with it. A list it was uninstalled from stays, and says it is done once it no longer
 			// shows the skill
 			var back tea.Cmd
 			if strings.HasPrefix(l.Key(), Screen+":skill:") && s.hub.Holds(l) {

@@ -18,7 +18,7 @@ import (
 
 // How images reach the main model
 const (
-	// As they are when the model sees images, else described by a helper model
+	// As they are when the model sees images, otherwise described by a helper model
 	ImagesAuto   = "auto"
 	ImagesNative = "native"
 	// Always described by a helper model
@@ -67,7 +67,7 @@ func (c *Client) NativeImages(ctx context.Context) bool {
 }
 
 // How images reach the main model this turn: as they are when the setting says so, or when left to icebath for a model that sees and no
-// vision model of its own is set; else as the vision task's descriptions
+// vision model of its own is set. Otherwise as the vision task's descriptions
 func (c *Client) mode(ctx context.Context) string {
 	switch c.ImageInput {
 	case ImagesNative, ImagesText:
@@ -112,7 +112,7 @@ func (c *Client) toolImages(ctx context.Context, route provider.Route) bool {
 	return known && sees
 }
 
-// Messages as the main model gets them. Images of the turn under way always go; earlier ones only for the most recent keep of them, in
+// Messages as the main model gets them. Images of the turn under way always go. Earlier ones only for the most recent keep of them, in
 // batches of keep so the prompt cache holds between turns, and none at all where the model can't take them. A message whose images are left
 // out says so in its text
 func (c *Client) Shown(ctx context.Context, messages []*sessionsv1.Message, keep int) []*sessionsv1.Message {

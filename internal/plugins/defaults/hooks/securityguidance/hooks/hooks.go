@@ -132,7 +132,7 @@ func content(cfg *config.Config, path string) *string {
 }
 
 // Texts the call carries by the path each is written to: in each object of its arguments, the strings of a key ending in path are the
-// path, every other string is text written there, of a patch only its added lines; a call whose tool names its paths writes every text to
+// path, every other string is text written there, of a patch only its added lines. A call whose tool names its paths writes every text to
 // each of them. A text a file already holds whole is what the call replaces, and is left out
 func carried(args map[string]any, paths []string, files map[string]*string) map[string][]string {
 	out := map[string][]string{}
@@ -202,7 +202,7 @@ func (p *points) carriedFindings(cfg *config.Config, texts map[string][]string, 
 	return out
 }
 
-// Before a write: what each file it writes holds now is kept for its end; in Refuse and Refuse once a write that brings a pattern in is
+// Before a write: what each file it writes holds now is kept for its end. In Refuse and Refuse once a write that brings a pattern in is
 // refused with the guidance. Never fails the call by failing itself
 func (p *points) before(ctx context.Context, cfg *config.Config, c hooks.Call) *hooks.Result {
 	cwd := hooks.TurnOf(ctx).Cwd
@@ -249,7 +249,7 @@ func (p *points) before(ctx context.Context, cfg *config.Config, c hooks.Call) *
 }
 
 // After a write that went through, in Warn: the guidance on what it brought into each file, read from the file before and after it when
-// this computer holds it, else from the texts the call carried, each rule once per file in a session unless Warn every time is on
+// this computer holds it, otherwise from the texts the call carried, each rule once per file in a session unless Warn every time is on
 func (p *points) after(cfg *config.Config, o hooks.Outcome) *hooks.Result {
 	key := call{session: o.Session, id: o.ID}
 	p.mu.Lock()

@@ -130,9 +130,9 @@ func failed(deleted bool, err error) string {
 		done = "could not be removed"
 	}
 	if store, ok := errors.AsType[*StoreError](err); ok {
-		return fmt.Sprintf("What icebath keeps of the profile in %s %s: %s", store.Store, done, strs.Sentence(store.Err.Error()))
+		return fmt.Sprintf("The profile's data in %s %s: %s", store.Store, done, strs.Sentence(store.Err.Error()))
 	}
-	return fmt.Sprintf("Some of what icebath keeps of the profile %s: %s", done, strs.Sentence(err.Error()))
+	return fmt.Sprintf("Some profile data %s: %s", done, strs.Sentence(err.Error()))
 }
 
 // What a feature needs the account of the container image to reach, such as the socket of a daemon mounted into the container, whose group
@@ -225,7 +225,7 @@ func (r *Registry) Register(registrant Registrant) {
 	if _, old := registrant.(interface {
 		Rename(old, renamed string) error
 	}); old {
-		panic(fmt.Sprintf("profile: %T follows a rename with Rename; make it Move(old, renamed string) ([]string, error)", registrant))
+		panic(fmt.Sprintf("profile: %T follows a rename with Rename. Make it Move(old, renamed string) ([]string, error)", registrant))
 	}
 	r.registrants = append(r.registrants, registrant)
 }
@@ -398,9 +398,10 @@ type Profiles struct {
 	self *running.Self
 	// Profiles of the sessions this process runs, nil until Working names how they are found
 	working func() []string
-	// Why another process can't let the profile's folder move or go now, such as a session of it running there; nil until Elsewhere names it
+	// Why another process can't let the profile's folder move or go now, such as a session of it running there. nil until Elsewhere names
+	// it
 	elsewhere func(profile string) string
-	// Tells the person on a profile, every profile for none, something once; nil until Telling names it, which leaves the warning writer
+	// Tells the user on a profile, every profile for none, something once. nil until Telling names it, which leaves the warning writer
 	teller func(profile, text string)
 }
 
@@ -427,14 +428,14 @@ func (p *Profiles) Elsewhere(elsewhere func(profile string) string) {
 	p.elsewhere = elsewhere
 }
 
-// Names how the person on a profile is told something, such as a profile picked to open with that is gone: the window on it shows it
+// Names how the user on a profile is told something, such as a profile picked to open with that is gone: the window on it shows it
 func (p *Profiles) Telling(teller func(profile, text string)) {
 	p.windows.mu.Lock()
 	p.teller = teller
 	p.windows.mu.Unlock()
 }
 
-// Tells the person on the profile the text, through the teller, else on the writer given
+// Tells the user on the profile the text, through the teller, otherwise on the writer given
 func (p *Profiles) tell(warn io.Writer, profile, text string) {
 	p.windows.mu.Lock()
 	teller := p.teller
@@ -491,7 +492,7 @@ func (p *Profiles) checkOpening(cfg *config.Config, _ string, value any) error {
 		err = missing(canon)
 	}
 	if err != nil && config.Referencing(written) {
-		return &NotFoundError{fmt.Sprintf("%s names no profile there is. Make it in /profiles, or set the variable to the name of one.",
+		return &NotFoundError{fmt.Sprintf("%s is not an existing profile. Create it in /profiles, or set the variable to an existing profile.",
 			strings.TrimSpace(written))}
 	}
 	return err
@@ -509,9 +510,9 @@ func (p *Profiles) options() []config.Option {
 // Variable naming the folder of icebath's settings and profiles, or the folder of one profile in it
 const HomeEnv = profileconfig.HomeEnv
 
-// Folder of icebath's settings and profiles, the one function that names it: the one ICEBATH_HOME names, its ~ and variables expanded, else
-// the user's config folder's icebath with ICEBATH_DATA_DIR_SUFFIX after the name; with the profile it names when it names one profile's
-// folder. Every feature, the records of the install, the uninstall and the backups follow it
+// Folder of icebath's settings and profiles, the one function that names it: the one ICEBATH_HOME names, its ~ and variables expanded,
+// otherwise the user's config folder's icebath with ICEBATH_DATA_DIR_SUFFIX after the name. With the profile it names when it names one
+// profile's folder. Every feature, the records of the install, the uninstall and the backups follow it
 func Home() (root, pinned string, err error) {
 	h, err := home.Resolve(facts("", "", imaged()))
 	if err != nil {
@@ -521,7 +522,7 @@ func Home() (root, pinned string, err error) {
 }
 
 // Folder of icebath of the user who ran sudo, when this process runs as root under sudo and that user has the profile and this root does
-// not; empty otherwise
+// not. Empty otherwise
 func SudoHome(root, name string) string {
 	invoker := strings.TrimSpace(os.Getenv("SUDO_USER"))
 	if name == "" || name == Default || invoker == "" || invoker == "root" || runtime.GOOS == "windows" || os.Geteuid() != 0 ||
@@ -544,7 +545,7 @@ func SudoHome(root, name string) string {
 	return dir
 }
 
-// Profile a new terminal of the settings folder opens with, read through settings of the folder that hold nothing else yet; empty for the
+// Profile a new terminal of the settings folder opens with, read through settings of the folder that hold nothing else yet. Empty for the
 // default one. What a start reads before it has its settings
 func Opening(dir string) string {
 	cfg := config.New(dir)
@@ -563,9 +564,9 @@ func Opening(dir string) string {
 // What picked the profile of a run as -p does, which a refusal of the run names
 const flagPick = "-p"
 
-// Profile picked for this run before the settings are read, and what picked it: the one -p names, else the profile folder ICEBATH_HOME names,
-// else the one the icebath that started this one gave it. Empty when nothing picks one, so the run opens with the profile a new terminal
-// opens with
+// Profile picked for this run before the settings are read, and what picked it: the one -p names, otherwise the profile folder ICEBATH_HOME
+// names, otherwise the one the icebath that started this one gave it. Empty when nothing picks one, so the run opens with the profile a new
+// terminal opens with
 func Chosen(flag, home string) (name, by string) {
 	for _, pick := range [][2]string{{flag, flagPick}, {home, HomeEnv}, {os.Getenv(profileconfig.ActiveEnv), profileconfig.ActiveEnv}} {
 		if name := strings.TrimSpace(pick[0]); name != "" {
@@ -576,9 +577,9 @@ func Chosen(flag, home string) (name, by string) {
 }
 
 // Reads the settings, makes the default profile when it isn't there and starts this process on the profile picked for the run, which by
-// says picked as Chosen tells; else on the profile a new terminal opens with. A profile picked for the run that isn't there refuses the
-// start, as a mistyped name would run the wrong profile; the opening profile that is gone gives way to the default one with a warning. From
-// then on this process follows the acts every process makes on profiles, until Close
+// says picked as Chosen tells. Otherwise on the profile a new terminal opens with. A profile picked for the run that isn't there refuses
+// the start, as a mistyped name would run the wrong profile. The opening profile that is gone gives way to the default one with a warning.
+// From then on this process follows the acts every process makes on profiles, until Close
 func (p *Profiles) Load(picked, by string, warn io.Writer) error {
 	if err := p.load(picked, by, warn); err != nil {
 		return err
@@ -634,7 +635,7 @@ func unpicked(by, why string) string {
 	if by == flagPick {
 		return why + " Check the name after -p, or open icebath without it to see your profiles in /profiles."
 	}
-	return why + " " + by + " names it, so icebath did not start. Change or unset " + by + ", or open icebath without it to make the profile in " +
+	return why + " " + by + " selects it, so icebath did not start. Change or unset " + by + ", or open icebath without it to create the profile in " +
 		"/profiles."
 }
 

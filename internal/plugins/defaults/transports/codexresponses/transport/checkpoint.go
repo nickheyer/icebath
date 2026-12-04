@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Tokens of the person's messages and of the summaries before the newest compaction checkpoint that are sent after it
+// Tokens of the user's messages and of the summaries before the newest compaction checkpoint that are sent after it
 const (
 	retainedUsers     = 64000
 	retainedSummaries = 32000
@@ -20,8 +20,8 @@ const (
 // Start of a summary icebath left in the session's messages when it compacted them itself
 const summaryStart = "[CONTEXT COMPACTION"
 
-// Input built around the newest compaction checkpoint the provider handed back: the checkpoints, then the newest messages of the person and
-// summaries from before them within their budgets, then everything after; the input as it is when it holds no checkpoint
+// Input built around the newest compaction checkpoint the provider handed back: the checkpoints, then the newest messages of the user and
+// summaries from before them within their budgets, then everything after. The input as it is when it holds no checkpoint
 func pruneCheckpointed(input []any) []any {
 	last := -1
 	for i, entry := range input {

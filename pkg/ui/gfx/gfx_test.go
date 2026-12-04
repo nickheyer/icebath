@@ -421,7 +421,7 @@ func TestTheTerminalIsNamedAndAsked(t *testing.T) {
 	}
 }
 
-// The way pictures are drawn for each value of the setting, from what the terminal is named and what it answered to the probe; a way the
+// The way pictures are drawn for each value of the setting, from what the terminal is named and what it answered to the probe. A way the
 // terminal does not draw falls to text blocks and says why
 func TestThePickFromIdentityAndAnswers(t *testing.T) {
 	answered := func(term *Terminal, answers ...tea.Msg) *Terminal {
@@ -482,7 +482,7 @@ func TestThePickFromIdentityAndAnswers(t *testing.T) {
 	}
 }
 
-// Kitty's bytes: alpha's chunks of whole base64 quads with the keys on the first only; a picture in kitty cells handed over once, quiet
+// Kitty's bytes: alpha's chunks of whole base64 quads with the keys on the first only. A picture in kitty cells handed over once, quiet
 // but for errors, as RGBA pixels at the size of its box of cells, and its rows the placeholder cells naming it in their color
 func TestKittyBytes(t *testing.T) {
 	term, c := kittyTerm("KONSOLE_VERSION", "1")
@@ -549,8 +549,8 @@ func TestKittyBytes(t *testing.T) {
 	}
 }
 
-// Sixel's bytes: alpha's images that cover the box at the native cell size from the cursor, beside which the cursor stays; the palette of a
-// picture's own colors and its bands; tiles no larger than the largest image the terminal takes
+// Sixel's bytes: alpha's images that cover the box at the native cell size from the cursor, beside which the cursor stays. The palette of a
+// picture's own colors and its bands. Tiles no larger than the largest image the terminal takes
 func TestSixelBytes(t *testing.T) {
 	term, c := sixelTerm(0, 0, 0)
 	s := term.NewSurface(term.Protocol())
@@ -594,7 +594,7 @@ func TestSixelBytes(t *testing.T) {
 	}
 }
 
-// iTerm2's bytes: alpha's PNG scaled over the box in cells, leaving the cursor where it was; past the 1,048,576 bytes iTerm2 takes in one
+// iTerm2's bytes: alpha's PNG scaled over the box in cells, leaving the cursor where it was. Past the 1,048,576 bytes iTerm2 takes in one
 // sequence, the multipart form of iTerm2 3.5, each part within that
 func TestITermBytes(t *testing.T) {
 	term, c := fake("TERM_PROGRAM", "iTerm.app")
@@ -621,7 +621,7 @@ func TestITermBytes(t *testing.T) {
 	seq := string(itermSeq(large, 10, 5))
 	opening := "\x1b]1337;MultipartFile=inline=1;size=" + strconv.Itoa(len(large)) + ";width=10;height=5;preserveAspectRatio=0;doNotMoveCursor=1\a"
 	if !strings.HasPrefix(seq, opening) || !strings.HasSuffix(seq, "\x1b]1337;FileEnd\a") {
-		t.Fatalf("multipart %q … %q", seq[:min(len(seq), 80)], seq[max(len(seq)-20, 0):])
+		t.Fatalf("multipart %q ... %q", seq[:min(len(seq), 80)], seq[max(len(seq)-20, 0):])
 	}
 	parts := strings.Split(strings.TrimSuffix(strings.TrimPrefix(seq, opening), "\x1b]1337;FileEnd\a"), "\a")
 	var joined strings.Builder
@@ -676,7 +676,7 @@ func TestThePictureIsPlacedWhereItsCellsSurvived(t *testing.T) {
 	}
 }
 
-// Under tmux kitty cells come from identity and every escape goes through passthrough one sequence at a time; nothing else is offered
+// Under tmux kitty cells come from identity and every escape goes through passthrough one sequence at a time. Nothing else is offered
 // there (alpha's)
 func TestTmuxWrapping(t *testing.T) {
 	term, c := fake("KITTY_WINDOW_ID", "1", "TMUX", "/tmp/tmux-1000/default,1,0", "TERM", "tmux-256color")

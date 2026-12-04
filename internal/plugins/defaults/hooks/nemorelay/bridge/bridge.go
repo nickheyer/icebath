@@ -210,7 +210,7 @@ func (c *Child) listen(r io.ReadCloser, read chan struct{}) {
 	}
 }
 
-// Asks the runtime and waits for its answer, read into result unless that is nil; a refusal is an *acp.Error
+// Asks the runtime and waits for its answer, read into result unless that is nil. A refusal is an *acp.Error
 func (c *Child) Call(ctx context.Context, method string, params, result any) error {
 	err := c.conn.Call(ctx, method, params, result)
 	if err == nil || ctx.Err() != nil {
@@ -242,8 +242,8 @@ func (c *Child) PID() int {
 	return c.proc.Pid()
 }
 
-// Why the runtime ended, as far as it said: the end of what it wrote to its standard error, else the code it ended with; empty while it runs
-// and said nothing
+// Why the runtime ended, as far as it said: the end of what it wrote to its standard error, otherwise the code it ended with. Empty while
+// it runs and said nothing
 func (c *Child) Said() string {
 	select {
 	case <-c.done:
@@ -287,7 +287,7 @@ func (c *Child) failed(doing string, err error) error {
 // The runtime ended before it answered
 type Ended struct {
 	Doing string
-	// The end of what it wrote to its standard error, else how it ended
+	// The end of what it wrote to its standard error, otherwise how it ended
 	Said string
 }
 

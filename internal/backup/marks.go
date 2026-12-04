@@ -46,7 +46,7 @@ func (b *Backup) markRestored(scope Scope) {
 		err = fsx.Write(b.markPath(), data, 0o600)
 	}
 	if err != nil {
-		log.Warn().Err(err).Msg("The other icebaths of this computer could not be told of a restore; they take its files up once started again")
+		log.Warn().Err(err).Msg("Other icebaths on this computer could not be notified about a restore. They pick up its files after a restart")
 		return
 	}
 	b.mu.Lock()
@@ -78,7 +78,7 @@ func (b *Backup) restored(scope Scope) {
 	for _, restorer := range capable[Restorer](&b.Registry) {
 		if err := restorer.Restored(scope); err != nil {
 			log.Warn().Err(err).Strs("profiles", scope.Profiles).Bool("shared", scope.Shared).
-				Msg("A feature could not take up the files a restore wrote over; it does once icebath starts again")
+				Msg("A feature could not reload files that a restore replaced. It reloads them when icebath restarts")
 		}
 	}
 	// Settings read before are read again from the files restored
@@ -87,7 +87,7 @@ func (b *Backup) restored(scope Scope) {
 	}
 	if scope.Shared {
 		if err := b.config.Load(); err != nil {
-			log.Warn().Err(err).Msg("The settings every profile shares could not be read again after a restore")
+			log.Warn().Err(err).Msg("Shared settings could not be reloaded after a restore")
 		}
 	}
 }

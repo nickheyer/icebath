@@ -22,7 +22,7 @@ func Register(host *uninstall.Uninstall, va *vault.Vault) {
 func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {
-		return []uninstall.Leftover{{Title: "Keys of the vaults in the keychain", Where: "The keychain of this computer", Part: uninstall.Data,
+		return []uninstall.Leftover{{Title: "Vault keys in the keychain", Where: "This computer's keychain", Part: uninstall.Data,
 			Kept: "The profiles could not be listed, so their vaults could not be looked at: " + err.Error() + "."}}
 	}
 	var out []uninstall.Leftover
@@ -31,7 +31,7 @@ func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Lefto
 		if account == "" {
 			continue
 		}
-		out = append(out, uninstall.Leftover{Title: "Key of the vault in the keychain", Where: account, Part: uninstall.Data,
+		out = append(out, uninstall.Leftover{Title: "Vault key in the keychain", Where: account, Part: uninstall.Data,
 			Profile: name, Remove: func(context.Context) error { return l.vault.ForgetKey(name) }})
 	}
 	return out

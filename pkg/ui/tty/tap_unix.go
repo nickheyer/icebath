@@ -10,7 +10,7 @@ import (
 )
 
 // The terminal's input as Bubble Tea reads it, its bytes going on unchanged while the answers of a color among them go to the program
-// whole; still the file it is, so Bubble Tea waits on it and cancels its reading as it does on the file itself
+// whole. Still the file it is, so Bubble Tea waits on it and cancels its reading as it does on the file itself
 type tappedInput struct {
 	*os.File
 	scan colorScan

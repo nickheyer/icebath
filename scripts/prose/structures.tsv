@@ -52,6 +52,10 @@ put-aside	gostring,goraw,gocomment,proto,doc,markup,locale,data	\b(?i:put|puts|p
 the-person	gostring,goraw,gocomment,proto,doc,markup,locale,data	\b(?i:the) person\b|\bperson's\b|\b[Aa] person (?:[a-z]+s|[a-z]+ed|may|can|must|who|is|was|let|wrote|sent|gave|took|said|told)\b
 status-stands	gostring,goraw,gocomment,proto,doc,markup,locale,data	\b(?i:stands?|stood)\b(?! (?:for|by|out|alone|up|down|back|still)\b)(?!-)|\b[Hh]ow (?:[\w'-]+ ){1,4}?stands? for\b
 names-verb	gostring,goraw,gocomment,proto,doc,markup,locale,data	(?<!\b[Aa]\x20)(?<![Tt]he\x20)(?<!\bits\x20)(?<![Tt]hat\x20)(?<!\bno\x20)(?<!same\x20)(?<!whose\x20)(?<!their\x20)(?<!\bof\x20)\b(?i:names?) (?:the|a|an|no|its|each|every|one|it|them|this|another|what|neither|none|nothing)\b
+causal-as-verb	gostring,goraw,gocomment,proto,doc,markup,locale,data	, as (?:the|an?|its|their|this|that|each|every|no|nothing|nobody|it|they|[A-Z][\w'-]+) (?:[\w'-]+ ){0,2}?(?:[a-z]+ed|went|came|ran|got|did|does|do|can|can't|cannot|could|may|must|will|would|is|are|was|were|has|have|had|never|no longer|not)\b
+continue-go-on	gostring,goraw,gocomment,proto,doc,markup,locale,data	\b(?:goes|go|went|gone) on(?:(?=[,;:)])|(?&se)|(?= (?:by|in|from|where|once|when|with|as|after|until|while|again|there|here)\b))
+by-itself	gostring,goraw,gocomment,proto,doc,markup,locale,data	\bby (?:itself|themselves)\b
+told-notified	gostring,goraw,gocomment,proto,doc,markup,locale,data	\b(?:is|are|was|were|be|been|being|gets?|got) (?:(?:not|never|also|only|then|first|always|still) )?told\b(?! (?:to|not to|that)\b)
 hash-comment	hash	^(?:[^#\n\x22\x27]|\x22[^\x22\n]*+\x22|\x27[^\x27\n]*+\x27)*?(?<!\S)#(?!!)(?![\t\x20]*+(?:shellcheck|syntax=|escape=|check=|noqa|type:|pylint:|pyright:|mypy:|fmt:|pragma|nosec|ruff:|yamllint|region\b|endregion\b|Requires\b|-\*-|vim:|coding[:=]|cython:|yaml-language-server:))[^\n]*[A-Za-z][^\n]*+
 slash-comment	slash	^(?:[^/\n\x22\x27\x60]|\x22[^\x22\n]*+\x22|\x27[^\x27\n]*+\x27|\x60[^\x60\n]*+\x60|/(?![/*]))*?//(?![/!])[^\n]*[A-Za-z][^\n]*+|/\*(?s:.*?)\*/
 block-comment	block	/\*(?s:.*?)\*/|<#(?s:.*?)#>

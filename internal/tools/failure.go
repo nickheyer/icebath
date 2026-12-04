@@ -27,7 +27,8 @@ func Object(result string) map[string]any {
 }
 
 // Whether a result says the call failed, and in a word how: a command's non zero exit, an error the result names, a failed status, every
-// result of a batch failing, else an error marker near its start. A write that landed and a refusal of a redundant call are no failures
+// result of a batch failing, otherwise an error marker near its start. A write that landed and a refusal of a redundant call are no
+// failures
 func Broke(tool, result string) (bool, string) {
 	if Wrote(tool, result) {
 		return false, ""
@@ -100,7 +101,7 @@ func Wrote(tool, result string) bool {
 	return false
 }
 
-// Error a result names, as text: a text as it is, any other value as the JSON it was written as; empty when it names none
+// Error a result names, as text: a text as it is, any other value as the JSON it was written as. Empty when it names none
 func ErrorText(result string) string {
 	var body map[string]json.RawMessage
 	if json.Unmarshal([]byte(strings.TrimSpace(result)), &body) != nil {

@@ -28,7 +28,7 @@ func (checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "power.waiting", Title: "Work waiting for power", Area: doctor.AreaSystem, Order: 40, Run: waiting}}
 }
 
-// Background work On battery has held a day or more, which goes undone while the computer stays off the wall; the work held for less
+// Background work On battery has held a day or more, which goes undone while the computer stays off the wall. The work held for less
 // noted, and nothing held said so
 func waiting(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding

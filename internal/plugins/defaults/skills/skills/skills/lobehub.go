@@ -90,7 +90,7 @@ func lobeAgents(raw json.RawMessage) []lobeAgent {
 	return agents
 }
 
-// Every agent of the marketplace's index at the address as a skill; whole is false when the index gave none
+// Every agent of the marketplace's index at the address as a skill. Whole is false when the index gave none
 func lobeHubCatalog(ctx context.Context, at *reach, address string) (results []Meta, whole bool) {
 	raw, ok := lobeHubRaw(ctx, at, address)
 	if !ok {
@@ -107,7 +107,7 @@ func lobeMetaOf(a lobeAgent, name, description string) Meta {
 		Tags: append([]string{}, a.about().Tags...), Extra: map[string]any{}}
 }
 
-// An agent as a skill, named by its identifier, else by its title in lower case with hyphens for its spaces
+// An agent as a skill, named by its identifier, otherwise by its title in lower case with hyphens for its spaces
 func lobeEntry(a lobeAgent) Meta {
 	identifier := string(a.Identifier)
 	if identifier == "" {

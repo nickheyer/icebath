@@ -49,7 +49,7 @@ func runtimes() Registrant {
 // closure on Android
 func python(pin Pin) Package {
 	return Package{
-		Name: Python, About: "Runs the Python code of the agent and of the features that need it", Feature: "Code", Optional: true, Pin: pin, NoProbe: true,
+		Name: Python, About: "Runs Python code for the agent and for features that need it", Feature: "Code", Optional: true, Pin: pin, NoProbe: true,
 		Linked: []string{"python3", "python", "pip3", "pip"},
 		Binary: map[string]string{"win32": "python.exe", "posix": "bin/python3"},
 		Termux: &Termux{Package: "python", Main: "bin/python3"},
@@ -122,7 +122,7 @@ func signPython(bin string) {
 	machine := proc.Machine()
 	codesign := Which("codesign", machine[pathKey(machine)])
 	if codesign == "" {
-		log.Info().Msg("macOS codesign is unavailable; using the downloaded Python signature")
+		log.Info().Msg("macOS codesign is unavailable, using the downloaded Python signature")
 		return
 	}
 	text := func(r result, fallback string) string { return strings.TrimSpace(cmp.Or(r.stderr, r.stdout, fallback)) }
@@ -239,7 +239,7 @@ func (b *Build) npmGlobal(node, cli, archive string, flags ...string) (int, stri
 }
 
 // Installs the npm package of the checked tarball into the build's entry as a global package of its own prefix, with the Node and npm the
-// package manager keeps; what the package needs comes from the npm registry. A failure keeps all npm said in a log
+// package manager keeps. What the package needs comes from the npm registry. A failure keeps all npm said in a log
 func (b *Build) NpmInstall(name, archive string) error {
 	node, err := b.Binary(Node)
 	if err != nil || node == "" || !fsx.IsFile(node) {
@@ -342,7 +342,7 @@ func git(pin Pin) Package {
 	gaps := map[string]string{}
 	for _, target := range Targets {
 		if !strings.HasPrefix(target, "win32") {
-			gaps[target] = "icebath uses the git of this system there"
+			gaps[target] = "icebath uses the system git there"
 		}
 	}
 	return Package{

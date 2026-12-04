@@ -118,7 +118,7 @@ func (r *registrant) Close() error {
 }
 
 // How long a lookup of a provider's program on the search path answers the lookups after it, as a page that lists the providers asks of
-// each of them several times in one read and reads again within seconds; short, as a person may install the program while the page is
+// each of them several times in one read and reads again within seconds; short, as a user may install the program while the page is
 // open. And the most lookups kept at once
 const (
 	seenFor  = 2 * time.Second
@@ -191,8 +191,8 @@ func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
 	}
 }
 
-// The provider a route is of, as the settings have it now: the provider of the profile by its name, else the kind itself as a provider
-// nobody added, which a route to a kind by name is of, else the route alone when it names its own program
+// The provider a route is of, as the settings have it now: the provider of the profile by its name, otherwise the kind itself as a provider
+// nobody added, which a route to a kind by name is of, otherwise the route alone when it names its own program
 func (r *registrant) instance(cfg *config.Config, route provider.Route) (provider.Instance, error) {
 	if instance, ok := r.providers.Instance(cfg, route.Provider); ok {
 		return instance, nil

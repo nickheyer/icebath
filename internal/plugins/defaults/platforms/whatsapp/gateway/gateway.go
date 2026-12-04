@@ -50,7 +50,7 @@ const (
 
 // How long WhatsApp is waited on to be ready for linking a device, how many of its checks of the connection may go unanswered before
 // the connection is taken for dead, and how often WhatsApp's library may fail to connect again on its own before the host makes the
-// connection anew
+// connection again
 const (
 	openLimit      = 30 * time.Second
 	missedChecks   = 3
@@ -69,9 +69,9 @@ const (
 
 const hint = "You are on WhatsApp. Standard Markdown is rewritten to WhatsApp's own marks: bold, italic, struck text, code and blocks of " +
 	"code show, headings become bold lines, links are written out with their address, and tables are shown as a block of plain text. " +
-	"Keep replies short and conversational, as people read them on a phone. To mention someone, write @ and their name as the chat " +
+	"Keep replies short and conversational, because people read them on a phone. To mention someone, write @ and their name as the chat " +
 	"knows them, or @ and their phone number with its country code and no plus, such as @15551234567. To send a file, put " +
-	"MEDIA:/absolute/path on a line of its own: images, audio and video show in the chat, a GIF plays as a moving picture, with " +
+	"MEDIA:/absolute/path on its own line: images, audio and video show in the chat, a GIF plays as a moving picture, with " +
 	"[[audio_as_voice]] an audio file is sent as a voice message, and other files arrive as documents."
 
 // Registers WhatsApp with the chat apps. The speech of the computer, when there is any, is what makes a moving picture or a video into
@@ -157,7 +157,7 @@ type held struct {
 	// For a poll the device posted, what the digest of each choice sends back, and the digest each voter picked last
 	choices map[string]string
 	votes   map[string]string
-	// The emoji each person set on it last, by the person
+	// The emoji each person set on it last, by the user
 	marks map[string]string
 }
 
@@ -213,7 +213,7 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 			d.Close()
 			return nil, err
 		}
-		// What becomes of the code is told to the host from here on, the connection being the host's while the person types it
+		// What becomes of the code is told to the host from here on, the connection being the host's while the user types it
 		d.up.Store(true)
 		return d, nil
 	}
@@ -256,7 +256,7 @@ func prepare(ctx context.Context, link *gateway.Link) {
 	})
 }
 
-// Asks WhatsApp for the code that links the device to the account of the profile's number, and tells the person where to type it
+// Asks WhatsApp for the code that links the device to the account of the profile's number, and tells the user where to type it
 func (d *device) pair(ctx context.Context) error {
 	// WhatsApp takes the request for a code only once it has offered the device its own way of linking
 	select {
@@ -277,7 +277,7 @@ func (d *device) pair(ctx context.Context) error {
 }
 
 // Whether WhatsApp's library tries again to connect on its own after a try failed: a few times, then the host is told the connection
-// fell, which it shows in the status of the app as it makes the connection anew, each wait longer than the one before
+// fell, which it shows in the status of the app as it makes the connection again, each wait longer than the one before
 func (d *device) reconnecting(err error) bool {
 	if d.client.AutoReconnectErrors < reconnectTries {
 		return true
@@ -426,7 +426,7 @@ func (d *device) mine(jid types.JID) bool {
 	return jid.User != "" && slices.Contains(d.names(), jid.User)
 }
 
-// The heading of answers as the profile has it, in the chat with oneself alone, where it tells the agent's words from the person's own;
+// The heading of answers as the profile has it, in the chat with oneself alone, where it tells the agent's words from the user's own;
 // empty for none. The setting writes a line break as \n
 func heading(cfg *config.Config) string {
 	if cfg.GetString(whatsappconfig.Mode) != whatsappconfig.ModeSelf {
@@ -456,8 +456,8 @@ func parseID(id string) (types.MessageID, types.JID) {
 	return types.MessageID(own), jid
 }
 
-// The id the host knows a message by that arrived or was sent before: the one it was handed over with where the device remembers it, else
-// its own id with the writer given
+// The id the host knows a message by that arrived or was sent before: the one it was handed over with where the device remembers it,
+// otherwise its own id with the writer given
 func (d *device) known(id types.MessageID, writer types.JID) string {
 	d.mu.Lock()
 	kept := d.messages[id]
@@ -468,7 +468,7 @@ func (d *device) known(id types.MessageID, writer types.JID) string {
 	return messageID(id, writer)
 }
 
-// Remembers a message by its own id, the oldest forgotten once more are remembered than keptMessages; the lock held
+// Remembers a message by its own id, the oldest forgotten once more are remembered than keptMessages. The lock held
 func (d *device) keep(id types.MessageID, message *held) {
 	if _, known := d.messages[id]; !known {
 		d.order = append(d.order, id)
@@ -480,13 +480,13 @@ func (d *device) keep(id types.MessageID, message *held) {
 	}
 }
 
-// Forgets a message, such as one that could not be sent; the lock held
+// Forgets a message, such as one that could not be sent. The lock held
 func (d *device) forget(id types.MessageID) {
 	delete(d.messages, id)
 	d.order = slices.DeleteFunc(d.order, func(kept types.MessageID) bool { return kept == id })
 }
 
-// What WhatsApp tells of a chat: a group's subject, or the name a person goes by as the device knows it
+// What WhatsApp tells of a chat: a group's subject, or the name a user goes by as the device knows it
 func (d *device) Describe(ctx context.Context, chat string) (gateway.Chat, error) {
 	jid, err := target(gateway.Chat{ID: chat})
 	if err != nil {
@@ -524,7 +524,7 @@ func (d *device) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	return out, nil
 }
 
-// The account the device is linked to, by its push name, and a bot where the account is the agent's own rather than the person's
+// The account the device is linked to, by its push name, and a bot where the account is the agent's own rather than the user's
 func (d *device) Identity() gateway.Person {
 	account := d.self()
 	if account.User == "" {

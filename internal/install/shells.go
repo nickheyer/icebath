@@ -18,7 +18,7 @@ type Shell string
 const (
 	// bash, which reads .bashrc when it is interactive and the first of .bash_profile, .bash_login and .profile at sign-in
 	Bash Shell = "bash"
-	// zsh, which reads its files in ZDOTDIR when that names a folder, else in the home
+	// zsh, which reads its files in ZDOTDIR when that names a folder, otherwise in the home
 	Zsh Shell = "zsh"
 	// The POSIX shells sh, dash, ash and ksh, which read .profile at sign-in, as display managers do
 	Sh   Shell = "sh"
@@ -26,14 +26,15 @@ const (
 	Nu   Shell = "nu"
 	// csh and tcsh
 	Csh Shell = "csh"
-	// PowerShell on Linux and macOS; on Windows the user PATH of the registry stands for every shell
+	// PowerShell on Linux and macOS. On Windows the user PATH of the registry stands for every shell
 	Pwsh Shell = "pwsh"
 )
 
 // Every family, in the order a report lists them
 var Shells = []Shell{Bash, Zsh, Sh, Fish, Nu, Csh, Pwsh}
 
-// Family of a shell program by its name, such as bash of /bin/bash or -zsh of a login shell; empty for a program that is no shell icebath knows
+// Family of a shell program by its name, such as bash of /bin/bash or -zsh of a login shell. Empty for a program that is no shell icebath
+// knows
 func ShellOf(program string) Shell {
 	name := strings.ToLower(strings.TrimPrefix(filepath.Base(strings.TrimSpace(program)), "-"))
 	switch strings.TrimSuffix(name, ".exe") {
@@ -55,7 +56,7 @@ func ShellOf(program string) Shell {
 	return ""
 }
 
-// Login shell of the person: SHELL, else the one the system's record of accounts names for this user; empty on Windows and when neither
+// Login shell of the user: SHELL, otherwise the one the system's record of accounts names for this user. Empty on Windows and when neither
 // says
 func LoginShell() string {
 	if runtime.GOOS == "windows" {
@@ -77,7 +78,7 @@ func LoginShell() string {
 	return ""
 }
 
-// Name of the family as a person reads it
+// Name of the family as a user reads it
 func (s Shell) Title() string {
 	switch s {
 	case Nu:
@@ -97,7 +98,7 @@ type Startup struct {
 	First bool
 }
 
-// Folder the configuration of a program is kept in: XDG_CONFIG_HOME's when it names one, else ~/.config, or on macOS and Windows the
+// Folder the configuration of a program is kept in: XDG_CONFIG_HOME's when it names one, otherwise ~/.config, or on macOS and Windows the
 // folder those systems give when the program keeps it there
 func configFolder(home, program string, native bool) string {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); filepath.IsAbs(xdg) {
@@ -116,7 +117,7 @@ func configFolder(home, program string, native bool) string {
 	return filepath.Join(home, ".config", program)
 }
 
-// Folder zsh reads its files in: ZDOTDIR when it names a folder, else the home
+// Folder zsh reads its files in: ZDOTDIR when it names a folder, otherwise the home
 func zdotdir(home string) string {
 	if zdot := strings.TrimSpace(os.Getenv("ZDOTDIR")); filepath.IsAbs(zdot) {
 		return zdot
@@ -206,7 +207,7 @@ func (s Shell) Targets(home string) []string {
 	return nil
 }
 
-// Whether the person uses the family: it is their login shell, or a startup file of it, or the folder of its configuration, is there.
+// Whether the user uses the family: it is their login shell, or a startup file of it, or the folder of its configuration, is there.
 // The POSIX shells always are, as login shells and display managers read .profile
 func (s Shell) Used(home, login string) bool {
 	if s == Sh || ShellOf(login) == s {
@@ -232,7 +233,7 @@ func (s Shell) Used(home, login string) bool {
 // Characters a folder of a marked line may hold, so the line needs no quoting beyond its own quotes in any shell
 var plainFolder = regexp.MustCompile(`^[A-Za-z0-9 _./+,@%~=-]+$`)
 
-// Folder as a line of the family writes it: under the home through $HOME, ${HOME} for csh, for the shells that read it so; the whole
+// Folder as a line of the family writes it: under the home through $HOME, ${HOME} for csh, for the shells that read it so. The whole
 // path for nushell and PowerShell
 func written(s Shell, dir, home string) string {
 	if s == Nu || s == Pwsh || home == "" {
@@ -252,7 +253,7 @@ func written(s Shell, dir, home string) string {
 	return prefix + "/" + filepath.ToSlash(rel)
 }
 
-// Line that puts the folder first on the PATH of a shell of the family, once however often the file is read; empty for a folder whose
+// Line that puts the folder first on the PATH of a shell of the family, once however often the file is read. Empty for a folder whose
 // name holds characters no line of every shell takes plainly, such as a quote, a dollar or a colon
 func PathLine(s Shell, dir, home string) string {
 	if !plainFolder.MatchString(dir) || !filepath.IsAbs(dir) {
@@ -282,7 +283,7 @@ var pathWords = []string{"PATH", "fish_add_path", "fish_user_paths", "set path"}
 const folderEnd = ":\"' );\t}"
 
 // Whether a line of the startup file that is no comment puts the folder on the PATH: one that sets a PATH and names the folder, as
-// written, through $HOME, ${HOME} or ~, marked by icebath or written by the person or their system, such as Fedora's .bashrc
+// written, through $HOME, ${HOME} or ~, marked by icebath or written by the user or their system, such as Fedora's .bashrc
 func SetsPath(rc, dir, home string) bool {
 	read, err := readLines(rc)
 	if err != nil {

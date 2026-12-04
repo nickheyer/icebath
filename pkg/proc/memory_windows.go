@@ -23,7 +23,7 @@ type memoryStatus struct {
 	extendedVirtual uint64
 }
 
-// Memory of this computer as Windows tells it: the physical memory, and what of it is free for new work; false where it can't be read
+// Memory of this computer as Windows tells it: the physical memory, and what of it is free for new work. false where it can't be read
 func ReadMemory() (Memory, bool) {
 	if globalMemoryStatus.Find() != nil {
 		return Memory{}, false

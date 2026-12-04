@@ -143,7 +143,7 @@ func (d *Dispatcher) over(ctx context.Context, store *board.Store, dry bool, sta
 	}
 	if len(result.Started) > 0 {
 		log.Info().Str("board", slug).Int("started", len(result.Started)).Int("reclaimed", result.Reclaimed).Int("crashed", result.Crashed).
-			Int("timed_out", result.TimedOut).Int("promoted", result.Promoted).Int("gave_up", result.GaveUp).Msg("Started tasks of a board")
+			Int("timed_out", result.TimedOut).Int("promoted", result.Promoted).Int("gave_up", result.GaveUp).Msg("Started board tasks")
 	}
 	d.split(store)
 	d.stall(slug, pending, result)
@@ -225,7 +225,7 @@ func (d *Dispatcher) reap(ctx context.Context, store *board.Store) error {
 		run, err := store.Run(ctx, task.Run)
 		if err != nil {
 			log.Warn().Str("board", store.Slug()).Str("task", task.ID).Int64("run", task.Run).Err(err).
-				Msg("The run of a task whose worker is gone could not be read")
+				Msg("The run for a task with a missing worker could not be read")
 			continue
 		}
 		ending := board.Ending{Outcome: board.OutcomeInterrupted, Error: deadWords}
@@ -276,9 +276,9 @@ func (d *Dispatcher) tidy(ctx context.Context, store *board.Store) {
 	purged, err := store.Purge(ctx, d.config.GetDuration(kanbanconfig.Retention))
 	switch {
 	case err != nil:
-		log.Warn().Str("board", slug).Err(err).Msg("The follows of finished tasks of a board could not be dropped")
+		log.Warn().Str("board", slug).Err(err).Msg("The follows for a board's finished tasks could not be dropped")
 	case purged > 0:
-		log.Info().Str("board", slug).Int("follows", purged).Msg("Dropped the follows of tasks long finished")
+		log.Info().Str("board", slug).Int("follows", purged).Msg("Dropped the follows for long-finished tasks")
 	}
 }
 
@@ -374,7 +374,7 @@ func (d *Dispatcher) plan(ctx context.Context, slug string, starts int, result *
 }
 
 // Logs that low memory holds back the starts of a board when it begins to, and when it holds them back harder or less hard, not at
-// every pass while it lasts; the result of each pass says it either way
+// every pass while it lasts. The result of each pass says it either way
 func (d *Dispatcher) pressured(slug, level string) {
 	d.mu.Lock()
 	was := d.pressure[slug]
@@ -407,7 +407,7 @@ func (d *Dispatcher) sized(most int) {
 }
 
 // Starts the tasks of the ready lane, then of the review lane, within the budget, one start kept for review when a review task would pass
-// its checks; ready tasks nobody was given go to the default profile when it may run them. Whether lane work that passes its checks waited
+// its checks. Ready tasks nobody was given go to the default profile when it may run them. Whether lane work that passes its checks waited
 // with nothing started, held back by memory or failing to start
 func (d *Dispatcher) lanes(ctx context.Context, store *board.Store, plan *budget, result *Result, dry bool) (bool, error) {
 	ready, err := store.Lane(ctx, board.Ready)
@@ -555,12 +555,12 @@ func (d *Dispatcher) waiting(lane []board.Task, fallback string) bool {
 // Starts an attempt at the task: its lock taken, the task claimed for this icebath and read again as the claim left it, its workspace
 // readied and the skills it loads found, then its turns run in the background for the profile, which a rename or a delete of the profile
 // waits for. The workspace, and false when the lock is held elsewhere, another took the task first or the start failed, a failure settled
-// on the run it opened; a task given to another profile since the lane was read goes back for the next pass to start as that profile
+// on the run it opened. A task given to another profile since the lane was read goes back for the next pass to start as that profile
 func (d *Dispatcher) start(ctx context.Context, store *board.Store, task board.Task) (board.Workspace, bool) {
 	release, free, err := fsx.TryLock(lockOf(store, task.ID))
 	if err != nil {
 		log.Warn().Str("board", store.Slug()).Str("task", task.ID).Err(err).
-			Msg("The lock of a task's attempts could not be taken, so the task waits")
+			Msg("A task's attempt lock could not be acquired, so the task waits")
 		return board.Workspace{}, false
 	}
 	if !free {
@@ -622,7 +622,7 @@ func (d *Dispatcher) start(ctx context.Context, store *board.Store, task board.T
 	return workspace, true
 }
 
-// Skills of the list the profile can't load in the folder on the board's surface, as cron's check of a job finds them; none when it has
+// Skills of the list the profile can't load in the folder on the board's surface, as cron's check of a job finds them. None when it has
 // every one
 func (d *Dispatcher) missing(cfg *config.Config, folder string, names []string) []string {
 	if len(names) == 0 {
@@ -648,12 +648,12 @@ func (d *Dispatcher) missing(cfg *config.Config, folder string, names []string) 
 
 // Splits triage tasks of the board on the helper model of the planner in the background, as many as the settings let one pass, when the
 // settings ask it, this icebath runs the schedules of the planner, the planner has a model to split on and no other icebath splits tasks
-// of the board now; a task an import parked is left for a person
+// of the board now. A task an import parked is left for a person
 func (d *Dispatcher) split(store *board.Store) {
 	if !d.config.GetBool(kanbanconfig.Decompose) {
 		return
 	}
-	// The helper sessions of a split run as the planner the settings name while it is a profile of this computer, else as the default
+	// The helper sessions of a split run as the planner the settings name while it is a profile of this computer, otherwise as the default
 	planner := strings.TrimSpace(d.config.GetString(kanbanconfig.Planner))
 	if !d.config.Exists(planner) {
 		planner = profile.Default
@@ -663,7 +663,7 @@ func (d *Dispatcher) split(store *board.Store) {
 	}
 	release, free, err := fsx.TryLock(filepath.Join(store.Folder(), "triage.lock"))
 	if err != nil {
-		log.Debug().Str("board", store.Slug()).Err(err).Msg("The lock of a board's splits could not be taken")
+		log.Debug().Str("board", store.Slug()).Err(err).Msg("A board's split lock could not be acquired")
 		return
 	}
 	if !free {
@@ -675,7 +675,7 @@ func (d *Dispatcher) split(store *board.Store) {
 		defer release()
 		pending, err := d.plans.Pending(ctx, store, "")
 		if err != nil {
-			log.Debug().Str("board", slug).Err(err).Msg("The triage tasks of a board could not be listed to split them")
+			log.Debug().Str("board", slug).Err(err).Msg("A board's triage tasks could not be listed for splitting")
 			return
 		}
 		split := 0
@@ -702,7 +702,7 @@ func (d *Dispatcher) split(store *board.Store) {
 	})
 }
 
-// Has the helper model split the triage task of the board, the dispatcher its author; false when the split failed in the dispatcher itself,
+// Has the helper model split the triage task of the board, the dispatcher its author. false when the split failed in the dispatcher itself,
 // which is logged and leaves the task for the next split rather than ending icebath
 func (d *Dispatcher) decompose(ctx context.Context, store *board.Store, id string) (outcome triage.Outcome, ok bool) {
 	defer func() {

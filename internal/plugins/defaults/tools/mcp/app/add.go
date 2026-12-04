@@ -28,8 +28,8 @@ type made struct {
 	signed bool
 }
 
-// Adds a server in steps: one of the catalog or a server of your own; for one of your own its name, how it connects, then what runs it or
-// its address, and only when the server refuses without one its token; for one of the catalog only the values it can't run without.
+// Adds a server in steps: one of the catalog or a server of your own. For one of your own its name, how it connects, then what runs it or
+// its address, and only when the server refuses without one its token. For one of the catalog only the values it can't run without.
 // Nothing is kept until the last step succeeds, and a server that signs in is kept once you signed in
 func (s *servers) add() tea.Cmd {
 	s.hub.Busy("Reading the catalog...")
@@ -38,7 +38,7 @@ func (s *servers) add() tea.Cmd {
 	}, func(response *mcpv1.CatalogResponse) tea.Cmd {
 		s.hub.Quiet()
 		entries := map[string]*mcpv1.Entry{}
-		choices := []tui.Choice{{ID: "", Title: "Your own server", Detail: "A command on this computer, or an address"}}
+		choices := []tui.Choice{{ID: "", Title: "Custom", Detail: "A command on this computer, or an address"}}
 		for _, entry := range response.GetEntries() {
 			if entry.GetInstalled() || entry.GetProblem() != "" {
 				continue
@@ -136,7 +136,7 @@ func (s *servers) bearer(f *tui.Flow, name string, settings map[string]any, toke
 	})
 }
 
-// Signs in to a server not kept yet, then keeps it once the sign-in let icebath in, setting the values given first; the notice of the
+// Signs in to a server not kept yet, then keeps it once the sign-in let icebath in, setting the values given first. The notice of the
 // catalog stands at the top of the sign-in page
 func (s *servers) signFirst(f *tui.Flow, name string, settings map[string]any, values map[string]string, notice string) tea.Cmd {
 	data, _ := json.Marshal(settings)
@@ -166,7 +166,7 @@ func (s *servers) signFirst(f *tui.Flow, name string, settings map[string]any, v
 	})
 }
 
-// Steps of a server of the catalog: the values it can't run without, when it lacks any, under the notice of the catalog for the person who
+// Steps of a server of the catalog: the values it can't run without, when it lacks any, under the notice of the catalog for the user who
 // installs it, which tells how to get them
 func (s *servers) fromCatalog(f *tui.Flow, entry *mcpv1.Entry) tea.Cmd {
 	notice := strings.TrimSpace(entry.GetPostInstall())
@@ -198,7 +198,8 @@ func (s *servers) fromCatalog(f *tui.Flow, entry *mcpv1.Entry) tea.Cmd {
 }
 
 // Installs a server of the catalog: its repository cloned when it runs from source, then its settings kept with the values given, after a
-// sign-in for one that signs in. The notice of the catalog not shown yet goes on the sign-in page, else with the note that it was added
+// sign-in for one that signs in. The notice of the catalog not shown yet goes on the sign-in page, otherwise with the note that it was
+// added
 func (s *servers) install(f *tui.Flow, entry *mcpv1.Entry, values map[string]string, notice string) tea.Cmd {
 	name := entry.GetName()
 	s.hub.Busy("Adding " + name + "...")
@@ -240,7 +241,7 @@ func (s *servers) install(f *tui.Flow, entry *mcpv1.Entry, values map[string]str
 	})
 }
 
-// Sets the values a new server reads, then keeps the server; a value that can't be set ends the adding, with what was kept on the way
+// Sets the values a new server reads, then keeps the server. A value that can't be set ends the adding, with what was kept on the way
 // taken back
 func (s *servers) keepValues(f *tui.Flow, name string, settings map[string]any, values map[string]string, notice string, kept made) tea.Cmd {
 	if len(values) == 0 {
@@ -280,7 +281,7 @@ func (s *servers) undo(name string, kept made) {
 }
 
 // Keeps a new server through the one function that checks its name and its shape, then ends the flow with the server in hand and a note
-// of what was made with what goes with it; a notice of the catalog for the person who installs it is said apart. A server that is refused
+// of what was made with what goes with it. A notice of the catalog for the user who installs it is said apart. A server that is refused
 // keeps nothing: what was kept for it on the way is taken back
 func (s *servers) added(f *tui.Flow, name string, settings map[string]any, after, notice string, kept made) tea.Cmd {
 	data, err := json.Marshal(settings)

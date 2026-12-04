@@ -18,7 +18,7 @@ func Register(registry *slash.Registry, verbs *server.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: server.Command, Usage: "[status|dry-run|run|deep|delete|track|forget …]", Help: "Track and clean up the throwaway files the agent made",
+		{Name: server.Command, Usage: "[status|dry-run|run|deep|delete|track|forget ...]", Help: "Track and clean up the throwaway files the agent made",
 			Run: c.run},
 	}
 }

@@ -42,7 +42,7 @@ type Pick struct {
 	From string
 }
 
-// What a guard says of a pick, which a person confirms before the pick takes effect
+// What a guard says of a pick, which a user confirms before the pick takes effect
 type Warning struct {
 	// Guard that says it: one of the host's kinds, or a word of the plugin that brings the guard
 	Kind string
@@ -50,7 +50,7 @@ type Warning struct {
 	Title string
 	// What is wrong with the pick, whole sentences, the prices and sizes in them
 	Text string
-	// A person may have it never asked of the model again, which Models not asked about keeps
+	// A user may have it never asked of the model again, which Models not asked about keeps
 	Lasting bool
 	// The settings never allow it: refused whoever answers
 	Never bool
@@ -79,7 +79,7 @@ func (r *Registry) guards() []Guard {
 type Guarded struct {
 	Pick     Pick
 	Warnings []Warning
-	// Made of the profile, the pick and the kinds warned of: a confirmation that carries it confirms this very pick alone; empty when
+	// Made of the profile, the pick and the kinds warned of: a confirmation that carries it confirms this very pick alone. Empty when
 	// nothing was said
 	Token string
 }
@@ -93,7 +93,7 @@ func (g Guarded) Kinds() []string {
 	return kinds
 }
 
-// Heading of the confirmation: the warning's own when there is one, else one for them all
+// Heading of the confirmation: the warning's own when there is one, otherwise one for them all
 func (g Guarded) Title() string {
 	if len(g.Warnings) == 1 {
 		return g.Warnings[0].Title
@@ -118,7 +118,7 @@ func (g Guarded) Confirmed(token string) bool {
 	return token != "" && token == g.Token
 }
 
-// Whether a person may have the guards stop asking about the model: some warning lasts, and none is refused whatever the answer
+// Whether a user may have the guards stop asking about the model: some warning lasts, and none is refused whatever the answer
 func (g Guarded) Lasting() bool {
 	return slices.ContainsFunc(g.Warnings, func(w Warning) bool { return w.Lasting }) && len(g.Never()) == 0
 }
@@ -133,7 +133,7 @@ func (g Guarded) Stopping() []Warning {
 	return slices.DeleteFunc(slices.Clone(g.Warnings), func(w Warning) bool { return w.Unasked && !w.Never })
 }
 
-// The pick as a person reads it: the model, and the provider it runs on
+// The pick as a user reads it: the model, and the provider it runs on
 func (g Guarded) Picked() string {
 	if g.Pick.Route.Provider == "" {
 		return g.Pick.Route.Model
@@ -142,7 +142,7 @@ func (g Guarded) Picked() string {
 }
 
 // Why the pick does not take effect where nobody can confirm it, or where the settings never allow it, as one sentence or more a person
-// reads; the warnings said after it
+// reads. The warnings said after it
 func (g Guarded) Refusal(warnings []Warning, unattended bool) string {
 	var out strings.Builder
 	switch {
@@ -160,7 +160,7 @@ func (g Guarded) Refusal(warnings []Warning, unattended bool) string {
 	return out.String()
 }
 
-// What every guard says of the pick on the profile of the settings, in the order they were registered; what a person had stop for the
+// What every guard says of the pick on the profile of the settings, in the order they were registered. What a person had stop for the
 // model left out. A guard that panics says nothing, with a line in the log, so a pick never breaks on one
 func (m *Models) Guards(ctx context.Context, cfg *config.Config, pick Pick) Guarded {
 	accepted := Accepted(cfg, pick.Route)
@@ -180,7 +180,7 @@ func (m *Models) Guards(ctx context.Context, cfg *config.Config, pick Pick) Guar
 }
 
 // Why a route that settings or a task chose, where nobody is asked, may not be used: a warning the settings never allow, or one a run
-// nobody watches may not go ahead on; nil when it may. Every door that picks a model from settings asks it: subagents, a mixture's acting
+// nobody watches may not go ahead on. nil when it may. Every door that picks a model from settings asks it: subagents, a mixture's acting
 // model and advisers, helper models and the voice mode model
 func (m *Models) Unattended(ctx context.Context, cfg *config.Config, route provider.Route, from string) error {
 	if m == nil || route.Model == "" {
@@ -255,13 +255,13 @@ func (m *Models) Allow(cfg *config.Config, g Guarded) error {
 	return nil
 }
 
-// Answers a person gave the guards, as Answered counts them
+// Answers a user gave the guards, as Answered counts them
 const (
 	// The pick went ahead once confirmed, this time
 	AnsweredOnce = "once"
 	// The pick went ahead, and the model is not asked about again
 	AnsweredAlways = "always"
-	// The person kept what they had
+	// The user kept what they had
 	AnsweredNo = "no"
 	// Nobody could be asked, or the settings never allow it, so the pick was refused
 	AnsweredRefused = "refused"
@@ -369,7 +369,7 @@ func (m *Models) expensive(ctx context.Context, cfg *config.Config, pick Pick) (
 		cast.ToFloat64(cfg.Get(modelsconfig.GuardOutput)))
 }
 
-// Where a price came from as a person reads it
+// Where a price came from as a user reads it
 func priceSource(found pricing, spec provider.Spec) string {
 	switch {
 	case found.version == "models.dev":
@@ -389,7 +389,7 @@ const (
 )
 
 // Warning of a model whose known price is past either limit, in dollars a million tokens, strictly past it: a price at the limit is no
-// warning, nor one that is not known; the one model often picked by mistake warns whatever it costs. Alpha's rule
+// warning, nor one that is not known. The one model often picked by mistake warns whatever it costs. Alpha's rule
 func Costly(model string, price provider.Price, priced bool, source string, input, output float64) (Warning, bool) {
 	model = strings.TrimSpace(model)
 	if model == "" {
@@ -414,7 +414,7 @@ func Costly(model string, price provider.Price, priced bool, source string, inpu
 				dollars(rat(price.Above.Input, true)), dollars(rat(price.Above.Output, true)))
 		}
 		if source != "" {
-			fmt.Fprintf(&text, " The prices are those of %s.", source)
+			fmt.Fprintf(&text, " The prices come from %s.", source)
 		}
 	default:
 		fmt.Fprintf(&text, "%s is a model people often pick by mistake, and it costs far more than most.", model)
@@ -443,7 +443,7 @@ func ratOf(v float64) *big.Rat {
 	return r
 }
 
-// A price as a person reads it, in dollars to two places; unknown for none
+// A price as a user reads it, in dollars to two places. Unknown for none
 func dollars(r *big.Rat) string {
 	if r == nil {
 		return "an unknown price"
@@ -487,7 +487,7 @@ var trainingTiers = []trainingTier{{
 	},
 }}
 
-// Warning of a model on a tier whose provider may train on what is sent, by the lower case id whatever the provider; a rule that panics
+// Warning of a model on a tier whose provider may train on what is sent, by the lower case id whatever the provider. A rule that panics
 // counts as no match. Alpha's rule
 func Trains(model string) (Warning, bool) {
 	model = strings.TrimSpace(model)
@@ -537,7 +537,7 @@ func (m *Models) switched(ctx context.Context, cfg *config.Config, pick Pick) (W
 }
 
 // Warning of the switch of a session's model to another while it holds at least the threshold of tokens, which the new model reads again
-// uncached; none for no measure, a threshold of 0, no model named or the model the session runs on already. Alpha's rule
+// uncached. None for no measure, a threshold of 0, no model named or the model the session runs on already. Alpha's rule
 func Switching(held, threshold int, from, to string) (Warning, bool) {
 	to, from = strings.TrimSpace(to), strings.TrimSpace(from)
 	if held <= 0 || threshold <= 0 || held < threshold || to == "" || from != "" && to == from {

@@ -79,12 +79,12 @@ func New() *Reader {
 
 // What a read of a document runs on for the session it reads for
 type Using struct {
-	// Reads a PDF without a text layer through a hosted service, tried before local OCR; nil when there is none
+	// Reads a PDF without a text layer through a hosted service, tried before local OCR. nil when there is none
 	Parse func(ctx context.Context, data []byte, filename string) (string, error)
-	// Environment of the commands local OCR runs, the session's own, which their search path is looked up in; this machine's variables
+	// Environment of the commands local OCR runs, the session's own, which their search path is looked up in. This machine's variables
 	// alone when nil
 	Env map[string]string
-	// Folder the read's passing files go in, the profile's scratch folder; the system's own when empty
+	// Folder the read's passing files go in, the profile's scratch folder. The system's own when empty
 	Scratch string
 }
 

@@ -16,8 +16,9 @@ import (
 )
 
 // Values of the keys a session holds of its own as the settings given give them, for a session about to run on them for good: every key
-// as they write it, one they leave empty kept empty so a value the profile takes later never shows through; "First connected" resolved to
-// the provider it finds, which is never looked for again; the provider's default model as its settings write it where none is named; and
+// as they write it, one they leave empty kept empty so a value the profile takes later never shows through. An empty Provider resolved to
+// the first provider with credentials, which is never looked for again. The provider's default model as its settings write it where none
+// is named; and
 // the account choice of that provider with what it does once an account runs out. While no provider can be found the provider, the model
 // and the account choice are left out, to be fixed at the first turn that finds one. With the sentence that says a provider found on this
 // computer was added to the profile, empty for none
@@ -103,7 +104,7 @@ func (a *Agent) fix(ctx context.Context, store sessions.Store, session *sessions
 }
 
 // Fixes the provider of a session at its turn when it was fixed while no provider could be found, once one is, with its model and account
-// choice; the run takes up what the store keeps. Called outside the run's lock
+// choice. The run takes up what the store keeps. Called outside the run's lock
 func (a *Agent) fixLate(ctx context.Context, r *run) {
 	r.mu.Lock()
 	overrides := r.overrides
@@ -121,7 +122,7 @@ func (a *Agent) fixLate(ctx context.Context, r *run) {
 	}
 	stored, err := store.Configure(ctx, r.sessionID(), base, nil, true)
 	if err != nil {
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("The provider the session found could not be kept with it")
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("The session's detected provider could not be saved")
 		return
 	}
 	r.mu.Lock()
@@ -133,15 +134,15 @@ func (a *Agent) fixLate(ctx context.Context, r *run) {
 	a.changed(r)
 }
 
-// The base a session is fixed with now: every key a session holds of its own as its profile gives it, for one not fixed yet; its provider,
-// model and account choice alone, for one fixed while no provider could be found, once one is; nil for nothing to fix. With the sentence
+// The base a session is fixed with now: every key a session holds of its own as its profile gives it, for one not fixed yet. Its provider,
+// model and account choice alone, for one fixed while no provider could be found, once one is. nil for nothing to fix. With the sentence
 // that says a provider was added to the profile, told in the session the provider is fixed for
 func (a *Agent) fixing(profile string, overrides *sessions.Overrides) (map[string]any, string) {
 	if overrides.Settled() && overrides.Based(agentconfig.Provider) {
 		return nil, ""
 	}
 	// Read with what was chosen for the session over its profile's, so a provider chosen without a model takes that provider's default
-	// model; a key chosen keeps its choice over the base, and takes the profile's value again once let go of
+	// model. A key chosen keeps its choice over the base, and takes the profile's value again once let go of
 	base, said := a.sessionValues(a.config.In(profile).With(overrides.Layer()))
 	named, found := base[agentconfig.Provider].(string)
 	if overrides.Settled() {
@@ -200,8 +201,8 @@ func (a *Agent) refixed(profile string, overrides *sessions.Overrides, dropped [
 			base[key] = nil
 		}
 	}
-	// The provider and its model go together, so a provider taken again takes its model with it; a mixture taken again takes the mixtures as
-	// the profile defines them now
+	// The provider and its model go together, so a provider taken again takes its model with it. A mixture taken again takes the mixtures
+	// as the profile defines them now
 	if _, provider := base[agentconfig.Provider]; provider {
 		base[agentconfig.Model] = fresh[agentconfig.Model]
 	}
@@ -211,7 +212,7 @@ func (a *Agent) refixed(profile string, overrides *sessions.Overrides, dropped [
 	return base, said
 }
 
-// Takes the mixtures as the session's profile defines them now into the session's base, for a mixture the person picks for it, so the one
+// Takes the mixtures as the session's profile defines them now into the session's base, for a mixture the user picks for it, so the one
 // picked runs as it is defined at the pick and a later change of it reaches new sessions alone
 func (a *Agent) retakeMixtures(ctx context.Context, r *run) error {
 	r.mu.Lock()

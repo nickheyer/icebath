@@ -25,11 +25,11 @@ type Provider struct {
 	// What the program calls it, which a model names it by
 	Name  string
 	Title string
-	// Where its API is reached, which tells its kind: the kind whose hosts it is on, else one of an address of its own
+	// Where its API is reached, which tells its kind: the kind whose hosts it is on, otherwise one of an address of its own
 	Address string
 	// Shape its requests take when it is no kind icebath knows: openai, responses or anthropic
 	API string
-	// Where its key is read from, a variable as the program names it; the key itself when the program keeps one
+	// Where its key is read from, a variable as the program names it. The key itself when the program keeps one
 	Variable, Key string
 	// Program whose sign-in on this computer its account uses, such as Claude Code, instead of a key
 	SignIn string
@@ -46,7 +46,7 @@ type Variable struct {
 
 // Which model the agent answers with, and how hard it thinks
 type Model struct {
-	// Which provider serves it, as the setup names it: the provider of a Provider thing of the same setup or a kind of icebath; empty for
+	// Which provider serves it, as the setup names it: the provider of a Provider thing of the same setup or a kind of icebath. Empty for
 	// the one in use
 	Provider string
 	Name     string
@@ -80,7 +80,7 @@ type Instructions struct {
 
 // Entries of what the agent remembers
 type Memory struct {
-	// What the agent knows of the person, rather than its notes
+	// What the agent knows of the user, rather than its notes
 	User    bool
 	Entries []string
 }
@@ -155,7 +155,7 @@ type Job struct {
 	Schedule string
 	// Time zone its schedule is in, the profile's when empty
 	Zone string
-	// It waits until the person resumes it, so it does not run twice while the program still runs it
+	// It waits until the user resumes it, so it does not run twice while the program still runs it
 	Paused bool
 	// What it loads before it runs, skills by their names here
 	Skills  []string
@@ -175,7 +175,7 @@ type Sessions struct {
 	Paths    []string
 }
 
-// Something kept for the person as it is, such as settings with no place here, in the folder of the import
+// Something kept for the user as it is, such as settings with no place here, in the folder of the import
 type File struct {
 	// Where it goes inside the folder, slash separated
 	Name string
@@ -231,7 +231,7 @@ func (k Kind) place() int {
 	return slices.IndexFunc(Kinds(), func(info KindInfo) bool { return info.ID == k })
 }
 
-// What a person reads for the kind, its name for one Kinds does not hold
+// What a user reads for the kind, its name for one Kinds does not hold
 func (k Kind) Title() string {
 	if at := k.place(); at >= 0 {
 		return Kinds()[at].Title
@@ -243,20 +243,20 @@ func (k Kind) Title() string {
 type Thing struct {
 	// Name of it within the setup, the same from one reading to the next, its kind first: "server/github", "setting/terminal.cwd"
 	Key string
-	// What it is, as a person reads it: "MCP server github"
+	// What it is, as a user reads it: "MCP server github"
 	Title string
 	// Where it comes from: a file, and the place in it when the file holds more, such as "~/.claude.json, mcpServers.github"
 	From string
-	// The group of the source it belongs to, an option the person takes or leaves as a whole
+	// The group of the source it belongs to, an option the user takes or leaves as a whole
 	Option string
-	// The piece of the setup it belongs to when the setup holds several, such as one bot of a Grok Bot export, which the person may pick
+	// The piece of the setup it belongs to when the setup holds several, such as one bot of a Grok Bot export, which the user may pick
 	Part  string
 	Value Value
 	// Tells a later reading whether it changed at its source: a sum of what it is there, made of the value when empty
 	Digest string
-	// It holds a key, a token or a password: it comes only when the person brings keys, and its value never leaves this computer
+	// It holds a key, a token or a password: it comes only when the user brings keys, and its value never leaves this computer
 	Secret bool
-	// Something the person should know of it, a sentence
+	// Something the user should know of it, a sentence
 	Note string
 }
 
@@ -268,7 +268,7 @@ func (t Thing) Kind() Kind {
 	return t.Value.Kind()
 }
 
-// Digest of the thing at its source: the one its source gave, else that of its value
+// Digest of the thing at its source: the one its source gave, otherwise that of its value
 func (t Thing) Sum() string {
 	if t.Digest != "" {
 		return t.Digest
@@ -276,7 +276,7 @@ func (t Thing) Sum() string {
 	return Digest(t.Value)
 }
 
-// What the thing is, in one line a person reads, every secret of it shown by its ends alone
+// What the thing is, in one line a user reads, every secret of it shown by its ends alone
 func (t Thing) Shown() string {
 	hidden := func(value string) string {
 		if value == "" {

@@ -23,8 +23,8 @@ func (v *Verbs) Upload(ctx context.Context, from From, upload room.Upload) (room
 	return v.store.Put(ctx, upload)
 }
 
-// The file of a message of the room and its bytes, as whoever reads the room reads them. Of a copy, as its home sent them, else asked of
-// the home
+// The file of a message of the room and its bytes, as whoever reads the room reads them. Of a copy, as its home sent them, otherwise asked
+// of the home
 func (v *Verbs) Download(ctx context.Context, from From, id, file string) (room.File, []byte, error) {
 	if copied, ok, err := v.copyOf(ctx, id, true); err != nil {
 		return room.File{}, nil, err

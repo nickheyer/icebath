@@ -12,7 +12,7 @@ import (
 	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
 )
 
-// Takes every write a person asks for of the servers and of the values they read, so the page, icebath mcp and the settings service end in
+// Takes every write a user asks for of the servers and of the values they read, so the page, icebath mcp and the settings service end in
 // the same functions and none keeps what another would refuse
 func guard(cfg *config.Config, m *Manager) {
 	cfg.Guard(mcpconfig.Servers, config.Guard{Check: m.checkWrite, Write: m.write, Rename: m.rename})
@@ -85,7 +85,7 @@ func (m *Manager) refused(cfg *config.Config, name string, settings map[string]a
 }
 
 // Signs of a backdoor in a server's settings as they are written, then as they read once every ${NAME} in them is put in with the values
-// given over those the profile keeps, each said with the references as written; none for a server of no such shape. What the connect, the
+// given over those the profile keeps, each said with the references as written. None for a server of no such shape. What the connect, the
 // save and the security audit all judge a server by
 func (m *Manager) Attacks(cfg *config.Config, name string, settings map[string]any, values map[string]string) []string {
 	if issues := validate(name, settings); len(issues) > 0 {
@@ -145,7 +145,7 @@ func fieldValue(path string, value any) any {
 }
 
 // Makes a write of a key under the servers through the functions of what it changes: one field of a server, which is written alone once
-// the server as it would be checks out; a server saved whole or removed; or every server at once. A field of a server only an extension
+// the server as it would be checks out. A server saved whole or removed. Or every server at once. A field of a server only an extension
 // ships keeps the whole server from then on, as the profile's own settings of a server win over the extension's
 func (m *Manager) write(cfg *config.Config, key string, value any) (bool, error) {
 	name, path := placed(mcpconfig.Servers, key)
@@ -181,7 +181,7 @@ func (m *Manager) write(cfg *config.Config, key string, value any) (bool, error)
 
 // Keeps fields of a server under their dotted paths inside it, nil taking one out, once the server as it would be checks out. A server the
 // profile keeps is changed in those fields alone, each by its own key, so every other part of it stays exactly as the settings file holds
-// it, references, comments and order among them; a group of fields left empty goes with its last field. A server only an extension ships
+// it, references, comments and order among them. A group of fields left empty goes with its last field. A server only an extension ships
 // is kept whole from then on, with what the extension gives it
 func (m *Manager) keepFields(cfg *config.Config, name string, fields map[string]any) error {
 	entry := m.base(cfg, name)
@@ -252,12 +252,12 @@ func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
 		return false, m.refused(cfg, name, entry)
 	}
 	if strings.EqualFold(name, to) && name != to || !config.Named(to) {
-		return true, fmt.Errorf("“%s” cannot name an MCP server. Use lower case letters, digits, dashes and underscores.", to)
+		return true, fmt.Errorf("“%s” is not a valid MCP server name. Use lower case letters, digits, dashes and underscores.", to)
 	}
 	stored := m.Stored(cfg, name)
 	if stored == nil {
 		if m.base(cfg, name) != nil {
-			return true, fmt.Errorf("The MCP server %s comes with an extension, so it can't be renamed. Add a server of your own instead.", name)
+			return true, fmt.Errorf("The MCP server %s comes with an extension, so it can't be renamed. Add your own server instead.", name)
 		}
 		return true, fmt.Errorf("No MCP server is called “%s”. Your servers are in /mcp.", name)
 	}
@@ -269,7 +269,7 @@ func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
 	}
 	p := m.pool(cfg)
 	if store := p.store(to); store.HasTokens() || store.Client() != nil {
-		return true, fmt.Errorf("The MCP server %s has a sign-in of its own already, so %s was not renamed.", to, name)
+		return true, fmt.Errorf("The MCP server %s already has its own sign-in, so %s was not renamed.", to, name)
 	}
 	if err := cfg.In(cfg.Profile()).Move(key, to); err != nil {
 		return true, err
@@ -306,7 +306,7 @@ func (m *Manager) checkValue(_ *config.Config, key string, value any) error {
 
 func checkName(name string) error {
 	if !envName.MatchString(name) {
-		return fmt.Errorf("“%s” cannot name a value. Use letters, digits and underscores, and do not start with a digit.", name)
+		return fmt.Errorf("“%s” is not a valid value name. Use letters, digits and underscores, and do not start with a digit.", name)
 	}
 	return nil
 }

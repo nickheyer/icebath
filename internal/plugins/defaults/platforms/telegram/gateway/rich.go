@@ -130,8 +130,8 @@ func unknownMethod(err error) bool {
 }
 
 // Posts a reply as a rich message in the chat's turn, or puts it in the place of the message that showed it being written. A reply that
-// needs none, and one Telegram can't read as a rich message, is left to go as HTML; a Bot API that knows no rich messages is asked for no
-// more of them. One Telegram refused otherwise, or was not asked for, was not posted, so it goes the usual way at once; one Telegram did
+// needs none, and one Telegram can't read as a rich message, is left to go as HTML. A Bot API that knows no rich messages is asked for no
+// more of them. One Telegram refused otherwise, or was not asked for, was not posted, so it goes the usual way at once. One Telegram did
 // not answer, or failed on, may stand in the chat, so the host posts it whole later rather than twice
 func (b *bot) Rich(ctx context.Context, place gateway.Chat, into, markdown string, out gateway.Outgoing) (gateway.Sent, bool, error) {
 	if !b.rich(markdown) {

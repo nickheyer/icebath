@@ -108,7 +108,7 @@ type google struct {
 	// Finds the project, once
 	lookup func(ctx context.Context) (string, error)
 	looked bool
-	// Tells whether this is the Compute Engine machine, once; absent once it said it is not
+	// Tells whether this is the Compute Engine machine, once. Absent once it said it is not
 	probe          func(ctx context.Context) bool
 	probed, absent bool
 }
@@ -236,7 +236,7 @@ func jwt(signer crypto.Signer, keyID string, claims map[string]any) (string, err
 const tokenWait = 120 * time.Second
 
 // Posts to a token endpoint a form, or JSON when body is given, three times over a refusal that may pass with a backoff that grows; with
-// the client given, else one of the environment
+// the client given, otherwise one of the environment
 func post(ctx context.Context, e environment, endpoint string, form url.Values, body map[string]any, with *http.Client) (map[string]any, error) {
 	payload, kind := []byte(form.Encode()), "application/x-www-form-urlencoded"
 	if body != nil {
@@ -607,8 +607,8 @@ func adcFile(e environment) string {
 	return filepath.Join(cloudSDK(e), "application_default_credentials.json")
 }
 
-// Project gcloud is set to as its own files say, read without running it: CLOUDSDK_CORE_PROJECT, else the project of the core section of
-// its active configuration; empty when neither names one
+// Project gcloud is set to as its own files say, read without running it: CLOUDSDK_CORE_PROJECT, otherwise the project of the core section
+// of its active configuration. Empty when neither names one
 func gcloudConfigured(e environment) string {
 	if project := strings.TrimSpace(e.get("CLOUDSDK_CORE_PROJECT")); project != "" {
 		return project
@@ -704,8 +704,8 @@ func fromInfo(e environment, info map[string]any, source string, scopes []string
 	}
 }
 
-// File Application Default Credentials come from, in Google's order: GOOGLE_APPLICATION_CREDENTIALS, else gcloud's own when it is there;
-// empty for neither, which leaves the Compute Engine machine
+// File Application Default Credentials come from, in Google's order: GOOGLE_APPLICATION_CREDENTIALS, otherwise gcloud's own when it is
+// there; empty for neither, which leaves the Compute Engine machine
 func adcPath(e environment) string {
 	if path, ok := e.lookup("GOOGLE_APPLICATION_CREDENTIALS"); ok {
 		return path
@@ -716,9 +716,9 @@ func adcPath(e environment) string {
 	return ""
 }
 
-// Application Default Credentials in Google's order, as the file adcPath names holds them, else the Compute Engine machine's. The project
-// is GOOGLE_CLOUD_PROJECT, else the one the file carries, else for gcloud's file the one gcloud is set to. What only gcloud or one of
-// Google's services tells is left to the credential's lookup and probe, which the first request runs
+// Application Default Credentials in Google's order, as the file adcPath names holds them, otherwise the Compute Engine machine's. The
+// project is GOOGLE_CLOUD_PROJECT, otherwise the one the file carries, otherwise for gcloud's file the one gcloud is set to. What only
+// gcloud or one of Google's services tells is left to the credential's lookup and probe, which the first request runs
 func adc(e environment, path string, raw []byte, scopes []string) (*google, string, error) {
 	explicit, ok := e.lookup("GOOGLE_CLOUD_PROJECT")
 	if !ok {
@@ -900,7 +900,7 @@ func stsDetails(body string) string {
 	return out
 }
 
-// Posts an STS form, with the client's basic authentication when it has a secret; with the client given, else one of the environment
+// Posts an STS form, with the client's basic authentication when it has a secret. With the client given, otherwise one of the environment
 func stsPost(ctx context.Context, e environment, endpoint string, form url.Values, id, secret string, with *http.Client) (map[string]any, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {

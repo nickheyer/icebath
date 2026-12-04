@@ -73,15 +73,15 @@ var preview = []byte{
 	0x44, 0xae, 0x42, 0x60, 0x82,
 }
 
-const hint = "You are on LINE, in plain text: no Markdown, as its marks would show as they are. Keep replies short and " +
-	"conversational. To send a file, put MEDIA:/absolute/path on a line of its own: images, audio and video show in the chat when the " +
+const hint = "You are on LINE, in plain text: no Markdown, because its markup would show literally. Keep replies short and " +
+	"conversational. To send a file, put MEDIA:/absolute/path on its own line: images, audio and video show in the chat when the " +
 	"account has a public address, and other files are sent as a link."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:        lineconfig.Name,
 		Title:       "LINE",
-		About:       "An official account of yours on LINE",
+		About:       "Your LINE official account",
 		VoiceFormat: "m4a",
 		Limit:       messageLimit,
 		Measure:     markup.UTF16,
@@ -265,7 +265,7 @@ func (a *account) posted(w http.ResponseWriter, r *http.Request) {
 		Events []event `json:"events"`
 	}
 	if json.Unmarshal(body, &post) != nil {
-		http.Error(w, "That is no post of LINE's.", http.StatusBadRequest)
+		http.Error(w, "That is not a LINE post.", http.StatusBadRequest)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
@@ -274,7 +274,7 @@ func (a *account) posted(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Hands one event to the host: a message as what the person wrote and sent, a picked choice as a press, and a message its writer
+// Hands one event to the host: a message as what the user wrote and sent, a picked choice as a press, and a message its writer
 // took back as one that is gone. A press of the button of a slow reply is answered here, and what the account wrote itself is left out
 func (a *account) arrived(e event) {
 	place := gateway.Chat{ID: e.Source.User, Kind: gateway.Direct}
@@ -288,7 +288,7 @@ func (a *account) arrived(e event) {
 		}
 		return
 	case "follow", "unfollow", "join", "leave":
-		a.link.Log().Info().Str("event", e.Type).Str("chat", place.ID).Msg("LINE told of a chat the account was let into or out of")
+		a.link.Log().Info().Str("event", e.Type).Str("chat", place.ID).Msg("LINE reported that the account joined or left a chat")
 		return
 	case "message", "postback":
 	default:
@@ -324,7 +324,7 @@ func (a *account) arrived(e event) {
 	switch m.Type {
 	case "text":
 		text := m.Text
-		// The name that calls the account is no part of what the person asks; it is cut out last name first so the places of the others hold
+		// The name that calls the account is no part of what the user asks. It is cut out last name first so the places of the others hold
 		if m.Mention != nil {
 			units := []rune(text)
 			for i := len(m.Mention.Mentionees) - 1; i >= 0; i-- {
@@ -346,14 +346,14 @@ func (a *account) arrived(e event) {
 	case "file":
 		out.Files = []gateway.File{{Kind: gateway.KindOf(m.FileName), ID: m.ID, Name: m.FileName, Size: m.FileSize}}
 	case "location":
-		out.Text = strings.TrimSpace(fmt.Sprintf("[The person shared a place: %s %s]", m.Title, m.Address))
+		out.Text = strings.TrimSpace(fmt.Sprintf("[The user shared a place: %s %s]", m.Title, m.Address))
 	case "sticker":
-		out.Text = "[The person sent a sticker]"
+		out.Text = "[The user sent a sticker]"
 		if len(m.Keywords) > 0 {
-			out.Text = "[The person sent a sticker: " + strings.Join(m.Keywords, ", ") + "]"
+			out.Text = "[The user sent a sticker: " + strings.Join(m.Keywords, ", ") + "]"
 		}
 	default:
-		out.Text = "[The person sent a message of a kind LINE calls " + m.Type + ", which can't be read here]"
+		out.Text = "[The user sent a LINE " + m.Type + " message, which can't be read here]"
 	}
 	if out.Text == "" && len(out.Files) == 0 {
 		return
@@ -361,7 +361,7 @@ func (a *account) arrived(e event) {
 	a.link.Receive(out)
 }
 
-// What a person is called on LINE, asked of LINE once in a while; empty when LINE does not tell, as for someone who is no friend of
+// What a user is called on LINE, asked of LINE once in a while. Empty when LINE does not tell, as for someone who is no friend of
 // the account
 func (a *account) called(user, group string) string {
 	a.mu.Lock()
@@ -384,7 +384,7 @@ func (a *account) called(user, group string) string {
 	return profile.Name
 }
 
-// What LINE tells of a chat: a group by the name LINE gives it, a room of several people, or the person of a chat with one
+// What LINE tells of a chat: a group by the name LINE gives it, a room of several people, or the user of a chat with one
 func (a *account) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	switch {
 	case strings.HasPrefix(id, "C"):
@@ -401,7 +401,7 @@ func (a *account) Describe(ctx context.Context, id string) (gateway.Chat, error)
 	return gateway.Chat{ID: id, Kind: gateway.Direct, Title: a.called(id, "")}, nil
 }
 
-// Reads the bytes of a file a person sent
+// Reads the bytes of a file a user sent
 func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, a.data+"/v2/bot/message/"+url.PathEscape(file.ID)+"/content", nil)
 	if err != nil {
@@ -434,8 +434,8 @@ func (a *account) serve(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, path)
 }
 
-// Public address of a file of a reply: its own when it has one, else one under the account's public address that serves it for a
-// while; empty when the account has no public address
+// Public address of a file of a reply: its own when it has one, otherwise one under the account's public address that serves it for a
+// while. Empty when the account has no public address
 func (a *account) reachable(file gateway.File) string {
 	if file.URL != "" && file.Path == "" {
 		return file.URL
@@ -536,7 +536,7 @@ func (a *account) messages(out gateway.Outgoing) []map[string]any {
 		address := a.reachable(file)
 		switch {
 		case address == "":
-			notes = append(notes, name+" could not be sent: LINE fetches files from a public address, and the account has none.")
+			notes = append(notes, name+" could not be sent: LINE fetches files from a public address, and the account does not have one.")
 		case pictured:
 			messages = append(messages, map[string]any{"type": "image", "originalContentUrl": address, "previewImageUrl": address})
 		case played && (file.Kind == gateway.Video || file.Kind == gateway.Animation):
@@ -571,8 +571,9 @@ func (a *account) messages(out gateway.Outgoing) []map[string]any {
 	return messages
 }
 
-// Sends the message into the chat: as the free answer to the chat's last message while its token is good, else pushed, which LINE counts
-// against the account's monthly allowance. The answer of a reply whose button was sent for being slow waits for a press of it instead
+// Sends the message into the chat: as the free answer to the chat's last message while its token is good, otherwise pushed, which LINE
+// counts against the account's monthly allowance. The answer of a reply whose button was sent for being slow waits for a press of it
+// instead
 func (a *account) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	messages := a.messages(out)
 	if out.Role == gateway.Answer && a.hold(place.ID, messages) {
@@ -696,7 +697,7 @@ func (a *account) button(ctx context.Context, chat string) {
 	}
 }
 
-// Answers a press of the button of a slow reply for free, with the token of the press: with the reply where it came, else with what
+// Answers a press of the button of a slow reply for free, with the token of the press: with the reply where it came, otherwise with what
 // became of it, that it was given already, stopped with no answer, is still being written, or is no longer kept
 func (a *account) fetched(chat, id, token string) {
 	ctx, cancel := context.WithTimeout(a.link.Context(), callLimit)

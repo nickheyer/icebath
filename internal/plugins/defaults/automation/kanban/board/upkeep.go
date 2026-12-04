@@ -19,7 +19,7 @@ type Swept struct {
 	Workspaces, Events, Logs int
 }
 
-// Removes the events of done and archived tasks older than events, logs older than logs, and the workspaces of archived tasks; zero keeps
+// Removes the events of done and archived tasks older than events, logs older than logs, and the workspaces of archived tasks. Zero keeps
 func (s *Store) GC(ctx context.Context, events, logs time.Duration) (Swept, error) {
 	if events < 0 || logs < 0 {
 		return Swept{}, errors.New("A time to keep events or logs is zero or more, and zero keeps them all.")
@@ -72,7 +72,7 @@ func (s *Store) GC(ctx context.Context, events, logs time.Duration) (Swept, erro
 				continue
 			}
 			if err := os.Remove(filepath.Join(s.logs(), entry.Name())); err != nil {
-				log.Warn().Str("path", filepath.Join(s.logs(), entry.Name())).Err(err).Msg("An old log of a task could not be removed")
+				log.Warn().Str("path", filepath.Join(s.logs(), entry.Name())).Err(err).Msg("An old task log could not be removed")
 				continue
 			}
 			swept.Logs++

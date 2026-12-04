@@ -20,9 +20,9 @@ import (
 type Dependency struct {
 	// PyPI, npm, crates.io or Go, and the name and version as that ecosystem writes them
 	Ecosystem, Name, Version string
-	// What has it, as a person reads it: the program, the Python set or environment, or the folder of the Node packages
+	// What has it, as a user reads it: the program, the Python set or environment, or the folder of the Node packages
 	Of string
-	// Name the package manager updates it by, the program or the Python set; empty for what only an update of everything reaches
+	// Name the package manager updates it by, the program or the Python set. Empty for what only an update of everything reaches
 	Update string
 	// The same for every profile, as the store and the Python sets are
 	Shared bool
@@ -84,7 +84,7 @@ func (h *Packages) Dependencies(cfg *config.Config) ([]Dependency, error) {
 }
 
 // Name and version of every distribution of the environment in use under the root of a Python set or a side environment, as the metadata
-// of each says; none when no environment is in use there
+// of each says. None when no environment is in use there
 func distributions(root string) ([][2]string, error) {
 	record, err := selected(root)
 	if err != nil || len(record) == 0 {
@@ -130,8 +130,8 @@ func described(path string) (string, string) {
 	return name, version
 }
 
-// Name and version of every Node package installed in the folder, as the lock npm keeps of node_modules says, else the lock beside the
-// package.json; none when neither reads
+// Name and version of every Node package installed in the folder, as the lock npm keeps of node_modules says, otherwise the lock beside the
+// package.json. None when neither reads
 func NodeModules(tree string) [][2]string {
 	var lock struct {
 		Packages map[string]struct {

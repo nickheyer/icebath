@@ -19,7 +19,7 @@ import (
 // A prefix and the quote its value was opened with and not closed yet, which a word being completed may hold spaces after
 var openQuote = regexp.MustCompile("^@[A-Za-z][A-Za-z0-9_-]*:[`\"'][^`\"']*$")
 
-// The @ word the prompt ends with as the cursor stands at its end, and the place in runes it starts at; false for a prompt that ends with
+// The @ word the prompt ends with as the cursor stands at its end, and the place in runes it starts at. false for a prompt that ends with
 // none, or whose cursor stands elsewhere
 func (c *chat) mentioned() (string, int, bool) {
 	value := c.composer.Value()
@@ -44,7 +44,7 @@ func (c *chat) mentioned() (string, int, bool) {
 }
 
 // Offers what the @ word being typed completes to, read from the server off the UI loop: the prefixes it starts and what it matches with
-// none, then the paths, the commits or the values of the prefix typed; nil when the prompt ends with no @ word
+// none, then the paths, the commits or the values of the prefix typed. nil when the prompt ends with no @ word
 func (c *chat) mention() tea.Cmd {
 	word, start, ok := c.mentioned()
 	if !ok || c.desk.references == nil {
@@ -72,7 +72,7 @@ func (c *chat) mention() tea.Cmd {
 	})
 }
 
-// Rows under a message the person sent of what its @ references attached: those that attached on one line with the tokens each took, then
+// Rows under a message the user sent of what its @ references attached: those that attached on one line with the tokens each took, then
 // each that attached nothing with why
 func (d *drawer) attached(message *sessionsv1.Message) {
 	var took []string

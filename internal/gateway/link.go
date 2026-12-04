@@ -57,7 +57,7 @@ type Link struct {
 	Platform Platform
 
 	host *Gateway
-	// Where the messages of a connection no host keeps go, what hears that it fell, and what hears what it tells the person
+	// Where the messages of a connection no host keeps go, what hears that it fell, and what hears what it tells the user
 	arrive func(Message)
 	fell   func(error)
 	told   func(string)
@@ -79,7 +79,7 @@ type Link struct {
 	reclaimed time.Time
 	// Sessions handed to the app whose icebath still let go of them when they were claimed, by when that was first found (handoff.go)
 	awaited map[string]time.Time
-	// What the connection waits on the person for, such as a code to type on their phone, empty for nothing
+	// What the connection waits on the user for, such as a code to type on their phone, empty for nothing
 	note string
 	// needs is the program the app waits for before it connects, or empty (Needs)
 	needs string
@@ -153,7 +153,7 @@ func Folder(cfg *config.Config, name string) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "gateway", name)
 }
 
-// Client for the app's requests, through the proxy and with the authorities of the profile's environment; no limit of its own for zero
+// Client for the app's requests, through the proxy and with the authorities of the profile's environment. No limit of its own for zero
 func (l *Link) Client(timeout time.Duration) *http.Client {
 	return httpx.Client(l.Config.Getenv, timeout)
 }
@@ -217,7 +217,7 @@ func (l *Link) Receive(message Message) {
 	})
 }
 
-// Tells the host a person opened a chat without writing there yet, such as a thread of the app's own they started with the bot or the
+// Tells the host a user opened a chat without writing there yet, such as a thread of the app's own they started with the bot or the
 // app's page of their direct chat with it: the chat's session is readied for them as their first message would ready it, where the
 // profile lets them in, so what the app told of the chat is with the session before they write. The agent hears nothing of it and nothing
 // is posted. It returns at once, taking its turn among the messages of the chat
@@ -228,7 +228,7 @@ func (l *Link) Opened(chat Chat, person Person) {
 	l.Receive(Message{Chat: chat, From: person, opening: true})
 }
 
-// Whether a message is text alone a person wrote, which the texts they send right after it join
+// Whether a message is text alone a user wrote, which the texts they send right after it join
 func batchable(message Message) bool {
 	text := strings.TrimSpace(message.Text)
 	return text != "" && !strings.HasPrefix(text, "/") && len(message.Files) == 0 && message.Press == nil && message.Reaction == nil &&
@@ -309,8 +309,8 @@ func (l *Link) busy(message Message) bool {
 	return r.busy
 }
 
-// Tells the person on the profile what the connection needs of them, such as a code to type on their phone: shown in the app, and kept
-// with how the connection stands until the next thing it tells; empty text says it needs nothing more. A value of the app's settings in it
+// Tells the user on the profile what the connection needs of them, such as a code to type on their phone: shown in the app, and kept
+// with how the connection stands until the next thing it tells. Empty text says it needs nothing more. A value of the app's settings in it
 // is said as the settings write it
 func (l *Link) Tell(text string) {
 	text = l.said(text)
@@ -378,7 +378,7 @@ func (l *Link) Lost(err error) {
 }
 
 // Marks the connection failed, its next try after a wait twice the one before, or at the time a failure that is Later names when that is
-// further off; the lock held
+// further off. The lock held
 func (l *Link) fail(err error) {
 	l.tries++
 	wait := firstRetry
@@ -439,7 +439,7 @@ func (l *Link) Serve(address, written string, handler http.Handler) (string, err
 }
 
 // A connection no host keeps: it ends with the context, the messages that arrive go to arrive, fell hears when the adapter says the
-// connection is lost, and told what it tells the person
+// connection is lost, and told what it tells the user
 func Detached(ctx context.Context, cfg *config.Config, platform Platform, arrive func(Message), fell func(error), told func(string)) *Link {
 	link := &Link{Config: cfg, Settings: cfg.View(gatewayconfig.Platform(platform.Name)), Platform: platform, arrive: arrive, fell: fell,
 		told: told, state: Connected, since: time.Now()}
@@ -521,7 +521,7 @@ type Status struct {
 	State string
 	// Why the last try failed
 	Problem string
-	// What the connection waits on the person for, empty for nothing
+	// What the connection waits on the user for, empty for nothing
 	Note string
 	// Needs is the program the app waits for before it connects, or empty
 	Needs string
@@ -584,7 +584,7 @@ func fingerprint(cfg *config.Config, platform Platform) string {
 
 // The connections of the chat apps as a service of this icebath. The results of runs go out through them, so they stop after the runs
 func (g *Gateway) Service() runner.Service {
-	return runner.Service{Name: "chatapps", Title: "Chat apps", About: "Keeps the connections of the chat apps of the profiles this icebath runs",
+	return runner.Service{Name: "chatapps", Title: "Chat apps", About: "Maintains chat app connections for the profiles that this icebath runs",
 		Limit: g.config.GetDuration(gatewayconfig.DisconnectTimeout) + closeWait, Last: true, Claims: true}
 }
 
@@ -633,7 +633,7 @@ func (g *Gateway) down() {
 	select {
 	case <-done:
 	case <-time.After(closeWait):
-		log.Warn().Msg("Work for the chats of the chat apps did not end in time as their service stopped")
+		log.Warn().Msg("Chat app work did not finish in time when the service stopped")
 	}
 }
 
@@ -644,7 +644,7 @@ func (g *Gateway) running() bool {
 	return g.up
 }
 
-// Why the chat apps are not ready: each app a profile this icebath runs wants that is not connected, with why; empty once every one is
+// Why the chat apps are not ready: each app a profile this icebath runs wants that is not connected, with why. Empty once every one is
 func (g *Gateway) Unready() string {
 	g.mu.Lock()
 	links := make([]*Link, 0, len(g.links))
@@ -732,7 +732,7 @@ func (g *Gateway) ensure(key linkKey, cfg *config.Config, platform Platform) {
 		link.mu.Unlock()
 		switch {
 		case !same:
-			// Settings made anew may sign in as another account
+			// Settings made again may sign in as another account
 			tries, refused = 0, Person{}
 		case state != Failed || !due:
 			return
@@ -839,7 +839,7 @@ func (g *Gateway) connect(link *Link) {
 		connected["account_id"], connected["account_name"] = identified.Identity().ID, identified.Identity().Name
 	}
 	g.event(link.ctx, link, "connected", connected)
-	// An app with a menu of commands lists those a person may run
+	// An app with a menu of commands lists those a user may run
 	link.mu.Lock()
 	link.menu, link.menuAt = "", time.Now()
 	link.mu.Unlock()
@@ -950,7 +950,7 @@ func (g *Gateway) Statuses(profile string) []Status {
 	return out
 }
 
-// Brings the connections in line with what the profiles want now, without waiting for the next look, such as once a person turned an
+// Brings the connections in line with what the profiles want now, without waiting for the next look, such as once a user turned an
 // app on or off
 func (g *Gateway) Keep() {
 	if g.runner != nil {
@@ -958,7 +958,7 @@ func (g *Gateway) Keep() {
 	}
 }
 
-// Makes the profile's connection to the app again now, such as after a person fixed what was wrong with it
+// Makes the profile's connection to the app again now, such as after a user fixed what was wrong with it
 func (g *Gateway) Reconnect(profile, platform string) error {
 	cfg := g.settings(profile)
 	found, ok := g.Platform(cfg, platform)
@@ -972,7 +972,7 @@ func (g *Gateway) Reconnect(profile, platform string) error {
 		return errors.New("The chat apps are down in this icebath, so nothing connects. Bring them up in /services.")
 	}
 	if !g.runner.Scheduling(cfg.Profile()) {
-		return fmt.Errorf("Another icebath of this computer runs the chat apps of %s now.", cfg.Profile())
+		return fmt.Errorf("Another icebath on this computer is running the chat apps for %s.", cfg.Profile())
 	}
 	key := linkKey{cfg.Profile(), found.Name}
 	g.mu.Lock()

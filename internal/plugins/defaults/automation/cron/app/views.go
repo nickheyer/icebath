@@ -180,7 +180,7 @@ func jobsListed(listed []scheduled, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// When a job runs next, as the window says a time: the time for today, else the day and the time; empty for none
+// When a job runs next, as the window says a time: the time for today, otherwise the day and the time. Empty for none
 func nextRun(stamp string) string {
 	at, err := time.Parse(time.RFC3339, stamp)
 	if err != nil {

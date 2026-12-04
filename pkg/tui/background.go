@@ -20,7 +20,7 @@ const (
 )
 
 // How the window learns whether the terminal's background is light or dark: the answer of the terminal settles it, a report of its light
-// or dark look too; while neither came, a pure black answer waits on the foreground, and once the wait ran out what else tells it decides
+// or dark look too. While neither came, a pure black answer waits on the foreground, and once the wait ran out what else tells it decides
 // until the terminal answers
 type background struct {
 	settled bool
@@ -59,7 +59,7 @@ func (k *Kit) askLook() tea.Cmd {
 func remote() bool { return tty.Identify(os.Getenv).Remote }
 
 // Takes the color the terminal answered of its background or, after a pure black one, of its foreground: a background settles the light or
-// dark of it, except pure black, as a see-through profile answers, which asks the foreground to tell; a dark foreground then stands for a
+// dark of it, except pure black, as a see-through profile answers, which asks the foreground to tell. A dark foreground then stands for a
 // light background. An answer that names no color is let go of
 func (k *Kit) answered(c color.Color, foreground bool) tea.Cmd {
 	light, ok := theme.Lit(c)
@@ -103,7 +103,7 @@ func (k *Kit) reported(dark bool) tea.Cmd {
 
 // What tells the light or dark of the background where the terminal did not answer in time, off the UI loop: COLORFGBG, then the look of
 // the desktop around the app where the app runs on it, then what the run before was told of this terminal, then Terminal of macOS being
-// light as it comes; nothing changes where none tells
+// light as it comes. Nothing changes where none tells
 func (k *Kit) unanswered() tea.Cmd {
 	before := k.background.before
 	return Async(func() func() tea.Cmd {

@@ -31,7 +31,7 @@ type goMod struct {
 	replace         map[string]replacement
 }
 
-// What replaces a module, or one version of it: a folder when version is empty, else a module at a version
+// What replaces a module, or one version of it: a folder when version is empty, otherwise a module at a version
 type replacement struct {
 	path, version string
 }
@@ -167,7 +167,7 @@ func escaped(s string) string {
 	return b.String()
 }
 
-// A setting of the go command: from the environment, else from the file go env -w writes
+// A setting of the go command: from the environment, otherwise from the file go env -w writes
 func goEnv(name string) string {
 	if value := os.Getenv(name); value != "" {
 		return value
@@ -460,8 +460,8 @@ func subsets(n int) [][]int {
 	return out
 }
 
-// The first build that builds a file: the platforms in their order; cgo as the base build has it on its own platform and off on any
-// other, as the go command has it for a build for another platform, then the other way where the file names cgo and cgo works; and the
+// The first build that builds a file: the platforms in their order. Cgo as the base build has it on its own platform and off on any
+// other, as the go command has it for a build for another platform, then the other way where the file names cgo and cgo works. And the
 // base build's tags with as few of the file's own tags switched as can be
 func findTarget(f *file, base target, all []platform, known map[string]bool) (target, bool) {
 	own := tagsOf(f, known)
@@ -498,7 +498,7 @@ func findTarget(f *file, base target, all []platform, known map[string]bool) (ta
 	return target{}, false
 }
 
-// The builds that between them build every file of the tree, the base build first, each file given the first that builds it; and the
+// The builds that between them build every file of the tree, the base build first, each file given the first that builds it. And the
 // files no build builds
 func plan(files []*file, base target, all []platform, known map[string]bool) ([]target, []*file) {
 	targets := []target{base}
@@ -640,7 +640,7 @@ func (w *world) groups(files []*file) map[string][]*file {
 	return out
 }
 
-// Name of the package of a folder others import: its only package, or its only one but main; empty when there is no one such
+// Name of the package of a folder others import: its only package, or its only one but main. Empty when there is no one such
 func importable(groups map[string][]*file) string {
 	var names []string
 	for name := range groups {
@@ -708,7 +708,7 @@ func (w *world) resolve(importPath, from string) (string, string, error) {
 	return importPath, dir, err
 }
 
-// The package an import names, made the first time it is named; whether it was made now
+// The package an import names, made the first time it is named. Whether it was made now
 func (w *world) lookup(importPath, from string) (*node, bool) {
 	canonical, dir, err := w.resolve(importPath, from)
 	w.mu.Lock()
@@ -914,7 +914,7 @@ func (w *world) typeAll(nodes []*node) {
 	wg.Wait()
 }
 
-// Types one package, with its function bodies when it holds files to read, and reads them; a panic of the type checker is kept as the
+// Types one package, with its function bodies when it holds files to read, and reads them. A panic of the type checker is kept as the
 // package's error, so the packages after it are still typed and told why
 func (w *world) typeOne(n *node) {
 	defer func() {

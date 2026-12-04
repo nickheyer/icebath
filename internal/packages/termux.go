@@ -60,8 +60,8 @@ func (h *Packages) termuxCache() string {
 }
 
 // Mirrors of Termux's repository in the order they are asked: the one the phone's pkg uses, termux-tools' default, the origin, then the
-// mirror or the mirrors of the group the person chose with termux-change-repo, else of every group, the heaviest first; as pkg reads them,
-// dpkg's kept copies of a mirror file left out
+// mirror or the mirrors of the group the user chose with termux-change-repo, otherwise of every group, the heaviest first. As pkg reads
+// them, dpkg's kept copies of a mirror file left out
 func termuxMirrors() []string {
 	prefix := termuxPrefix()
 	var out []string
@@ -71,7 +71,7 @@ func termuxMirrors() []string {
 			out = append(out, mirror)
 		}
 	}
-	// pkg reads main.sources when it is there, else the first deb line of sources.list
+	// pkg reads main.sources when it is there, otherwise the first deb line of sources.list
 	for _, file := range []string{"etc/apt/sources.list.d/main.sources", "etc/apt/sources.list"} {
 		data, err := os.ReadFile(filepath.Join(prefix, filepath.FromSlash(file)))
 		if err != nil {
@@ -169,7 +169,7 @@ const termuxReleaseFile = "InRelease"
 
 // The repository for the target, read from the first mirror that serves a release the phone's keys check, that serves its architecture
 // and that apt would take now: not expired, not dated ahead of the clock, and not older than the release read before, which a mirror behind
-// the others or one serving an old release again can't move the phone back to; the release taken is kept for the next read
+// the others or one serving an old release again can't move the phone back to. The release taken is kept for the next read
 func (h *Packages) repository(target string, get func(rawURL string) ([]byte, error)) (*repository, error) {
 	arch, ok := bionicArches[target]
 	if !ok {
@@ -199,9 +199,9 @@ func (h *Packages) repository(target string, get func(rawURL string) ([]byte, er
 		switch {
 		case err != nil:
 		case !slices.Contains(release.Arches, arch):
-			err = fmt.Errorf("Its release serves no packages for %s.", arch)
+			err = fmt.Errorf("Its release has no packages for %s.", arch)
 		case before != nil && release.Date.Before(before.Date):
-			err = fmt.Errorf("Its release of %s is older than the one of %s this phone read before.", release.Date.UTC().Format(time.RFC1123),
+			err = fmt.Errorf("Its release from %s is older than the %s release this phone read before.", release.Date.UTC().Format(time.RFC1123),
 				before.Date.UTC().Format(time.RFC1123))
 		}
 		if err == nil {
@@ -221,7 +221,7 @@ func (h *Packages) repository(target string, get func(rawURL string) ([]byte, er
 }
 
 // Indexes of the repository read in this process, one for each file of the release by its path, with the SHA-256 of the file it was read
-// from: the file of a newer release takes the place of the older one's
+// from: the file of a newer release replaces the older one's
 var termuxRead = struct {
 	sync.Mutex
 	files map[string]termuxReading
@@ -254,12 +254,12 @@ func digestOf(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// An index file of the release by its path under dists/<suite>, compressed as served: kept by the hash the release gives it, else fetched
-// from the mirrors in order and checked by that hash, the copies of earlier releases removed
+// An index file of the release by its path under dists/<suite>, compressed as served: kept by the hash the release gives it, otherwise
+// fetched from the mirrors in order and checked by that hash, the copies of earlier releases removed
 func (r *repository) file(name string) ([]byte, string, error) {
 	want, ok := r.release.Files[name]
 	if !ok {
-		return nil, "", fmt.Errorf("Termux's release names no %s.", name)
+		return nil, "", fmt.Errorf("Termux's release does not list %s.", name)
 	}
 	base := filepath.Base(filepath.FromSlash(name))
 	kept := filepath.Join(r.cache, base+"."+want.SHA256)
@@ -325,7 +325,7 @@ func (r *repository) contents() (termux.Contents, error) {
 		defer z.Close()
 		contents, err := termux.ReadContents(z)
 		if err != nil {
-			return nil, fmt.Errorf("Termux's index of contents does not read: %w", err)
+			return nil, fmt.Errorf("Termux's contents index is unreadable: %w", err)
 		}
 		return contents, nil
 	})
@@ -480,10 +480,10 @@ type closure struct {
 }
 
 // Plans the closure of a Termux package's program on this phone from Termux's repository, under the context and through the environment
-// of the install; every archive read is fetched into the store's cache of downloads, where the install takes it from
+// of the install. Every archive read is fetched into the store's cache of downloads, where the install takes it from
 func (h *Packages) plan(ctx context.Context, env httpx.Env, p *Package, target string, s *store, scratch string, r Reporter) (*closure, error) {
 	r = reporter(r)
-	r.Status("Reading Termux's repository…")
+	r.Status("Reading Termux's repository...")
 	defer r.Status("")
 	repo, err := h.repository(target, func(rawURL string) ([]byte, error) { return termuxGet(ctx, env, rawURL) })
 	if err != nil {
@@ -501,7 +501,7 @@ func (h *Packages) plan(ctx context.Context, env httpx.Env, p *Package, target s
 		if err := paused(ctx); err != nil {
 			return termux.Files{}, err
 		}
-		r.Status("Reading what " + q.Name + " " + q.Version + " of Termux needs…")
+		r.Status("Reading what " + q.Name + " " + q.Version + " of Termux needs...")
 		fetched, err := s.fetch(ctx, env, Archives{{URL: termux.Pool(termux.Upstream, q.Filename), SHA256: q.SHA256}}, scratch, nil)
 		if err != nil {
 			return termux.Files{}, err
@@ -527,7 +527,7 @@ func (h *Packages) plan(ctx context.Context, env httpx.Env, p *Package, target s
 	return c, nil
 }
 
-// The remedy of installing Termux's own build by the line a person types, empty when there is none
+// The remedy of installing Termux's own build by the line a user types, empty when there is none
 func installInstead(line string) string {
 	if line == "" {
 		return ""
@@ -541,7 +541,7 @@ func (l *lockfile) planned(p *Package, target string) bool {
 	return !p.termux(target) || len(l.artifacts(p.Name, target)) > 0
 }
 
-// Pins this computer to a closure planned other than the pin in force, the person told how the program moves
+// Pins this computer to a closure planned other than the pin in force, the user told how the program moves
 func (h *Packages) repin(p *Package, l *lockfile, pinned string, had bool, c *closure, target string, r Reporter) error {
 	l.set(p.Name, c.version, map[string]Archives{target: c.archives})
 	if err := l.save(); err != nil {
@@ -556,7 +556,7 @@ func (h *Packages) repin(p *Package, l *lockfile, pinned string, had bool, c *cl
 		r.Line(fmt.Sprintf("%s takes the libraries Termux's repository serves now.", p.Name), ToneStep)
 	}
 	if wanted := c.plan.Wanted; len(wanted) > 0 {
-		r.Line(fmt.Sprintf("%s also needs %s of Termux, which this phone lacks. Install them in Termux with %s.", p.Name, strs.And(wanted),
+		r.Line(fmt.Sprintf("%s also needs %s from Termux, which this phone is missing. Install them in Termux with %s.", p.Name, strs.And(wanted),
 			termux.Install(wanted...)), ToneWarn)
 	}
 	return nil
@@ -584,7 +584,7 @@ type termuxRecord struct {
 
 // Readies the staged tree of a Termux package once every archive of its closure is in: each ELF file's library path rewritten to lead from
 // its own folder to the entry's lib folder, every library the plan takes from the phone's Termux linked into that folder, and the record
-// written; refused when the program itself was built with no library path
+// written. Refused when the program itself was built with no library path
 func stageTermux(b *Build, p *Package) error {
 	c := b.closure
 	if c == nil {
@@ -675,13 +675,13 @@ func readTermuxRecord(entry string) (termuxRecord, error) {
 		return record, err
 	}
 	if err := json.Unmarshal(data, &record); err != nil {
-		return record, fmt.Errorf("Its record %s does not read: %w", termuxRecordFile, err)
+		return record, fmt.Errorf("Its record %s is unreadable: %w", termuxRecordFile, err)
 	}
 	return record, nil
 }
 
 // Why an entry of a Termux package would not run, empty when it would: its program there, and every library each ELF file of it built for
-// the target's processor needs found in the entry's own lib folder, as a link there that still resolves, or among Android's; a file built
+// the target's processor needs found in the entry's own lib folder, as a link there that still resolves, or among Android's. A file built
 // for another processor is left aside, as the closure left it
 func termuxCheck(p *Package, entry, target string) string {
 	main := p.Termux.main(entry)
@@ -690,7 +690,7 @@ func termuxCheck(p *Package, entry, target string) string {
 		return fmt.Sprintf("%s is missing from %s", filepath.ToSlash(rel), entry)
 	}
 	if _, err := readTermuxRecord(entry); err != nil {
-		return "its record of the closure can't be read: " + strs.Full(err.Error())
+		return "its closure record can't be read: " + strs.Full(err.Error())
 	}
 	usr := filepath.Join(entry, filepath.FromSlash(termux.Root))
 	lib := filepath.Join(usr, "lib")
@@ -758,7 +758,7 @@ type Closure struct {
 	Taken []string
 	// Libraries linked from the phone's Termux, by the package of it owning each
 	Linked map[string]string
-	// Packages its Depends name that the phone's Termux lacks, as a person installs them
+	// Packages its Depends name that the phone's Termux lacks, as a user installs them
 	Wanted []string
 	// ELF files of it that find none of the libraries they need, being built with no library path
 	Stranded []string
@@ -768,7 +768,7 @@ type Closure struct {
 	Broken string
 }
 
-// Programs installed from Termux's repository on this phone, by name; none elsewhere
+// Programs installed from Termux's repository on this phone, by name. None elsewhere
 func (h *Packages) Closures() []Closure {
 	target := CurrentTarget()
 	if !OnAndroid(target) {
@@ -818,7 +818,7 @@ func (h *Packages) termuxInstalled() bool {
 }
 
 // What an update decides for a Termux package on this phone: the version Termux's repository serves, and the closure moved when an archive
-// pinned is no longer the index's, the pool having rebuilt that package, or when no closure is pinned; the repository is read through the
+// pinned is no longer the index's, the pool having rebuilt that package, or when no closure is pinned. The repository is read through the
 // index reads of the operation the settings are of
 func (h *Packages) resolveTermux(cfg *config.Config, p *Package, target string, locked *string, pinned Archives) (*decision, error) {
 	d := &decision{name: p.Name, locked: locked, style: termuxStyle}
@@ -848,8 +848,8 @@ func (h *Packages) resolveTermux(cfg *config.Config, p *Package, target string, 
 // Style of a decision on a Termux package, whose versions dpkg orders
 const termuxStyle = "termux"
 
-// The version of a Termux package a person pins on this phone: the one Termux's repository serves, given whole or as its upstream part, or
-// not given at all; the closure is planned by the install
+// The version of a Termux package a user pins on this phone: the one Termux's repository serves, given whole or as its upstream part, or
+// not given at all. The closure is planned by the install
 func (h *Packages) pinTermux(cfg *config.Config, p *Package, version, target string) (string, error) {
 	repo, err := h.repository(target, func(rawURL string) ([]byte, error) { return fetch(cfg, rawURL) })
 	if err != nil {
@@ -860,7 +860,7 @@ func (h *Packages) pinTermux(cfg *config.Config, p *Package, version, target str
 		return "", err
 	}
 	if version != "" && termux.Compare(program.Version, version) != 0 && termuxUpstream(program.Version) != version {
-		return "", fmt.Errorf("Termux's repository serves %s %s alone, and its pool keeps no other build, so this phone can pin no other version of it.",
+		return "", fmt.Errorf("Termux's repository only has %s %s, and its pool has no other build, so this phone can't pin another version.",
 			p.Termux.Package, program.Version)
 	}
 	return program.Version, nil

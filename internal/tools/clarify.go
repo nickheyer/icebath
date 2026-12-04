@@ -17,7 +17,7 @@ type Question struct {
 	// Stable within the set, the key of its answer
 	ID   string
 	Text string
-	// Choices to pick from as shown, the recommended one first; none for an open question, which takes typed text
+	// Choices to pick from as shown, the recommended one first. None for an open question, which takes typed text
 	Choices []string
 	// Whether any number of the choices may be picked
 	MultiSelect bool

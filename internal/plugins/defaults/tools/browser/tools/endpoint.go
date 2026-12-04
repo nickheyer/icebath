@@ -30,7 +30,7 @@ type liveOverrides struct {
 	generations map[string]int
 }
 
-// Endpoint a profile's browser tools are attached to: the one they drive, and the one a person is shown, which is the address as the
+// Endpoint a profile's browser tools are attached to: the one they drive, and the one a user is shown, which is the address as the
 // settings write it, ${NAME} and all, when it came from them
 type liveEndpoint struct {
 	used, shown string
@@ -42,7 +42,7 @@ func (l *liveOverrides) get(profile string) string {
 	return l.urls[profile].used
 }
 
-// Endpoint the profile is attached to as a person is shown it, empty when it is attached to none
+// Endpoint the profile is attached to as a user is shown it, empty when it is attached to none
 func (l *liveOverrides) shown(profile string) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -97,7 +97,7 @@ func (r *registrant) sayer(cfg *config.Config) func(string) string {
 	return func(text string) string { return r.said(cfg, text) }
 }
 
-// Host and port of an address: what follows its scheme up to its path, without the credentials before them; the address itself when it
+// Host and port of an address: what follows its scheme up to its path, without the credentials before them. The address itself when it
 // has no scheme
 func hostOf(address string) string {
 	_, rest, found := strings.Cut(address, "://")
@@ -188,7 +188,7 @@ func tcpOpen(host string, port int, timeout time.Duration) bool {
 	return true
 }
 
-// Whether the address of this machine exposes a DevTools endpoint that answers, asked never through a proxy; false for an address of
+// Whether the address of this machine exposes a DevTools endpoint that answers, asked never through a proxy. false for an address of
 // another machine
 func debugReady(ctx context.Context, raw string, timeout time.Duration) bool {
 	if !strings.Contains(raw, "://") {
@@ -234,7 +234,7 @@ func debugReady(ctx context.Context, raw string, timeout time.Duration) bool {
 	return false
 }
 
-// First loopback address on the port that speaks CDP, IPv4 first since a squatter on one can push Chrome onto the other; empty for none
+// First loopback address on the port that speaks CDP, IPv4 first since a squatter on one can push Chrome onto the other. Empty for none
 func discoverLocal(ctx context.Context, port int, timeout time.Duration) string {
 	for _, host := range []string{"127.0.0.1", "[::1]"} {
 		u := fmt.Sprintf("http://%s:%d", host, port)

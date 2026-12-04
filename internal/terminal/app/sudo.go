@@ -64,7 +64,7 @@ func listenSudo(kit *tui.Kit, service terminalv1connect.SudoServiceClient) tea.C
 	}
 }
 
-// Shows the form asking the sudo password over whatever is in front, once for an ask, and answers the ask with what is typed; leaving it
+// Shows the form asking the sudo password over whatever is in front, once for an ask, and answers the ask with what is typed. Leaving it
 // declines the ask
 func promptSudo(kit *tui.Kit, service terminalv1connect.SudoServiceClient, shown map[string]*cards.Hub, ask *terminalv1.SudoAsk) tea.Cmd {
 	id := ask.GetId()

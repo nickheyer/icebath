@@ -75,7 +75,7 @@ func (g *Gateway) lend(link *Link, profile string) *Link {
 	}
 	if !link.Config.Exists(profile) {
 		log.Warn().Str("app", link.Platform.Name).Str("profile", link.Profile()).Str("names", profile).
-			Msg("A rule has chats answered by a profile that is not there, so the profile of the account answers them")
+			Msg("A rule routes chats to a missing profile, so the account's own profile answers them")
 		return nil
 	}
 	link.mu.Lock()

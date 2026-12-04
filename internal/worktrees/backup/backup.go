@@ -15,6 +15,6 @@ func Register(host *backup.Backup) {
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "worktrees.json", Kind: backup.State, Title: "Worktrees"},
-		{Path: "archive/worktree-prune", Title: "Files of pruned worktrees"},
+		{Path: "archive/worktree-prune", Title: "Pruned worktree files"},
 	}
 }

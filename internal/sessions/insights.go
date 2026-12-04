@@ -23,7 +23,7 @@ func ListBare(ctx context.Context, store Store, filter *sessionsv1.Filter) ([]*s
 	return store.Bare(ctx, filter)
 }
 
-// One call of a tool among the messages a person sees of a session, with its arguments as the model wrote them
+// One call of a tool among the messages a user sees of a session, with its arguments as the model wrote them
 type Called struct {
 	Session, Tool, Arguments string
 	At                       time.Time
@@ -37,7 +37,7 @@ type insighting struct {
 }
 
 // Hands insights what the skills host knows of the skills of each profile: the tools that load and change one, and every skill with its
-// use; the skills are said to be unknown where it answers an error
+// use. The skills are said to be unknown where it answers an error
 func (s *Sessions) Skilling(skilled func(cfg *config.Config) (insights.Skills, error)) {
 	s.insight.skilled = skilled
 }
@@ -78,7 +78,7 @@ func (s *Sessions) Insights(ctx context.Context, store Store, cfg *config.Config
 		in.Skills, in.Known = known.Known, err == nil
 	}
 	// What a session took of each model is read for every session of the stretch, so each place it may be filtered to says what its own
-	// sessions took; the rest of the sessions counted alone
+	// sessions took. The rest of the sessions counted alone
 	if rows, err := store.Usages(ctx, every); err == nil {
 		in.Rows = rows
 	}
@@ -107,7 +107,7 @@ func (s *Sessions) Insights(ctx context.Context, store Store, cfg *config.Config
 	return report, nil
 }
 
-// Name of the place a person names by its name or by what it is called, such as telegram for Telegram, in any case; the word itself for a
+// Name of the place a user names by its name or by what it is called, such as telegram for Telegram, in any case. The word itself for a
 // place of no such name, as a session's source may be one no place lists
 func (s *Sessions) placeOf(word string) string {
 	word = strings.TrimSpace(word)
@@ -137,8 +137,8 @@ func recordOf(session *sessionsv1.Session) insights.Session {
 	return record
 }
 
-// What insights read of the messages of the sessions counted: the calls of each tool, of the newest sessions; the calls of the skill tools
-// and the messages by who wrote them, of every session; and of how many sessions each
+// What insights read of the messages of the sessions counted: the calls of each tool, of the newest sessions. The calls of the skill tools
+// and the messages by who wrote them, of every session. And of how many sessions each
 type heard struct {
 	tools     map[string]int64
 	toolsRead int
@@ -147,7 +147,7 @@ type heard struct {
 	callsRead int
 }
 
-// Reads what the sessions of the ids hold that insights count, the calls of the tools of the names among it; what the store could not count
+// Reads what the sessions of the ids hold that insights count, the calls of the tools of the names among it. What the store could not count
 // is left empty
 func listen(ctx context.Context, store Store, ids, names []string) heard {
 	newest := ids[:min(insightTools, len(ids))]

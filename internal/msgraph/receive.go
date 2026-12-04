@@ -19,7 +19,7 @@ import (
 	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
 )
 
-// How long the signing keys of Microsoft are used before they are fetched again; Microsoft turns them over daily
+// How long the signing keys of Microsoft are used before they are fetched again. Microsoft turns them over daily
 const keysFresh = 12 * time.Hour
 
 // Longest the receiver waits for the signing keys of Microsoft, so a batch is still answered within Graph's three seconds
@@ -84,11 +84,11 @@ func Sources(cfg *config.Config) ([]netip.Prefix, []string) {
 }
 
 // Why notifications of the profile are refused whoever sends them, as alpha refused to listen: the server answers other computers and
-// no source is allowed; empty when they are taken
+// no source is allowed. Empty when they are taken
 func (g *Graph) Closed(cfg *config.Config) string {
 	if sources, _ := Sources(cfg); len(sources) == 0 && exposed(cfg) {
-		return "The server answers other computers itself and Allowed sources under Microsoft Graph names none, so notifications are " +
-			"refused. Name the networks Microsoft posts from there, or have the server answer this computer alone behind a tunnel or a " +
+		return "The server is reachable from other computers and Allowed sources under Microsoft Graph is empty, so notifications are " +
+			"refused. Add Microsoft's networks to Allowed sources, or make the server listen only on this computer behind a tunnel or a " +
 			"proxy that adds HTTPS."
 	}
 	return ""
@@ -123,8 +123,8 @@ func (g *Graph) Health(cfg *config.Config, r *http.Request) (int, map[string]any
 		"subscriptions": len(g.Kept(cfg, ""))}
 }
 
-// The signing keys of Microsoft's identity platform, those fetched in the last hours, else fetched now within two seconds; those fetched
-// before when Microsoft does not answer now
+// The signing keys of Microsoft's identity platform, those fetched in the last hours, otherwise fetched now within two seconds. Those
+// fetched before when Microsoft does not answer now
 func (g *Graph) signingKeys(ctx context.Context, cfg *config.Config) (graph.Keys, error) {
 	g.mu.Lock()
 	keys, at := g.keys, g.keysAt
@@ -166,7 +166,7 @@ func fetchKeys(ctx context.Context, cfg *config.Config) (graph.Keys, error) {
 }
 
 // The changes whose resource data can be read, decrypted: those of a batch whose validation tokens all prove Microsoft sent it, each
-// decrypted with the certificate it names; how many could not be
+// decrypted with the certificate it names. How many could not be
 func (g *Graph) open(ctx context.Context, cfg *config.Config, state *State, received graph.Received) ([]graph.Notification, int) {
 	var plain, rich []graph.Notification
 	for _, n := range received.Changes {
@@ -191,13 +191,13 @@ func (g *Graph) open(ctx context.Context, cfg *config.Config, state *State, rece
 			if err != nil {
 				proven = false
 				log.Warn().Err(err).Str("profile", cfg.Profile()).
-					Msg("The signing keys of Microsoft could not be read, so rich Graph notifications are left aside")
+					Msg("Microsoft's signing keys could not be read, so rich Graph notifications are skipped")
 				break
 			}
 			if _, err := graph.CheckToken(token, keys, []string{creds.Client}, tenants, time.Now()); err != nil {
 				proven = false
 				log.Warn().Err(err).Str("profile", cfg.Profile()).
-					Msg("A validation token of a Graph batch failed its check, so the resource data of the batch is left aside")
+					Msg("A Graph batch validation token failed its check, so the batch's resource data is skipped")
 				break
 			}
 		}
@@ -223,7 +223,7 @@ func (g *Graph) open(ctx context.Context, cfg *config.Config, state *State, rece
 		if err != nil {
 			failed++
 			log.Warn().Err(err).Str("profile", cfg.Profile()).Str("subscription", n.Subscription).
-				Msg("The resource data of a Graph notification was left aside")
+				Msg("A Graph notification's resource data was skipped")
 			continue
 		}
 		plain = append(plain, n)
@@ -261,9 +261,9 @@ func (g *Graph) hand(ctx context.Context, cfg *config.Config, state *State, noti
 	return nil
 }
 
-// Answers what Graph made of the profile's address: its check of the address with the token, else a batch of notifications, each checked
-// against the secret of its subscription and taken once, its resource data decrypted, and handed to the feature its subscription is for.
-// News of the subscriptions is acted on after the answer: one to be signed in again is renewed, one removed made again, and missed
+// Answers what Graph made of the profile's address: its check of the address with the token, otherwise a batch of notifications, each
+// checked against the secret of its subscription and taken once, its resource data decrypted, and handed to the feature its subscription is
+// for. News of the subscriptions is acted on after the answer: one to be signed in again is renewed, one removed made again, and missed
 // notifications noted
 func (g *Graph) Serve(w http.ResponseWriter, r *http.Request, cfg *config.Config) {
 	if !g.allowed(cfg, r) {
@@ -272,7 +272,7 @@ func (g *Graph) Serve(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	}
 	state, err := load(cfg)
 	if err != nil {
-		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("The subscriptions of Microsoft Graph could not be read for a notification")
+		log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("The Microsoft Graph subscriptions could not be read for a notification")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}

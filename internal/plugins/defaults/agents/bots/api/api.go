@@ -49,7 +49,7 @@ var statuses = map[string]int{relay.CodeNoBot: http.StatusNotFound, relay.CodeNo
 	relay.CodeClosed: http.StatusServiceUnavailable, relay.CodeBusy: http.StatusServiceUnavailable}
 
 // Runs a handler of the routes of the bots as the profile the request names, and answers what it was refused for in plain words and with
-// the word of its kind, as programs and other icebaths read them; anything else it failed for is answered as every route of the API
+// the word of its kind, as programs and other icebaths read them. Anything else it failed for is answered as every route of the API
 // answers it
 func (s served) answer(handle func(w http.ResponseWriter, r *http.Request, from server.From) error) api.Handler {
 	return func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
@@ -75,7 +75,7 @@ func seconds(query url.Values, name string) (time.Duration, error) {
 	}
 	n, err := strconv.Atoi(text)
 	if err != nil || n < 0 {
-		return 0, invalid("The %s of the request is no whole number of seconds. Send it as one, such as %s=30.", name, name)
+		return 0, invalid("The request's %s is not a whole number in seconds. Send a value such as %s=30.", name, name)
 	}
 	return time.Duration(min(n, mostWait)) * time.Second, nil
 }
@@ -98,7 +98,7 @@ func (s served) listing(w http.ResponseWriter, r *http.Request, from server.From
 	if text := strings.TrimSpace(query.Get("limit")); text != "" {
 		n, err := strconv.Atoi(text)
 		if err != nil || n < 0 {
-			return invalid("The limit of the request is no whole number. Send it as one, such as limit=50.")
+			return invalid("The request's limit is not a whole number. Send a value such as limit=50.")
 		}
 		limit = n
 	}
@@ -106,7 +106,7 @@ func (s served) listing(w http.ResponseWriter, r *http.Request, from server.From
 	if text := strings.TrimSpace(query.Get("before")); text != "" {
 		at, err := strconv.ParseFloat(text, 64)
 		if err != nil {
-			return invalid("The before of the request is no time in seconds since 1970. Send the created_at of the last message read.")
+			return invalid("The request's before value is not a Unix time in seconds. Send the created_at from the last message you read.")
 		}
 		before = time.UnixMilli(int64(at * 1000))
 	}
@@ -162,7 +162,7 @@ func (s served) stopping(w http.ResponseWriter, r *http.Request, from server.Fro
 	return nil
 }
 
-// Sends the bot the message: as the bot of another icebath that names itself in from, or as the person of the profile of the key; under
+// Sends the bot the message: as the bot of another icebath that names itself in from, or as the user of the profile of the key; under
 // the id the request gives, one made when it gives none, waiting for its end as long as it asks, a minute at most. Answered with how the
 // message stands, 201 when it is new and 200 when the id was sent before
 func (s served) sending(w http.ResponseWriter, r *http.Request, from server.From) error {
@@ -199,7 +199,7 @@ func (s served) settling(w http.ResponseWriter, r *http.Request, from server.Fro
 		return err
 	}
 	if body.ID != r.PathValue("id") {
-		return invalid("The id in the body of the request is not the one of its address.")
+		return invalid("The id in the request body does not match the id in its URL.")
 	}
 	d, err := s.verbs.Unsent(r.Context(), from, r.PathValue("bot"), body)
 	if err != nil {

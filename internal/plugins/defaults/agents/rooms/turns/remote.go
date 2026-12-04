@@ -40,15 +40,15 @@ const (
 )
 
 // Seats the member of another icebath in the room again: the peer whose address is the member's, of the profile that seated it first,
-// else of any profile of this computer, is asked for a new grant of the seat for the room as it is hosted now. The link as kept
+// otherwise of any profile of this computer, is asked for a new grant of the seat for the room as it is hosted now. The link as kept
 func (r *Runtime) relink(ctx context.Context, found room.Room, member room.Member) (room.Link, error) {
 	if r.peers == nil || member.Peer == nil {
-		return room.Link{}, errors.New("No peer of this icebath reaches the member, so it can't be seated.")
+		return room.Link{}, errors.New("None of this icebath's peers can reach the member, so it can't be seated.")
 	}
 	address, _, _ := strings.Cut(member.Peer.URL, "/p/")
 	if address == "" {
 		return room.Link{}, fmt.Errorf("Where %s answers from is not known here. Seat it again: add its icebath as a peer, then make the room "+
-			"anew with it.", member.Answers())
+			"again with it.", member.Answers())
 	}
 	located := r.peers.Find(address)
 	// The profile that seated the member and the peer it seated it through go first
@@ -96,13 +96,13 @@ func (r *Runtime) relink(ctx context.Context, found room.Room, member room.Membe
 		return kept, nil
 	}
 	if len(failures) == 0 {
-		return room.Link{}, fmt.Errorf("No profile of this computer has a peer at %s, where %s answers from. Add it as a peer with its key, "+
+		return room.Link{}, fmt.Errorf("No local profile has a peer at %s, where %s answers from. Add it as a peer with its key, "+
 			"and the member is seated again.", address, member.Answers())
 	}
 	return room.Link{}, errors.New(strings.Join(failures, " "))
 }
 
-// Environment the requests to the icebath of a member are made in: that of the profile that seated it, else of the profile in use
+// Environment the requests to the icebath of a member are made in: that of the profile that seated it, otherwise of the profile in use
 func (r *Runtime) env(member room.Member) *config.Config {
 	if member.Peer != nil && member.Peer.Via != "" && r.config.Exists(member.Peer.Via) {
 		return r.config.In(member.Peer.Via)
@@ -198,7 +198,7 @@ func (r *Runtime) dispatch(ctx context.Context, found room.Room, member room.Mem
 		Instructions: policy.Instructions(found, member), Catalog: catalog.Digest, Policy: catalog.Policy.Digest}
 	var data [][]byte
 	if len(task.Work.Files) > 0 && !catalog.Files {
-		return link.Dispatch{}, nil, fmt.Errorf("The icebath of %s takes no files, and the reply is handed %s.", member.Answers(),
+		return link.Dispatch{}, nil, fmt.Errorf("The icebath for %s does not accept files, and the reply has %s.", member.Answers(),
 			strs.Count(len(task.Work.Files), "file"))
 	}
 	for _, bound := range task.Work.Files {
@@ -279,7 +279,7 @@ func (w *worker) remote(ctx context.Context, a *attempt) {
 		Authority: a.found.Authority, Epoch: a.found.Epoch, Installation: a.member.Peer.Installation, Profile: a.member.Peer.Profile,
 		Run: admitted.Run})
 	if err != nil && !w.fenced(err) {
-		r.troubled(ctx, err, "The receipt of a reply of a member of another icebath could not be kept")
+		r.troubled(ctx, err, "A remote member's reply receipt could not be saved")
 	}
 	if receipt.Run == "" {
 		receipt.Run = admitted.Run
@@ -293,7 +293,7 @@ func (w *worker) remote(ctx context.Context, a *attempt) {
 }
 
 // Ends a try whose reply could not be asked for: back in the queue after a wait that doubles when the other icebath could not be
-// reached or the file of the rooms was busy, and for a member seated again; else put off with why
+// reached or the file of the rooms was busy, and for a member seated again. Else put off with why
 func (w *worker) unsent(ctx context.Context, a *attempt, cause error) {
 	r := w.runtime
 	defer a.finish()
@@ -304,16 +304,16 @@ func (w *worker) unsent(ctx context.Context, a *attempt, cause error) {
 			return err
 		}) {
 			log.Info().Str("room", a.found.ID).Str("member", a.member.ID).Err(cause).
-				Msg("A reply of a member of another icebath waits for its icebath to be reached")
+				Msg("A remote member's reply is waiting for its icebath to be reachable")
 		}
 		return
 	}
-	why := strs.Fit(strs.Full(cause.Error()), maxReason, "…")
+	why := strs.Fit(strs.Full(cause.Error()), maxReason, "...")
 	if w.land(ctx, func() error {
 		_, err := r.store.DeferRunning(ctx, a.try, why)
 		return err
 	}) {
-		log.Warn().Str("room", a.found.ID).Str("member", a.member.ID).Err(cause).Msg("A reply of a member of another icebath could not be asked for")
+		log.Warn().Str("room", a.found.ID).Str("member", a.member.ID).Err(cause).Msg("A remote member's reply could not be requested")
 	}
 }
 
@@ -352,9 +352,9 @@ func (w *worker) trace(ctx context.Context, a *attempt, seat link.Seat, run stri
 		if err != nil {
 			r.failedAt(ctx, a.found.ID, a.member.ID, err)
 			if link.Reauthorize(err) {
-				// The seat is no longer the room's: what the run came to can't be read, so the reply waits for the person
-				w.settleRemote(ctx, a, link.Standing{Run: run, Status: room.GuestFailed, Error: "The icebath of the member no longer takes " +
-					"the seat, so how its reply ended can't be read."}, seat)
+				// The seat is no longer the room's: what the run came to can't be read, so the reply waits for the user
+				w.settleRemote(ctx, a, link.Standing{Run: run, Status: room.GuestFailed, Error: "The member's icebath no longer accepts " +
+					"the seat, so its reply's outcome can't be read."}, seat)
 				return
 			}
 			time.Sleep(wait)
@@ -408,7 +408,7 @@ func (w *worker) relay(ctx context.Context, a *attempt, seat link.Seat, run stri
 		}
 		if err := seat.Approve(ctx, run, ask.Request, ask.Choice); err != nil && !errors.Is(err, room.ErrNoAsk) {
 			if failure, ok := errors.AsType[*peers.Failure](err); !ok || failure.Status != 404 {
-				r.troubled(ctx, err, "An answer to an approval could not be taken to the icebath of the member")
+				r.troubled(ctx, err, "An approval answer could not be sent to the member's icebath")
 				return
 			}
 		}
@@ -419,8 +419,8 @@ func (w *worker) relay(ctx context.Context, a *attempt, seat link.Seat, run stri
 }
 
 // What a run at the icebath of a member came to for its task: cut off by what is no doing of the reply, such as that icebath stopping or
-// going away before the run ended, waits its turn again; stopped there by other means, failed or past its time has failed; completed is settled with its text and the
-// files it shared pulled into the room for the event its reply is written under
+// going away before the run ended, waits its turn again. Stopped there by other means, failed or past its time has failed. Completed is
+// settled with its text and the files it shared pulled into the room for the event its reply is written under
 func (r *Runtime) judgeRemote(ctx context.Context, found room.Room, member room.Member, task room.Task, standing link.Standing,
 	seat link.Seat) (verdict, error) {
 	cut := standing.Halt == runner.HaltShutdown || standing.Halt == runner.HaltProfile || standing.Halt == runner.HaltSession ||
@@ -431,7 +431,7 @@ func (r *Runtime) judgeRemote(ctx context.Context, found room.Room, member room.
 	case cut:
 		return verdict{again: true}, nil
 	case standing.Status == room.GuestCancelled:
-		return failure(strs.Filled(standing.Error, "The reply was stopped at the icebath of the member."), "", 0), nil
+		return failure(strs.Filled(standing.Error, "The reply was stopped on the member's icebath."), "", 0), nil
 	case standing.Status == room.GuestFailed:
 		return failure(standing.Error, standing.Cause, 0), nil
 	}
@@ -447,7 +447,7 @@ func (r *Runtime) judgeRemote(ctx context.Context, found room.Room, member room.
 }
 
 // The text of a reply of a member of another icebath and the files it shared, pulled from there into the room and committed to the event
-// its reply is written under; a file the room can't keep is named in a note of the text that says why
+// its reply is written under. A file the room can't keep is named in a note of the text that says why
 func (r *Runtime) pulled(ctx context.Context, found room.Room, member room.Member, task room.Task, standing link.Standing,
 	seat link.Seat) (string, []room.File, error) {
 	text, notes := standing.Output, []string{}
@@ -484,7 +484,7 @@ func (r *Runtime) pulled(ctx context.Context, found room.Room, member room.Membe
 		committed, err := r.store.Commit(ctx, room.Commit{Room: found.ID, Event: policy.ReplyID(task), Files: kept, Shown: true})
 		switch {
 		case errors.Is(err, room.ErrFile):
-			notes = append(notes, "[The files of the reply were not shared. "+err.Error()+"]")
+			notes = append(notes, "[The reply's files were not shared. "+err.Error()+"]")
 		case err != nil:
 			return "", nil, err
 		default:
@@ -545,17 +545,17 @@ func (w *worker) settleRemote(ctx context.Context, a *attempt, standing link.Sta
 		}
 		if errors.Is(err, room.ErrInvalid) && ruled.outcome == room.Settled {
 			ruled = failure(strs.Full(err.Error()), "", 0)
-			return errors.New("The reply could not be kept as it came, so it is kept as failed.")
+			return errors.New("The reply could not be stored, so it is recorded as failed.")
 		}
 		return err
 	})
 	if landed {
 		log.Info().Str("room", a.found.ID).Str("member", a.member.ID).Str("task", a.task.Task).Int64("try", a.try.Generation).
-			Str("run", standing.Run).Str("came", how).Msg("A reply of a member of another icebath ended")
+			Str("run", standing.Run).Str("came", how).Msg("A remote member's reply finished")
 	}
 }
 
-// How the run of a try of a member of another icebath stands there, by its receipt or, without one, by the try; false when its icebath
+// How the run of a try of a member of another icebath stands there, by its receipt or, without one, by the try. false when its icebath
 // took no run of the try
 func (r *Runtime) standing(ctx context.Context, found room.Room, member room.Member, task room.Task) (link.Seat, link.Standing, bool,
 	error) {
@@ -597,13 +597,13 @@ func (r *Runtime) interruptRemote(found room.Room, member room.Member, task room
 			return
 		}
 		if _, err := seat.Stop(ctx, receipt.Run, why); err != nil {
-			log.Debug().Str("room", found.ID).Str("member", member.ID).Err(err).Msg("A reply of a member of another icebath could not be asked to stop")
+			log.Debug().Str("room", found.ID).Str("member", member.ID).Err(err).Msg("A remote member's reply could not be asked to stop")
 		}
 	}()
 }
 
 // Finishes a stop asked of a try of a member of another icebath: its run there asked to stop and, once it ended, the try cancelled, or
-// settled all the same when it ended by itself first. A run still going leaves the room blocked; whether the try was moved
+// settled all the same when it ended by itself first. A run still going leaves the room blocked. Whether the try was moved
 func (w *worker) stopRemote(ctx context.Context, found room.Room, member room.Member, task room.Task) bool {
 	r := w.runtime
 	seat, standing, took, err := r.standing(ctx, found, member, task)
@@ -647,7 +647,7 @@ func (w *worker) stopRemote(ctx context.Context, found room.Room, member room.Me
 }
 
 // Looks for a lost try of a member of another icebath where it ran: one whose run still goes on there is taken up again and followed from
-// here; one whose run ended is ended by what it came to; one its icebath took no run of waits its turn again once the grace is over.
+// here. One whose run ended is ended by what it came to. One its icebath took no run of waits its turn again once the grace is over.
 // Whether the try was moved
 func (w *worker) findRemote(ctx context.Context, found room.Room, member room.Member, task room.Task) bool {
 	r := w.runtime
@@ -674,7 +674,7 @@ func (w *worker) findRemote(ctx context.Context, found room.Room, member room.Me
 		try, err := r.store.Adopt(ctx, task.Identity, w.lease, task.Generation, task.Cancels)
 		if err != nil {
 			if !w.fenced(err) && !moved(err) {
-				r.troubled(ctx, err, "A reply of a member of another icebath that goes on there could not be taken up again")
+				r.troubled(ctx, err, "A remote member's running reply could not be followed again")
 				w.blocked = true
 			}
 			return false
@@ -686,7 +686,7 @@ func (w *worker) findRemote(ctx context.Context, found room.Room, member room.Me
 		r.enter(a)
 		defer r.forget(a)
 		log.Info().Str("room", found.ID).Str("member", member.ID).Str("task", task.Task).Str("run", standing.Run).
-			Msg("A reply of a member of another icebath that goes on there is followed again")
+			Msg("A remote member's running reply is followed again")
 		w.trace(ctx, a, seat, standing.Run)
 		return true
 	}
@@ -745,7 +745,7 @@ func (r *Runtime) Unseat(ctx context.Context, found room.Room) {
 		seat := link.Seat{URL: kept.URL, Grant: kept.Grant, Env: r.env(member).Getenv}
 		if err := seat.Revoke(ctx); err != nil {
 			log.Info().Str("room", found.ID).Str("member", member.ID).Err(err).
-				Msg("The grant of a member of another icebath could not be revoked, so it runs out by itself")
+				Msg("A remote member's grant could not be revoked, so it expires on its own")
 		}
 	}
 }

@@ -55,7 +55,7 @@ func Low(free, total int64) bool {
 	return total > 0 && (free < 2<<30 || free*100/total < 10 && free < 20<<30)
 }
 
-// Where automatic pruning stands: on or off, and whether the person chose that or it is the default
+// Where automatic pruning stands: on or off, and whether the user chose that or it is the default
 func AutoPruneState(cfg *config.Config) (bool, string) {
 	_, setting, _ := cfg.Setting(sessionsconfig.AutoPrune)
 	source := "default"
@@ -102,7 +102,7 @@ func Advice(ctx context.Context, store Store, cfg *config.Config, prefix string)
 	lines := []string{
 		fmt.Sprintf("The disk is low on space, with %s free of %s. Your saved sessions in %s take %s.", strs.Size(float64(free)),
 			strs.Size(float64(total)), filepath.Base(stats.GetPath()), strs.Size(float64(stats.GetBytes()))),
-		fmt.Sprintf("Delete old sessions, an option of Session storage, is off. Turned on, it deletes the sessions unused for more than %s "+
+		fmt.Sprintf("Delete old sessions, under Session storage, is off. When on, it deletes sessions unused for more than %s "+
 			"each time the server starts, and keeps pinned and open ones.", keep),
 	}
 	cutoff := timestamppb.New(time.Now().Add(-retention))
@@ -130,7 +130,7 @@ func Advice(ctx context.Context, store Store, cfg *config.Config, prefix string)
 			lines = append(lines, fmt.Sprintf("Deleting old sessions would free only about %s, from %s, which will not fix this disk on its own.",
 				strs.Size(float64(reclaim)), strs.Count(count, "session")))
 		default:
-			lines = append(lines, fmt.Sprintf("Deleting old sessions would free about %s, from %s of your %s.", strs.Size(float64(reclaim)), strs.Number(float64(count)),
+			lines = append(lines, fmt.Sprintf("Deleting old sessions would free about %s, from %s out of %s.", strs.Size(float64(reclaim)), strs.Number(float64(count)),
 				strs.Count(int(stats.GetSessions()), "session")))
 		}
 		if count > 0 {

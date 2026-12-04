@@ -15,14 +15,14 @@ type Bot struct {
 	Name, Title string
 	// Its role and its lasting rules
 	Instructions string
-	// What it remembers of the work, and what it knows of the person, one fact each
+	// What it remembers of the work, and what it knows of the user, one fact each
 	Memories, Facts []string
 	Skills          []BotSkill
 	Routines        []Routine
 	Apps            []App
 	// MCP servers it was set up with in full
 	Servers []Server
-	// Where it was read, as a person reads it
+	// Where it was read, as a user reads it
 	From string
 }
 
@@ -34,7 +34,7 @@ type BotSkill struct {
 // Work a bot runs on a schedule or on an event
 type Routine struct {
 	Name, Instruction string
-	// A cron expression, every 30m or a time a scheduled job takes; empty for one an event starts
+	// A cron expression, every 30m or a time a scheduled job takes. Empty for one an event starts
 	Schedule string
 	// What starts it when no schedule does, and its details, such as the channel it listens to
 	Trigger, Details string
@@ -70,13 +70,13 @@ func BotOptions(product string) []Option {
 		{ID: BotRoutines, Title: "Routines", About: "Scheduled routines as scheduled jobs, the others kept as notes"},
 		{ID: BotRun, Title: "Run routines now", About: "Without it they wait, paused, until you turn them off in " + product,
 			Off: true},
-		{ID: BotApps, Title: "Connected apps", About: "Apps with a remote MCP address, as MCP servers"},
+		{ID: BotApps, Title: "Connected apps", About: "Apps with a remote MCP address, imported as MCP servers"},
 	}
 }
 
 // Things a program of bots holds: each bot's identity, memory, facts, skills, routines and apps, the bot its part. With one bot, its role
-// becomes who the agent is; with several, notes each named for its bot. Event routines are kept as notes to set up again, apps without a
-// remote MCP address are left for the person to connect
+// becomes who the agent is. With several, notes each named for its bot. Event routines are kept as notes to set up again, apps without a
+// remote MCP address are left for the user to connect
 func BotThings(product, category string, bots []Bot, ask Ask) Setup {
 	var setup Setup
 	single := len(bots) == 1 || len(ask.Parts) == 1
@@ -103,7 +103,7 @@ func BotThings(product, category string, bots []Bot, ask Ask) Setup {
 				for _, entry := range Entries(text) {
 					entries = append(entries, product+" "+name+": "+entry)
 				}
-				setup.Things = append(setup.Things, thing("memory", "role", "Role of "+name, BotIdentity, Memory{Entries: entries}))
+				setup.Things = append(setup.Things, thing("memory", "role", name+" role", BotIdentity, Memory{Entries: entries}))
 			}
 		}
 		if len(bot.Memories) > 0 {
@@ -153,7 +153,7 @@ func BotThings(product, category string, bots []Bot, ask Ask) Setup {
 				if _, err := time.LoadLocation(routine.Zone); err == nil {
 					job.Zone = routine.Zone
 				} else {
-					setup.Notes = append(setup.Notes, "The routine "+label+" of "+name+" names the time zone "+routine.Zone+
+					setup.Notes = append(setup.Notes, "The "+name+" routine "+label+" uses the time zone "+routine.Zone+
 						", which this computer does not know, so it runs in the profile's time zone.")
 				}
 			}
@@ -166,7 +166,7 @@ func BotThings(product, category string, bots []Bot, ask Ask) Setup {
 				From: bot.From + ", " + name, Option: BotRoutines, Part: name, Value: job})
 		}
 		if len(events) > 0 {
-			setup.Things = append(setup.Things, thing("file", "events", "Routines of "+name+" that run on an event", BotRoutines,
+			setup.Things = append(setup.Things, thing("file", "events", name+" routines that run on an event", BotRoutines,
 				File{Name: Slug(name, "bot") + "-event-routines.md", Data: []byte(eventNotes(product, name, events))}))
 		}
 		var others []string
@@ -180,7 +180,7 @@ func BotThings(product, category string, bots []Bot, ask Ask) Setup {
 			}
 		}
 		if len(others) > 0 {
-			setup.Left = append(setup.Left, "Apps "+name+" was connected to, which you connect in icebath yourself, their sign-ins staying in "+
+			setup.Left = append(setup.Left, "Connect these "+name+" apps in icebath yourself. Their sign-ins stay in "+
 				product+": "+strs.And(others)+".")
 		}
 		for _, server := range bot.Servers {
@@ -197,7 +197,7 @@ func BotThings(product, category string, bots []Bot, ask Ask) Setup {
 
 // SKILL.md of a skill a bot carries as text: its name and description in the front matter, its text after a heading
 func skillText(product, name string, skill BotSkill) string {
-	return SkillText(name, skill.Name, strs.Filled(skill.Description, "Skill of "+product+": "+skill.Name), skill.Instructions)
+	return SkillText(name, skill.Name, strs.Filled(skill.Description, product+" skill: "+skill.Name), skill.Instructions)
 }
 
 // Text of a SKILL.md: its name and its description, on one line of at most 300 characters, as front matter, then its body, under a
@@ -211,7 +211,7 @@ func SkillText(name, title, description, body string) string {
 	return "---\nname: " + name + "\ndescription: " + string(quoted) + "\n---\n\n" + body + "\n"
 }
 
-// Notes of the routines of a bot an event starts, in full, for the person to set them up again here
+// Notes of the routines of a bot an event starts, in full, for the user to set them up again here
 func eventNotes(product, bot string, routines []Routine) string {
 	lines := []string{"# " + bot + ": " + product + " routines that run on an event", "",
 		"These start on something happening rather than on a schedule, so they did not become scheduled jobs. Set each up again in icebath, " +

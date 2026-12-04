@@ -60,7 +60,7 @@ func ImageLimit(message string) int {
 	return shrinkDimension
 }
 
-// Messages with their pictures shrunk under the size and longest side a provider takes, and whether any changed; false as well when a
+// Messages with their pictures shrunk under the size and longest side a provider takes, and whether any changed. false as well when a
 // picture over the limits could not be shrunk, so sending them again would be refused again
 func ShrinkImages(messages []*sessionsv1.Message, longest int) ([]*sessionsv1.Message, bool) {
 	out := make([]*sessionsv1.Message, len(messages))
@@ -96,7 +96,7 @@ func ShrinkImages(messages []*sessionsv1.Message, longest int) ([]*sessionsv1.Me
 	}
 	if stuck > 0 {
 		log.Warn().Int("parts", stuck).Float64("megabytes", limit).Msg("image-shrink recovery: oversized image part(s) could not be " +
-			"shrunk under the limit — not retrying (would re-send rejected payload)")
+			"shrunk under the limit, not retrying (would re-send rejected payload)")
 		return messages, false
 	}
 	return out, changed > 0

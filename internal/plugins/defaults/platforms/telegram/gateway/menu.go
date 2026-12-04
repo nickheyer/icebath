@@ -79,16 +79,16 @@ func (b *bot) listed(commands []gateway.Command) ([]listing, map[string]string) 
 			continue
 		}
 		spelled[name] = command.Name
-		about := strs.Fit(strs.Line(dashes.Replace(strs.Filled(command.Help, command.Usage, "/"+command.Name))), commandAbout, "…")
+		about := strs.Fit(strs.Line(dashes.Replace(strs.Filled(command.Help, command.Usage, "/"+command.Name))), commandAbout, "...")
 		out = append(out, listing{Command: name, Description: about})
 	}
 	slices.SortStableFunc(out, func(x, y listing) int { return cmp.Compare(rank(x.Command), rank(y.Command)) })
 	return out[:min(len(out), cfg.GetInt(telegramconfig.MenuSize))], spelled
 }
 
-// Lists the commands a person may run in the menu of the bot under the slash, in every chat, in chats of one person and in groups. A
+// Lists the commands a user may run in the menu of the bot under the slash, in every chat, in chats of one person and in groups. A
 // forum, whose topics show none of the menu of groups, has the menu set for it alone the next time something is written there. Every
-// command, those the menu leaves out among them, is kept for what a person types after the bot's handle
+// command, those the menu leaves out among them, is kept for what a user types after the bot's handle
 func (b *bot) Menu(ctx context.Context, commands []gateway.Command) error {
 	menu, spelled := b.listed(commands)
 	b.mu.Lock()
@@ -140,7 +140,7 @@ func (b *bot) unspelled(text string) string {
 	return strings.TrimSpace("/" + original + " " + rest)
 }
 
-// Answers what a person typed after the bot's handle, in any chat, with the commands they may pick, a page at a time from where Telegram
+// Answers what a user typed after the bot's handle, in any chat, with the commands they may pick, a page at a time from where Telegram
 // asks: those whose name starts with the first word typed, then those whose name holds it, then those whose description does, and every
 // command for no word. Picking one sends the command with what was typed after the first word. Someone the profile does not let in is
 // answered with nothing
@@ -152,11 +152,11 @@ func (b *bot) inline(id string, from *user, query, offset string) {
 	}
 	params := map[string]any{"inline_query_id": id, "results": results, "cache_time": inlineKept, "is_personal": true, "next_offset": next}
 	if err := b.call(b.link.Context(), "answerInlineQuery", params, nil); err != nil {
-		b.link.Log().Debug().Err(err).Msg("Telegram did not take the commands offered for what a person typed")
+		b.link.Log().Debug().Err(err).Msg("Telegram did not take the commands offered for what a user typed")
 	}
 }
 
-// The commands that fit what a person typed, one page of them from the offset as inline answers, and the offset of the next page, empty
+// The commands that fit what a user typed, one page of them from the offset as inline answers, and the offset of the next page, empty
 // when this is the last
 func (b *bot) picks(query, offset string) ([]map[string]any, string) {
 	term, args, _ := strings.Cut(strings.TrimSpace(query), " ")
@@ -189,8 +189,8 @@ func (b *bot) picks(query, offset string) ([]map[string]any, string) {
 	for i, command := range found[start:end] {
 		text := strings.TrimSpace("/" + command.Name + " " + args)
 		results = append(results, map[string]any{"type": "article", "id": strconv.Itoa(start + i), "title": "/" + command.Name,
-			"description":           strs.Fit(strs.Filled(command.Help, command.Usage), inlineAbout, "…"),
-			"input_message_content": map[string]any{"message_text": strs.Fit(text, messageLimit, "…")}})
+			"description":           strs.Fit(strs.Filled(command.Help, command.Usage), inlineAbout, "..."),
+			"input_message_content": map[string]any{"message_text": strs.Fit(text, messageLimit, "...")}})
 	}
 	return results, next
 }

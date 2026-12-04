@@ -51,7 +51,7 @@ func Program(name string) string {
 	return path
 }
 
-// An error as one line a person reads beside a finding: what went wrong, without the trace of where, a deadline said in words
+// An error as one line a user reads beside a finding: what went wrong, without the trace of where, a deadline said in words
 func Said(err error) string {
 	switch {
 	case err == nil:

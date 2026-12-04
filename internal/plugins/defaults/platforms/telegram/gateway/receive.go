@@ -38,7 +38,7 @@ type update struct {
 		Message *message `json:"message"`
 		Data    string   `json:"data"`
 	} `json:"callback_query"`
-	// The person pressed the button that stops the reply being written, which the draft of the reply shows
+	// The user pressed the button that stops the reply being written, which the draft of the reply shows
 	Stopped *struct {
 		Chat   chat  `json:"chat"`
 		Thread int64 `json:"message_thread_id"`
@@ -53,7 +53,7 @@ type update struct {
 		Chat       chat    `json:"chat"`
 		IDs        []int64 `json:"message_ids"`
 	} `json:"deleted_business_messages"`
-	// What a person typed after the bot's handle in any chat, and the page of answers Telegram asks for
+	// What a user typed after the bot's handle in any chat, and the page of answers Telegram asks for
 	Inline *struct {
 		ID     string `json:"id"`
 		From   *user  `json:"from"`
@@ -84,7 +84,7 @@ type user struct {
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
 	Username  string `json:"username"`
-	// Language of the person's Telegram, an IETF tag
+	// Language of the user's Telegram, an IETF tag
 	LanguageCode string `json:"language_code"`
 }
 
@@ -163,7 +163,7 @@ type message struct {
 	Quote        *struct {
 		Text string `json:"text"`
 	} `json:"quote"`
-	// A place on the map, with the name and address of a venue there, a person's contact card, and a poll with its choices
+	// A place on the map, with the name and address of a venue there, a user's contact card, and a poll with its choices
 	Location *struct {
 		Latitude  float64 `json:"latitude"`
 		Longitude float64 `json:"longitude"`
@@ -185,7 +185,7 @@ type message struct {
 	} `json:"poll"`
 	// Connection of the business account whose chat the message is of, where the bot answers for the account's owner
 	Business string `json:"business_connection_id"`
-	// Topic of a chat of the direct messages of a channel that the message is in, the one of the person who writes to the channel
+	// Topic of a chat of the direct messages of a channel that the message is in, the one of the user who writes to the channel
 	DirectTopic *struct {
 		ID   int64 `json:"topic_id"`
 		User *user `json:"user"`
@@ -246,7 +246,7 @@ func marked(thread string) bool {
 }
 
 // The word of a command a text starts with, in small letters and without the slash and the handle of a bot after it, and the rest of the
-// text; empty for a text that is no command
+// text. Empty for a text that is no command
 func command(text string) (string, string) {
 	text = strings.TrimSpace(text)
 	if !strings.HasPrefix(text, "/") {
@@ -260,7 +260,7 @@ func command(text string) (string, string) {
 	return strings.ToLower(word), strings.TrimSpace(text[end:])
 }
 
-// What a person is called: both names, else the handle
+// What a user is called: both names, otherwise the handle
 func (u *user) called() string {
 	if u == nil {
 		return ""
@@ -268,7 +268,7 @@ func (u *user) called() string {
 	return strs.Filled(strings.TrimSpace(u.FirstName+" "+u.LastName), u.Username)
 }
 
-// The person as the host knows people
+// The user as the host knows people
 func (u *user) person() gateway.Person {
 	if u == nil {
 		return gateway.Person{}
@@ -336,7 +336,7 @@ func (b *bot) took(u update) {
 		}
 		pressed := gateway.Message{ID: press.ID, Chat: press.Message.place(), From: press.From.person(),
 			Press: &gateway.Press{Data: b.uncarried(press.Data), Message: strconv.FormatInt(press.Message.ID, 10), Token: press.ID}}
-		// What the person sent before they pressed goes on first
+		// What the user sent before they pressed goes on first
 		b.before(writer(pressed))
 		b.link.Receive(pressed)
 	case u.Message != nil:
@@ -432,7 +432,7 @@ func (b *bot) answers(id string) bool {
 }
 
 // Whether the message is none of the people the bot answers: one the owner of a business account wrote in a chat of the account, or the
-// bot on their behalf, as the person there is the one whose number the chat has, and one the channel itself wrote in the chat of its
+// bot on their behalf, as the user there is the one whose number the chat has, and one the channel itself wrote in the chat of its
 // direct messages. Nor is any message of an account whose owner lets the bot read and not answer
 func (b *bot) foreign(m *message) bool {
 	if m.Chat.Direct && m.SenderChat != nil {
@@ -674,7 +674,7 @@ func (b *bot) flush() {
 	}
 }
 
-// Notes that the message of the id went on as part of another, the oldest notes giving way; called with the lock held
+// Notes that the message of the id went on as part of another, the oldest notes giving way. Called with the lock held
 func (b *bot) alias(chat, id, head string) {
 	if id == "" || id == head {
 		return
@@ -745,7 +745,7 @@ func (b *bot) convert(m *message) gateway.Message {
 	}
 	// Telegram keeps the address a link hides apart from the words, so it is written after them for the agent to see
 	text = linked(text, entities)
-	// The bot's handle is no part of what the person asks, wherever it is written
+	// The bot's handle is no part of what the user asks, wherever it is written
 	if handle != "" {
 		callout := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_.@/])@` + regexp.QuoteMeta(handle) + `\b[,:\-]*\s*`)
 		if rest := strings.TrimSpace(callout.ReplaceAllString(text, "${1}")); rest != "" {
@@ -771,7 +771,7 @@ func (b *bot) convert(m *message) gateway.Message {
 	}
 	out.Others = out.Others && !out.Mentioned
 	out.Files = m.files()
-	// The files of the message answered come with it, as what a person asks of a picture they answer is about that picture
+	// The files of the message answered come with it, as what a user asks of a picture they answer is about that picture
 	if reply := m.Reply; reply != nil && reply.TopicCreated == nil {
 		out.Files = append(out.Files, reply.files()...)
 	}
@@ -784,9 +784,9 @@ func (b *bot) convert(m *message) gateway.Message {
 // What a sticker says in words: its emoji and the set it is of, and that it moves where it does, as no picture of it is shown then
 func (a *attachment) sticker() string {
 	moving := a.Animated || a.Video
-	said := "[The person sent a sticker"
+	said := "[The user sent a sticker"
 	if moving {
-		said = "[The person sent a moving sticker"
+		said = "[The user sent a moving sticker"
 	}
 	if a.Emoji != "" {
 		said += " " + a.Emoji
@@ -897,7 +897,7 @@ func (m *message) files() []gateway.File {
 	return out
 }
 
-// What a message shares that is no text and no file, as a line the agent reads: a place on the map, a contact card or a poll; empty for
+// What a message shares that is no text and no file, as a line the agent reads: a place on the map, a contact card or a poll. Empty for
 // none
 func (m *message) shared() string {
 	switch {
@@ -907,16 +907,16 @@ func (m *message) shared() string {
 		if venue := m.Venue; venue != nil {
 			place = strings.TrimSuffix(strings.Join([]string{venue.Title, venue.Address}, ", "), ", ")
 		}
-		return fmt.Sprintf("[The person shared %s at %s: https://maps.google.com/?q=%s]", place, at, url.QueryEscape(at))
+		return fmt.Sprintf("[The user shared %s at %s: https://maps.google.com/?q=%s]", place, at, url.QueryEscape(at))
 	case m.Contact != nil:
-		return fmt.Sprintf("[The person shared the contact %s, %s]", strs.Filled(strings.TrimSpace(m.Contact.First+" "+m.Contact.Last),
+		return fmt.Sprintf("[The user shared the contact %s, %s]", strs.Filled(strings.TrimSpace(m.Contact.First+" "+m.Contact.Last),
 			"without a name"), m.Contact.Phone)
 	case m.Poll != nil:
 		choices := make([]string, 0, len(m.Poll.Options))
 		for _, option := range m.Poll.Options {
 			choices = append(choices, option.Text)
 		}
-		return fmt.Sprintf("[The person posted a poll asking %s, with the choices %s]", m.Poll.Question, strs.And(choices))
+		return fmt.Sprintf("[The user posted a poll asking %s, with the choices %s]", m.Poll.Question, strs.And(choices))
 	}
 	return ""
 }
@@ -941,8 +941,8 @@ func linked(text string, entities []entity) string {
 	return string(utf16.Decode(units))
 }
 
-// Reads the bytes of a file a person sent, which Telegram hands out by the id of the file. Telegram's own servers hand bots files of 20
-// MB at most, a Bot API server of the person's own larger ones, and one running on this computer names the file it keeps
+// Reads the bytes of a file a user sent, which Telegram hands out by the id of the file. Telegram's own servers hand bots files of 20
+// MB at most, a Bot API server of the user's own larger ones, and one running on this computer names the file it keeps
 func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	limit := int64(fetchLimit)
 	if b.local {

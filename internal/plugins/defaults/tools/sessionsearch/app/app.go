@@ -107,7 +107,7 @@ func result(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return nil
 }
 
-// When a session started as the window says a time, in the person's own zone whatever the zone of the profile the tool told it in, the words
+// When a session started as the window says a time, in the user's own zone whatever the zone of the profile the tool told it in, the words
 // the tool gave it in when they read as no time
 func started(when string) string {
 	if at, err := time.Parse(sessionsearchtools.Layout, when); err == nil {
@@ -116,7 +116,7 @@ func started(when string) string {
 	return when
 }
 
-// titled returns a session's name as a person reads it: its title, else its first words.
+// titled returns a session's name as a user reads it: its title, otherwise its first words.
 func titled(title *string, preview string) string {
 	if title != nil && strs.Line(*title) != "" {
 		return strs.Line(*title)

@@ -53,12 +53,12 @@ var tapbacks = map[string]string{"❤": "love", "👍": "like", "✅": "like", "
 // alone or after an at sign, with what follows such a call at the start of a message
 var wake = regexp.MustCompile(`(?i)(^|[^\w@])@?icebath(\s+agent)?\b[,:\-]?`)
 
-// A chat of several people has a guid with a plus between its semicolons, where one person's has a dash
+// A chat of several people has a guid with a plus between its semicolons, where one user's has a dash
 const groupMark = ";+;"
 
-const hint = "You are on iMessage, in plain text: no Markdown, as its marks would show as they are. Keep replies short and " +
-	"conversational, as in a text thread: each paragraph arrives as a bubble of its own. Write links as bare addresses, which " +
-	"iMessage turns into links. To send a file, put MEDIA:/absolute/path on a line of its own: images show as photos and other " +
+const hint = "You are on iMessage, in plain text: no Markdown, because its markup would show literally. Keep replies short and " +
+	"conversational, like a text thread: each paragraph arrives as a separate bubble. Write links as bare addresses, which " +
+	"iMessage turns into links. To send a file, put MEDIA:/absolute/path on its own line: images show as photos and other " +
 	"files arrive as attachments."
 
 func Register(registry *gateway.Registry) {
@@ -131,7 +131,7 @@ func (s *server) call(ctx context.Context, method, path string, body, out any) e
 	return s.read(err, &got, out)
 }
 
-// What a call came to: the server's refusal in its own words and never with the password, else its data read into out
+// What a call came to: the server's refusal in its own words and never with the password, otherwise its data read into out
 func (s *server) read(err error, got *answer, out any) error {
 	if failed, ok := errors.AsType[*wire.Error](err); ok {
 		json.Unmarshal([]byte(failed.Body), got)
@@ -146,7 +146,7 @@ func (s *server) read(err error, got *answer, out any) error {
 		return refused
 	}
 	if err != nil {
-		return errors.New(strings.ReplaceAll(err.Error(), url.QueryEscape(s.password), "…"))
+		return errors.New(strings.ReplaceAll(err.Error(), url.QueryEscape(s.password), "..."))
 	}
 	if out != nil && len(got.Data) > 0 {
 		return json.Unmarshal(got.Data, out)
@@ -192,8 +192,8 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	named := strings.TrimRight(strings.TrimSpace(cfg.GetString(bluebubblesconfig.WebhookURL)), "/")
 	switch {
 	case named == "" && s.address == "":
-		return nil, errors.New("Nothing tells the BlueBubbles server where to post messages. Set Webhook port in /settings imessage, or " +
-			"set Webhook there to the address of the API that takes the posts.")
+		return nil, errors.New("The BlueBubbles server has no webhook address for messages. Set Webhook port in /settings imessage, or " +
+			"set Webhook there to the receiving API's address.")
 	case s.address == "":
 		// The address is one of the API's, which is posted to as it is written
 		s.hook = named
@@ -220,7 +220,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		}
 	}
 	if err := s.call(ctx, http.MethodPost, "/api/v1/webhook", map[string]any{"url": s.hook, "events": events}, nil); err != nil {
-		return nil, fmt.Errorf("The BlueBubbles server can't be told where to post messages: %w. Check that the server runs.", err)
+		return nil, fmt.Errorf("The webhook address could not be registered with the BlueBubbles server: %w. Check that the server is running.", err)
 	}
 	return s, nil
 }
@@ -266,7 +266,7 @@ type chat struct {
 	Also       string `json:"identifier"`
 }
 
-// The chat as the host knows it, a chat of several people told apart from one person's
+// The chat as the host knows it, a chat of several people told apart from one user's
 func (c chat) place() gateway.Chat {
 	place := gateway.Chat{ID: c.GUID, Kind: gateway.Direct, Title: c.Name}
 	if strings.Contains(c.GUID, groupMark) || c.Style == 43 {
@@ -299,7 +299,7 @@ type incoming struct {
 		Size int64  `json:"totalBytes"`
 		UTI  string `json:"uti"`
 	} `json:"attachments"`
-	// A tapback or a sticker names the message it is put on, and is no message to answer; a tapback says which it is, as a number
+	// A tapback or a sticker names the message it is put on, and is no message to answer. A tapback says which it is, as a number
 	// or as its name
 	Associated string `json:"associatedMessageGuid"`
 	Kind       any    `json:"associatedMessageType"`
@@ -425,7 +425,7 @@ func (s *server) Posted(w http.ResponseWriter, r *http.Request) {
 	}
 	kind, m, ok := posted(raw)
 	if !ok {
-		http.Error(w, "That is no post of BlueBubbles.", http.StatusBadRequest)
+		http.Error(w, "That is not a BlueBubbles post.", http.StatusBadRequest)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
@@ -451,7 +451,7 @@ func (s *server) Posted(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// The chat a message was written in: the one it names, else the one it was first told of in
+// The chat a message was written in: the one it names, otherwise the one it was first told of in
 func (s *server) placed(m incoming) (gateway.Chat, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -476,7 +476,7 @@ func (s *server) placed(m incoming) (gateway.Chat, bool) {
 	return place, true
 }
 
-// Hands a message people wrote to the host: the person's own are left out, a tapback is handed on as the reaction it is, and a sticker
+// Hands a message people wrote to the host: the user's own are left out, a tapback is handed on as the reaction it is, and a sticker
 // put on a message is left out. A message of a chat of several people calls the agent where it names icebath. Edited says its writer
 // changed it since it was first handed over. The chat is marked read on the Mac where the profile asks for it
 func (s *server) arrived(m incoming, edited bool) {
@@ -556,7 +556,7 @@ func (s *server) arrived(m incoming, edited bool) {
 	}
 }
 
-// Reads the bytes of a file a person sent
+// Reads the bytes of a file a user sent
 func (s *server) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, s.at("/api/v1/attachment/"+url.PathEscape(file.ID)+"/download"), nil)
 	if err != nil {
@@ -581,8 +581,8 @@ func (s *server) method() string {
 	return "apple-script"
 }
 
-// The guid of the chat a target names: a guid as it is, else the chat whose address is the target, which the server is asked for once
-// and which is remembered; empty when the server has no chat with the address
+// The guid of the chat a target names: a guid as it is, otherwise the chat whose address is the target, which the server is asked for once
+// and which is remembered. Empty when the server has no chat with the address
 func (s *server) guid(ctx context.Context, target string) (string, error) {
 	target = strings.TrimSpace(target)
 	if target == "" || strings.Contains(target, ";") {
@@ -748,7 +748,7 @@ func (s *server) tapback(ctx context.Context, place gateway.Chat, id, emoji, rem
 	kind, ok := tapbacks[strings.ToLower(strings.ReplaceAll(strings.TrimSpace(emoji), string(rune(0xfe0f)), ""))]
 	switch {
 	case !s.private:
-		return gateway.Refuse(errors.New("iMessage takes marks only with the Private API of BlueBubbles turned on."))
+		return gateway.Refuse(errors.New("iMessage reactions need the BlueBubbles Private API turned on."))
 	case !ok:
 		return gateway.Refuse(fmt.Errorf("iMessage marks a message with one of six tapbacks, and %s is none of them: ❤️ 👍 👎 😂 ‼️ ❓.", emoji))
 	}

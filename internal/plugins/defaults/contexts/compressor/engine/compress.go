@@ -234,7 +234,7 @@ type handoffScan struct {
 	hasUser   *bool
 }
 
-// Rehydrates the summary to build on and whether the person took part from summaries in the transcript, and unwraps those in the window
+// Rehydrates the summary to build on and whether the user took part from summaries in the transcript, and unwraps those in the window
 func (c *compressor) scanHandoffs(messages []*sessionsv1.Message, start, end int, turns []*sessionsv1.Message) handoffScan {
 	scan := handoffScan{turns: turns, summaries: map[int]bool{}, tailStart: end, previous: c.previous, hasUser: c.hasUser}
 	var hits []int
@@ -329,7 +329,7 @@ func lastVisible(messages []*sessionsv1.Message) (sessionsv1.Role, bool) {
 	return 0, false
 }
 
-// Role the summary takes, whether it merges into the first tail message instead, whether it must lead as the person's, and that message
+// Role the summary takes, whether it merges into the first tail message instead, whether it must lead as the user's, and that message
 func placement(compressed, tailRows []*sessionsv1.Message, start int) (sessionsv1.Role, bool, bool, int) {
 	lastHead, known := sessionsv1.Role_ROLE_USER, true
 	if len(compressed) > 0 {
@@ -365,7 +365,7 @@ func placement(compressed, tailRows []*sessionsv1.Message, start int) (sessionsv
 	return role, merge, forceUser, first
 }
 
-// Tail message with the summary merged in: leading it as the person's message, or after its own text as prior context
+// Tail message with the summary merged in: leading it as the user's message, or after its own text as prior context
 func (c *compressor) mergeInto(m *sessionsv1.Message, summary string, role sessionsv1.Role, forceUser bool) *sessionsv1.Message {
 	old := contexts.Text(m)
 	var text string
@@ -379,8 +379,8 @@ func (c *compressor) mergeInto(m *sessionsv1.Message, summary string, role sessi
 	return out
 }
 
-// Head, summary and tail: the summary a message of its own in the role that keeps the template's turns alternating, else merged into the
-// first tail message
+// Head, summary and tail: the summary a message of its own in the role that keeps the template's turns alternating, otherwise merged into
+// the first tail message
 func (c *compressor) assemble(messages []*sessionsv1.Message, start, end int, scan handoffScan, summary string) []*sessionsv1.Message {
 	compressed := head(messages, start)
 	tailRows := tail(messages, end, scan.tailStart, scan.summaries)
@@ -477,7 +477,7 @@ func mergedReplay(m *sessionsv1.Message) bool {
 	return strings.HasPrefix(rest, inflightHeader) && strings.TrimSpace(strings.TrimPrefix(rest, inflightHeader)) != ""
 }
 
-// Message of the person still waiting on its answer, nil when the newest exchange ended on a reply that said something
+// Message of the user still waiting on its answer, nil when the newest exchange ended on a reply that said something
 func inflight(messages []*sessionsv1.Message) *sessionsv1.Message {
 	last := -1
 	for i := len(messages) - 1; i >= 0; i-- {
@@ -501,7 +501,7 @@ func inflight(messages []*sessionsv1.Message) *sessionsv1.Message {
 	return messages[last]
 }
 
-// Restates an unfinished request of the person after the summary, so the handoff points at it again
+// Restates an unfinished request of the user after the summary, so the handoff points at it again
 func restate(compressed []*sessionsv1.Message, pending *sessionsv1.Message) []*sessionsv1.Message {
 	if pending == nil || len(compressed) == 0 {
 		return compressed
@@ -621,7 +621,7 @@ func stripHistoricalMedia(messages []*sessionsv1.Message, sparedStart, sparedEnd
 	return out
 }
 
-// Compacted messages made sound: tool pairs repaired, the unfinished request restated, old pictures dropped; the count, savings and
+// Compacted messages made sound: tool pairs repaired, the unfinished request restated, old pictures dropped. The count, savings and
 // record moved on
 func (c *compressor) finish(compressed, original []*sessionsv1.Message, n int, spareImages bool) []*sessionsv1.Message {
 	compressed = sanitizePairs(compressed)

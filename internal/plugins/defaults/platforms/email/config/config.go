@@ -34,7 +34,7 @@ const (
 
 // How a connection to a mail server is encrypted
 const (
-	// By the port: from the start on the port that is encrypted so, else once connected unless the server is this computer
+	// By the port: from the start on the port that is encrypted so, otherwise once connected unless the server is this computer
 	Automatic = "auto"
 	// From the start
 	TLS = "tls"

@@ -79,7 +79,7 @@ func (c checks) files(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 func folder(dir string) []doctor.Finding {
 	var out []doctor.Finding
 	if err := probe(existing(dir)); err != nil {
-		finding := doctor.Finding{Status: doctor.Fail, Text: "The logs folder takes no writes", Detail: dir + ": " + doctor.Said(err),
+		finding := doctor.Finding{Status: doctor.Fail, Text: "The logs folder is not writable", Detail: dir + ": " + doctor.Said(err),
 			Key: "folder:" + dir, Fix: "Make the folder writable by the user icebath runs as. Nothing is logged there until then."}
 		if full(err) {
 			finding.Text, finding.Fix = "The disk that holds the logs is full", "Free some space on that disk. Nothing is logged until there is room."
@@ -111,11 +111,11 @@ func folder(dir string) []doctor.Finding {
 }
 
 // Finding of a log or a folder of logs another user owns, as one made while icebath ran under sudo: given back to the owner of the folder
-// above it by a repair while icebath runs as root, else by the command the person runs
+// above it by a repair while icebath runs as root, otherwise by the command the user runs
 func owned(at string, folder bool) doctor.Finding {
 	what := "A log file"
 	if folder {
-		what = "A folder of logs"
+		what = "A logs folder"
 	}
 	finding := doctor.Finding{Status: doctor.Fail, Text: what + " belongs to another user", Detail: at, Key: "owner:" + at,
 		Fix: "Give it back to the user icebath runs as: sudo chown -R " + user() + " " + at + ". It was made while icebath ran as " +
@@ -203,7 +203,7 @@ func (c checks) exits(context.Context, *config.Config) ([]doctor.Finding, error)
 			Fix: "It was killed, or the computer lost power or ran out of memory. /logs shows what it did last before each time."})
 	}
 	if len(out) == 0 {
-		return []doctor.Finding{{Status: doctor.Good, Text: "No process of icebath ended without stopping in the last week"}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: "No icebath process crashed in the last week"}}, nil
 	}
 	return out, nil
 }

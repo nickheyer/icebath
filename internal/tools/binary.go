@@ -36,7 +36,7 @@ var Signatures = []Signature{
 	{"MM\x00*", "TIFF image data (big-endian)"},
 }
 
-// Name of the binary kind the bytes start as, empty when none; ISO media also needs ftyp at offset 4
+// Name of the binary kind the bytes start as, empty when none. ISO media also needs ftyp at offset 4
 func Identify(sample []byte) string {
 	for _, signature := range Signatures {
 		if !bytes.HasPrefix(sample, []byte(signature.Prefix)) {

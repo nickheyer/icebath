@@ -38,7 +38,7 @@ func Allowed(address string) bool {
 	return meetURL.MatchString(strings.TrimSpace(address))
 }
 
-// Code of the meeting of the address, else the start of a lookup or new meeting stamped with the time
+// Code of the meeting of the address, otherwise the start of a lookup or new meeting stamped with the time
 func codeOf(address string) string {
 	if m := meetingCode.FindStringSubmatch(address); m != nil {
 		return m[1]

@@ -85,7 +85,7 @@ func (c checks) folders(_ context.Context, cfg *config.Config) ([]doctor.Finding
 	return out, nil
 }
 
-// Name of a hook as a person reads it: its command as the settings write it, and the event it is set on
+// Name of a hook as a user reads it: its command as the settings write it, and the event it is set on
 func named(spec hooks.Spec) string {
 	return spec.Written + " on " + shellconfig.PointOf(spec.Event).Title
 }

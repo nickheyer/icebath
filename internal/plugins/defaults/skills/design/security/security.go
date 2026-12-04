@@ -12,7 +12,7 @@ type checks struct {
 	packs *packs.Packs
 }
 
-// Whether others can swap the programs the design packs run as the person: Impeccable's engine, which its checks run on every write
+// Whether others can swap the programs the design packs run as the user: Impeccable's engine, which its checks run on every write
 func Register(registry *security.Registry, p *packs.Packs) {
 	registry.Register(checks{packs: p})
 }

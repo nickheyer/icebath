@@ -13,7 +13,7 @@ import (
 )
 
 // The other icebath processes of the install and what the update does with each: a server its service manager runs is started again
-// through it once the new program is in place; every other terminal and server ends once its work is done when the new program keeps things
+// through it once the new program is in place. Every other terminal and server ends once its work is done when the new program keeps things
 // in a way the old one can't read, and is told to start again when it does not
 type handover struct {
 	// The processes, and what the update wants of each
@@ -66,7 +66,7 @@ func (h *handover) ending() []install.Process {
 	return out
 }
 
-// What the person agrees to before an update that ends processes goes ahead; empty when it ends none
+// What the user agrees to before an update that ends processes goes ahead. Empty when it ends none
 func (h *handover) question(version string) string {
 	ending := h.ending()
 	if len(ending) == 0 && !h.endSelf {
@@ -79,11 +79,11 @@ func (h *handover) question(version string) string {
 	if h.endSelf {
 		named = append(named, "this "+purposeSaid(h.self.Purpose))
 	}
-	return fmt.Sprintf("icebath %s keeps things in a way this version can't read, so the update closes %s once the work going on in them "+
-		"ends, and they run %s when they are opened or started again.", version, strs.And(named), version)
+	return fmt.Sprintf("icebath %s stores data in a format that this version can't read, so the update closes %s when their current work "+
+		"finishes, and they run %s the next time they start.", version, strs.And(named), version)
 }
 
-// A process as a person names it
+// A process as a user names it
 func processSaid(p install.Process) string {
 	said := purposeSaid(p.Purpose) + " " + fmt.Sprint(p.PID)
 	if p.Profile != "" {
@@ -124,7 +124,7 @@ func (r *run) ask(ctx context.Context, h *handover, version string) error {
 			Supervisor: p.Supervisor.Said(), Want: string(h.wants[p.PID])})
 	}
 	if ending := h.ending(); len(ending) > 0 {
-		r.say(fmt.Sprintf("Waiting for %s to finish the work going on in them, at most %s…", strs.Count(len(ending), "other icebath"),
+		r.say(fmt.Sprintf("Waiting up to %[2]s for %[1]s to finish current work...", strs.Count(len(ending), "other icebath"),
 			strs.Span(time.Until(until).Round(time.Second))))
 		for _, ack := range asked.Wait(ctx) {
 			r.answered(ack)
@@ -145,8 +145,8 @@ func (r *run) answered(ack install.Ack) {
 	}
 }
 
-// Settles the ask once the new program is in place: the processes the update ends end, the others are told; the servers their service
-// managers run started again on the new program and awaited; what is owed by the person recorded
+// Settles the ask once the new program is in place: the processes the update ends end, the others are told. The servers their service
+// managers run started again on the new program and awaited. What is owed by the user recorded
 func (r *run) handOver(ctx context.Context, h *handover, built install.Build, since time.Time) {
 	if h.asked == nil {
 		return
@@ -159,7 +159,7 @@ func (r *run) handOver(ctx context.Context, h *handover, built install.Build, si
 		words += " Close this window and open icebath again, or stop icebath server and start it again, to run it."
 	}
 	if err := h.asked.Go(words); err != nil {
-		r.say("The other processes could not be told the update is done: " + err.Error())
+		r.say("The other processes could not be notified that the update finished: " + err.Error())
 	}
 	defer h.asked.Close()
 	// Those that end are given a moment to close before what started them again looks
@@ -210,7 +210,7 @@ func gone(ended, of []install.Process) []install.Process {
 	return out
 }
 
-// A program run with sudo as it can run here, by what the updater was handed; through sudo -n where it was handed none
+// A program run with sudo as it can run here, by what the updater was handed. Through sudo -n where it was handed none
 func (r *run) sudo(ctx context.Context, argv []string) ([]string, string, error) {
 	if r.u.sudo == nil {
 		return append([]string{"sudo", "-n"}, argv[1:]...), "", nil
@@ -220,7 +220,7 @@ func (r *run) sudo(ctx context.Context, argv []string) ([]string, string, error)
 
 // Starts a server again through its service manager and waits for it to run the new program
 func (r *run) restartServer(ctx context.Context, p install.Process, built install.Build, since time.Time, i int) {
-	r.say("Starting icebath server " + fmt.Sprint(p.PID) + " again through " + p.Supervisor.Said() + "…")
+	r.say("Starting icebath server " + fmt.Sprint(p.PID) + " again through " + p.Supervisor.Said() + "...")
 	if err := restart(ctx, p.Supervisor, false, r.sudo); err != nil {
 		r.receipt.Processes[i].Outcome = "not started again"
 		r.receipt.ask(StepRestart, fmt.Sprintf("icebath server %d was not started again (%v). Start it with %s.", p.PID, err,

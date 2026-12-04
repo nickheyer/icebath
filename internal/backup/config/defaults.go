@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// What a schedule or an update may take, each as a person picks it
+// What a schedule or an update may take, each as a user picks it
 func takes() func() []config.Option {
 	return config.Options(
 		config.Option{Value: Off, Title: "Off"},
@@ -32,7 +32,7 @@ func Register(cfg *config.Config, left func(values *config.Config) []config.Opti
 				Help: "Disable to omit credentials from shared archives and preserve existing credentials on restore. Snapshots and pre-update backups always include credentials.", Default: true},
 			{Key: Skip, Title: "Excluded files", About: "Files to exclude from archives.",
 				Help: "Settings, sessions and keys are always kept.", Default: []string{}, Empty: true, OptionsOf: left},
-			{Key: Keep, Title: "Manual retention", About: "Manual archives to keep; oldest deleted first.", Default: 10,
+			{Key: Keep, Title: "Manual retention", About: "Manual archives to keep. The oldest are deleted first.", Default: 10,
 				Counts: "archives", Empty: true, Least: config.Num(1)},
 			{Key: Schedule, Title: "Scheduled backup", About: "Backup type for scheduled runs.", Default: Snapshot,
 				Options: takes()},
@@ -45,7 +45,7 @@ func Register(cfg *config.Config, left func(values *config.Config) []config.Opti
 				Options: takes()},
 			{Key: UpdateKeep, Title: "Update retention", About: "Pre-update archives to keep.", Default: 5,
 				Counts: "archives", Least: config.Num(1)},
-			{Key: Snapshots, Title: "Snapshot retention", About: "Snapshots to keep; oldest deleted first.",
+			{Key: Snapshots, Title: "Snapshot retention", About: "Snapshots to keep. The oldest are deleted first.",
 				Help: "No snapshots are deleted if the latest is missing a database.", Default: 20, Counts: "snapshots", Least: config.Num(1)},
 			{Key: Largest, Title: "Snapshot file limit", About: "Exclude larger files from snapshots.", Default: 1 << 30,
 				Counts: config.Bytes, Empty: true, Least: config.Num(1), Advanced: true},

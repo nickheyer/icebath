@@ -46,7 +46,7 @@ func (m *Models) HasUsage(route provider.Route) bool {
 	return m.Spec(route).AccountUsage != nil
 }
 
-// What the provider of the route says of the limits of its account, remembered for the route and its account; nil when the kind can't say,
+// What the provider of the route says of the limits of its account, remembered for the route and its account. nil when the kind can't say,
 // no account is signed in or the fetch failed
 func (m *Models) Usage(ctx context.Context, cfg *config.Config, route provider.Route) *provider.AccountUsage {
 	fetch := m.Spec(route).AccountUsage

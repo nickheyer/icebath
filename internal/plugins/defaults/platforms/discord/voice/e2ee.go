@@ -18,7 +18,7 @@ type Session interface {
 	Reset()
 	// Whether the group stands, so the bot's frames can be encrypted
 	Ready() bool
-	// Has frames that are not encrypted taken from everyone for so many seconds, as while a call moves between protocols; or no more
+	// Has frames that are not encrypted taken from everyone for so many seconds, as while a call moves between protocols. Or no more
 	Passthrough(on bool, seconds float64)
 	// Takes the people Discord says are in the call, whose keys the group may hold, and lets go of one who left
 	Recognize(users []string)
@@ -49,5 +49,5 @@ type plain struct{}
 func (plain) Version() int { return 0 }
 
 func (plain) Open(int, string, string) (Session, error) {
-	return nil, &Missing{Library: "libdave", Detail: "this build of icebath loads no libraries"}
+	return nil, &Missing{Library: "libdave", Detail: "this icebath build can't load libraries"}
 }

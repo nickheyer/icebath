@@ -134,7 +134,7 @@ func TestSessionsOnProfilesAtOnce(t *testing.T) {
 		if _, err := providers.Connect(settings, "acme", "", "", "", map[string]any{providerconfig.APIKeyField: key}); err != nil {
 			t.Fatal(err)
 		}
-		// A known window, else each turn probes acme.test over the network for it and the sessions reach the wire apart
+		// A known window, otherwise each turn probes acme.test over the network for it and the sessions reach the wire apart
 		if err := settings.Set(modelsconfig.Overrides, map[string]any{"acme": map[string]any{modelsconfig.EveryModel: map[string]any{
 			modelsconfig.OverrideContext: 128000}}}); err != nil {
 			t.Fatal(err)

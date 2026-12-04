@@ -133,7 +133,7 @@ func (e *editor) tell(f *following, event Event) {
 	}
 }
 
-// Tells the editor of a message the session stored: what a person sent it from elsewhere, what the agent wrote where it was not told
+// Tells the editor of a message the session stored: what a user sent it from elsewhere, what the agent wrote where it was not told
 // as it grew, the tools the agent calls, and what a tool gave back
 func (e *editor) message(f *following, message *sessionsv1.Message) {
 	if message.GetRemoved() || message.GetModelOnly() {
@@ -145,7 +145,7 @@ func (e *editor) message(f *following, message *sessionsv1.Message) {
 	switch message.GetRole() {
 	case sessionsv1.Role_ROLE_USER:
 		// What the editor sent is the editor's own to show, and what the agent sent itself for the model alone is shown nowhere. A
-		// message that hands the agent several things a person sent names each on a line of its own
+		// message that hands the agent several things a user sent names each on a line of its own
 		f.mu.Lock()
 		own := message.GetPlatformId() != "" && !slices.ContainsFunc(strings.Split(message.GetPlatformId(), "\n"), func(id string) bool {
 			return !slices.Contains(f.sent, id)
@@ -239,7 +239,7 @@ func (e *editor) approve(f *following, waiting []Approval) {
 	}
 }
 
-// Asks the editor one approval prompt and answers it with what the person picked, with deny when they picked nothing
+// Asks the editor one approval prompt and answers it with what the user picked, with deny when they picked nothing
 func (e *editor) permit(ctx context.Context, f *following, approval Approval) {
 	card := e.host.asked(approval)
 	request := acp.RequestPermissionRequest{SessionID: f.id, ToolCall: card}
@@ -324,7 +324,7 @@ func (e *editor) question(f *following, asked *Questions) {
 				return
 			}
 			if !shown {
-				e.say(f, said+"\nThis editor shows no such question, so it went unanswered.")
+				e.say(f, said+"\nThis editor cannot show the question, so it went unanswered.")
 			}
 			if err := f.window.Answer(asked.ID, question.ID, values); err != nil {
 				e.say(f, strs.Full(err.Error()))
@@ -333,7 +333,7 @@ func (e *editor) question(f *following, asked *Questions) {
 	}
 }
 
-// Asks the editor one question and gives what the person answered, none for one they skipped; false for a question the editor can
+// Asks the editor one question and gives what the user answered, none for one they skipped. false for a question the editor can
 // show in no way
 func (e *editor) ask(ctx context.Context, f *following, question Question, forms bool) ([]string, bool) {
 	if forms {

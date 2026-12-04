@@ -24,7 +24,7 @@ type Spot struct {
 }
 
 // Programs whose setup is on this computer as the environment of the profile names it, in the order they were registered, each with the
-// imports the profile made of it; a program none of whose places is there and that the profile never imported is left out
+// imports the profile made of it. A program none of whose places is there and that the profile never imported is left out
 func (m *Migrate) Found(cfg *config.Config) []Found {
 	record, err := Read(cfg)
 	if err != nil {
@@ -46,7 +46,7 @@ func (m *Migrate) Found(cfg *config.Config) []Found {
 				there = there || samePlace(spot.Place.Path, earlier.Place)
 			}
 			if !there {
-				found.Places = append(found.Places, Spot{Place: Place{Path: earlier.Place, Label: "where it was imported from"}, Last: earlier})
+				found.Places = append(found.Places, Spot{Place: Place{Path: earlier.Place, Label: "the earlier import source"}, Last: earlier})
 			}
 		}
 		if len(found.Places) > 0 {
@@ -57,16 +57,16 @@ func (m *Migrate) Found(cfg *config.Config) []Found {
 }
 
 // Offers the profile in use, once, to bring in the setups of other agent programs found on this computer, unless the settings turn
-// the offer off; at its first start, in the background
+// the offer off. At its first start, in the background
 func (m *Migrate) Start() {
 	go m.offer(m.config)
 }
 
-// Tells the person on the profile of the settings which setups were found and how to bring them in, the first time any is found
+// Tells the user on the profile of the settings which setups were found and how to bring them in, the first time any is found
 func (m *Migrate) offer(cfg *config.Config) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Error().Any("panic", r).Msg("Looking for the setups of other agents failed")
+			log.Error().Any("panic", r).Msg("The search for other agents' setups failed")
 		}
 	}()
 	m.mu.Lock()
@@ -101,6 +101,6 @@ func (m *Migrate) offer(cfg *config.Config) {
 		log.Warn().Err(err).Msg("The record of imports could not be written")
 		return
 	}
-	tell(cfg.Profile(), "icebath found the setup of "+strs.And(named)+" on this computer. /migrate shows what of it can come into this "+
-		"profile, such as its settings, memory, skills and MCP servers, and brings it in once you say so.")
+	tell(cfg.Profile(), "icebath found a setup for "+strs.And(named)+" on this computer. /migrate shows what can be imported into this "+
+		"profile, such as settings, memory, skills and MCP servers, and imports it after you confirm.")
 }

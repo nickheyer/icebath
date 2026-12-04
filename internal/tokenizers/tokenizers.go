@@ -35,7 +35,7 @@ const (
 	Exact
 )
 
-// What a person reads of how a count was had
+// What a user reads of how a count was had
 func (h How) String() string {
 	switch h {
 	case Exact:
@@ -53,7 +53,7 @@ type Request struct {
 	Tools    []map[string]any
 }
 
-// A number of tokens with how it was had and what counted it, such as o200k_base or Qwen/Qwen3-8B; By is empty for an estimate
+// A number of tokens with how it was had and what counted it, such as o200k_base or Qwen/Qwen3-8B. By is empty for an estimate
 type Count struct {
 	Tokens int
 	How    How
@@ -103,7 +103,7 @@ func (s Source) key() string {
 
 // What a provider knows of the tokenizers the models of its kind count with
 type Registrant interface {
-	// Tokenizers the route's model counts with, the most exact first; none for a route of another kind
+	// Tokenizers the route's model counts with, the most exact first. None for a route of another kind
 	Tokenizers(ctx context.Context, cfg *config.Config, route provider.Route) []Source
 }
 
@@ -166,7 +166,7 @@ func New(cfg *config.Config, pk *packages.Packages, transports *transport.Regist
 	return t
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (t *Tokenizers) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = t
@@ -174,7 +174,7 @@ func (t *Tokenizers) Register(registrant Registrant) {
 	t.Registry.Register(registrant)
 }
 
-// The most exact tokenizer of the route's model already loaded, none when none is; the first source before it that is neither loaded
+// The most exact tokenizer of the route's model already loaded, none when none is. The first source before it that is neither loaded
 // nor failed a short while ago starts loading in the background, so a more exact one counts from a later time on
 func (t *Tokenizers) ready(ctx context.Context, cfg *config.Config, route provider.Route) *Model {
 	started := false
@@ -189,7 +189,7 @@ func (t *Tokenizers) ready(ctx context.Context, cfg *config.Config, route provid
 	return nil
 }
 
-// Tokens of a text for the route's model: exact where its tokenizer is loaded, estimated otherwise; never waits
+// Tokens of a text for the route's model: exact where its tokenizer is loaded, estimated otherwise. Never waits
 func (t *Tokenizers) Text(ctx context.Context, cfg *config.Config, route provider.Route, text string) Count {
 	if m := t.ready(ctx, cfg, route); m != nil {
 		return Count{Tokens: m.Text(text), How: Exact, By: m.Name()}
@@ -198,7 +198,7 @@ func (t *Tokenizers) Text(ctx context.Context, cfg *config.Config, route provide
 }
 
 // Tokens of a request for the route's model, the framing of the model's chat format with them: exact where its tokenizer is loaded,
-// estimated otherwise; never waits
+// estimated otherwise. Never waits
 func (t *Tokenizers) Request(ctx context.Context, cfg *config.Config, route provider.Route, request Request) Count {
 	if m := t.ready(ctx, cfg, route); m != nil {
 		return Count{Tokens: m.Request(request), How: Exact, By: m.Name()}
@@ -207,7 +207,7 @@ func (t *Tokenizers) Request(ctx context.Context, cfg *config.Config, route prov
 }
 
 // Tokens of a request as Request counts them, the model's tokenizer loaded first when nothing of it is to be downloaded, such as the
-// tokenizer a model file of this computer carries; one that must be downloaded starts in the background and the request is estimated
+// tokenizer a model file of this computer carries. One that must be downloaded starts in the background and the request is estimated
 // meanwhile. For a choice the exact number decides before the request goes out, such as the window a local model is loaded with
 func (t *Tokenizers) Local(ctx context.Context, cfg *config.Config, route provider.Route, request Request) Count {
 	for _, s := range t.Registry.Tokenizers(ctx, cfg, route) {
@@ -268,7 +268,7 @@ func (t *Tokenizers) Measure(ctx context.Context, cfg *config.Config, route prov
 	return Count{Tokens: n, How: Provider, By: route.Provider}
 }
 
-// Ask puts a question through a session's approval gate under the key, nil once the person agreed.
+// Ask puts a question through a session's approval gate under the key, nil once the user agreed.
 type Ask func(ctx context.Context, key, what, about string) error
 
 // Offer asks the session before the route's model's tokenizer is downloaded, and starts the download once agreed.
@@ -331,7 +331,7 @@ func (t *Tokenizers) offered(s Source) string {
 	return "The tokenizer files of " + s.Name() + ", from the model hub. They count this model's tokens exactly."
 }
 
-// agreedKey marks a context whose load may download, as a session agreed or a person named the tokenizer.
+// agreedKey marks a context whose load may download, as a session agreed or a user named the tokenizer.
 type agreedKey struct{}
 
 // Context of a load that may download
@@ -352,7 +352,7 @@ func (t *Tokenizers) isAgreed(key string) bool {
 	return t.agreed[key]
 }
 
-// The loaded tokenizer of the route's model, loading it now, downloaded where a session agreed; an error when none of the sources the
+// The loaded tokenizer of the route's model, loading it now, downloaded where a session agreed. An error when none of the sources the
 // providers name loads
 func (t *Tokenizers) Model(ctx context.Context, cfg *config.Config, route provider.Route) (*Model, error) {
 	sources := t.Registry.Tokenizers(ctx, cfg, route)
@@ -381,7 +381,7 @@ func (t *Tokenizers) Named(ctx context.Context, cfg *config.Config, name string)
 	if err != nil {
 		return nil, err
 	}
-	// A tokenizer a person named is one they agreed to download
+	// A tokenizer a user named is one they agreed to download
 	return t.wait(agreedTo(ctx), cfg, s, false)
 }
 

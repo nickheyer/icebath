@@ -52,7 +52,7 @@ type Ask struct {
 	Output string
 }
 
-// What a backup or a restore tells as it goes: a line a person reads, empty while it only moves on, and how far it got of the files,
+// What a backup or a restore tells as it goes: a line a user reads, empty while it only moves on, and how far it got of the files,
 // both negative for a line that leaves the count as it was
 type Progress func(line string, done, total int)
 
@@ -74,7 +74,7 @@ func (m Made) Incomplete() bool {
 	return len(m.Manifest.Failed) > 0
 }
 
-// Takes a full backup into one signed archive, for a person who asked
+// Takes a full backup into one signed archive, for a user who asked
 func (b *Backup) Create(ctx context.Context, ask Ask, progress Progress) (Made, error) {
 	var made Made
 	err := b.exclusive(ctx, busyWait, func() error {
@@ -98,7 +98,7 @@ func (b *Backup) create(ctx context.Context, ask Ask, reason string, why purpose
 	if err != nil {
 		return Made{}, err
 	}
-	progress("Looking through what to back up…", 0, 0)
+	progress("Looking through what to back up...", 0, 0)
 	p := b.plan(parts, why)
 	if ask.Bare {
 		p.secrets = false
@@ -127,15 +127,15 @@ func (b *Backup) create(ctx context.Context, ask Ask, reason string, why purpose
 	return made, nil
 }
 
-// File an archive is written to: the one asked for, a .zip ending added, in the folder asked for under the name of the reason, else in the
-// folder of archives
+// File an archive is written to: the one asked for, a .zip ending added, in the folder asked for under the name of the reason, otherwise in
+// the folder of archives
 func (b *Backup) output(asked, reason string) (string, error) {
 	name := prefixes[cmp.Or(reason, ByHand)] + time.Now().UTC().Format(stamp) + ".zip"
 	out := filepath.Join(b.Folder(), name)
 	if asked = strings.TrimSpace(asked); asked != "" {
 		out = fsx.ExpandHome(asked)
 		if !filepath.IsAbs(out) {
-			return "", fmt.Errorf("%s is no whole path. Write it starting with / or ~.", asked)
+			return "", fmt.Errorf("%s is not an absolute path. Start it with / or ~.", asked)
 		}
 		if fsx.IsDir(out) || strings.HasSuffix(asked, "/") || strings.HasSuffix(asked, string(filepath.Separator)) {
 			out = filepath.Join(out, name)
@@ -158,7 +158,7 @@ func (b *Backup) output(asked, reason string) (string, error) {
 const stamp = "20060102-150405"
 
 // Writes the members and the signed manifest into an archive at out, through a file beside it that takes its place once whole, for its
-// owner alone. A member that can't be read is left out and named in the manifest; anything else that fails fails the archive
+// owner alone. A member that can't be read is left out and named in the manifest. Anything else that fails fails the archive
 func (b *Backup) write(ctx context.Context, out string, m *Manifest, members []member, progress Progress) (err error) {
 	dir, mine := filepath.Dir(out), ".icebath-backup-"+strconv.Itoa(os.Getpid())+"-"
 	sweepLeft(dir, archiveName, stageName)
@@ -270,7 +270,7 @@ func (b *Backup) add(ctx context.Context, zw *zip.Writer, x member, staging stri
 	}
 	from := x.path
 	if x.database {
-		progress("Copying the database "+x.name+"…", -1, -1)
+		progress("Copying the database "+x.name+"...", -1, -1)
 		staged := filepath.Join(staging, strconv.Itoa(len(x.name))+"-"+filepath.Base(x.path))
 		if err := sqlitex.Copy(ctx, x.path, staged, copyWait); err != nil {
 			if ctx.Err() != nil {
@@ -280,8 +280,8 @@ func (b *Backup) add(ctx context.Context, zw *zip.Writer, x member, staging stri
 		}
 		defer sqlitex.Remove(staged)
 		if err := sqlitex.Verify(ctx, staged, checkLimit); err != nil {
-			log.Warn().Str("database", x.path).Err(err).Msg("A database taken into a backup is damaged; the backup holds it as it is")
-			progress("The database "+x.name+" is damaged, and the backup holds it as it is: "+strs.Sentence(err.Error()), -1, -1)
+			log.Warn().Str("database", x.path).Err(err).Msg("A database in the backup is damaged and was copied unchanged")
+			progress("The database "+x.name+" is damaged and was copied unchanged: "+strs.Sentence(err.Error()), -1, -1)
 		}
 		from = staged
 	}
@@ -298,7 +298,7 @@ func (b *Backup) add(ctx context.Context, zw *zip.Writer, x member, staging stri
 	digest := sha256.New()
 	n, err := io.Copy(io.MultiWriter(w, digest), in)
 	if err != nil {
-		return Entry{}, "", fmt.Errorf("%s could not be read whole into the archive: %s", x.path, strs.Sentence(err.Error()))
+		return Entry{}, "", fmt.Errorf("%s could not be fully read into the archive: %s", x.path, strs.Sentence(err.Error()))
 	}
 	entry.Size, entry.Digest = n, hexOf(digest)
 	return entry, "", nil
@@ -394,7 +394,7 @@ func (a Archive) Reason() string {
 	return reasonOf(a.Name())
 }
 
-// Why an archive of the name was taken, by how its name starts; empty for an archive no backup of icebath named
+// Why an archive of the name was taken, by how its name starts. Empty for an archive no backup of icebath named
 func reasonOf(name string) string {
 	for reason, prefix := range prefixes {
 		if strings.HasPrefix(name, prefix) {
@@ -447,11 +447,11 @@ func (b *Backup) Look(path string) Archive {
 	return a
 }
 
-// The archive a person names: a path, or the name of one in the folder of archives, or its place in the list from one
+// The archive a user names: a path, or the name of one in the folder of archives, or its place in the list from one
 func (b *Backup) Find(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "", errors.New("Name the archive, by its file or by its number in the list of archives.")
+		return "", errors.New("Give the archive's file or its number in the archive list.")
 	}
 	if n, err := strconv.Atoi(name); err == nil && !strings.HasSuffix(name, ".zip") {
 		archives, err := b.Archives()
@@ -459,7 +459,7 @@ func (b *Backup) Find(name string) (string, error) {
 			return "", err
 		}
 		if n < 1 || n > len(archives) {
-			return "", fmt.Errorf("There is no archive number %d; the list holds %s.", n, strs.Count(len(archives), "archive"))
+			return "", fmt.Errorf("There is no archive number %d. The list has %s.", n, strs.Count(len(archives), "archive"))
 		}
 		return archives[n-1].Path, nil
 	}
@@ -505,7 +505,7 @@ func (b *Backup) prune(reason string, keep int, written string) []string {
 }
 
 // Removes the oldest archives icebath made past keep of each reason, now: those of the schedule and of updates by their own settings
-// when keep is zero; what it removed
+// when keep is zero. What it removed
 func (b *Backup) Prune(ctx context.Context, keep int) ([]string, error) {
 	var removed []string
 	err := b.exclusive(ctx, busyWait, func() error {
@@ -522,7 +522,7 @@ func (b *Backup) Prune(ctx context.Context, keep int) ([]string, error) {
 	return removed, err
 }
 
-// Removes the archive at the path, one of the folder of archives or any the person names
+// Removes the archive at the path, one of the folder of archives or any the user names
 func (b *Backup) Remove(ctx context.Context, path string) error {
 	return b.exclusive(ctx, busyWait, func() error {
 		src, err := openSource(path)
@@ -532,7 +532,7 @@ func (b *Backup) Remove(ctx context.Context, path string) error {
 		_, _, readErr := b.read(src)
 		src.close()
 		if readErr != nil {
-			return fmt.Errorf("%s is no backup icebath made, so it was left where it is.", path)
+			return fmt.Errorf("%s is not an icebath backup, so it was left in place.", path)
 		}
 		return os.Remove(path)
 	})

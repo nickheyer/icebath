@@ -30,16 +30,16 @@ import (
 // Largest file Google Chat takes
 const uploadLimit = 200 << 20
 
-// Where Google sends a person back after they signed in: an address nothing answers, which the person copies from their browser
+// Where Google sends a person back after they signed in: an address nothing answers, which the user copies from their browser
 const redirect = "http://localhost:1"
 
-// Command a person allows the agent to send files as them with
+// Command a user allows the agent to send files as them with
 const setupCommand = "/setup-files"
 
 // How long a sign-in that was started waits for its code
 const signInFor = 15 * time.Minute
 
-// A sign-in that was started and waits for the code Google gives the person
+// A sign-in that was started and waits for the code Google gives the user
 type signIn struct {
 	state, verifier string
 	at              time.Time
@@ -105,7 +105,7 @@ func (a *app) create(ctx context.Context, token *wire.Token, chat gateway.Chat, 
 // Posts the message: its text with its choices as a card, then each file the way Google takes files
 func (a *app) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	if !strings.HasPrefix(chat.ID, "spaces/") {
-		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("%q is no space of Google Chat. A space is named as spaces/ and its id.", chat.ID))
+		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("%q is not a Google Chat space. A space is written as spaces/ and its id.", chat.ID))
 	}
 	var sent gateway.Sent
 	if out.Text != "" || len(out.Buttons) > 0 {
@@ -179,8 +179,8 @@ func (a *app) Typing(ctx context.Context, chat gateway.Chat) error {
 	return nil
 }
 
-// What the message that says a reply is being written says in the chat: what the bot does now, else the thinking words of the profile,
-// the app's own where it set none; the lock held
+// What the message that says a reply is being written says in the chat: what the bot does now, otherwise the thinking words of the profile,
+// the app's own where it set none. The lock held
 func (a *app) says(chat gateway.Chat) string {
 	if doing := a.status[writingIn(chat)]; doing != "" {
 		return "icebath " + doing
@@ -189,7 +189,7 @@ func (a *app) says(chat gateway.Chat) string {
 }
 
 // Shows what the bot does now in the message that says a reply is being written, which goes back to the thinking words once the text
-// is empty; Google Chat has no line of its own for it, so nothing else shows it. Without such a message, as for a profile that turned
+// is empty. Google Chat has no line of its own for it, so nothing else shows it. Without such a message, as for a profile that turned
 // the sign of writing off, nothing is shown
 func (a *app) ShowStatus(ctx context.Context, chat gateway.Chat, text string) error {
 	if !strings.HasPrefix(chat.ID, "spaces/") {
@@ -210,7 +210,7 @@ func (a *app) ShowStatus(ctx context.Context, chat gateway.Chat, text string) er
 	return settled(a.call(ctx, http.MethodPatch, a.api+"/v1/"+name+"?updateMask=text", map[string]any{"text": says}, nil))
 }
 
-// The message of the chat that says a reply is being written, which is the chat's no longer; empty where there is none yet
+// The message of the chat that says a reply is being written, which is the chat's no longer. Empty where there is none yet
 func (a *app) taken(chat gateway.Chat) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -238,7 +238,7 @@ func (a *app) Delete(ctx context.Context, _ gateway.Chat, target string) error {
 // What Google Chat tells of a space: its name, and whether it is a chat with one person
 func (a *app) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	if !strings.HasPrefix(id, "spaces/") {
-		return gateway.Chat{}, gateway.Refuse(fmt.Errorf("%q is no space of Google Chat. A space is named as spaces/ and its id.", id))
+		return gateway.Chat{}, gateway.Refuse(fmt.Errorf("%q is not a Google Chat space. A space is written as spaces/ and its id.", id))
 	}
 	var found space
 	if err := a.call(ctx, http.MethodGet, a.api+"/v1/"+id, nil, &found); err != nil {
@@ -267,8 +267,8 @@ func (a *app) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	}
 }
 
-// Sends one file. A file with an address of its own is shown by that address, a picture as a picture; a file of this computer is put
-// into the space as a person who allowed that, the one who wrote last there before the others
+// Sends one file. A file with an address of its own is shown by that address, a picture as a picture. A file of this computer is put
+// into the space as a user who allowed that, the one who wrote last there before the others
 func (a *app) file(ctx context.Context, chat gateway.Chat, file gateway.File) (string, error) {
 	name := strs.Filled(file.Name, filepath.Base(file.Path), "file")
 	if file.Path == "" {
@@ -287,13 +287,13 @@ func (a *app) file(ctx context.Context, chat gateway.Chat, file gateway.File) (s
 			strs.Size(uploadLimit)))
 	}
 	if info.Size() == 0 {
-		return "", gateway.Refuse(errors.New("The file holds nothing, and Google Chat takes no such file."))
+		return "", gateway.Refuse(errors.New("The file is empty, and Google Chat does not accept empty files."))
 	}
 	a.mu.Lock()
 	last := a.senders[chat.ID]
 	a.mu.Unlock()
 	people := a.allowed()
-	// The person who wrote last in the chat is tried first, as a file is sent as someone who is in the space
+	// The user who wrote last in the chat is tried first, as a file is sent as someone who is in the space
 	sort.SliceStable(people, func(i, j int) bool { return people[i] == last && people[j] != last })
 	kind := strs.Filled(file.MIME, mime.TypeByExtension(strings.ToLower(filepath.Ext(name))), "application/octet-stream")
 	for _, email := range people {
@@ -309,14 +309,14 @@ func (a *app) file(ctx context.Context, chat gateway.Chat, file gateway.File) (s
 		return a.create(ctx, token, chat, map[string]any{"attachment": []map[string]any{{"attachmentDataRef": reference}}})
 	}
 	if a.clientID == "" || a.clientSecret == "" {
-		return "", gateway.Refuse(errors.New("Google Chat takes files from a person and not from an app. To send files, set Sign-in client " +
-			"and Sign-in secret in /settings google chat, then write " + setupCommand + " to the app in a chat with it alone."))
+		return "", gateway.Refuse(errors.New("Google Chat only accepts files from users, not apps. To send files, set Sign-in client " +
+			"and Sign-in secret in /settings google chat, then write " + setupCommand + " to the app in a direct chat."))
 	}
-	return "", gateway.Refuse(errors.New("Google Chat takes files from a person and not from an app. Write " + setupCommand +
-		" to the app in a chat with it alone to let it send files as you."))
+	return "", gateway.Refuse(errors.New("Google Chat only accepts files from users, not apps. Write " + setupCommand +
+		" to the app in a direct chat to let it send files as you."))
 }
 
-// Puts the bytes of a file into the space as the person of the token, and gives what a message names the file by
+// Puts the bytes of a file into the space as the user of the token, and gives what a message names the file by
 func (a *app) upload(ctx context.Context, token *wire.Token, chat gateway.Chat, path, name, kind string) (json.RawMessage, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -346,7 +346,7 @@ func (a *app) upload(ctx context.Context, token *wire.Token, chat gateway.Chat, 
 		return nil, err
 	}
 	if len(uploaded.Reference) == 0 {
-		return nil, errors.New("Google Chat took the file and did not say what to name it by.")
+		return nil, errors.New("Google Chat accepted the file but did not return its reference.")
 	}
 	return uploaded.Reference, nil
 }
@@ -359,7 +359,7 @@ func (a *app) usersFolder() string {
 // Characters of an address that are no part of the name of the file its sign-in is kept in
 var unfit = regexp.MustCompile(`[^a-z0-9._@-]+`)
 
-// File the sign-in of the person of the address is kept in
+// File the sign-in of the user of the address is kept in
 func (a *app) userPath(email string) string {
 	return filepath.Join(a.usersFolder(), unfit.ReplaceAllString(strings.ToLower(email), "_")+".json")
 }
@@ -376,13 +376,13 @@ func (a *app) allowed() []string {
 	return out
 }
 
-// What is kept of a person's sign-in
+// What is kept of a user's sign-in
 type kept struct {
 	Email   string `json:"email"`
 	Refresh string `json:"refresh_token"`
 }
 
-// The token of a person who allowed the agent to send files as them, renewed from what is kept of their sign-in
+// The token of a user who allowed the agent to send files as them, renewed from what is kept of their sign-in
 func (a *app) user(email string) *wire.Token {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -393,7 +393,7 @@ func (a *app) user(email string) *wire.Token {
 		var saved kept
 		data, err := os.ReadFile(a.userPath(email))
 		if err != nil || json.Unmarshal(data, &saved) != nil || saved.Refresh == "" {
-			return "", 0, &wire.Error{Status: http.StatusUnauthorized, Body: "nothing is kept of the sign-in"}
+			return "", 0, &wire.Error{Status: http.StatusUnauthorized, Body: "the sign-in is not saved"}
 		}
 		return a.grant(ctx, a.tokenURL, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {saved.Refresh},
 			"client_id": {a.clientID}, "client_secret": {a.clientSecret}})
@@ -402,8 +402,8 @@ func (a *app) user(email string) *wire.Token {
 	return token
 }
 
-// Answers the command a person allows the agent to send files as them with: it says how things stand, starts a sign-in, takes the code
-// Google gave the person, or takes the leave back
+// Answers the command a user allows the agent to send files as them with: it says how things stand, starts a sign-in, takes the code
+// Google gave the user, or takes the leave back
 func (a *app) Command(ctx context.Context, message gateway.Message) (string, bool) {
 	fields := strings.Fields(message.Text)
 	if len(fields) == 0 || !strings.EqualFold(fields[0], setupCommand) {
@@ -417,7 +417,7 @@ func (a *app) Command(ctx context.Context, message gateway.Message) (string, boo
 	}
 	switch {
 	case message.Chat.Kind != gateway.Direct:
-		return "Write " + setupCommand + " to me in a chat with me alone, as its answer carries a code that is yours.", true
+		return "Write " + setupCommand + " to me in a direct chat, because the answer has your private code.", true
 	case email == "":
 		return "Google Chat did not say what your address is, so I can't send files as you.", true
 	case a.clientID == "" || a.clientSecret == "":
@@ -442,7 +442,7 @@ func (a *app) Command(ctx context.Context, message gateway.Message) (string, boo
 			"state": {state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"},
 			"access_type": {"offline"}, "prompt": {"consent"}, "login_hint": {email}}
 		return "Open this address and allow what it asks:\n\n" + a.authURL + "?" + query.Encode() + "\n\nYour browser then lands on a page " +
-			"that does not load. Copy the whole address of that page and write it to me after " + setupCommand + ".", true
+			"that does not load. Copy that page's full address and write it to me after " + setupCommand + ".", true
 	case "revoke":
 		return a.revoke(ctx, email), true
 	}
@@ -455,7 +455,7 @@ func (a *app) exchange(ctx context.Context, email, pasted string) string {
 	started, ok := a.pending[email]
 	a.mu.Unlock()
 	if !ok || time.Since(started.at) > signInFor {
-		return "No sign-in of yours waits for a code. Write " + setupCommand + " start to begin one."
+		return "You have no sign-in waiting for a code. Write " + setupCommand + " start to begin one."
 	}
 	code, state := pasted, ""
 	if parsed, err := url.Parse(pasted); err == nil && parsed.Query().Get("code") != "" {
@@ -464,7 +464,7 @@ func (a *app) exchange(ctx context.Context, email, pasted string) string {
 		return "Google did not allow it: " + parsed.Query().Get("error") + ". Write " + setupCommand + " start to try again."
 	}
 	if state != "" && state != started.state {
-		return "That address is of another sign-in than the one you started last. Write " + setupCommand + " start to begin anew."
+		return "That address belongs to an earlier sign-in, not your latest. Write " + setupCommand + " start to begin again."
 	}
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {redirect}, "client_id": {a.clientID},
 		"client_secret": {a.clientSecret}, "code_verifier": {started.verifier}}
@@ -501,7 +501,7 @@ func (a *app) exchange(ctx context.Context, email, pasted string) string {
 	return "I may now send files as " + email + ". Write " + setupCommand + " revoke to take that back."
 }
 
-// Takes back a person's leave to send files as them, at Google and here
+// Takes back a user's leave to send files as them, at Google and here
 func (a *app) revoke(ctx context.Context, email string) string {
 	var saved kept
 	data, err := os.ReadFile(a.userPath(email))
@@ -526,7 +526,7 @@ func (a *app) revoke(ctx context.Context, email string) string {
 	delete(a.users, email)
 	a.mu.Unlock()
 	if !told {
-		return "I no longer send files as " + email + ". Google could not be told, so take the leave back in your Google account too, " +
+		return "I no longer send files as " + email + ". Google could not be notified, so also revoke the access in your Google account, " +
 			"under Security, Third-party access."
 	}
 	return "I no longer send files as " + email + "."

@@ -33,7 +33,7 @@ func (m measures) Metrics() []monitoring.Metric {
 		return monitoring.Shared(ctx, "approvals.waiting", m.approvals.Waiting)
 	}
 	return []monitoring.Metric{
-		{Name: "icebath.approvals.waiting", About: "Approvals the agent waits on a person to answer", Unit: "{approval}", Kind: monitoring.Gauge,
+		{Name: "icebath.approvals.waiting", About: "Approvals waiting for an answer", Unit: "{approval}", Kind: monitoring.Gauge,
 			Read: func(ctx context.Context) []monitoring.Point {
 				total := 0
 				for _, prompts := range waiting(ctx) {

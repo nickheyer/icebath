@@ -122,7 +122,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 		Aliases: []string{"connect", "logins"},
 		Usage:   "[@profile] [words to search]",
 		Actions: slices.Concat(signinKeys, pickerKeys, loginKeys),
-		Where:   map[string]string{signinContext: "provider sign-in", pickerContext: "model list", loginsContext: "accounts of a provider"},
+		Where:   map[string]string{signinContext: "provider sign-in", pickerContext: "model list", loginsContext: "provider accounts"},
 		Area:    providerconfig.Key,
 		Pickers: pickers(service, s.names, read),
 		Pages:   func(kit *tui.Kit, name string) []tui.Page { return providerPages(kit, service, s.names, name) },
@@ -131,7 +131,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 			name, search := profile.Split(argument)
 			p := &providers{kit: kit, service: service, settings: settings, connectors: s.connectors.Connectors(conn), profile: name, names: s.names,
 				getenv: s.getenv}
-			// The page of one provider opens straight away, as the question of an account that ran out asks; so does the page of one of its
+			// The page of one provider opens straight away, as the question of an account that ran out asks. So does the page of one of its
 			// accounts, or adding a provider of one kind
 			search = strings.TrimSpace(search)
 			if id, ok := strings.CutPrefix(search, LoginsOf); ok {
@@ -217,7 +217,7 @@ type root struct {
 }
 
 // Rows of the first view: the providers, then the row that adds one. None before the providers were read or when no reading of them
-// succeeded, so the page says that it is reading or why it could not; what was read before stays listed when a later reading fails
+// succeeded, so the page says that it is reading or why it could not. What was read before stays listed when a later reading fails
 func (p *providers) roots() []root {
 	if !p.loaded || p.err != nil && len(p.rows) == 0 {
 		return nil
@@ -289,7 +289,7 @@ func (p *providers) open(search string) tea.Cmd {
 		},
 		Detail: func(i int) []string {
 			if shown[i].provider == nil {
-				return []string{"A company that runs models, or a model server of your own."}
+				return nil
 			}
 			return p.describe(shown[i].provider)
 		},
@@ -421,7 +421,7 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 			p.views.Refresh()
 			switch {
 			case err != nil:
-				// The first view with nothing to list says why in place of its rows; anywhere else the reason goes under the view
+				// The first view with nothing to list says why in place of its rows. Anywhere else the reason goes under the view
 				if p.hub.Top() != p.list || len(p.rows) > 0 {
 					opened = p.hub.Fail(tui.Reason(err))
 				}
@@ -491,7 +491,7 @@ func (p *providers) stateWords(entry *providerv1.Provider) string {
 	return render.Warm(entry.GetState(), p.kit.Env.Theme)
 }
 
-// What the provider is and the sentence of its state, the facts a person acts on, and what its account may still spend; nothing the row
+// What the provider is and the sentence of its state, the facts a user acts on, and what its account may still spend. Nothing the row
 // says already
 func (p *providers) describe(entry *providerv1.Provider) []string {
 	t := p.kit.Env.Theme

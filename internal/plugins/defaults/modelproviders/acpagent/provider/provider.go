@@ -14,7 +14,7 @@ func Register(registry *provider.Registry) {
 }
 
 // A coding agent of this computer as a provider: any program that speaks the Agent Client Protocol on its standard streams, started
-// for each request with the arguments the person gives. The program keeps its own sign-in and picks among its own models
+// for each request with the arguments the user gives. The program keeps its own sign-in and picks among its own models
 func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:        acpagentconfig.Name,

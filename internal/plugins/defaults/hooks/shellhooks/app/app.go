@@ -133,7 +133,7 @@ type act struct {
 	run                func(l *cards.List) tea.Cmd
 }
 
-// Shows the page, then reads the hooks, the tools they may name and the options; an argument opens what it names over the page
+// Shows the page, then reads the hooks, the tools they may name and the options. An argument opens what it names over the page
 func (p *page) open(argument string) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
@@ -235,7 +235,7 @@ func (p *page) reach(argument string) tea.Cmd {
 	return p.hub.Fail("The Hooks page has nothing called " + argument + ".")
 }
 
-// First line of the page, what the area is; in the warm colour the hooks left out under names that are no event; and while there are no
+// First line of the page, what the area is. In the warm colour the hooks left out under names that are no event. And while there are no
 // hooks that there are none
 func (p *page) intro() []string {
 	lines := []string{"Your own commands that run when the agent acts."}
@@ -620,7 +620,7 @@ func (p *page) withHook(do func(l *cards.List, hook *hooksv1.Hook) tea.Cmd, fold
 	}
 }
 
-// Sends one change of a hook, shows the hooks it answers and says what was done; then runs once it was kept
+// Sends one change of a hook, shows the hooks it answers and says what was done. Then runs once it was kept
 func (p *page) change(send func(ctx context.Context) (*hooksv1.ChangeResponse, error), then func(response *hooksv1.ChangeResponse) tea.Cmd) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*hooksv1.ChangeResponse, error) {
@@ -691,7 +691,7 @@ func (p *page) acceptAll() tea.Cmd {
 	})
 }
 
-// Events as a person reads them in a sentence: their titles joined
+// Events as a user reads them in a sentence: their titles joined
 func eventWords(events []string) string {
 	titles := make([]string, len(events))
 	for i, event := range events {

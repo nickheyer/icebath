@@ -30,7 +30,7 @@ const mostDetail = 600
 var printer = message.NewPrinter(language.English)
 
 // Why the arguments a tool_call gives the tool of the name do not fit its parameters, as the model reads it: the required ones it lacks,
-// else the violation of the schema python-jsonschema's best_match would pick, with where it is and the parameters to retry with. Empty
+// otherwise the violation of the schema python-jsonschema's best_match would pick, with where it is and the parameters to retry with. Empty
 // when they fit, and when the schema can't be checked here: one that refers to a schema elsewhere, which is never fetched, or one that
 // does not compile, so a call is refused only for what is certainly wrong
 func Validate(name string, parameters, args map[string]any) string {

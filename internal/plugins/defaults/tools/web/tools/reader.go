@@ -19,7 +19,7 @@ func (r *registrant) Fetch(ctx context.Context, cfg *config.Config, session stri
 	}
 	asked, blocked := validate(items)
 	if blocked {
-		return nil, errors.New("The address carries what looks like an API key or a token, and secrets are never sent in an address.")
+		return nil, errors.New("The address appears to contain an API key or a token, and secrets are never sent in an address.")
 	}
 	call := &tools.Call{SessionID: session, Env: &tools.Env{Config: cfg}}
 	fixed := asked.invalid

@@ -1,4 +1,5 @@
-// A whisper program on this machine: the one stt.local_command names, else the bundled whisper.cpp engine, else a whisper command on PATH
+// A whisper program on this machine: the one stt.local_command names, otherwise the bundled whisper.cpp engine, otherwise a whisper command
+// on PATH
 package service
 
 import (
@@ -46,7 +47,7 @@ const deadline = 300 * time.Second
 const absent = "No whisper program was found on this computer. Install whisper.cpp or whisper, or give the command of one in Settings › Voice › " +
 	"Speech to text › Command."
 
-// A program that exited with a failure, with what it said: its error output, else its output, else how it exited
+// A program that exited with a failure, with what it said: its error output, otherwise its output, otherwise how it exited
 type exitedError struct{ detail string }
 
 func (e *exitedError) Error() string { return e.detail }
@@ -92,7 +93,8 @@ func managed(binary, model, vad string) string {
 		quote(vad) + " -vsd 500"
 }
 
-// Command template of the service: stt.local_command, else the bundled engine, else a whisper command on PATH; empty when there is none
+// Command template of the service: stt.local_command, otherwise the bundled engine, otherwise a whisper command on PATH. Empty when there
+// is none
 func (w *whisper) template(job *speech.Job) string {
 	if own := job.Text(speechconfig.LocalCommand, ""); own != "" {
 		return own
@@ -116,7 +118,7 @@ type missingError struct{ name string }
 
 func (e *missingError) Error() string { return "missing placeholder: " + e.name }
 
-// A template with each {name} replaced by its value and doubled braces made single; a name it does not know is an error
+// A template with each {name} replaced by its value and doubled braces made single. A name it does not know is an error
 func format(template string, values map[string]string) (string, error) {
 	var out strings.Builder
 	for i := 0; i < len(template); i++ {

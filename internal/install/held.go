@@ -25,13 +25,13 @@ type Held struct {
 	Machine bool
 	// Command on the PATH it runs the program by, empty when none leads to the program
 	Command string
-	// Where it keeps its record of the program, such as the key of an Apps and Features entry; empty when it keeps none to read
+	// Where it keeps its record of the program, such as the key of an Apps and Features entry. Empty when it keeps none to read
 	Record string
 	// Its record of the program is gone, so it no longer knows the program is there and passes it by when it updates
 	Lost bool
 	// What makes it know the program again, whole sentences with the command
 	Repair string
-	// Why it can't update or remove the program now, such as the Python its environment was made with gone; empty when it can
+	// Why it can't update or remove the program now, such as the Python its environment was made with gone. Empty when it can
 	Unusable string
 }
 
@@ -51,7 +51,7 @@ func (i Install) Held() (Held, bool) {
 }
 
 // Folder of the Chocolatey package the program sits in, lib\icebath of a root of Chocolatey: the one ChocolateyInstall names, or one that
-// holds choco.exe; empty for none
+// holds choco.exe. Empty for none
 func chocolateyPackage(exe string) string {
 	for dir := filepath.Dir(exe); exe != ""; dir = filepath.Dir(dir) {
 		parent := filepath.Dir(dir)
@@ -110,7 +110,7 @@ func nuspecVersion(path string) (string, bool) {
 }
 
 // Folder of the WinGet package the program sits in: WinGet names it by the package's identifier, an underscore and its source, whatever
-// root it keeps packages under; empty for none
+// root it keeps packages under. Empty for none
 func wingetPackage(exe string) string {
 	prefix := strings.ToLower(WinGetID) + "_"
 	for dir := filepath.Dir(exe); exe != ""; dir = filepath.Dir(dir) {

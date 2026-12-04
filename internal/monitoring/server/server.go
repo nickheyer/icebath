@@ -155,7 +155,7 @@ func (s *service) Test(ctx context.Context, _ *monitoringv1.TestRequest) (*monit
 func (s *service) Token(context.Context, *monitoringv1.TokenRequest) (*monitoringv1.TokenResponse, error) {
 	token, err := s.monitoring.Token()
 	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "The token of /metrics could not be kept: "+err.Error()+".")
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "The /metrics token could not be saved: "+err.Error()+".")
 	}
 	return &monitoringv1.TokenResponse{Token: token, Variable: monitoringconfig.TokenVariable}, nil
 }

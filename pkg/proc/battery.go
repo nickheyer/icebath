@@ -11,15 +11,16 @@ type Battery struct {
 	Percent int
 	// The computer runs on the battery, unplugged from the wall
 	Draining bool
-	// The computer is plugged into the wall; neither this nor Draining when the system does not say
+	// The computer is plugged into the wall. Neither this nor Draining when the system does not say
 	Plugged bool
 	// The battery is being charged now
 	Charging bool
 	// The system saves power, as Windows' battery saver, macOS's Low Power Mode or a low-power platform profile of Linux do
 	Saver bool
-	// How long the battery lasts at the rate it drains now, as the system reckons it; zero when it does not say or the battery does not drain
+	// How long the battery lasts at the rate it drains now, as the system reckons it. Zero when it does not say or the battery does not
+	// drain
 	Left time.Duration
-	// Batteries it is made of, some laptops having two; zero when the system does not say
+	// Batteries it is made of, some laptops having two. Zero when the system does not say
 	Cells int
 }
 
@@ -65,7 +66,7 @@ var battery struct {
 	has  bool
 }
 
-// The battery of this computer as read within the last few seconds; false for a computer with none, or whose system does not tell, its
+// The battery of this computer as read within the last few seconds. false for a computer with none, or whose system does not tell, its
 // charge then -1
 func ReadBattery() (Battery, bool) {
 	battery.mu.Lock()

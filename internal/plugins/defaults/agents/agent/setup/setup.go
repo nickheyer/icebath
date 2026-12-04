@@ -34,16 +34,16 @@ func Register(registry *setup.Registry, agent *server.Agent, providers *provider
 func (s steps) Steps(*config.Config) []setup.Step {
 	return []setup.Step{
 		{Step: firstrun.Step{ID: "model", Title: "Model", Order: 20, Needed: true, Setting: agentconfig.Model,
-			About: "The model the agent thinks with in new sessions, with the provider that runs it and your account there. A key found on " +
-				"this computer, the sign-in of another program or a model run here can be taken."},
+			About: "The model for new sessions, with its provider and your account. You can use a key found on " +
+				"this computer, another program's sign-in or a local model."},
 			Look: s.model, Prove: s.prove},
 		{Step: firstrun.Step{ID: "agent", Title: "Agent", Order: 40, Area: agentconfig.Key,
-			About: "How many steps a reply may take, what a session shows of the tools the agent runs, and the rest of how it works."},
+			About: "Step limits, tool call display and other agent settings."},
 			Look: s.defaults},
 	}
 }
 
-// Whether new sessions reach a model as the settings and the keys kept stand, read from what is kept alone; with none, what this computer
+// Whether new sessions reach a model as the settings and the keys kept stand, read from what is kept alone. With none, what this computer
 // has that a provider can take: keys in the environment, sign-ins of other programs, and the models a server of this computer runs
 func (s steps) model(_ context.Context, cfg *config.Config) firstrun.Found {
 	instance, route, err := s.agent.NewChats(cfg)
@@ -64,7 +64,7 @@ func (s steps) model(_ context.Context, cfg *config.Config) firstrun.Found {
 }
 
 // What this computer has that a provider of each kind takes without being asked for anything: a key in the environment and the sign-in
-// of another program first; a server of this computer that needs no key only when none of those is there
+// of another program first. A server of this computer that needs no key only when none of those is there
 func (s steps) offers(cfg *config.Config) []string {
 	var keyed, local []string
 	for _, spec := range s.providers.Specs() {
@@ -90,8 +90,8 @@ func (s steps) offers(cfg *config.Config) []string {
 	return local
 }
 
-// Asks the model new sessions use for one word once the person asked: how long it took and what the try cost, with what the guards of picks
-// say of the model, so the first run says it works only once it answered and the person knows what it costs
+// Asks the model new sessions use for one word once the user asked: how long it took and what the try cost, with what the guards of picks
+// say of the model, so the first run says it works only once it answered and the user knows what it costs
 func (s steps) prove(ctx context.Context, cfg *config.Config) (setup.Proof, error) {
 	tried, err := s.agent.TryNewChats(ctx, cfg)
 	if err != nil {
@@ -122,7 +122,7 @@ func (s steps) Blank(cfg *config.Config) []setup.Blank {
 
 // Which tool calls get a line in the session, by the value of Tool lines
 var progressWords = map[string]string{toggle.ProgressOff: "no tool call gets a line", toggle.ProgressNew: "a tool gets a line as it changes",
-	toggle.ProgressAll: "every tool call gets a line", toggle.ProgressVerbose: "every tool call gets a line with what it was given"}
+	toggle.ProgressAll: "every tool call gets a line", toggle.ProgressVerbose: "every tool call gets a line with its input"}
 
 // defaults reports which tool calls get a line.
 func (s steps) defaults(_ context.Context, cfg *config.Config) firstrun.Found {

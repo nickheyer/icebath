@@ -95,7 +95,7 @@ func (w *Wheel) rest() {
 	w.mult, w.frac, w.mechanical, w.bursts = w.base, 0, false, 0
 }
 
-// Rows a step scrolls in its direction, down for a positive dir, now; with a modifier held one row a frame. Zero while a turn of direction
+// Rows a step scrolls in its direction, down for a positive dir, now. With a modifier held one row a frame. Zero while a turn of direction
 // waits to be told from a bounce
 func (w *Wheel) Step(dir int, modifier bool, now time.Time) int {
 	at := float64(now.UnixMicro()) / 1000
@@ -115,7 +115,7 @@ func (w *Wheel) Step(dir int, modifier bool, now time.Time) int {
 	return w.nativeStep(dir, at) * sign(dir)
 }
 
-// One row a frame while a modifier is held or was a moment ago; false once it is not
+// One row a frame while a modifier is held or was a moment ago. false once it is not
 func (w *Wheel) fineStep(dir int, modifier bool, at float64) (int, bool) {
 	if !modifier && at-w.fineAt >= fineStickiness {
 		w.fine = false

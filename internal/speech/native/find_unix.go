@@ -18,7 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Soname of the loader's cache, else the first lib<name>.so file of the directories the loader searches
+// Soname of the loader's cache, otherwise the first lib<name>.so file of the directories the loader searches
 func find(name string) string {
 	if found := cached(name); found != "" {
 		return found

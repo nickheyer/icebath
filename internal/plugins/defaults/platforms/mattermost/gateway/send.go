@@ -71,7 +71,7 @@ func (b *bot) called(text string, mentions []gateway.Mention) (string, bool) {
 	return text, calls
 }
 
-// The user name of a person, from the alias that calls them on the server; empty where none is known
+// The user name of a person, from the alias that calls them on the server. Empty where none is known
 func handle(person gateway.Person) string {
 	for _, alias := range person.Aliases {
 		if name, ok := strings.CutPrefix(alias, "@"); ok && name != "" {
@@ -109,7 +109,7 @@ func linked(text string, rows [][]gateway.Button) string {
 	return strings.TrimSpace(text + "\n\n" + strings.Join(links, " · "))
 }
 
-// Shows a message to one person alone: the answer of a slash command at the address the server gave with it, or a post only the person
+// Shows a message to one person alone: the answer of a slash command at the address the server gave with it, or a post only the user
 // it is for sees, which the server lets a bot make where its account may. False when neither was done, so it is posted in the chat
 func (b *bot) private(ctx context.Context, place gateway.Chat, out gateway.Outgoing, text string) bool {
 	if address := b.answerTo(out.Reply); address != "" {
@@ -119,7 +119,7 @@ func (b *bot) private(ctx context.Context, place gateway.Chat, out gateway.Outgo
 		if err == nil {
 			return true
 		}
-		b.link.Log().Debug().Err(err).Msg("The answer of a slash command could not be shown to the one who typed it alone")
+		b.link.Log().Debug().Err(err).Msg("A slash command's answer could not be shown only to its sender")
 	}
 	if out.To.ID == "" {
 		return false
@@ -129,14 +129,14 @@ func (b *bot) private(ctx context.Context, place gateway.Chat, out gateway.Outgo
 		shown["root_id"] = place.Thread
 	}
 	if err := b.call(ctx, http.MethodPost, "/posts/ephemeral", map[string]any{"user_id": out.To.ID, "post": shown}, nil); err != nil {
-		b.link.Log().Debug().Err(err).Msg("A notice could not be shown to one person alone, so it is posted in the chat")
+		b.link.Log().Debug().Err(err).Msg("A notice could not be shown to a single user, so it is posted in the chat")
 		return false
 	}
 	return true
 }
 
 // Posts into the chat's thread when it has one. The thread of an answer can be gone, its first post taken out: the answer then goes into
-// the channel, the first post of it with a line that says so, as the person waits for it, and so does every later post of it, a reply
+// the channel, the first post of it with a line that says so, as the user waits for it, and so does every later post of it, a reply
 // that grows being the answer from its first post. Anything else written in a thread that is gone, such as the lines of what the reply
 // does, is given up for good, as no later try mends it
 func (b *bot) post(ctx context.Context, place gateway.Chat, body map[string]any, answer bool) (string, error) {
@@ -162,7 +162,7 @@ func (b *bot) post(ctx context.Context, place gateway.Chat, body map[string]any,
 			return "", gateway.Refuse(fmt.Errorf("The thread the post was for is gone: %w", err))
 		}
 		b.link.Log().Warn().Str("channel", place.ID).Str("thread", place.Thread).
-			Msg("The thread of an answer is gone, so the answer goes into the channel")
+			Msg("An answer's thread is gone, so the answer is posted in the channel")
 		delete(body, "root_id")
 		text, _ := body["message"].(string)
 		body["message"] = strings.TrimSpace("The thread this answers is gone, so the answer is posted here.\n\n" + text)
@@ -225,7 +225,7 @@ func (b *bot) uploadOnce(ctx context.Context, place gateway.Chat, file gateway.F
 		return "", err
 	}
 	if len(uploaded.Files) == 0 {
-		return "", errors.New("The Mattermost server kept no file of the upload.")
+		return "", errors.New("The Mattermost server did not return a file for the upload.")
 	}
 	return uploaded.Files[0].ID, nil
 }
@@ -278,13 +278,13 @@ func (b *bot) Unpin(ctx context.Context, _ gateway.Chat, id string) error {
 // A thread of Mattermost is the post it hangs under, so starting one under a post is answering there
 func (b *bot) Thread(_ context.Context, place gateway.Chat, under, _ string) (gateway.Chat, error) {
 	if under == "" {
-		return gateway.Chat{}, errors.New("A thread of Mattermost starts under a post.")
+		return gateway.Chat{}, errors.New("A Mattermost thread needs a root post.")
 	}
 	place.Thread = under
 	return place, nil
 }
 
-// Reads the bytes of a file a person posted
+// Reads the bytes of a file a user posted
 func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, b.base+"/api/v4/files/"+url.PathEscape(file.ID), nil)
 	if err != nil {

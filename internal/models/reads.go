@@ -27,9 +27,10 @@ type readOf[T any] struct {
 	running chan struct{}
 }
 
-// Value of the key: what a read gave while it stands, else what the read under way gives, else what read gives now, kept as long as read
-// says. Fresh reads now whatever stands, though a read under way is still waited for rather than made twice. A read runs in a context of
-// its own that the caller ending does not end, so whoever waits for it gets its answer; a caller that ends while it waits takes what stood
+// Value of the key: what a read gave while it stands, otherwise what the read under way gives, otherwise what read gives now, kept as long
+// as read says. Fresh reads now whatever stands, though a read under way is still waited for rather than made twice. A read runs in a
+// context of its own that the caller ending does not end, so whoever waits for it gets its answer. A caller that ends while it waits takes
+// what stood
 func (r *Reads[T]) Get(ctx context.Context, key string, fresh bool, read func(ctx context.Context) (T, time.Duration)) T {
 	r.mu.Lock()
 	if r.kept == nil {
@@ -85,7 +86,7 @@ func (r *Reads[T]) Keep(key string, value T, keep time.Duration) {
 	entry.value, entry.until, entry.have = value, time.Now().Add(keep), true
 }
 
-// Drops the reads past their time and none running, then the oldest while too many are kept; called with mu held
+// Drops the reads past their time and none running, then the oldest while too many are kept. Called with mu held
 func (r *Reads[T]) prune() {
 	now := time.Now()
 	for key, entry := range r.kept {
@@ -118,7 +119,7 @@ type fileMemo[T any] struct {
 	making chan struct{}
 }
 
-// What load makes of the file at the path as it is now, with when the file was last written; false when the file is not there or can't be
+// What load makes of the file at the path as it is now, with when the file was last written. false when the file is not there or can't be
 // told, which load is not asked about. A file changed a moment ago is made again on each read and not kept, as a change right after it
 // may keep its version
 func (f *fileMemo[T]) read(path string, load func() T) (T, time.Time, bool) {

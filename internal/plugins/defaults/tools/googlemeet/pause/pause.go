@@ -24,7 +24,7 @@ func (held) Holds(*config.Config) []pause.Hold {
 		Resume: "The bot leaves the calls it is in, and a call asked for meanwhile is taken up once the stop is lifted."}}
 }
 
-// Has the bot leave the calls this icebath drives of the scope of the stop; how many it left
+// Has the bot leave the calls this icebath drives of the scope of the stop. How many it left
 func (h held) Halt(_ context.Context, stop pause.Stop) int {
 	left := 0
 	for _, profile := range h.calls.Driving() {

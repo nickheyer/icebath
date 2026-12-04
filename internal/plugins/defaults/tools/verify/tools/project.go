@@ -40,14 +40,14 @@ func (r *registrant) project() tools.Def {
 			"answers and stops it. A run that passes records verification evidence for the workspace. Use it after changing a project to "+
 			"check the change end to end. For one quick test command, run that command in the terminal instead. Returns the recipe and how "+
 			"each step went as JSON.", []string{}, map[string]any{
-			"path": tools.Property("string", "Folder of the project, the working directory when empty"),
+			"path": tools.Property("string", "Project folder (default: the working directory)"),
 			"phases": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": Steps},
-				"description": "Steps to run, every one when empty"},
+				"description": "Steps to run (default: all)"},
 			"skip_start":    tools.Property("boolean", "Run the steps without starting the app"),
 			"detect_only":   tools.Property("boolean", "Only return the recipe, running nothing"),
 			"save":          tools.Property("boolean", "Save the recipe as .icebath/environment.json in the project"),
-			"port":          tools.Property("integer", "Port to ask the started app on, in place of the one the recipe names"),
-			"timeout":       tools.Property("number", "Longest one command of a step may take, in seconds"),
+			"port":          tools.Property("integer", "Port for requests to the started app, overriding the recipe's port"),
+			"timeout":       tools.Property("number", "Time limit per step command, in seconds"),
 			"ready_timeout": tools.Property("number", "Longest wait for the started app to answer, in seconds"),
 		}),
 		Handler:  r.verify,
@@ -85,12 +85,12 @@ func (r *registrant) verify(ctx context.Context, call *tools.Call) string {
 	env := call.Env
 	o := Defaults()
 	path, _ := call.Args["path"].(string)
-	// A path the agent names, or none, is of the working directory of the session's commands, the folder they last ended in else the
-	// session's, as the file tools read one; never of the server's own
+	// A path the agent names, or none, is of the working directory of the session's commands, the folder they last ended in otherwise the
+	// session's, as the file tools read one. Never of the server's own
 	if path = fsx.ExpandHome(strings.TrimSpace(path)); !filepath.IsAbs(path) {
 		base := cmp.Or(r.terminal.Folder(env.Config, call.SessionID), env.Cwd)
 		if base == "" {
-			return tools.ErrorResult(errors.New("This session works in no folder, so name the folder of the project by its whole path."))
+			return tools.ErrorResult(errors.New("This session has no working folder, so give the project folder's absolute path."))
 		}
 		path = filepath.Join(base, path)
 	}
@@ -115,7 +115,7 @@ func (r *registrant) verify(ctx context.Context, call *tools.Call) string {
 	// The recipe's commands are the model's to choose through the project's files, so each goes past the approvals as a command of the
 	// terminal does, and the recipe is saved only where a file tool may write
 	var notes []string
-	// What the person reads of a command the approvals refused, in place of the refusal the model reads
+	// What the user reads of a command the approvals refused, in place of the refusal the model reads
 	held := ""
 	o.Allow = func(command string) error {
 		if env.Command == nil {

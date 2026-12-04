@@ -86,7 +86,7 @@ const (
 // Largest file that is sent
 const uploadLimit = 100 << 20
 
-// Where a chat is written to: the path of its messages and of its files, by what its id ends in; a chat of a guild takes no files
+// Where a chat is written to: the path of its messages and of its files, by what its id ends in. A chat of a guild takes no files
 func target(chat gateway.Chat) (messages, files string) {
 	switch {
 	case strings.HasSuffix(chat.ID, inGroup):
@@ -118,7 +118,7 @@ func (b *bot) next() int {
 }
 
 // Posts one message into the chat. It goes as an answer to the message named, or to the chat's last, since QQ lets a bot write on its
-// own accord only a few times a month; an answer QQ no longer takes for its age goes on the bot's own accord after all
+// own accord only a few times a month. An answer QQ no longer takes for its age goes on the bot's own accord after all
 func (b *bot) post(ctx context.Context, chat gateway.Chat, body map[string]any, reply string) (string, error) {
 	messages, files := target(chat)
 	b.mu.Lock()
@@ -181,7 +181,7 @@ func keyboard(rows [][]gateway.Button) (map[string]any, string) {
 }
 
 // Posts text into the chat with the choices under it. Markdown and buttons go where QQ shows them, in chats with one person and in
-// groups of a bot that may write Markdown; elsewhere the text goes plain, its marks taken out and the choices named in a line
+// groups of a bot that may write Markdown. Elsewhere the text goes plain, its marks taken out and the choices named in a line
 func (b *bot) say(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (string, error) {
 	_, files := target(chat)
 	keys, named := keyboard(out.Buttons)
@@ -201,7 +201,7 @@ func (b *bot) say(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) 
 		b.mu.Lock()
 		b.markdown = false
 		b.mu.Unlock()
-		b.link.Log().Info().Err(err).Msg("QQ took no Markdown of the bot, so its replies go as plain text")
+		b.link.Log().Info().Err(err).Msg("QQ refused the bot's Markdown, so its replies are sent as plain text")
 	}
 	text := markup.Render(out.Text, markup.Plain)
 	if named != "" {
@@ -252,8 +252,8 @@ func (b *bot) file(ctx context.Context, chat gateway.Chat, file gateway.File) (s
 		if file.URL != "" && file.Path == "" {
 			return b.post(ctx, chat, map[string]any{"content": linked(file)}, "")
 		}
-		return "", gateway.Refuse(errors.New("QQ takes files of a bot in chats with one person and in groups, and none in the channels of " +
-			"a guild."))
+		return "", gateway.Refuse(errors.New("QQ accepts bot files in direct chats and groups, but not in guild " +
+			"channels."))
 	}
 	kind := keptFile
 	switch file.Kind {
@@ -276,7 +276,7 @@ func (b *bot) file(ctx context.Context, chat gateway.Chat, file gateway.File) (s
 		return "", err
 	}
 	if kept.Info == "" {
-		return "", errors.New("QQ took the file and did not say what to name it by.")
+		return "", errors.New("QQ accepted the file but did not return its reference.")
 	}
 	body := map[string]any{"msg_type": asMedia, "media": map[string]string{"file_info": kept.Info}}
 	if caption := strings.TrimSpace(file.Caption); caption != "" {
@@ -338,7 +338,7 @@ func unwrapped(answer json.RawMessage) json.RawMessage {
 }
 
 // Uploads a file of this computer in the pieces QQ asks for: QQ is told what is coming, the pieces are put where QQ says, side by side as
-// far as QQ allows, and each is told to QQ once it is there; at the end QQ says what the file is named by
+// far as QQ allows, and each is told to QQ once it is there. At the end QQ says what the file is named by
 func (b *bot) upload(ctx context.Context, base, path, name string, kind int, kept any) error {
 	source, err := os.Open(path)
 	if err != nil {
@@ -354,7 +354,7 @@ func (b *bot) upload(ctx context.Context, base, path, name string, kind int, kep
 			strs.Size(uploadLimit)))
 	}
 	if info.Size() == 0 {
-		return gateway.Refuse(errors.New("The file holds nothing, and QQ takes no such file."))
+		return gateway.Refuse(errors.New("The file is empty, and QQ does not accept empty files."))
 	}
 	whole, start, sha := md5.New(), md5.New(), sha1.New()
 	if _, err := io.Copy(io.MultiWriter(whole, sha), io.TeeReader(io.LimitReader(source, hashedStart), start)); err != nil {
@@ -368,7 +368,7 @@ func (b *bot) upload(ctx context.Context, base, path, name string, kind int, kep
 		"md5": hex.EncodeToString(whole.Sum(nil)), "sha1": hex.EncodeToString(sha.Sum(nil)), "md5_10m": hex.EncodeToString(start.Sum(nil))},
 		&answer)
 	if failed, ok := errors.AsType[*refusal](err); ok && failed.code() == spentToday {
-		return gateway.Refuse(fmt.Errorf("QQ takes no more files of the bot today, so %s, which is %s, was not sent. It can be sent "+
+		return gateway.Refuse(fmt.Errorf("The bot reached QQ's daily file limit, so %s, which is %s, was not sent. It can be sent "+
 			"again tomorrow.", name, strs.Size(float64(info.Size()))))
 	}
 	if err != nil {
@@ -522,7 +522,7 @@ func (b *bot) Unreact(ctx context.Context, chat gateway.Chat, target, emoji stri
 func (b *bot) mark(ctx context.Context, method string, chat gateway.Chat, target, emoji string) error {
 	channel, ok := strings.CutSuffix(chat.ID, inChannel)
 	if !ok {
-		return gateway.Refuse(errors.New("QQ marks messages only in the channels of a guild."))
+		return gateway.Refuse(errors.New("QQ only supports reactions in guild channels."))
 	}
 	// The mark that asks for an emoji in color is no part of which emoji it is
 	key := strings.ReplaceAll(strings.TrimSpace(emoji), string(rune(0xfe0f)), "")

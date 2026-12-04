@@ -42,7 +42,7 @@ func TestTheCatalogAddressIsLoggedAsWritten(t *testing.T) {
 	at := gone.Addr().String()
 	gone.Close()
 	t.Setenv("ICEBATH_TEST_CATALOG", "http://"+at)
-	// The online list is off until a person turns it on
+	// The online list is off until a user turns it on
 	if err := cfg.Set(modelsconfig.CatalogEnabled, true); err != nil {
 		t.Fatal(err)
 	}

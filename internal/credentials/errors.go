@@ -39,10 +39,10 @@ func Failed(provider, code, message string, relogin bool, cause error) *AuthErro
 // Code a sign in that waited out its device code fails with
 const Expired = "device_code_timeout"
 
-// Sign in the person stopped, or whose prompt closed
+// Sign in the user stopped, or whose prompt closed
 var ErrCancelled = errors.New("The sign-in was cancelled.")
 
-// Whether the sign in ended because the person stopped it
+// Whether the sign in ended because the user stopped it
 func Cancelled(err error) bool {
 	return errors.Is(err, ErrCancelled) || errors.Is(err, context.Canceled) || errors.Is(err, io.EOF)
 }
@@ -68,7 +68,7 @@ func Unreachable(err error) bool {
 	return network || address
 }
 
-// Lines a failed sign in prints: why in words the person can act on, then the details when it didn't stop on its own. The sign-in is
+// Lines a failed sign in prints: why in words the user can act on, then the details when it didn't stop on its own. The sign-in is
 // tried again in /providers
 func FailureLines(err error, host string) []string {
 	host = strings.TrimSpace(host)
@@ -93,7 +93,7 @@ func FailureLines(err error, host string) []string {
 	return []string{"The sign-in failed. Sign in again in /providers, or pick another provider there.", "  Details: " + err.Error()}
 }
 
-// Sentence that tells where a provider is signed in again, the provider by the name a person knows it by, such as its label
+// Sentence that tells where a provider is signed in again, the provider by the name a user knows it by, such as its label
 func Relogin(title string) string {
 	return "Sign in to " + title + " again in /providers."
 }

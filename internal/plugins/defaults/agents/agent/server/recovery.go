@@ -33,7 +33,7 @@ const (
 		"interruption, not a capability change. Your tools remain fully available.]"
 )
 
-// Replies a turn ends with when a cut reply can't be continued, as the person reads them
+// Replies a turn ends with when a cut reply can't be continued, as the user reads them
 const (
 	overflowPartial = "The request no longer fits the model's context window, so the reply was not continued. Go on in a new session with /new."
 	thinkingSpent   = "The model spent its whole output limit on reasoning and had nothing left for an answer. Lower the effort with " +
@@ -43,9 +43,9 @@ const (
 	loopStopped = "The model fell into a loop of repeated text, so its reply was stopped and dropped. Pick another model with /model, or " +
 		"send your message again."
 	ceilingNoText = "The model reached its output limit on every try without writing an answer, because its reasoning used all of it. " +
-		"Lower the effort with /reasoning low, or raise the output limit of the model."
+		"Lower the effort with /reasoning low, or raise the model's output limit."
 	truncatedCall = "The model's reply was cut off at its output limit before it finished, so icebath did not run the unfinished action. " +
-		"Nothing changed. Send “continue”, ask for the work in smaller steps, or raise the output limit of the model."
+		"Nothing changed. Send “continue”, ask for the work in smaller steps, or raise the model's output limit."
 	droppedCall = "The connection to %s kept dropping while the model wrote a large action, so nothing ran. Check your network and send " +
 		"/retry. Asking for the file in smaller parts also helps."
 	closedCall = "%s kept closing the stream before the model finished writing its action, so nothing ran. The provider or a proxy in " +
@@ -71,7 +71,7 @@ type partialStream struct {
 }
 
 // Reply of a stream that broke or closed early after it delivered part of the reply, cut at its length so the turn continues from where it
-// stopped, as the transport cuts every wire's; nil to fail the request, for a content filter the session's fallback model takes over from
+// stopped, as the transport cuts every wire's. nil to fail the request, for a content filter the session's fallback model takes over from
 func (a *Agent) salvage(r *run, settings *config.Config, failure *provider.APIError, partial *partialStream, err error) *provider.Response {
 	if failure != nil && failure.Kind == provider.ErrContentFilter && len(a.chain(settings)) > 0 {
 		return nil
@@ -79,7 +79,7 @@ func (a *Agent) salvage(r *run, settings *config.Config, failure *provider.APIEr
 	text := strings.TrimSpace(partial.text.String())
 	cut := transport.Broken(err, partial.tools)
 	if cut.Overflow {
-		log.Warn().Msgf("Partial stream ended on a context-overflow error after %d chars; NOT seeding a continuation cut (transcript is "+
+		log.Warn().Msgf("Partial stream ended on a context-overflow error after %d chars, NOT seeding a continuation cut (transcript is "+
 			"already over budget): %v", len([]rune(text)), err)
 		return &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT}, FinishReason: "length", Cut: cut}
 	}
@@ -87,10 +87,10 @@ func (a *Agent) salvage(r *run, settings *config.Config, failure *provider.APIEr
 		warn := fmt.Sprintf("\n\n⚠ The reply broke off while the model wrote a call to %s, so it did not run.", strs.AndMore(names, 4))
 		text += warn
 		r.delta(warn, "")
-		log.Warn().Msgf("Partial stream dropped %s %q after %d chars of text; surfaced warning to user: %v",
+		log.Warn().Msgf("Partial stream dropped %s %q after %d chars of text, surfaced warning to user: %v",
 			strs.Count(len(names), "tool call"), names, len([]rune(text)), err)
 	} else {
-		log.Warn().Msgf("Partial stream delivered before error; returning length-truncated cut with %d chars of recovered content so the "+
+		log.Warn().Msgf("Partial stream delivered before error, returning length-truncated cut with %d chars of recovered content so the "+
 			"loop can continue from where the stream died: %v", len([]rune(text)), err)
 	}
 	return &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text}, FinishReason: "length", Cut: cut}
@@ -103,7 +103,7 @@ type continuation struct {
 	tail  []*sessionsv1.Message
 	// Continuations asked for, and retries of a cut tool call
 	nudges, calls int
-	// Output tokens the next request asks for, 0 for the turn's own; the next request asks for no reasoning
+	// Output tokens the next request asks for, 0 for the turn's own. The next request asks for no reasoning
 	boost      int
 	noThinking bool
 }
@@ -128,7 +128,7 @@ func (c *continuation) cap(own int) int {
 }
 
 // The fragments so far with the final text after them, each seam a line break unless whitespace is there, what a cut stream sent twice
-// taken out once; the fragments then let go
+// taken out once. The fragments then let go
 func (c *continuation) absorb(final string) string {
 	if len(c.parts) == 0 {
 		return final
@@ -283,9 +283,9 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 				strs.AndMore(dropped, 4), c.nudges, continueTries-1))
 		case stream:
 			nudge = continueCut
-			a.tell(r, fmt.Sprintf("The stream broke off before the reply ended. The model is asked to go on, try %d of %d.", c.nudges, continueTries-1))
+			a.tell(r, fmt.Sprintf("The stream broke off before the reply ended. The model is asked to continue, try %d of %d.", c.nudges, continueTries-1))
 		default:
-			a.tell(r, fmt.Sprintf("The reply reached the model's output limit. The model is asked to go on, try %d of %d.", c.nudges, continueTries-1))
+			a.tell(r, fmt.Sprintf("The reply reached the model's output limit. The model is asked to continue, try %d of %d.", c.nudges, continueTries-1))
 		}
 		c.tail = append(c.tail, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: nudge})
 		return true, nil
@@ -295,14 +295,14 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 	switch {
 	case filled:
 		a.tell(r, "The reply is not continued, since each try would only make the request larger.")
-		notice := fmt.Sprintf("The context window is full. The request used %s of the model's %s tokens and left no room for an answer. Run "+
+		notice := fmt.Sprintf("The context window is full. The request used %s out of the model's %s tokens, with no room for an answer. Run "+
 			"/compress, or start a new session with /new.", strs.Thousands(prompt), strs.Thousands(window))
 		return end(strings.TrimSpace(partial + "\n\n" + notice))
 	case partial != "":
-		a.tell(r, fmt.Sprintf("The reply was still cut off after %s to go on, so it is kept as far as it came.", strs.Count(tries, "try")))
+		a.tell(r, fmt.Sprintf("The reply was still cut off after %s to continue, so the partial reply is kept.", strs.Count(tries, "try")))
 		return end(partial)
 	}
-	a.tell(r, fmt.Sprintf("The reply was still cut off after %s to go on, and no text came.", strs.Count(tries, "try")))
+	a.tell(r, fmt.Sprintf("The reply was still cut off after %s to continue, and it has no text.", strs.Count(tries, "try")))
 	return end(ceilingNoText)
 }
 
@@ -314,7 +314,7 @@ func boosted(asked, n int) int {
 }
 
 // Request that failed after every retry, or whose limit lifts later than retries could wait: what it is told as is the failure in the
-// person's words, with when the limit lifts and what to do
+// user's words, with when the limit lifts and what to do
 type exhausted struct {
 	failure *provider.APIError
 	label   string

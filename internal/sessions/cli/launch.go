@@ -31,7 +31,7 @@ type launch struct {
 	keepCwd    bool
 }
 
-// Reads a launch of the app from the arguments: none, -r/--resume SESSION, -c/--continue [NAME], with --no-restore-cwd; false for any
+// Reads a launch of the app from the arguments: none, -r/--resume SESSION, -c/--continue [NAME], with --no-restore-cwd. false for any
 // other command line
 func parseLaunch(args []string) (launch, bool, error) {
 	var l launch
@@ -68,7 +68,7 @@ func parseLaunch(args []string) (launch, bool, error) {
 	return l, true, nil
 }
 
-// Opens the app for the command line when it is a launch of it: a new session, or the session it resumes or continues; the app says on its
+// Opens the app for the command line when it is a launch of it: a new session, or the session it resumes or continues. The app says on its
 // way out how to come back to the sessions written to. False for any other command line
 func Launch(ctx context.Context, conn *connect.Client, dir string, args []string, app App) (bool, error) {
 	l, ok, err := parseLaunch(args)
@@ -77,7 +77,7 @@ func Launch(ctx context.Context, conn *connect.Client, dir string, args []string
 	}
 	service := sessionsv1connect.NewSessionServiceClient(conn)
 	id := ""
-	// The session opens in its own folder; the folder of the process stays as it is
+	// The session opens in its own folder. The folder of the process stays as it is
 	switch {
 	case l.resume != "":
 		response, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: l.resume, Tip: true})
@@ -95,7 +95,7 @@ func Launch(ctx context.Context, conn *connect.Client, dir string, args []string
 	return true, openApp(ctx, conn, app, id)
 }
 
-// Runs the app on the session, a new session when none, then prints what icebath has to tell the person that nothing showed yet
+// Runs the app on the session, a new session when none, then prints what icebath has to tell the user that nothing showed yet
 func openApp(ctx context.Context, conn *connect.Client, app App, id string) error {
 	if id != "" {
 		ctx = sessions.WithResume(ctx, id)
@@ -105,7 +105,7 @@ func openApp(ctx context.Context, conn *connect.Client, app App, id string) erro
 	return err
 }
 
-// Prints what icebath has to tell the person that nothing showed yet, such as a session database it set aside, each after a warning mark.
+// Prints what icebath has to tell the user that nothing showed yet, such as a session database it set aside, each after a warning mark.
 // A server that can't be asked within a few seconds is left alone, as the command's own result already says so
 func Told(ctx context.Context, conn *connect.Client, out io.Writer) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -134,8 +134,8 @@ func followsTerminal(ctx context.Context, settings configv1connect.ConfigService
 	return cast.ToBool(held)
 }
 
-// Session -c continues: the one titled with the name, else the one this terminal showed last when it is of the profile of this run, else the
-// latest one of that profile made here or anywhere
+// Session -c continues: the one titled with the name, otherwise the one this terminal showed last when it is of the profile of this run,
+// otherwise the latest one of that profile made here or anywhere
 func continued(ctx context.Context, conn *connect.Client, service sessionsv1connect.SessionServiceClient, dir, name string) (*sessionsv1.Session, error) {
 	if name != "" {
 		response, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: name, Tip: true})

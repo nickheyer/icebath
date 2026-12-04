@@ -19,10 +19,10 @@ func Register(registry *auxiliary.Registry) {
 
 func (tasks) Tasks() []auxiliary.Task {
 	return []auxiliary.Task{
-		{Name: kanbanconfig.SpecifyTask, Title: "Task specs", About: "The model that writes up rough tasks of the board", Order: 85,
-			Session: true, Settings: []config.Setting{limit("How long the write-up of one task may run before it is stopped.", 2*time.Minute)}},
-		{Name: kanbanconfig.DecomposeTask, Title: "Task splitting", About: "The model that splits rough tasks into routed ones", Order: 86,
-			Session: true, Settings: []config.Setting{limit("How long the split of one task may run before it is stopped.", 3*time.Minute)}},
+		{Name: kanbanconfig.SpecifyTask, Title: "Task specs", About: "The model that writes specs for rough board tasks", Order: 85,
+			Session: true, Settings: []config.Setting{limit("Time limit for writing one task's spec.", 2*time.Minute)}},
+		{Name: kanbanconfig.DecomposeTask, Title: "Task splitting", About: "The model that splits rough tasks into routed tasks", Order: 86,
+			Session: true, Settings: []config.Setting{limit("Time limit for splitting one task.", 3*time.Minute)}},
 	}
 }
 

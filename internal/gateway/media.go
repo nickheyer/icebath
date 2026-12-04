@@ -27,7 +27,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long nothing of a file a person sent may arrive before the read of it is given up, how often a read that failed in a way that may
+// How long nothing of a file a user sent may arrive before the read of it is given up, how often a read that failed in a way that may
 // pass is made again, and how long the first of those waits, each after it longer
 var (
 	fetchIdle  = 30 * time.Second
@@ -38,11 +38,11 @@ var (
 // How often the files the profiles' media caches keep are looked through for those old enough to go
 const tidyEvery = time.Hour
 
-// Why a file whose address leads into a private network is not read, with how a person has such files read
-const privateAddress = "The address of the file leads into a private network. Turn on Private in /settings web to have such files read."
+// Why a file whose address leads into a private network is not read, with how a user has such files read
+const privateAddress = "The file URL is on a private network. Turn on Private in /settings web to allow that."
 
 // A read that was given up as nothing of the file arrived for a while
-var errStalled = errors.New("nothing of it arrived for a while")
+var errStalled = errors.New("the download stalled")
 
 // An address that answered the read of a file with something else than the file
 type StatusError struct {
@@ -53,7 +53,7 @@ type StatusError struct {
 }
 
 func (e *StatusError) Error() string {
-	return fmt.Sprintf("The address of the file answered %s.", e.Status)
+	return fmt.Sprintf("The file URL returned %s.", e.Status)
 }
 
 // The address without what it may carry of keys: who signs in to it, what it asks and what it points at within the page
@@ -66,7 +66,7 @@ func keyless(address string) string {
 	return parsed.String()
 }
 
-// Opens the bytes of a file: the file of this computer it names, else what its address serves; with their size when known. An address
+// Opens the bytes of a file: the file of this computer it names, otherwise what its address serves. With their size when known. An address
 // is read only where it is on the open internet or on a server the profile set the app up with, such as a chat server of its own: one
 // that leads into a private network is refused, as whoever writes to the bot, and whatever the agent read, could otherwise have it
 // fetch what only this computer reaches. The profile's setting that lets web pages of private networks be read lets these be read too
@@ -84,7 +84,7 @@ func (l *Link) Open(ctx context.Context, file File) (io.ReadCloser, int64, error
 		return f, info.Size(), nil
 	}
 	if file.URL == "" {
-		return nil, 0, errors.New("The file names neither a path nor an address.")
+		return nil, 0, errors.New("The file has neither a path nor a URL.")
 	}
 	client := l.Client(0)
 	if !l.own(file.URL) {
@@ -119,7 +119,7 @@ func (l *Link) Open(ctx context.Context, file File) (io.ReadCloser, int64, error
 	return response.Body, response.ContentLength, nil
 }
 
-// The host and the port an address names, the port its scheme goes to where it names none; empty for no address. A value with no
+// The host and the port an address names, the port its scheme goes to where it names none. Empty for no address. A value with no
 // scheme is taken for a host, with a port or without one, and for nothing when it reads like neither
 func hostPort(value string) (host, port string) {
 	value = strings.TrimSpace(value)
@@ -127,7 +127,7 @@ func hostPort(value string) (host, port string) {
 		return "", ""
 	}
 	if !strings.Contains(value, "://") {
-		// A name with no dot, such as a key or a nickname, is no server; an address of numbers and one with a port are
+		// A name with no dot, such as a key or a nickname, is no server. An address of numbers and one with a port are
 		named := value
 		if h, p, err := net.SplitHostPort(value); err == nil {
 			named, port = h, p
@@ -205,11 +205,11 @@ func (g *Gateway) take(ctx context.Context, link *Link, files []File) (kept []Fi
 	for _, file := range files {
 		called := strs.Filled(file.Name, "a "+strs.Filled(file.Kind, "file"))
 		if limit > 0 && file.Size > limit {
-			problems = append(problems, fmt.Sprintf("%s was left out: it is %s, more than the %s a chat app's file may be.", called,
+			problems = append(problems, fmt.Sprintf("%s was left out: it is %s, over the %s limit for chat app files.", called,
 				strs.Size(float64(file.Size)), strs.Size(float64(limit))))
 			continue
 		}
-		together := fmt.Sprintf("%s was left out: the files of one message may be %s together.", called, strs.Size(float64(limit)))
+		together := fmt.Sprintf("%s was left out: one message's files are limited to %s in total.", called, strs.Size(float64(limit)))
 		if limit > 0 && total >= limit {
 			problems = append(problems, together)
 			continue
@@ -219,7 +219,7 @@ func (g *Gateway) take(ctx context.Context, link *Link, files []File) (kept []Fi
 			if large.Limit < limit {
 				problems = append(problems, together)
 			} else {
-				problems = append(problems, fmt.Sprintf("%s was left out: it is more than the %s a chat app's file may be.", called,
+				problems = append(problems, fmt.Sprintf("%s was left out: it is over the %s limit for chat app files.", called,
 					strs.Size(float64(limit))))
 			}
 			continue
@@ -265,8 +265,8 @@ func settled(app, bytes string) string {
 	return Document
 }
 
-// Reads the bytes of a file a person sent into the media cache of the profile: from the file of this computer the connection kept it
-// in, through the connection for one only the account reads, else from its address. More bytes than the limit end the read as a
+// Reads the bytes of a file a user sent into the media cache of the profile: from the file of this computer the connection kept it
+// in, through the connection for one only the account reads, otherwise from its address. More bytes than the limit end the read as a
 // failure. A read that failed in a way that may pass, such as one that stalled or one a busy server turned away, is made again a few
 // times. A file the connection kept in its own folder for the host is gone from there once it is in the cache
 func (g *Gateway) cache(ctx context.Context, link *Link, conn Connection, file File, limit int64) (File, error) {
@@ -275,7 +275,7 @@ func (g *Gateway) cache(ctx context.Context, link *Link, conn Connection, file F
 		if err == nil || attempt >= fetchAgain || !passing(err) || ctx.Err() != nil {
 			return kept, err
 		}
-		link.Log().Debug().Str("file", file.Name).Int("try", attempt+2).Err(err).Msg("A file a person sent is read again")
+		link.Log().Debug().Str("file", file.Name).Int("try", attempt+2).Err(err).Msg("Retrying a user file download")
 		select {
 		case <-ctx.Done():
 			return File{}, err
@@ -314,7 +314,7 @@ func (p *patient) Read(into []byte) (int, error) {
 	return n, err
 }
 
-// One read of a file a person sent into the media cache
+// One read of a file a user sent into the media cache
 func (g *Gateway) cacheOnce(ctx context.Context, link *Link, conn Connection, file File, limit int64) (File, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -335,7 +335,7 @@ func (g *Gateway) cacheOnce(ctx context.Context, link *Link, conn Connection, fi
 			return File{}, Refuse(errors.New(refusal))
 		}
 		if !fsx.IsFile(file.Path) {
-			return File{}, Refuse(errors.New("the app kept no such file"))
+			return File{}, Refuse(errors.New("the app does not have that file"))
 		}
 		body, err = os.Open(file.Path)
 	case fetches && (file.ID != "" || file.URL == ""):
@@ -343,7 +343,7 @@ func (g *Gateway) cacheOnce(ctx context.Context, link *Link, conn Connection, fi
 	case file.URL != "":
 		body, _, err = link.Open(ctx, file)
 	default:
-		err = Refuse(errors.New("the app gave no way to read it"))
+		err = Refuse(errors.New("the app did not provide a download link"))
 	}
 	var kept mediacache.Kept
 	if err == nil {

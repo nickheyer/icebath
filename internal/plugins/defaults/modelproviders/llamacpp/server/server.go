@@ -35,7 +35,7 @@ func (s *service) profile(ctx context.Context, name string) (*config.Config, err
 	return server.Profile(ctx, s.config, name)
 }
 
-// A refusal of what a person asked for, its words their own
+// A refusal of what a user asked for, its words their own
 func refuse(err error) error {
 	return server.Refuse(connect.CodeFailedPrecondition, err)
 }

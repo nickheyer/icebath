@@ -19,7 +19,7 @@ func unknownBase() map[string]any {
 	return map[string]any{"limit": map[string]any{"context": float64(200_000)}, "tool_call": true}
 }
 
-// Section of the overrides for the route's provider, under its id in the profile alone: what a person sets for one provider never
+// Section of the overrides for the route's provider, under its id in the profile alone: what a user sets for one provider never
 // applies to another of the same kind
 func (m *Models) section(cfg *config.Config, route provider.Route) map[string]any {
 	overrides, _ := cfg.Get(modelsconfig.Overrides).(map[string]any)
@@ -84,8 +84,8 @@ func (m *Models) overrideInt(cfg *config.Config, override map[string]any, key st
 	return 0, false
 }
 
-// Value of a field of the overrides as the person wrote it, every ${NAME} kept: the first field under the key, in the order of the names on
-// the way to it, that reads as the value; the value itself where none does, as for a field a kind declares
+// Value of a field of the overrides as the user wrote it, every ${NAME} kept: the first field under the key, in the order of the names on
+// the way to it, that reads as the value. The value itself where none does, as for a field a kind declares
 func writtenOverride(cfg *config.Config, key string, raw any) any {
 	read := fmt.Sprintf("%#v", raw)
 	var walk func(value any) (any, bool)
@@ -137,7 +137,7 @@ func (m *Models) builtin(route provider.Route) map[string]any {
 }
 
 // Registry entry of the route's model, or the kind's own row of it, patched by what the kind declares of the model and then by the
-// profile's overrides: the provider's _default, then the model's own; the _default for every provider only for a model nothing knows and
+// profile's overrides: the provider's _default, then the model's own. The _default for every provider only for a model nothing knows and
 // the provider sets nothing for. Nil when nothing knows the model at all
 func (m *Models) patched(cfg *config.Config, route provider.Route, entry map[string]any) map[string]any {
 	spec := m.Spec(route)

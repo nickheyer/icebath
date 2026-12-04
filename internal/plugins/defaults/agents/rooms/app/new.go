@@ -49,7 +49,7 @@ type pick struct {
 	there   string
 }
 
-// What a person reads for a member chosen: the profile, or the profile there of the peer
+// What a user reads for a member chosen: the profile, or the profile there of the peer
 func (p pick) String() string {
 	switch {
 	case p.peer == "":
@@ -60,7 +60,7 @@ func (p pick) String() string {
 	return p.there + " of " + p.peer
 }
 
-// Handle a member chosen is addressed by until changed: the profile of this computer, else the profile there, else the peer
+// Handle a member chosen is addressed by until changed: the profile of this computer, otherwise the profile there, otherwise the peer
 func (p pick) handle() string {
 	return cmp.Or(p.profile, p.there, p.peer)
 }
@@ -83,7 +83,7 @@ func picked(chosen []pick) string {
 }
 
 // Makes a room in steps over the hub, reading first the profiles a room may seat, how many it seats and the peers whose profiles it may
-// seat too; the room opens in a window of its own once made, the dialog closing
+// seat too. The room opens in a window of its own once made, the dialog closing
 func (d *desk) create(hub *cards.Hub) tea.Cmd {
 	hub.Busy("Reading the profiles a room may seat...")
 	type ready struct {
@@ -114,13 +114,13 @@ func (d *desk) create(hub *cards.Hub) tea.Cmd {
 // Asks the name of the room
 func (n *founding) name() tea.Cmd {
 	field := cards.Field{ID: "name", Label: "Name", Required: true, Check: n.d.named}
-	return n.flow.Ask("Name the room", []cards.Field{field}, "", func(values map[string]string) tea.Cmd {
+	return n.flow.Ask("Room name", []cards.Field{field}, "", func(values map[string]string) tea.Cmd {
 		n.called = strings.TrimSpace(values["name"])
 		return n.seat(nil)
 	})
 }
 
-// Asks for one more member among the profiles not seated yet and the profiles of the peers, until the room seats as many as it may; once it
+// Asks for one more member among the profiles not seated yet and the profiles of the peers, until the room seats as many as it may. Once it
 // seats as few as it may, the room can be made from here, or the members named first
 func (n *founding) seat(chosen []pick) tea.Cmd {
 	least, most := int(n.caps.GetLeastMembers()), int(n.caps.GetMostMembers())
@@ -130,7 +130,7 @@ func (n *founding) seat(chosen []pick) tea.Cmd {
 			tui.Choice{ID: createNow, Title: "Create " + n.called, Group: "Done", Verb: "Create",
 				Detail: "Seats " + picked(chosen) + ", each addressed by the name of its profile"},
 			tui.Choice{ID: nameMembers, Title: "Name members", Group: "Done", Verb: "Next",
-				Detail: "Choose the handle each is addressed by and the name you read for it"})
+				Detail: "Choose each member's handle and display name"})
 	}
 	if len(chosen) < most {
 		for _, profile := range n.caps.GetProfiles() {
@@ -140,7 +140,7 @@ func (n *founding) seat(chosen []pick) tea.Cmd {
 			}
 		}
 		for _, peer := range n.peers {
-			detail := "Seat a profile of the icebath at " + peer.GetUrl()
+			detail := "Seat a profile from the icebath at " + peer.GetUrl()
 			if !peer.GetKeyed() {
 				detail = "Keeps no key, so it can't seat a profile. Give it one in /peers set " + peer.GetName() + " --key."
 			}
@@ -180,7 +180,7 @@ func (n *founding) seat(chosen []pick) tea.Cmd {
 func (n *founding) there(chosen []pick, peer string) tea.Cmd {
 	at := slices.IndexFunc(n.peers, func(p *roomsv1.Peer) bool { return p.GetName() == peer })
 	if at >= 0 && !n.peers[at].GetKeyed() {
-		return n.hub.Fail("The peer " + peer + " keeps no key, so it can't seat a profile. Give it one in /peers set " + peer + " --key.")
+		return n.hub.Fail("The peer " + peer + " has no key, so it can't seat a profile. Set one with /peers set " + peer + " --key.")
 	}
 	own := ""
 	if at >= 0 {
@@ -196,13 +196,13 @@ func (n *founding) there(chosen []pick, peer string) tea.Cmd {
 	})
 }
 
-// Asks the handle each member is addressed by, its profile's name until changed, and the name a person reads for it, then makes the room
+// Asks the handle each member is addressed by, its profile's name until changed, and the name a user reads for it, then makes the room
 func (n *founding) handles(chosen []pick) tea.Cmd {
 	var fields []cards.Field
 	for i, each := range chosen {
 		at := strconv.Itoa(i)
 		fields = append(fields,
-			cards.Field{ID: "handle" + at, Label: "Handle of " + each.String(), Value: each.handle(), Required: true, Check: handled,
+			cards.Field{ID: "handle" + at, Label: each.String() + " handle", Value: each.handle(), Required: true, Check: handled,
 				Help: "What it is addressed by after an @: letters and digits, and . _ : - after the first"},
 			cards.Field{ID: "name" + at, Label: "Name of " + each.String(), Value: each.handle(), Help: "Sources"})
 	}
@@ -213,7 +213,7 @@ func (n *founding) handles(chosen []pick) tea.Cmd {
 			at := strconv.Itoa(i)
 			handle := strings.TrimSpace(values["handle"+at])
 			if other, twice := taken[strings.ToLower(handle)]; twice {
-				return n.hub.Fail(other + " and " + each.String() + " are both addressed as @" + handle + ". Give each a handle of its own.")
+				return n.hub.Fail(other + " and " + each.String() + " both have the handle @" + handle + ". Give each a unique handle.")
 			}
 			taken[strings.ToLower(handle)] = each.String()
 			members[i] = each.member(handle, strings.TrimSpace(values["name"+at]))

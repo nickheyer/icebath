@@ -31,7 +31,7 @@ func plistOf(sys System, domain string) string {
 }
 
 // A copy of a domain's preferences to change through PlistBuddy, the commands that change it in between, and the import of it back,
-// which goes through the preferences daemon of macOS so the program reads it as it starts; the copy taken away after
+// which goes through the preferences daemon of macOS so the program reads it as it starts. The copy taken away after
 func throughCopy(sys System, domain string, commands []string, gives []string) []Change {
 	dir := sys.Env("TMPDIR")
 	if dir == "" {
@@ -50,7 +50,7 @@ func throughCopy(sys System, domain string, commands []string, gives []string) [
 	}
 }
 
-// Setup of iTerm2: shift+return and ctrl+return send the keyboard protocol's sequences, from its global key map; refused where the person
+// Setup of iTerm2: shift+return and ctrl+return send the keyboard protocol's sequences, from its global key map. Refused where the user
 // mapped either to something else
 func itermPlan(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
@@ -82,7 +82,7 @@ func itermPlan(t Terminal, sys System) Plan {
 		return plan
 	}
 	plan.Changes = throughCopy(sys, itermApp, commands, plan.Missing)
-	plan.Notes = append(plan.Notes, "Quit iTerm2 and open it again for the keys to take hold.")
+	plan.Notes = append(plan.Notes, "Restart iTerm2 for the keys to take effect.")
 	return plan
 }
 
@@ -101,7 +101,7 @@ func itermUndo(t Terminal, sys System) Plan {
 		return plan
 	}
 	plan.Changes = throughCopy(sys, itermApp, commands, nil)
-	plan.Notes = append(plan.Notes, "Quit iTerm2 and open it again for it to take hold.")
+	plan.Notes = append(plan.Notes, "Restart iTerm2 for it to take effect.")
 	return plan
 }
 
@@ -114,14 +114,14 @@ func appleProfile(sys System) string {
 }
 
 // Setup of Terminal of macOS: Option as Meta in the profile it opens its windows with, so alt with every key reaches the app and
-// option+return breaks a line; it sends shift+enter as enter whatever is set
+// option+return breaks a line. It sends shift+enter as enter whatever is set
 func applePlan(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
 	profile := appleProfile(sys)
 	at := ":'Window Settings':'" + profile + "'"
 	said, err := sys.Ask(plistBuddy, "-c", "Print "+at+":useOptionAsMetaKey", plistOf(sys, appleApp))
 	if err == nil && strings.TrimSpace(said) == "true" {
-		plan.Notes = append(plan.Notes, "Terminal hands the app alt with every key. It sends shift+enter as enter: option+return or ctrl+j "+
+		plan.Notes = append(plan.Notes, "Terminal sends alt with every key to the app. It sends shift+enter as enter, so option+return or ctrl+j "+
 			"breaks a line.")
 		return plan
 	}
@@ -131,7 +131,7 @@ func applePlan(t Terminal, sys System) Plan {
 		set = "Set " + at + ":useOptionAsMetaKey true"
 	}
 	plan.Changes = throughCopy(sys, appleApp, []string{set, "Add " + at + ":" + appleMark + " bool true"}, plan.Missing)
-	plan.Notes = append(plan.Notes, "Open a new window of Terminal for it to take hold. Option+return then breaks a line, as Terminal sends "+
+	plan.Notes = append(plan.Notes, "Open a new Terminal window for it to take effect. Option+return then breaks a line, because Terminal sends "+
 		"shift+enter as enter.")
 	return plan
 }
@@ -146,6 +146,6 @@ func appleUndo(t Terminal, sys System) Plan {
 		return plan
 	}
 	plan.Changes = throughCopy(sys, appleApp, []string{"Set " + at + ":useOptionAsMetaKey false", "Delete " + at + ":" + appleMark}, nil)
-	plan.Notes = append(plan.Notes, "Open a new window of Terminal for it to take hold.")
+	plan.Notes = append(plan.Notes, "Open a new Terminal window for it to take effect.")
 	return plan
 }

@@ -132,7 +132,7 @@
   few: "%s líne"
   many: "%s líne"
   other: "%s líne"
-"%s message put aside ⟨plural⟩ %s messages put aside":
+"%s stashed message ⟨plural⟩ %s stashed messages":
   one: "%s teachtaireacht curtha i leataobh"
   two: "%s theachtaireacht curtha i leataobh"
   few: "%s theachtaireacht curtha i leataobh"
@@ -148,16 +148,16 @@
   few: "%s lá ó shin"
   many: "%s lá ó shin"
   other: "%s lá ó shin"
-"Deleted the message put aside: %s": "Scriosadh an teachtaireacht a cuireadh i leataobh: %s"
-"No message is put aside.": "Níl aon teachtaireacht curtha i leataobh."
-"Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
+"Deleted the stashed message: %s": "Scriosadh an teachtaireacht a cuireadh i leataobh: %s"
+"No stashed messages.": "Níl aon teachtaireacht curtha i leataobh."
+"Deleted %s stashed message. ⟨plural⟩ Deleted %s stashed messages.":
   one: "Scriosadh %s teachtaireacht a cuireadh i leataobh."
   two: "Scriosadh %s theachtaireacht a cuireadh i leataobh."
   few: "Scriosadh %s theachtaireacht a cuireadh i leataobh."
   many: "Scriosadh %s dteachtaireacht a cuireadh i leataobh."
   other: "Scriosadh %s teachtaireacht a cuireadh i leataobh."
 "%s brings back: %s": "tugann %s ar ais: %s"
-"%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
+"%[1]s browses %[2]s stashed message ⟨plural⟩ %[1]s browses %[2]s stashed messages":
   one: "Brabhsálann %[1]s %[2]s teachtaireacht curtha i leataobh"
   two: "Brabhsálann %[1]s %[2]s theachtaireacht curtha i leataobh"
   few: "Brabhsálann %[1]s %[2]s theachtaireacht curtha i leataobh"
@@ -205,7 +205,7 @@
 "%s is done.": "Tá %s déanta."
 "Press %s again to quit.": "Brúigh %s arís chun scor."
 "icebath has been suspended. Run `fg` to bring icebath back.": "Cuireadh icebath ar fionraí. Rith `fg` chun icebath a thabhairt ar ais."
-"Replies under way wait until then.": "Fanann na freagraí atá ar siúl go dtí sin."
+"Replies in progress wait until then.": "Fanann na freagraí atá ar siúl go dtí sin."
 "Suspending to the shell is not supported on Windows.": "Ní thacaítear le fionraí chuig an mblaosc ar Windows."
 "%s session ⟨plural⟩ %s sessions":
   one: "%s seisiún"
@@ -214,7 +214,7 @@
   many: "%s seisiún"
   other: "%s seisiún"
 "The desktop clipboard is unavailable.": "Níl aon ghearrthaisce deisce le fáil ón teirminéal seo."
-"The image is %s; the limit is %s.": "Tá sé %s, níos mó ná an %s a cheadaítear d'íomhá."
+"The image is %s, and the limit is %s.": "Tá sé %s, níos mó ná an %s a cheadaítear d'íomhá."
 "Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "Ní íomhá í is féidir leis an tsamhail a léamh, mar shampla PNG, JPEG, GIF, WebP, BMP nó TIFF."
 "The image is %s by %s pixels and exceeds the pixel limit.": "Tá sé %s faoi %s picteilín, níos mó ná mar a cheadaítear d'íomhá."
 "Could not read the image.": "Níorbh fhéidir é a léamh mar íomhá."

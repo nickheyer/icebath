@@ -76,11 +76,11 @@ var labels = []monitoring.Label{{Name: "app"}, {Name: "profile", Opaque: true}}
 
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.chat.up", About: "Connections to chat apps that stand", Unit: "1", Kind: monitoring.Gauge, Labels: labels,
+		{Name: "icebath.chat.up", About: "Chat app connections that are up", Unit: "1", Kind: monitoring.Gauge, Labels: labels,
 			Read: m.each(func(s gateway.Status) float64 { return flag(s.State == gateway.Connected) })},
 		{Name: "icebath.chat.degraded", About: "Connections to chat apps whose last try failed", Unit: "1", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(s gateway.Status) float64 { return flag(s.State == gateway.Failed) })},
-		{Name: "icebath.chat.state", About: "How each connection to a chat app stands, one for its state", Unit: "1", Kind: monitoring.Gauge,
+		{Name: "icebath.chat.state", About: "State of each chat app connection, 1 for the current state", Unit: "1", Kind: monitoring.Gauge,
 			Labels: append(append([]monitoring.Label{}, labels...), monitoring.Label{Name: "state", Values: states}),
 			Read: func(ctx context.Context) []monitoring.Point {
 				var out []monitoring.Point
@@ -92,13 +92,13 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.chat.waiting", About: "Connections to chat apps that wait on the person, such as for a code", Unit: "1",
+		{Name: "icebath.chat.waiting", About: "Connections to chat apps that wait on the user, such as for a code", Unit: "1",
 			Kind: monitoring.Gauge, Labels: labels, Read: m.each(func(s gateway.Status) float64 { return flag(s.Note != "") })},
-		{Name: "icebath.chat.tries", About: "Tries of each connection to a chat app that failed in a row", Unit: "{try}", Kind: monitoring.Gauge,
+		{Name: "icebath.chat.tries", About: "Consecutive failed attempts per chat app connection", Unit: "{try}", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(s gateway.Status) float64 { return float64(s.Tries) })},
 		{Name: "icebath.chat.connects", About: "Times each connection to a chat app connected since this process started", Unit: "{connect}",
 			Kind: monitoring.Counter, Labels: labels, Read: m.each(func(s gateway.Status) float64 { return float64(s.Connects) })},
-		{Name: "icebath.chat.losses", About: "Times a connection to a chat app that stood fell since this process started", Unit: "{loss}",
+		{Name: "icebath.chat.losses", About: "Chat app connection drops since this process started", Unit: "{loss}",
 			Kind: monitoring.Counter, Labels: labels, Read: m.each(func(s gateway.Status) float64 { return float64(s.Losses) })},
 	}
 }

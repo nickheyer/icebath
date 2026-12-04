@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// How long options found empty are kept before LM Studio is asked again; options it published are kept
+// How long options found empty are kept before LM Studio is asked again. Options it published are kept
 const optionsTTL = time.Minute
 
 // Reasoning options LM Studio publishes for its models, by server and model, the options it published kept
@@ -76,7 +76,7 @@ func (r *reasoning) Thinking(ctx context.Context, env *models.Env) (provider.Thi
 	return thinking, true
 }
 
-// Reasoning options of the route's model from LM Studio's listing, read through the proxy of the profile; empty when it publishes none or
+// Reasoning options of the route's model from LM Studio's listing, read through the proxy of the profile. Empty when it publishes none or
 // can't be read
 func (r *reasoning) options(ctx context.Context, cfg *config.Config, route provider.Route) []string {
 	key := route.Model + "\x00" + route.BaseURL

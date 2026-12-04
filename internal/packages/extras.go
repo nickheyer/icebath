@@ -29,7 +29,7 @@ const extraTimeout = 90 * time.Minute
 type Extra struct {
 	// Canonical name, the key of its entry
 	Name string `json:"-"`
-	// What a person calls it, what it does and the feature that needs it, which the declaring package gives
+	// What a user calls it, what it does and the feature that needs it, which the declaring package gives
 	Title   string   `json:"-"`
 	About   string   `json:"-"`
 	Feature string   `json:"-"`
@@ -80,23 +80,23 @@ type extrasDoc struct {
 	Extras map[string]*Extra `json:"extras"`
 }
 
-// What a person calls a Python set, what it does and the feature that needs it, the heading it is listed under
+// What a user calls a Python set, what it does and the feature that needs it, the heading it is listed under
 type Shown struct {
 	Title, About, Feature string
 }
 
-// Extras of a document a declaring package embeds, each with how a person knows it; a document that does not read, or an extra of it with
+// Extras of a document a declaring package embeds, each with how a user knows it. A document that does not read, or an extra of it with
 // none, is a mistake of the code
 func Extras(data []byte, shown map[string]Shown) []Extra {
 	var doc extrasDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
-		panic("packages: embedded extras do not read: " + err.Error())
+		panic("packages: embedded extras are invalid: " + err.Error())
 	}
 	var out []Extra
 	for _, name := range slices.Sorted(maps.Keys(doc.Extras)) {
 		words, ok := shown[name]
 		if !ok {
-			panic("packages: extra " + name + " is not said how a person knows it")
+			panic("packages: extra " + name + " is not said how a user knows it")
 		}
 		e := *doc.Extras[name]
 		e.Name, e.Python, e.Title, e.About, e.Feature = name, doc.Python, words.Title, words.About, words.Feature
@@ -108,16 +108,16 @@ func Extras(data []byte, shown map[string]Shown) []Extra {
 	return out
 }
 
-// File of the extras worked out again, for newer packages or for the Python the person pinned, which every profile of this computer shares
+// File of the extras worked out again, for newer packages or for the Python the user pinned, which every profile of this computer shares
 // as it shares their environments
 func (h *Packages) extrasPath() string {
 	return filepath.Join(h.stateDir(), "extras.json")
 }
 
-// Documents of extras worked out again, kept until the file changes; every caller only reads the extras they hold
+// Documents of extras worked out again, kept until the file changes. Every caller only reads the extras they hold
 var keptRelocked kept[extrasDoc]
 
-// Extras worked out again, for newer packages or for the Python the person pinned, over the declared resolutions; the map of the document the
+// Extras worked out again, for newer packages or for the Python the user pinned, over the declared resolutions. The map of the document the
 // caller's own
 func (h *Packages) relocked() extrasDoc {
 	path := h.extrasPath()
@@ -181,7 +181,7 @@ func (h *Packages) extraNames() []string {
 
 // Refusal of an extra no feature declares
 func (h *Packages) unknownExtra(name string) *InstallError {
-	return Failure(name, "No feature of icebath needs a program of that name.", "Pick one in /programs.")
+	return Failure(name, "No icebath feature needs a program with that name.", "Pick one in /programs.")
 }
 
 // Python minor and full version the pinned interpreter is
@@ -354,7 +354,7 @@ func preflight(ctx context.Context, e *Extra, target string, env map[string]stri
 			return Failure(e.Title, fmt.Sprintf("It compiles %s from source here, and this computer has no C and C++ compiler.", strs.And(builds)),
 				"Install a compiler, then install "+e.Title+" again in /programs. The usual commands:"+installLines(compilerInstall))
 		}
-		r.Line(fmt.Sprintf("%s builds %s from source with the compiler of this computer.", e.Title, strs.And(builds)), ToneDim)
+		r.Line(fmt.Sprintf("%s builds %s from source with this computer's compiler.", e.Title, strs.And(builds)), ToneDim)
 		if rusty(e.BuildDeps) {
 			cargo := Which("cargo", env[pathKey(env)])
 			if cargo == "" {
@@ -499,7 +499,7 @@ func (h *Packages) installLocked(ctx context.Context, env httpx.Env, e *pyenv, p
 			if _, err := h.Download(env, []Source{{URL: f.URL, Dest: dest, SHA256: f.SHA256}}).Run(ctx, nil); err != nil {
 				remedy := retryDownloadRemedy
 				if IsDownload(err, HashMismatch) {
-					remedy = "The file that arrived is not the one icebath pins, so nothing was built with it. Check which proxy or mirror sits " +
+					remedy = "The downloaded file does not match icebath's pin, so nothing was built with it. Check which proxy or mirror sits " +
 						"between this computer and the address, then try again."
 				}
 				return Failure(p.Name, fmt.Sprintf("The build requirement %s %s could not be downloaded: %s", p.Name, p.Version, err), remedy)
@@ -527,7 +527,7 @@ func (h *Packages) extrasRoot() string {
 	return filepath.Join(h.stateDir(), "extras")
 }
 
-// Provisions an extra in its own environment, the steps told to the person, and returns its interpreter; a feature switched on runs it
+// Provisions an extra in its own environment, the steps told to the user, and returns its interpreter. A feature switched on runs it
 func (h *Packages) ProvisionExtra(ctx context.Context, cfg *config.Config, name string, r Reporter) (string, error) {
 	e, ok := h.extra(name)
 	if !ok {
@@ -567,7 +567,7 @@ func (h *Packages) ProvisionExtra(ctx context.Context, cfg *config.Config, name 
 	return python, nil
 }
 
-// Install error of a failed provisioning, named as the person knows the extra, with installing it again in place of a generic remedy
+// Install error of a failed provisioning, named as the user knows the extra, with installing it again in place of a generic remedy
 func provisioningFailure(title string, ie *InstallError) *InstallError {
 	remedy := ie.Remedy
 	switch remedy {
@@ -591,7 +591,7 @@ func (h *Packages) ExtraPython(name string) (string, bool) {
 }
 
 // Deletes an extra's environment under its install lock, so a build of it in another process finishes first rather than losing its tree
-// midway; the lock file stays for the next build to take
+// midway. The lock file stays for the next build to take
 func (h *Packages) RemoveExtra(ctx context.Context, name string) error {
 	e, ok := h.extra(name)
 	if !ok {

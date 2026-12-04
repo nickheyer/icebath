@@ -35,7 +35,7 @@ type form struct {
 }
 
 var (
-	commandForm = form{optCommands, "Command", "Do as the slash command /%s of Claude Code did. What the person asked with it stands for " +
+	commandForm = form{optCommands, "Command", "Do as the slash command /%s of Claude Code did. What the user asked with it stands for " +
 		"$ARGUMENTS below, and its words one by one for $1, $2 and on."}
 	agentForm = form{optAgents, "Subagent", "Take on the role of the subagent %s of Claude Code for the task at hand, as it is " +
 		"written below."}
@@ -43,8 +43,8 @@ var (
 		"task asks for it."}
 )
 
-// A markdown file of Claude Code as a skill of the name: its description the one given, else that of its front matter, else its first
-// line, and what it is said at its top
+// A markdown file of Claude Code as a skill of the name: its description the one given, otherwise that of its front matter, otherwise its
+// first line, and what it is said at its top
 func (r *reading) skillOf(path, name, described, from string, kind form, plugin string) {
 	text, err := migrate.ReadText(path)
 	if err != nil {
@@ -96,7 +96,7 @@ func (r *reading) skillFolders(root, option, plugin string) {
 	}
 }
 
-// The skill of a folder holding SKILL.md, by the name given; one of a plugin named for it, and the plugin's name alone for a plugin that is
+// The skill of a folder holding SKILL.md, by the name given. One of a plugin named for it, and the plugin's name alone for a plugin that is
 // one skill
 func (r *reading) skillFolder(dir, name, option, plugin string) {
 	slug := migrate.Slug(name, "skill")
@@ -137,7 +137,7 @@ func listed(value any) []any {
 	return []any{value}
 }
 
-// A path a plugin's manifest gives, as Claude Code reads it inside the plugin's folder; empty for none and for one that leads out of it,
+// A path a plugin's manifest gives, as Claude Code reads it inside the plugin's folder. Empty for none and for one that leads out of it,
 // which Claude Code does not load
 func inside(root, rel string) string {
 	rel = strings.TrimSpace(rel)
@@ -230,7 +230,7 @@ func (r *reading) plugins() {
 }
 
 // Skills of a plugin, as Claude Code loads them: those of its skills folder and of each folder its manifest adds, a folder of skills or
-// one skill's folder, "." its own folder; the plugin itself as one skill when it holds SKILL.md with neither
+// one skill's folder, "." its own folder. The plugin itself as one skill when it holds SKILL.md with neither
 func (r *reading) pluginSkills(plugin installed, manifest map[string]any) {
 	folder := filepath.Join(plugin.dir, "skills")
 	declared := listed(manifest["skills"])
@@ -257,7 +257,7 @@ func (r *reading) pluginSkills(plugin installed, manifest map[string]any) {
 }
 
 // Commands, subagents or output styles of a plugin as skills: those its manifest names under the key in place of its folder of them, each a
-// file, a folder of files or, for commands, an entry holding its file or its text; else those of the folder
+// file, a folder of files or, for commands, an entry holding its file or its text. Otherwise those of the folder
 func (r *reading) pluginFiles(plugin installed, manifest map[string]any, from, key, folder string, kind form) {
 	value, keyed := manifest[key]
 	if !keyed {

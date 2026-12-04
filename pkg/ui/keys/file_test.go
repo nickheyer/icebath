@@ -25,7 +25,7 @@ func TestAKeymapReadBackChangesNothing(t *testing.T) {
 	if changed, err := m.Read(m.File(false)); err != nil || changed != 0 {
 		t.Fatalf("reading the keymap back changed %d and said %v", changed, err)
 	}
-	if !strings.HasPrefix(string(m.File(false)), "# The keys of icebath") {
+	if !strings.HasPrefix(string(m.File(false)), "# icebath key bindings") {
 		t.Fatal("the file does not say what it is")
 	}
 }

@@ -72,13 +72,13 @@ func locals() []command {
 		{name: "copy", usage: copyUsage, help: "Copy selected text or a previous reply",
 			run: (*chat).copy},
 		{name: "paste", help: "Attach the image on the clipboard to the message", run: (*chat).paste},
-		{name: "image", usage: imageUsage, help: "Attach an image, or the pages of a PDF, to the message", run: (*chat).attachImage},
+		{name: "image", usage: imageUsage, help: "Attach an image or PDF pages to the message", run: (*chat).attachImage},
 		{name: "stash", usage: stashUsage, help: "Restore or list saved drafts", run: (*chat).stash},
 		{name: "help", aliases: []string{"commands"}, usage: "[skills|words]", help: "List the commands, or only the matching ones", run: (*chat).help},
 		{name: "quit", aliases: []string{"exit"}, usage: "[--delete]", help: "Quit icebath, and with --delete delete this session", run: (*chat).quit},
 		{name: "agents", aliases: []string{"subagents"}, usage: "[pause|resume|status]", help: "Show subagents or pause new launches",
 			run: (*chat).agents},
-		{name: "replay", usage: replayUsage, help: "Show the subagents of a reply that ended", run: (*chat).replayTree},
+		{name: "replay", usage: replayUsage, help: "Show the subagents from a finished reply", run: (*chat).replayTree},
 		{name: "replay-diff", usage: replayDiffUsage, help: "Compare the subagents of two replies", run: (*chat).replayDiff},
 	}
 }
@@ -98,7 +98,7 @@ func (c *chat) local(text string) (tea.Cmd, bool) {
 }
 
 // Tells the session's pre_command hooks of a slash command the app runs, as it is known and as it was typed, on the profile the session
-// runs on; nothing for a window with no session yet
+// runs on. Nothing for a window with no session yet
 func (c *chat) observe(id, profile, text string) {
 	known, ok := c.command(text)
 	if id == "" || !ok {
@@ -146,8 +146,8 @@ func (c *chat) catalog() []*slashv1.Command {
 	return catalog
 }
 
-// Heading a command is listed under where commands and skills are listed together: the one the server gives it, by what brought it, else
-// Skills or Commands
+// Heading a command is listed under where commands and skills are listed together: the one the server gives it, by what brought it,
+// otherwise Skills or Commands
 func heading(command *slashv1.Command) string {
 	switch {
 	case command.GetGroup() != "":
@@ -182,9 +182,9 @@ func (c *chat) say(command, text string) {
 	c.log.note("`" + command + "`\n\n" + text)
 }
 
-// Puts a window of a new session in this window's place: on the profile named after @, else on this session's, titled with the words after
-// it. A profile named is looked for first, so a name no profile has leaves the window as it is. The session this window showed goes on
-// where it runs
+// Puts a window of a new session in this window's place: on the profile named after @, otherwise on this session's, titled with the words
+// after it. A profile named is looked for first, so a name no profile has leaves the window as it is. The session this window showed goes
+// on where it runs
 func (c *chat) fresh(argument string) (tea.Cmd, bool) {
 	on, title := profile.Split(argument)
 	echo := strings.TrimSpace("/new " + argument)
@@ -231,8 +231,8 @@ func jobOf(screen, job string) func(c *chat, argument string) (tea.Cmd, bool) {
 	}
 }
 
-// /resume [@profile] <title|id>: puts a window of the session the words name, among those of the profile, else of this session's, in this
-// window's place, or goes to the window that shows it
+// /resume [@profile] <title|id>: puts a window of the session the words name, among those of the profile, otherwise of this session's, in
+// this window's place, or goes to the window that shows it
 func (c *chat) resume(argument string) (tea.Cmd, bool) {
 	named, name := profile.Split(argument)
 	if name == "" {
@@ -254,7 +254,7 @@ func (c *chat) resume(argument string) (tea.Cmd, bool) {
 	}), true
 }
 
-// Opens the model of this session in Settings alone; with words, they go to the server as the shortcut to the same control
+// Opens the model of this session in Settings alone. With words, they go to the server as the shortcut to the same control
 func (c *chat) model(argument string) (tea.Cmd, bool) {
 	return jobOf(agentScreen, jobModel)(c, argument)
 }
@@ -406,7 +406,7 @@ func (c *chat) copy(number string) (tea.Cmd, bool) {
 }
 
 // Lists every command with its usage and what it does, icebath's own in one table and the ones that load a skill in another, or those
-// whose words hold every word typed; skills alone for the word skills
+// whose words hold every word typed. Skills alone for the word skills
 func (c *chat) help(filter string) (tea.Cmd, bool) {
 	only := strings.EqualFold(filter, "skills")
 	words := strings.Fields(strings.ToLower(filter))
@@ -449,7 +449,7 @@ func (c *chat) help(filter string) (tea.Cmd, bool) {
 }
 
 // /quit: the window quits through its own Quit, which takes the pictures out of the terminal and gives a terminal that orders right to left
-// text itself that ordering back, as tea.Quit alone would not; with --delete after the session is deleted
+// text itself that ordering back, as tea.Quit alone would not. With --delete after the session is deleted
 func (c *chat) quit(argument string) (tea.Cmd, bool) {
 	id := c.id
 	if argument != "--delete" || id == "" {

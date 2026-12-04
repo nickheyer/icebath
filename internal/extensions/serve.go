@@ -96,7 +96,7 @@ func (g *Guest) serve(ctx context.Context, frame *protocolv1.Frame) (proto.Messa
 		}
 		if referencing(value) {
 			// Read back, the reference would be the profile's variable, which the manifest may not grant
-			return nil, wire.Denied("A setting %s keeps can't hold ${…}, which reads a variable of the profile.", m.Name)
+			return nil, wire.Denied("Settings stored by %s can't contain ${...}, which would read a profile variable.", m.Name)
 		}
 		return nil, cfg.Set(key, value)
 	case *protocolv1.Frame_GetEnv:
@@ -153,17 +153,17 @@ func (h *Extensions) owned(ctx context.Context, cfg *config.Config, session stri
 	case err != nil:
 		return err
 	case found.Profile() != cfg.Profile():
-		return wire.Denied("The session %s is of another profile.", session)
+		return wire.Denied("The session %s belongs to another profile.", session)
 	}
 	return nil
 }
 
 // Key of one setting of the extension, refused when it can't name one: each part between its dots a name, the first none of those the host
-// keeps under the extension's section, which what the person allows it is among
+// keeps under the extension's section, which what the user allows it is among
 func settingKey(extension, key string) (string, error) {
 	parts := strings.Split(key, ".")
 	if slices.ContainsFunc(parts, func(part string) bool { return !config.Named(part) }) || slices.Contains(extensionsconfig.Reserved, parts[0]) {
-		return "", fmt.Errorf("%q can't be the key of a setting.", key)
+		return "", fmt.Errorf("%q is not a valid setting key.", key)
 	}
 	return extensionsconfig.Of(extension, key), nil
 }
@@ -238,7 +238,7 @@ func read(target string) (*protocolv1.File, error) {
 		return nil, err
 	}
 	if len(data) > fileMax {
-		return nil, fmt.Errorf("%s is larger than %d MB, the most an extension may read.", target, fileMax>>20)
+		return nil, fmt.Errorf("%s is larger than the %d MB limit for extension reads.", target, fileMax>>20)
 	}
 	return &protocolv1.File{Data: data}, nil
 }

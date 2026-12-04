@@ -1,5 +1,5 @@
 // Package network keeps how every connection of icebath is made: the preference for IPv4 the settings ask, applied to the one dial of the
-// tree as the process starts, at each change a person makes and each time anything the settings come from changes
+// tree as the process starts, at each change a user makes and each time anything the settings come from changes
 package network
 
 import (
@@ -38,7 +38,7 @@ func (n *Network) apply(cfg *config.Config) {
 	httpx.PreferIPv4(cfg.GetBool(networkconfig.ForceIPv4))
 }
 
-// A person's change of Prefer IPv4, kept and applied the moment it is kept, wherever it was made
+// A user's change of Prefer IPv4, kept and applied the moment it is kept, wherever it was made
 func (n *Network) write(cfg *config.Config, key string, value any) (bool, error) {
 	if err := cfg.Set(key, value); err != nil {
 		return true, err

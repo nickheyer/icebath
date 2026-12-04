@@ -75,7 +75,7 @@ func (p *pass) failed(e *appserver.TurnError) error {
 	return failure
 }
 
-// How long until the account's limit lifts, as the program last told the limits; zero when it did not say
+// How long until the account's limit lifts, as the program last told the limits. Zero when it did not say
 func (t *thread) lifts() time.Duration {
 	t.mu.Lock()
 	limits := t.limits
@@ -104,8 +104,8 @@ func (p *pass) signInFailed(message string) bool {
 	return false
 }
 
-// A refused sign-in: with the provider's account icebath renews it, which the request's keeper does before it asks again; with Codex's own
-// sign-in only the person can, which the words say
+// A refused sign-in: with the provider's account icebath renews it, which the request's keeper does before it asks again. With Codex's own
+// sign-in only the user can, which the words say
 func (p *pass) signedOut(failure *provider.APIError) error {
 	failure.Kind = provider.ErrAuth
 	if p.cfg.GetString(codexappconfig.SignIn) == codexappconfig.ByCodex {

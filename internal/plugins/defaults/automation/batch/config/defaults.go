@@ -26,7 +26,7 @@ func Register(cfg *config.Config, distributions func(values *config.Config) []co
 			{Key: Turns, Title: "Model calls", About: "Maximum model calls per row.", Default: 10, Counts: "calls",
 				Least: config.Num(1)},
 			{Key: Speed, Title: "Speed", About: "Default processing tier for batch runs.",
-				Help:    "Slow uses a cheaper tier when supported; otherwise normal speed.",
+				Help:    "Slow uses a cheaper tier when supported, normal speed otherwise.",
 				Default: provider.SpeedNormal, Options: provider.SpeedOptions(provider.NormalSpeed)},
 			{Key: Limit, Title: "Row time limit", About: "Maximum duration per row before marking it failed.",
 				Default: time.Duration(0), Unit: time.Minute, Empty: true},

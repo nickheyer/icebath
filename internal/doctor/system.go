@@ -99,8 +99,8 @@ func certificates(_ context.Context, cfg *config.Config) ([]Finding, error) {
 	var out []Finding
 	if runtime.GOOS != "windows" {
 		if _, err := x509.SystemCertPool(); err != nil {
-			out = append(out, Finding{Status: Fail, Text: "The certificates of this system can't be read", Detail: Said(err), Key: "system",
-				Fix: "Install the certificates of the system, such as the ca-certificates package, or point SSL_CERT_FILE at a PEM bundle."})
+			out = append(out, Finding{Status: Fail, Text: "The system certificates can't be read", Detail: Said(err), Key: "system",
+				Fix: "Install the system certificates, such as the ca-certificates package, or point SSL_CERT_FILE at a PEM bundle."})
 		}
 	}
 	for _, name := range authorityFiles {
@@ -111,10 +111,10 @@ func certificates(_ context.Context, cfg *config.Config) ([]Finding, error) {
 		data, err := os.ReadFile(path)
 		switch {
 		case err != nil:
-			out = append(out, Finding{Status: Fail, Text: name + " names a file that can't be read", Detail: Said(err), Key: "unread:" + name,
+			out = append(out, Finding{Status: Fail, Text: name + " points to an unreadable file", Detail: Said(err), Key: "unread:" + name,
 				Fix: "Point " + name + " at a PEM bundle of certificates, or take it out of the environment."})
 		case !pemCertificates(data):
-			out = append(out, Finding{Status: Fail, Text: name + " names a file that holds no certificate", Detail: path, Key: "empty:" + name,
+			out = append(out, Finding{Status: Fail, Text: name + " points to a file without certificates", Detail: path, Key: "empty:" + name,
 				Fix: "Point " + name + " at a PEM bundle of certificates, or take it out of the environment."})
 		}
 	}
@@ -123,12 +123,12 @@ func certificates(_ context.Context, cfg *config.Config) ([]Finding, error) {
 			continue
 		}
 		if _, err := os.ReadDir(dir); err != nil {
-			out = append(out, Finding{Status: Fail, Text: "SSL_CERT_DIR names a folder that can't be read", Detail: Said(err), Key: "dir:" + dir,
+			out = append(out, Finding{Status: Fail, Text: "SSL_CERT_DIR points to an unreadable folder", Detail: Said(err), Key: "dir:" + dir,
 				Fix: "Point SSL_CERT_DIR at a folder of PEM certificates, or take it out of the environment."})
 		}
 	}
 	if len(out) == 0 {
-		out = append(out, Finding{Status: Good, Text: "The certificates every request trusts can be read"})
+		out = append(out, Finding{Status: Good, Text: "The trusted certificates can be read"})
 	}
 	return out, nil
 }
@@ -155,8 +155,8 @@ func filesystem(_ context.Context, cfg *config.Config) ([]Finding, error) {
 	dir := cfg.Dir()
 	if kind := Shared(existing(dir)); kind != "" {
 		out = append(out, Finding{Status: Warn, Text: "The icebath folder is on a " + kind + " file system", Detail: dir, Key: "shared",
-			Fix: "Keep the icebath folder on a disk of this computer, set with ICEBATH_HOME: the databases of sessions, jobs and boards can " +
-				"be damaged where locks of files do not hold across computers."})
+			Fix: "Keep the icebath folder on a local disk (set ICEBATH_HOME). Session, job and board databases can " +
+				"be damaged on file systems where file locks do not work across computers."})
 	}
 	if layered(existing(dir)) {
 		out = append(out, Finding{Status: Warn, Text: "The icebath folder is inside the container itself", Detail: dir, Key: "container",

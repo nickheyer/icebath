@@ -41,7 +41,7 @@ func Signed(inRelease []byte, keys openpgp.KeyRing) (*Release, error) {
 		return nil, errors.New("Termux's release is not signed text.")
 	}
 	if block.ArmoredSignature == nil {
-		return nil, errors.New("Termux's release carries no signature.")
+		return nil, errors.New("Termux's release has no signature.")
 	}
 	if _, err := openpgp.CheckDetachedSignature(keys, bytes.NewReader(block.Bytes), block.ArmoredSignature.Body); err != nil {
 		return nil, errors.New("The signature of Termux's release does not check against the keys Termux's apt trusts on this phone.")
@@ -53,7 +53,7 @@ func Signed(inRelease []byte, keys openpgp.KeyRing) (*Release, error) {
 func ReadRelease(text []byte) (*Release, error) {
 	stanzas, err := Stanzas(bytes.NewReader(text))
 	if err != nil {
-		return nil, fmt.Errorf("Termux's release does not read: %w", err)
+		return nil, fmt.Errorf("Termux's release is unreadable: %w", err)
 	}
 	if len(stanzas) == 0 {
 		return nil, errors.New("Termux's release is empty.")
@@ -62,12 +62,12 @@ func ReadRelease(text []byte) (*Release, error) {
 	release := &Release{Arches: strings.Fields(s.Field("Architectures")), Files: map[string]File{}}
 	if date := s.Field("Date"); date != "" {
 		if release.Date, err = releaseTime(date); err != nil {
-			return nil, fmt.Errorf("Termux's release is dated %q, which is no date.", date)
+			return nil, fmt.Errorf("Termux's release is dated %q, which is not a date.", date)
 		}
 	}
 	if until := s.Field("Valid-Until"); until != "" {
 		if release.ValidUntil, err = releaseTime(until); err != nil {
-			return nil, fmt.Errorf("Termux's release is valid until %q, which is no date.", until)
+			return nil, fmt.Errorf("Termux's release is valid until %q, which is not a date.", until)
 		}
 	}
 	for _, line := range strings.Split(s.Field("SHA256"), "\n") {
@@ -77,12 +77,12 @@ func ReadRelease(text []byte) (*Release, error) {
 		}
 		size, err := strconv.ParseInt(fields[1], 10, 64)
 		if err != nil || len(fields[0]) != 64 {
-			return nil, fmt.Errorf("Termux's release names %s with a hash or size that does not read.", fields[2])
+			return nil, fmt.Errorf("Termux's release lists %s with an invalid hash or size.", fields[2])
 		}
 		release.Files[fields[2]] = File{SHA256: strings.ToLower(fields[0]), Size: size}
 	}
 	if len(release.Files) == 0 {
-		return nil, errors.New("Termux's release names no file with its SHA-256.")
+		return nil, errors.New("Termux's release has no SHA-256 file list.")
 	}
 	return release, nil
 }
@@ -113,7 +113,7 @@ func (r *Release) Current(now time.Time) error {
 }
 
 // The keys apt trusts, from the keyrings given (OpenPGP public keys, binary as termux-keyring installs them, or armored as apt takes them
-// too); a keyring that does not read is left out, and none that reads is an error
+// too). A keyring that does not read is left out, and none that reads is an error
 func Keys(keyrings ...[]byte) (openpgp.EntityList, error) {
 	var keys openpgp.EntityList
 	for _, ring := range keyrings {

@@ -20,7 +20,7 @@ var KeyFile = config.Setting{Key: CredentialsPath, Title: "Key", About: "Google 
 var AccountProject = config.Setting{Key: Project, Title: "Project", About: "Google Cloud project ID for this account.",
 	Help: "Leave empty to use the provider project, then the key's project as a fallback.", Default: "", Empty: true, Custom: true}
 
-// Settings of a provider, below its name; the project also of each account, which wins
+// Settings of a provider, below its name. The project also of each account, which wins
 const (
 	Project = "project_id"
 	Region  = "region"

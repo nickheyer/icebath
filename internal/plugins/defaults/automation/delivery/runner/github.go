@@ -33,7 +33,7 @@ func pullRequest(rest string) (string, int, error) {
 	case !ok || err != nil || n <= 0:
 		return "", 0, runner.Permanent(fmt.Errorf("github needs a pull request after it, such as github:owner/repo#12, not %s.", rest))
 	case !repository.MatchString(strings.TrimSpace(repo)):
-		return "", 0, runner.Permanent(fmt.Errorf("%s is not a GitHub repository. Name one as owner/repo.", repo))
+		return "", 0, runner.Permanent(fmt.Errorf("%s is not a GitHub repository. Use the form owner/repo.", repo))
 	}
 	return strings.TrimSpace(repo), n, nil
 }
@@ -69,7 +69,7 @@ func (t targets) github(ctx context.Context, cfg *config.Config, rest string, de
 		listed, err := t.host().Exec(ctx, cfg, runner.Process{Argv: []string{gh, "pr", "view", strconv.Itoa(number), "--repo", repo, "--json",
 			"comments", "--jq", ".comments[-20:][].body"}, Name: "gh", Env: extra, Limit: githubLimit, Purpose: "delivery"})
 		if err != nil {
-			return fmt.Errorf("gh could not read the comments of the pull request to post once: %s", cmp.Or(strings.TrimSpace(listed.Err),
+			return fmt.Errorf("gh could not read the pull request's comments to avoid a duplicate post: %s", cmp.Or(strings.TrimSpace(listed.Err),
 				err.Error()))
 		}
 		if strings.Contains(listed.Out, marked) {

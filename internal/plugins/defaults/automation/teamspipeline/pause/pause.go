@@ -21,7 +21,7 @@ func Register(registry *pause.Registry, teams *pipeline.Pipeline) {
 // The meetings of the profile due to be summarized now
 func (h held) Holds(cfg *config.Config) []pause.Hold {
 	return []pause.Hold{{Title: "Teams meetings", Waiting: h.teams.Due(cfg),
-		Resume: "Meetings told of meanwhile are kept, and summarized once the stop is lifted; the subscriptions are still renewed."}}
+		Resume: "Meetings reported in the meantime are kept and summarized when the stop is lifted. Subscriptions are still renewed."}}
 }
 
 // Has the pipeline summarize the meetings that waited

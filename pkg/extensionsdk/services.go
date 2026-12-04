@@ -174,7 +174,7 @@ func (e WakeEngine) bind() (*binding, error) {
 					return nil, err
 				}
 				if detector == nil {
-					return nil, fmt.Errorf("wake engine %s made no detector", name)
+					return nil, fmt.Errorf("wake engine %s did not return a detector", name)
 				}
 				// A detector icebath refuses or stopped waiting for is never closed by icebath, so it is closed here
 				frames := detector.FrameLength()

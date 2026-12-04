@@ -13,7 +13,7 @@ const (
 	ProjectID     = Key + ".project_id"
 	ProjectSecret = Key + ".project_secret"
 	ProjectName   = Key + ".project_name"
-	// The person's own number, which Photon lets text the agent once it is named to the project, and what Photon shows with it
+	// The user's own number, which Photon lets text the agent once it is named to the project, and what Photon shows with it
 	Phone     = Key + ".phone_number"
 	FirstName = Key + ".first_name"
 	LastName  = Key + ".last_name"
@@ -29,7 +29,7 @@ const (
 	Port      = Key + ".sidecar_port"
 	Token     = Key + ".sidecar_token"
 	// How often Photon is checked for whether it still answers, never when zero, how long a check waits, and how many checks in a row may
-	// hang before the program is started anew
+	// hang before the program is started again
 	ProbeInterval = Key + ".probe_interval"
 	ProbeTimeout  = Key + ".probe_timeout"
 	ProbeFailures = Key + ".probe_max_failures"

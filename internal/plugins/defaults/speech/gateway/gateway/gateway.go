@@ -169,7 +169,7 @@ func (r *reader) Feed(delta string) {
 	}
 }
 
-// Drops what was taken and not handed to the voice yet, a message written anew starting from nothing
+// Drops what was taken and not handed to the voice yet, a message written again starting from nothing
 func (r *reader) Restart() {
 	r.mu.Lock()
 	defer r.mu.Unlock()

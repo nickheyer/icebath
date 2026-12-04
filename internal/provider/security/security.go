@@ -25,12 +25,12 @@ func Register(host *security.Security, providers *provider.Registry) {
 
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{{Name: "provider.connections", Title: "How providers are reached", Run: c.connections},
-		{Name: "provider.header_secrets", Title: "Secrets in the headers of providers", Run: c.secrets}}
+		{Name: "provider.header_secrets", Title: "Secrets in provider headers", Run: c.secrets}}
 }
 
 // Headers and query parameters of a provider written in the settings file with a secret in them: one whose name says it holds a secret,
 // such as Authorization or X-Api-Key, or whose value reads as a key or token. Anyone who reads the settings file, a backup of it or a
-// report that shows it, reads the secret too; one written as ${NAME} is kept in the vault or the profile's .env and is fine
+// report that shows it, reads the secret too. One written as ${NAME} is kept in the vault or the profile's .env and is fine
 func (c checks) secrets(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, instance := range c.providers.Instances(cfg) {
@@ -49,8 +49,8 @@ func (c checks) secrets(_ context.Context, cfg *config.Config) ([]security.Findi
 				}
 				out = append(out, security.Finding{Key: instance.ID + "/" + table.key + "/" + entry, Severity: security.High,
 					Title: "The " + table.noun + " " + entry + " of " + name + " keeps a secret in the settings file",
-					About: "Its value is written in the settings file as it is, so whoever reads that file, a backup of it or a report that shows " +
-						"it reads the secret too.",
+					About: "Its value is stored in plain text in the settings file, so anyone who reads that file, a backup or a report that shows " +
+						"it can read the secret.",
 					Fix: "Keep the value in the vault or in the profile's .env under a name of your choosing, then write ${NAME} as the value of " +
 						table.title + " of " + name + " in /providers."})
 			}
@@ -76,7 +76,7 @@ func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.F
 			finding := security.Finding{Key: instance.ID + "/plain", Severity: security.Medium,
 				Title: "What goes to " + name + " crosses the network unencrypted",
 				About: "Its address, " + security.Shown(instance.Address.As) + ", is plain HTTP on another computer, so the prompts, files and " +
-					"replies of the agent can be read and changed on the way by others on that network.",
+					"agent replies can be read and changed in transit by others on that network.",
 				Fix: "Give " + name + " an address that starts with https in /providers, or reach it through an SSH tunnel to its own 127.0.0.1."}
 			if keyed {
 				finding.Severity = security.High

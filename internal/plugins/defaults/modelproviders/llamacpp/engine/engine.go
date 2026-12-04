@@ -1,7 +1,7 @@
 // The local models of this computer: llama.cpp's server started for a session that asks for a model, kept on a port of this computer
-// alone with a key of its own and shared by every icebath of the settings folder; the models it serves, kept in a folder every profile
-// shares and launched with a window and a share of the graphics this computer's memory holds; the downloads and installs that bring them;
-// and other servers of models a person runs themselves
+// alone with a key of its own and shared by every icebath of the settings folder. The models it serves, kept in a folder every profile
+// shares and launched with a window and a share of the graphics this computer's memory holds. The downloads and installs that bring them;
+// and other servers of models a user runs themselves
 package engine
 
 import (
@@ -80,7 +80,7 @@ func (e *Engine) LogPath() string {
 	return filepath.Join(e.config.Dir(), "logs", "llama-server.log")
 }
 
-// The catalog of models a person picks from
+// The catalog of models a user picks from
 func (e *Engine) Catalog() *catalog.Catalog {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -100,7 +100,7 @@ func (e *Engine) port() int {
 	return e.config.GetInt(llamacppconfig.Port)
 }
 
-// Where the server answers and the key it takes: the running one's address, else the one it starts at
+// Where the server answers and the key it takes: the running one's address, otherwise the one it starts at
 func (e *Engine) Address() (string, string) {
 	key, _ := e.key()
 	if record, ok := e.Running(); ok {
@@ -109,7 +109,7 @@ func (e *Engine) Address() (string, string) {
 	return fmt.Sprintf("http://127.0.0.1:%d/v1", e.port()), key
 }
 
-// Whether an address is the server's: this computer at the port it runs on or starts at, as opposed to a server a person runs
+// Whether an address is the server's: this computer at the port it runs on or starts at, as opposed to a server a user runs
 func (e *Engine) Managed(base string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil {
@@ -141,7 +141,7 @@ func (e *Engine) battery() string {
 	return llamacppconfig.BatteryFull
 }
 
-// How long a model stays loaded with nothing asking it: a minute on battery when saving power, else the settings'
+// How long a model stays loaded with nothing asking it: a minute on battery when saving power, otherwise the settings'
 func (e *Engine) idleUnload() time.Duration {
 	if e.battery() == llamacppconfig.BatterySaving {
 		return time.Minute
@@ -157,7 +157,7 @@ func refused(model, text string, kind provider.ErrorKind) error {
 
 // Readies the server for a request to a local model before it goes out: the server started where it is not running and the settings let
 // it start by itself, the model given a larger window when the session fills the one it has, the model loaded with its progress told in
-// place of the request's line. A route to a server a person runs is left as it is. The route on the server as it runs
+// place of the request's line. A route to a server a user runs is left as it is. The route on the server as it runs
 func (e *Engine) Prepare(ctx context.Context, cfg *config.Config, route provider.Route, request *provider.Request,
 	emit provider.StreamFunc) (provider.Route, error) {
 	if !e.Managed(route.BaseURL) {
@@ -219,7 +219,8 @@ func (e *Engine) Prepare(ctx context.Context, cfg *config.Config, route provider
 	return route, nil
 }
 
-// The backend and the program of the engine in use: the running server's, else the one a start would take; empty when none is installed
+// The backend and the program of the engine in use: the running server's, otherwise the one a start would take. Empty when none is
+// installed
 func (e *Engine) serving() (string, string) {
 	if record, ok := e.Running(); ok {
 		return record.Backend, record.Binary

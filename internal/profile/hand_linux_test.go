@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Gid of a group of the test's user other than its own, which a file of the user may be given without root; skips without one
+// Gid of a group of the test's user other than its own, which a file of the user may be given without root. Skips without one
 func otherGroup(t *testing.T) int {
 	t.Helper()
 	groups, err := os.Getgroups()
@@ -60,8 +60,8 @@ func lay(t *testing.T, root string, names ...string) {
 }
 
 // A path with a link among its components is refused in the words of a link, the volume itself a link too, though Linux answers such an
-// open as it answers a file; a file in the path is refused as no folder, a missing part as not there, and a path below a folder others can
-// change is refused; under the sticky bit others can't, and it opens
+// open as it answers a file. A file in the path is refused as no folder, a missing part as not there, and a path below a folder others can
+// change is refused. Under the sticky bit others can't, and it opens
 func TestOpenPathRefusesLinksAndFoldersOthersChange(t *testing.T) {
 	root := t.TempDir()
 	lay(t, root, "real/vol/", "open/vol/", "sticky/vol/", "file")
@@ -80,7 +80,7 @@ func TestOpenPathRefusesLinksAndFoldersOthersChange(t *testing.T) {
 	for path, refusal := range map[string]string{
 		filepath.Join(root, "link", "vol"): "goes through the link",
 		filepath.Join(root, "vol"):         "goes through the link",
-		filepath.Join(root, "file", "vol"): "is no folder",
+		filepath.Join(root, "file", "vol"): "is not a folder",
 		filepath.Join(root, "none", "vol"): "is not there",
 		filepath.Join(root, "open", "vol"): "takes writes from others",
 	} {
@@ -241,7 +241,7 @@ func TestDescendRefusesASwappedFolder(t *testing.T) {
 }
 
 // A file of more names than one is left when it belongs to root or another user than the account, before or now, and changes hands when it
-// was the account's before its ids changed; a folder, which always has several names, changes hands whoever it belonged to
+// was the account's before its ids changed. A folder, which always has several names, changes hands whoever it belonged to
 func TestJudgeLeavesHardLinkedFilesOfOthers(t *testing.T) {
 	h := &handing{uid: 1000, gid: 1000, beforeUID: 10000, beforeGID: 10000}
 	for _, c := range []struct {
@@ -267,7 +267,7 @@ func TestJudgeLeavesHardLinkedFilesOfOthers(t *testing.T) {
 }
 
 // A runtime folder of another user than root and the account is refused, one of root by the account itself too, and one the account made
-// is made its own alone; a link or a file in its place is refused
+// is made its own alone. A link or a file in its place is refused
 func TestRuntimeFolderRefusals(t *testing.T) {
 	for _, c := range []struct {
 		uid  uint32

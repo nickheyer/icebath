@@ -15,7 +15,7 @@ import (
 )
 
 // Tasks of the board by status, the archived ones counted too when asked, as /kanban boards counts them, and left out for the columns of
-// the screen; none for an archived board or one whose file can't be opened
+// the screen. None for an archived board or one whose file can't be opened
 func (v *Verbs) counts(ctx context.Context, found board.Board, archived bool) map[string]int {
 	if found.Archived {
 		return nil
@@ -45,7 +45,7 @@ func (c *call) named(why string) (string, error) {
 	return board.Slug(word)
 }
 
-// Lists the boards, archived ones too when asked, each with its tasks by status, the board in use marked; with --json the list of their
+// Lists the boards, archived ones too when asked, each with its tasks by status, the board in use marked. With --json the list of their
 // objects
 func (v *Verbs) boardsList(c *call) (string, error) {
 	if err := c.bare(); err != nil {
@@ -64,7 +64,7 @@ func (v *Verbs) boardsList(c *call) (string, error) {
 		return jsonText(out)
 	}
 	if len(boards) == 0 {
-		return "(no boards — create one with `/kanban boards create <slug>`)", nil
+		return "(no boards, create one with `/kanban boards create <slug>`)", nil
 	}
 	lines := []string{fmt.Sprintf("%-2s  %-24s  %-28s  COUNTS", "", "SLUG", "NAME")}
 	for _, found := range boards {
@@ -87,7 +87,7 @@ func (v *Verbs) boardsList(c *call) (string, error) {
 
 // Makes a board, or brings back one archived under the slug, and makes it the board in use when asked
 func (v *Verbs) boardsCreate(c *call) (string, error) {
-	slug, err := c.named("Name the board by a slug, such as atm10-server.")
+	slug, err := c.named("Give a board slug, such as atm10-server.")
 	if err != nil {
 		return "", err
 	}
@@ -121,7 +121,7 @@ func (v *Verbs) boardsCreate(c *call) (string, error) {
 		lines = append(lines, "  Project:      "+v.bound(made.Project))
 	case archived && before.Project != "" && !c.Has("project"):
 		// A board brought back lets go of the project it was bound to when that was archived or deleted while the board was archived
-		lines = append(lines, "  Project:      none; it was bound to "+v.bound(before.Project)+" when it was archived")
+		lines = append(lines, "  Project:      none (it was bound to "+v.bound(before.Project)+" when it was archived)")
 	}
 	lines = append(lines, "  DB path:      "+v.file(made.Slug))
 	if !c.Has("use") {
@@ -135,7 +135,7 @@ func (v *Verbs) boardsCreate(c *call) (string, error) {
 
 // Makes the board the one in use
 func (v *Verbs) boardsUse(c *call) (string, error) {
-	slug, err := c.named("Name the board to use by its slug.")
+	slug, err := c.named("Give the slug for the board to use.")
 	if err != nil {
 		return "", err
 	}
@@ -157,7 +157,7 @@ func (v *Verbs) boardsUse(c *call) (string, error) {
 // Gives the board the name after its slug
 func (v *Verbs) boardsRename(c *call) (string, error) {
 	if len(c.Words) < 2 {
-		return "", c.Wrong("Name the board by its slug, then give its new name.")
+		return "", c.Wrong("Give the board's slug, then its new name.")
 	}
 	slug, err := board.Slug(c.Words[0])
 	if err != nil {
@@ -177,7 +177,7 @@ func (v *Verbs) boardsRename(c *call) (string, error) {
 // Sets the repository a worktree task of the board with no folder of its own is made in, or clears it
 func (v *Verbs) boardsWorkdir(c *call) (string, error) {
 	if len(c.Words) == 0 || len(c.Words) > 2 {
-		return "", c.Wrong("Name the board by its slug, then the whole path of the repository, or nothing to clear it.")
+		return "", c.Wrong("Give the board's slug, then the repository's absolute path. Omit the path to clear it.")
 	}
 	slug, err := board.Slug(c.Words[0])
 	if err != nil {
@@ -205,7 +205,7 @@ func (v *Verbs) boardsWorkdir(c *call) (string, error) {
 // no words, none or -
 func (v *Verbs) boardsProject(c *call) (string, error) {
 	if len(c.Words) == 0 {
-		return "", c.Wrong("Name the board by its slug, then the project its new tasks are linked to, or nothing or none for no project.")
+		return "", c.Wrong("Give the board's slug, then the project for its new tasks. Omit the project to clear it.")
 	}
 	slug, err := board.Slug(c.Words[0])
 	if err != nil {
@@ -253,7 +253,7 @@ func (v *Verbs) bound(id string) string {
 
 // Archives the board, which /kanban boards create brings back, or deletes it for good
 func (v *Verbs) boardsRemove(c *call) (string, error) {
-	slug, err := c.named("Name the board to remove by its slug.")
+	slug, err := c.named("Give the slug for the board to remove.")
 	if err != nil {
 		return "", err
 	}
@@ -307,13 +307,13 @@ func (v *Verbs) boardsExport(c *call) (string, error) {
 		}
 		slug = named
 	default:
-		return "", c.Wrong("Name one board to export, or none for the board in use.")
+		return "", c.Wrong("Give one board to export, or omit it to export the current board.")
 	}
 	to := ""
 	if c.Has("to") {
 		typed := c.Value("to")
 		if typed == "" {
-			return "", c.Wrong("--to needs the path of the archive, or of the folder it goes in, after it.")
+			return "", c.Wrong("--to needs an archive path or a target folder after it.")
 		}
 		var err error
 		if to, err = v.path(c, typed); err != nil {
@@ -336,7 +336,7 @@ func (v *Verbs) boardsExport(c *call) (string, error) {
 // it made, and with --json an object of the board made and the slug asked for, its name, folder and file, the board it was exported from,
 // the rows of each table, the attachments restored, the tasks parked, what to look at, and whether it is the board in use
 func (v *Verbs) boardsImport(c *call) (string, error) {
-	typed, err := c.One("Name the archive to import by its whole path, such as ~/board.tar.gz.")
+	typed, err := c.One("Give the absolute path to the archive to import, such as ~/board.tar.gz.")
 	if err != nil {
 		return "", err
 	}
@@ -359,7 +359,7 @@ func (v *Verbs) boardsImport(c *call) (string, error) {
 	}
 	lines := []string{fmt.Sprintf("Imported board '%s' (%s).", in.Board, in.Name)}
 	if in.Renamed {
-		lines = append(lines, fmt.Sprintf("  Renamed from '%s' — that slug was taken.", in.Asked))
+		lines = append(lines, fmt.Sprintf("  Renamed from '%s' because that slug was taken.", in.Asked))
 	}
 	lines = append(lines, "  Path:  "+in.Folder, fmt.Sprintf("  Tasks: %d", in.Counts["tasks"]))
 	for _, warning := range in.Warnings {

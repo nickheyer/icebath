@@ -27,7 +27,7 @@ func same(a, b []string) bool {
 }
 
 // A model's id is read however a provider writes it: with its maker's account or one of the names routers give the maker, in any case,
-// with a tag of how it is served after a colon, or with its size there as Ollama writes it; its family's repository comes first when the
+// with a tag of how it is served after a colon, or with its size there as Ollama writes it. Its family's repository comes first when the
 // id is the family's whole, the id itself as a repository of the maker comes first when it only starts with a family's name
 func TestSourcesReadEveryWriting(t *testing.T) {
 	for id, want := range map[string][]string{

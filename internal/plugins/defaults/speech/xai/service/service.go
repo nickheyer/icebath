@@ -88,7 +88,7 @@ var (
 
 var (
 	speechTag      = regexp.MustCompile(`(?i)(\[(?:` + strings.Join(inline, "|") + `)\]|</?(?:` + strings.Join(wrapping, "|") + `)>)`)
-	firstSentence  = regexp2.MustCompile(`(?s)^(.{12,120}?[.!?…])\s+(?=\S)`, regexp2.None)
+	firstSentence  = regexp2.MustCompile(`(?s)^(.{12,120}?[.!?\u2026])\s+(?=\S)`, regexp2.None)
 	paragraphBreak = regexp.MustCompile(`\n\s*\n+`)
 	lineBreak      = regexp.MustCompile(`\s*\n\s*`)
 	multiSpace     = regexp.MustCompile(`\s{2,}`)
@@ -184,7 +184,7 @@ func latency(job *speech.Job) (int, bool) {
 	return boost, boost > 0
 }
 
-// Bearer of xAI recognition and where it goes: XAI_API_KEY of the environment at XAI_BASE_URL, else the Grok sign in first
+// Bearer of xAI recognition and where it goes: XAI_API_KEY of the environment at XAI_BASE_URL, otherwise the Grok sign in first
 func listener(job *speech.Job) (web.XAI, string, bool) {
 	if key := job.Getenv(config.KeyEnv); key != "" {
 		base := strings.TrimRight(strs.Filled(job.Getenv("XAI_BASE_URL"), config.DefaultBase), "/")
@@ -194,7 +194,7 @@ func listener(job *speech.Job) (web.XAI, string, bool) {
 	return bearer, bearer.BaseURL, ok && bearer.Key != ""
 }
 
-// Address of recognition: the sign in's own, else stt.xai.base_url, else the bearer's, else xAI's
+// Address of recognition: the sign in's own, otherwise stt.xai.base_url, otherwise the bearer's, otherwise xAI's
 func address(job *speech.Job, bearer web.XAI) string {
 	base := bearer.BaseURL
 	if bearer.Source != web.XAIOAuth {

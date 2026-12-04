@@ -67,7 +67,7 @@ type page struct {
 	settings configv1connect.ConfigServiceClient
 	// Profile the page was opened with, empty for the one in use, whose settings its rows show
 	profile string
-	// Profile whose terminals the page sets the server of: the one named, else this terminal's
+	// Profile whose terminals the page sets the server of: the one named, otherwise this terminal's
 	named   string
 	hub     *cards.Hub
 	list    *cards.List
@@ -113,7 +113,7 @@ func (p *page) open() tea.Cmd {
 			case p.rows[i].setting != nil || p.rows[i].copy:
 				return "This computer's server"
 			}
-			return "Terminals of " + p.named
+			return p.named + " terminals"
 		},
 		Detail: func(i int) []string { return p.detail(p.rows[i], p.list.Cut(i, 2)) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -206,7 +206,7 @@ func (p *page) intro() []string {
 	return lines
 }
 
-// Server in words: icebath's own for none, else its address without the password
+// Server in words: icebath's own for none, otherwise its address without the password
 func serverWords(backend string) string {
 	if backend == "" {
 		return "icebath's own server"
@@ -253,13 +253,13 @@ func (p *page) detail(r row, cut bool) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.other:
-		return []string{"Use the icebath server of another computer for " + p.named + ". That server keeps the sessions, settings and keys.",
+		return []string{"Use an icebath server on another computer for " + p.named + ". That server stores the sessions, settings and keys.",
 			render.Dim("Start it there with icebath server, then type the address and password from its Server page.", t)}
 	case r.own:
 		return []string{"Stop using " + state.Address(p.saved) + " and go back to the server built into icebath."}
 	case r.copy:
 		return []string{"Copy the address and password another computer uses to connect to this one.",
-			render.Dim("It uses Public address when set, else this computer's network address. Others reach it while icebath server runs here.", t)}
+			render.Dim("It uses Public address when set, otherwise this computer's network address. Others reach it while icebath server runs here.", t)}
 	}
 	return p.options.Detail(r.setting, cut)
 }
@@ -288,14 +288,14 @@ func (p *page) connect() tea.Cmd {
 		{ID: "address", Label: "Address", Value: address, Required: true, Check: checkAddress,
 			Help: "Where the server is, or the connect address copied on that computer."},
 		{ID: "password", Label: "Password", Kind: cards.FieldSecret, Value: password,
-			Help: "The password on the Server page of that computer, unless the address holds it."},
+			Help: "The password from that computer's Server page, unless the address includes it."},
 	}, "Use", func(values map[string]string) tea.Cmd {
 		backend, err := backendURL(values["address"], values["password"])
 		if err != nil {
 			return p.hub.Fail(tui.Reason(err))
 		}
 		if u, _ := url.Parse(backend); u == nil || u.User == nil {
-			return p.hub.Fail("Type the password of that server, or paste its connect address.")
+			return p.hub.Fail("Type that server's password, or paste its connect address.")
 		}
 		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (struct{}, error) {
@@ -329,7 +329,7 @@ func (p *page) disconnect(l *cards.List) tea.Cmd {
 	return nil
 }
 
-// Copies the address another computer connects to this computer's server with, its password inside: Public address when set, else the
+// Copies the address another computer connects to this computer's server with, its password inside: Public address when set, otherwise the
 // listen address, with this computer's network address in place of one that listens everywhere. A server that listens on loopback only
 // is refused, as no other computer reaches it
 func (p *page) copyAddress() tea.Cmd {
@@ -353,8 +353,8 @@ func (p *page) copyAddress() tea.Cmd {
 	})
 }
 
-// The connect address of this computer's server with its password, from its public address when set, else from the address it listens
-// on; an error says why no other computer reaches it
+// The connect address of this computer's server with its password, from its public address when set, otherwise from the address it listens
+// on. An error says why no other computer reaches it
 func connectAddress(public, listen, password string) (string, error) {
 	if public != "" {
 		if !strings.Contains(public, "://") {
@@ -425,7 +425,7 @@ func backendURL(address, password string) (string, error) {
 	}
 	u, err := url.Parse(address)
 	if err != nil || u.Hostname() == "" {
-		return "", errors.New("That is not the address of a server.")
+		return "", errors.New("That is not a server address.")
 	}
 	if u.Port() == "" {
 		u.Host += ":" + serverconfig.Port

@@ -37,8 +37,8 @@ func (a *Agent) checkGates(ctx context.Context, r *run, g *goalState) (*goalStep
 			return nil, ctx.Err()
 		}
 		if err != nil {
-			step := a.haltGoal(ctx, r, g, "the quality gates could not run, because the folder of this session is gone",
-				"Goal paused. The quality gates could not run, because the folder of this session is gone. Remove the gates with /goal gate clear, "+
+			step := a.haltGoal(ctx, r, g, "the quality gates could not run because this session's folder is gone",
+				"Goal paused. The quality gates could not run because this session's folder is gone. Remove the gates with /goal gate clear, "+
 					"then /goal resume.")
 			return &step, nil
 		}
@@ -58,7 +58,7 @@ func (a *Agent) checkGates(ctx context.Context, r *run, g *goalState) (*goalStep
 			"attempt": strconv.Itoa(gate.Attempts), "max_retries": strconv.Itoa(gate.MaxRetries), "output": strs.Filled(tail, "(no output)")})
 		if g.TurnsUsed >= g.MaxTurns {
 			step := a.haltGoal(ctx, r, g, fmt.Sprintf("it used all %d turns", g.MaxTurns),
-				fmt.Sprintf("Goal paused after %d of %d turns, with a quality gate still failing. Use /goal resume to go on, or /goal clear "+
+				fmt.Sprintf("Goal paused after %d of %d turns, with a quality gate still failing. Use /goal resume to continue, or /goal clear "+
 					"to stop.", g.TurnsUsed, g.MaxTurns))
 			return &step, nil
 		}

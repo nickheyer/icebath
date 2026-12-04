@@ -40,7 +40,7 @@ const (
 	UserDataDir = Key + ".user_data_dir"
 )
 
-// Value of browser.cloud_provider that keeps pages on this machine, and what a person sees it as
+// Value of browser.cloud_provider that keeps pages on this machine, and what a user sees it as
 const (
 	Local      = "local"
 	LocalTitle = "Local"

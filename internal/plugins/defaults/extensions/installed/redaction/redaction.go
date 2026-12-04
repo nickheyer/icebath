@@ -1,7 +1,7 @@
 // Patterns the code of the extensions of the profiles adds to what icebath masks in its logs, debug reports and what leaves this computer,
 // handed to the one redaction, which puts them in force after what it masks itself, so an extension only ever has more masked. Each
 // profile keeps the patterns of its extensions in a file of its folder, so they are in force from icebath's start on, before the code of
-// any extension runs again; they stay while the extension is installed and on, through restarts of its code, and go once it is removed or
+// any extension runs again. They stay while the extension is installed and on, through restarts of its code, and go once it is removed or
 // turned off
 package redaction
 
@@ -61,7 +61,7 @@ func Register(registry *redact.Registry, cfg *config.Config, kinds *extensions.R
 	p.host.Listen(p.changed)
 }
 
-// Patterns the extensions of every profile add, those each profile kept read the first time; the source of each names the extension and
+// Patterns the extensions of every profile add, those each profile kept read the first time. The source of each names the extension and
 // its profile, which the most one source may add counts by
 func (p *patterns) Patterns() []redact.Pattern {
 	p.load()

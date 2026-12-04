@@ -86,7 +86,7 @@ func (c *compressor) microCursor(messages []*sessionsv1.Message, headEnd, tailSt
 	return cursor
 }
 
-// Next whole exchange from the start, a reply and its tool rounds closed by a message of another role; false when none is whole
+// Next whole exchange from the start, a reply and its tool rounds closed by a message of another role. false when none is whole
 func oneExchange(messages []*sessionsv1.Message, start, tailStart int) (int, int, bool) {
 	limit := min(tailStart, len(messages))
 	turn := func(i int, tool bool) bool {
@@ -268,7 +268,7 @@ func (c *compressor) microFailure(start, end int) string {
 	return "exchange_skipped"
 }
 
-// Exchange replaced by the marker of the rolling summary, older markers it supersedes dropped and the messages of the person that drop left
+// Exchange replaced by the marker of the rolling summary, older markers it supersedes dropped and the messages of the user that drop left
 // side by side merged
 func (c *compressor) splice(messages []*sessionsv1.Message, start, end int, supersede bool) []*sessionsv1.Message {
 	if strings.TrimSpace(c.micro.rolling) == "" {
@@ -304,7 +304,7 @@ func (c *compressor) splice(messages []*sessionsv1.Message, start, end int, supe
 	return mergeUsers(kept)
 }
 
-// Messages of the person left side by side merged into one
+// Messages of the user left side by side merged into one
 func mergeUsers(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	plain := func(m *sessionsv1.Message) bool {
 		return m != nil && isUser(m) && !m.GetSummary() && len(m.GetMedia()) == 0

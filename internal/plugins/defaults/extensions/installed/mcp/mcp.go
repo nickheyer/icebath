@@ -64,7 +64,7 @@ func placedAll(values map[string]string, dir string) map[string]string {
 }
 
 // A command or an argument that names a file of the extension's folder by a path from it, such as ./server.js or dist/index.js, as the
-// whole path of that file; any other word as it is, so a program on the search path, a flag or a package name stays
+// whole path of that file. Any other word as it is, so a program on the search path, a flag or a package name stays
 func located(word, dir string) string {
 	if word == "" || filepath.IsAbs(word) || !strings.ContainsAny(word, `./\`) {
 		return word

@@ -13,9 +13,9 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// Text the connection says, such as why it fell, what it waits on the person for or what it logs, with the value each setting of the app's
+// Text the connection says, such as why it fell, what it waits on the user for or what it logs, with the value each setting of the app's
 // own sections reads for use put back as the settings write it where that holds a reference to a variable, item by item in a list, and the
-// value of each of its secrets masked: what a person reads of the connection never shows the value of a variable its settings name, nor a
+// value of each of its secrets masked: what a user reads of the connection never shows the value of a variable its settings name, nor a
 // secret
 func (l *Link) said(text string) string {
 	if text == "" || l.Config == nil {
@@ -43,7 +43,7 @@ func (l *Link) said(text string) string {
 type swap struct{ used, shown string }
 
 // What is said in place of the value of the setting read for use: the value as written where that holds a reference, the mask for a
-// secret that is not one reference to a variable, nothing else; a list item by item where the list read for use holds as many as written
+// secret that is not one reference to a variable, nothing else. A list item by item where the list read for use holds as many as written
 func swapsOf(setting config.Setting, used, written any) []swap {
 	if items, ok := texts(used); ok {
 		shown, ok := texts(written)
@@ -85,8 +85,8 @@ func texts(value any) ([]any, bool) {
 	return nil, false
 }
 
-// The error of the connection as the person reads it, the values of the app's settings in its words said as said gives them, the error
-// itself kept beneath it for whoever asks what it is, such as whether the app refused it for good; nil for nil
+// The error of the connection as the user reads it, the values of the app's settings in its words said as said gives them, the error
+// itself kept beneath it for whoever asks what it is, such as whether the app refused it for good. nil for nil
 func (l *Link) sayErr(err error) error {
 	if err == nil {
 		return nil

@@ -196,7 +196,7 @@ func (e *editor) drop(f *following) {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(e.ctx), keepWait)
 			if err := e.host.Keep(ctx, f.session(), servers.Settings(e.cfg, "", nil)); err != nil {
 				log.Warn().Str("session", f.session()).Err(err).
-					Msg("What points a session at the servers an editor handed it stays among its settings")
+					Msg("The editor's MCP server list stays in the session's settings")
 			}
 			cancel()
 		}
@@ -251,7 +251,7 @@ func folder(cwd string) (string, error) {
 		cwd = file
 	}
 	if !filepath.IsAbs(cwd) {
-		return "", acp.InvalidParams("The cwd of a session is the whole path of a folder, such as /home/me/project.")
+		return "", acp.InvalidParams("cwd must be an absolute folder path, such as /home/me/project.")
 	}
 	return filepath.Clean(cwd), nil
 }
@@ -260,10 +260,10 @@ func folder(cwd string) (string, error) {
 // to reach, and one with no name or the name of another
 func servable(handed []acp.MCPServer) error {
 	if len(handed) > handedMost {
-		return acp.InvalidParams(fmt.Sprintf("An editor hands a session at most %d MCP servers, and this one handed %d.", handedMost, len(handed)))
+		return acp.InvalidParams(fmt.Sprintf("A session accepts at most %d MCP servers, but %d were sent.", handedMost, len(handed)))
 	}
 	if encoded, err := json.Marshal(handed); err == nil && len(encoded) > handedLimit {
-		return acp.InvalidParams("The MCP servers handed take more than 64 KB written out, which is more than a session takes.")
+		return acp.InvalidParams("The MCP server list is larger than the 64 KB limit.")
 	}
 	names := map[string]bool{}
 	for _, server := range handed {
@@ -274,18 +274,18 @@ func servable(handed []acp.MCPServer) error {
 		case "http", "sse":
 			remote = true
 		default:
-			return acp.InvalidParams("The MCP server " + strconv.Quote(name) + " is of the type " + strconv.Quote(kind) +
-				", which is none of stdio, http and sse.")
+			return acp.InvalidParams("The MCP server " + strconv.Quote(name) + " has type " + strconv.Quote(kind) +
+				". Use stdio, http or sse.")
 		}
 		switch {
 		case name == "":
-			return acp.InvalidParams("An MCP server handed has no name. Give each server a name of its own.")
+			return acp.InvalidParams("An MCP server has no name. Give each server a unique name.")
 		case names[name]:
-			return acp.InvalidParams("Two MCP servers handed are named " + strconv.Quote(name) + ". Give each server a name of its own.")
+			return acp.InvalidParams("Two MCP servers are named " + strconv.Quote(name) + ". Give each server a unique name.")
 		case remote && strings.TrimSpace(server.URL) == "":
-			return acp.InvalidParams("The MCP server " + strconv.Quote(name) + " names no address to reach it at.")
+			return acp.InvalidParams("The MCP server " + strconv.Quote(name) + " has no URL.")
 		case !remote && strings.TrimSpace(server.Command) == "":
-			return acp.InvalidParams("The MCP server " + strconv.Quote(name) + " names no program to start.")
+			return acp.InvalidParams("The MCP server " + strconv.Quote(name) + " has no command.")
 		}
 		names[name] = true
 	}
@@ -323,7 +323,7 @@ func (e *editor) provenance(ctx context.Context, store sessions.Store, known str
 
 // Takes up a session for the editor in the folder it works in, with the MCP servers the editor hands it, and tells the editor everything
 // said in it so far when it is replayed: what the editor can set on it, and what is done once the editor was answered, which tells it the
-// commands a person can type in the session and from then on what the session does. The servers are lent the session apart from its
+// commands a user can type in the session and from then on what the session does. The servers are lent the session apart from its
 // settings, which point its tools at them, and a session the editor made starts each option where the option says such a session starts
 func (e *editor) follow(ctx context.Context, id string, session *sessionsv1.Session, cwd string, handed []acp.MCPServer, made, replayed bool) (
 	*acp.SessionState, func(), error) {
@@ -340,7 +340,7 @@ func (e *editor) follow(ctx context.Context, id string, session *sessionsv1.Sess
 	}
 	e.taking.Lock()
 	defer e.taking.Unlock()
-	// A session whose window told its last is followed anew
+	// A session whose window told its last is followed again
 	e.mu.Lock()
 	f := e.sessions[id]
 	if f != nil && f.over() {
@@ -373,7 +373,7 @@ func (e *editor) follow(ctx context.Context, id string, session *sessionsv1.Sess
 			return nil, nil, err
 		}
 	}
-	// The servers the editor hands the session now take the place of those it handed before
+	// The servers the editor hands the session now replace those it handed before
 	var loan Loan
 	if servers, lends := capability[Servers](&e.host.Registry); lends {
 		loan = servers.Lend(e.cfg, cwd, handed)
@@ -416,9 +416,9 @@ func (e *editor) follow(ctx context.Context, id string, session *sessionsv1.Sess
 	}, nil
 }
 
-// Tells the editor what the session said so far as the editor takes it up: everything when it is replayed, else the step of the reply
-// running, whose calls of tools may end yet; then the reply being written as far as it got. A window that just opened tells what the
-// session showed as it opened, which its events follow on from; for one the editor follows already, a replay tells what the store holds
+// Tells the editor what the session said so far as the editor takes it up: everything when it is replayed, otherwise the step of the reply
+// running, whose calls of tools may end yet. Then the reply being written as far as it got. A window that just opened tells what the
+// session showed as it opened, which its events follow on from. For one the editor follows already, a replay tells what the store holds
 // now, the calls the window still follows left open
 func (e *editor) catchUp(ctx context.Context, store sessions.Store, f *following, session string, shown Shown, fresh, replayed bool) error {
 	f.mu.Lock()
@@ -481,7 +481,7 @@ func (e *editor) update(f *following, update acp.SessionUpdate) {
 	e.conn.Notify(acp.MethodSessionUpdate, acp.SessionNotification{SessionID: f.id, Update: update})
 }
 
-// Tells the editor the commands a person can type in the session
+// Tells the editor the commands a user can type in the session
 func (e *editor) advertise(f *following) {
 	told := &acp.AvailableCommands{AvailableCommands: []acp.AvailableCommand{}}
 	for _, command := range e.host.commands.Commands(e.cfg) {
@@ -523,7 +523,7 @@ func (e *editor) create(ctx context.Context, request acp.SessionRequest) (any, e
 // The session of the profile an editor names, followed to where a compression continued it
 func (e *editor) resolve(ctx context.Context, store sessions.Store, id string) (*sessionsv1.Session, error) {
 	if strings.TrimSpace(id) == "" {
-		return nil, acp.InvalidParams("The request names no session. Give the sessionId of one.")
+		return nil, acp.InvalidParams("The request has no sessionId.")
 	}
 	session, err := store.Resolve(ctx, e.cfg.Profile(), id)
 	if err != nil || session == nil || session.GetProfile() != e.cfg.Profile() {
@@ -540,7 +540,7 @@ func (e *editor) resolve(ctx context.Context, store sessions.Store, id string) (
 }
 
 // Takes up a session the profile keeps, in the folder the editor names, as the editor's from then on, as a chat app takes up a session it
-// goes on in: its turns carry the editor's hints, tools and approvals whatever surface had it, until a person writes to it from another.
+// goes on in: its turns carry the editor's hints, tools and approvals whatever surface had it, until a user writes to it from another.
 // Loaded, the editor is told everything said in it so far, and resumed it is told nothing of what was
 func (e *editor) open(ctx context.Context, request acp.SessionRequest, replayed bool) (any, error) {
 	store, err := e.store()
@@ -820,7 +820,7 @@ func (e *editor) troubles(f *following) {
 	f.mu.Lock()
 	f.troubled = append(f.troubled, fresh...)
 	f.mu.Unlock()
-	lines := []string{"These MCP servers of the editor are not connected, so the agent works without their tools:"}
+	lines := []string{"These editor MCP servers are not connected, so their tools are unavailable:"}
 	for _, problem := range fresh {
 		lines = append(lines, "- "+problem)
 	}
@@ -832,7 +832,7 @@ func (e *editor) limit() int {
 	return e.cfg.GetInt(acpconfig.ToolOutputLimit)
 }
 
-// Has the session answer what a person wrote in the editor, and says how that ended once it has: the editor is told what the session
+// Has the session answer what a user wrote in the editor, and says how that ended once it has: the editor is told what the session
 // does on the way as it is told everything the session does, and a reply that failed is the failure the prompt is answered with
 func (e *editor) prompt(ctx context.Context, request acp.PromptRequest) (any, error) {
 	f, err := e.named(request.SessionID)
@@ -840,11 +840,11 @@ func (e *editor) prompt(ctx context.Context, request acp.PromptRequest) (any, er
 		return nil, err
 	}
 	if f.over() {
-		return nil, acp.InternalError("The editor follows this session no more. Load it again to go on in it.")
+		return nil, acp.InternalError("The editor no longer follows this session. Load it again to continue.")
 	}
 	text, media := e.host.prompted(ctx, e.cfg, request.Prompt)
 	if strings.TrimSpace(text) == "" && len(media) == 0 {
-		return nil, acp.InvalidParams("The prompt holds nothing to answer.")
+		return nil, acp.InvalidParams("The prompt is empty.")
 	}
 	store, err := e.store()
 	if err != nil {
@@ -855,7 +855,7 @@ func (e *editor) prompt(ctx context.Context, request acp.PromptRequest) (any, er
 	f.mu.Lock()
 	if _, answering := f.prompts[id]; answering {
 		f.mu.Unlock()
-		return nil, acp.InvalidParams("The messageId is that of a prompt the session answers already.")
+		return nil, acp.InvalidParams("The session is already answering a prompt with this messageId.")
 	}
 	f.prompts[id] = ended
 	if f.sent = append(f.sent, id); len(f.sent) > sentKept {

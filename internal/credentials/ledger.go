@@ -61,7 +61,7 @@ type ledgers struct {
 	kept map[string]keptLedger
 }
 
-// Path of the ledger of the profile; empty while the pool keeps no settings or for a profile of no name
+// Path of the ledger of the profile. Empty while the pool keeps no settings or for a profile of no name
 func (p *pool) ledgerPath(profile string) string {
 	if p == nil || p.config == nil || profile == "" {
 		return ""
@@ -103,7 +103,7 @@ func (p *pool) changeLedger(profile string, edit func(l *ledger)) error {
 		return nil
 	}
 	if profile == "" {
-		return errors.New("The account names no profile, so what icebath learned of it is not kept.")
+		return errors.New("The account has no profile, so its usage record is not saved.")
 	}
 	path := p.ledgerPath(profile)
 	return fsx.UpdateJSON(path, 0o600, func(l *ledger) error {
@@ -115,7 +115,7 @@ func (p *pool) changeLedger(profile string, edit func(l *ledger)) error {
 	})
 }
 
-// Status of the account as the ledger of its profile holds it; none for the credential outside the accounts
+// Status of the account as the ledger of its profile holds it. None for the credential outside the accounts
 func (r *Registry) Status(account Account) Status {
 	if account.Name == "" || r.pool == nil {
 		return Status{}

@@ -37,8 +37,8 @@ func outside(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 	return []security.Finding{{Severity: security.Medium, Title: "Files outside a session's folder are attached without asking",
 		About: "Whatever writes a message in this app or a code editor, a pasted text among them, can have the agent read any file you can " +
 			"read by naming it with @file, such as keys and settings elsewhere in your home.",
-		Fix:     "Set Outside paths to Ask first under References in /settings.",
-		Repairs: "Sets Outside paths to Ask first.",
+		Fix:     "Set Outside paths to Ask under References in /settings.",
+		Repairs: "Sets Outside paths to Ask.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Change(referencesconfig.Outside, referencesconfig.OutsideAsk); err != nil {
 				return "", err
@@ -62,8 +62,8 @@ func (c checks) private(_ context.Context, cfg *config.Config) ([]security.Findi
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.Medium, Title: "People in chat apps can have pages of private networks read",
-		About: "Private addresses are allowed for web pages, so whoever may write in " + strs.And(apps) + " can have icebath read pages " +
-			"of this computer and of the networks it is on, such as a router or a service that trusts its own network, with @url.",
+		About: "Private addresses are allowed for web pages, so anyone who may write in " + strs.And(apps) + " can use @url to make icebath read pages " +
+			"on this computer and its networks, such as a router or a service that trusts its own network.",
 		Fix:     "Turn off Private under Web search in /settings, or turn off In chat apps under References in /settings.",
 		Repairs: "Turns off In chat apps under References.",
 		Repair: func(context.Context) (string, error) {

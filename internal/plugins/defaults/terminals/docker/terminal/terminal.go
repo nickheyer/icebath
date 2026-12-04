@@ -58,7 +58,7 @@ const (
 	doctorWait = 10 * time.Second
 )
 
-// What one run of `docker version` came to: what it printed and how it ended, or why it did not run; and the most it was waited for and
+// What one run of `docker version` came to: what it printed and how it ended, or why it did not run. And the most it was waited for and
 // how long it took
 type asked struct {
 	captured *terminal.Captured
@@ -88,7 +88,7 @@ func notInstalled() error {
 }
 
 // Why the daemon of the runtime can't be used, as a check that waits for it as long as checkWait says it, from what a run of `docker
-// version` came to; one that ran longer than that is one a check got no answer from. Nil when it answered. The program is said as the
+// version` came to. One that ran longer than that is one a check got no answer from. Nil when it answered. The program is said as the
 // setting that names it writes it
 func unanswered(docker engine, run asked) error {
 	runtime, shown := runtimeName(docker.program), docker.shown
@@ -153,8 +153,8 @@ func decide(cfg *config.Config, s *terminal.Switch, approve bool) (string, error
 	return image, cfg.Set(dockerconfig.Image, image)
 }
 
-// Key of the container the sessions of the profile working in dir share: the shared name's for every profile, else one per workspace
-// when the working folder is mounted, else the profile's; one per session when sandbox files are not kept
+// Key of the container the sessions of the profile working in dir share: the shared name's for every profile, otherwise one per workspace
+// when the working folder is mounted, otherwise the profile's. One per session when sandbox files are not kept
 func shared(cfg *config.Config, dir string) string {
 	if !cfg.GetBool(terminalconfig.ContainerPersistent) {
 		return ""
@@ -180,7 +180,7 @@ func (r *registrant) check(cfg *config.Config) error {
 // Hint of the failures a command reads: switching away from Docker
 const switchHint = "choose another place to run commands in /sandbox"
 
-// The runtime of the profile when its program and daemon answer, else a connection error saying what to do
+// The runtime of the profile when its program and daemon answer, otherwise a connection error saying what to do
 func (r *registrant) available(ctx context.Context, cfg *config.Config) (engine, error) {
 	unavailable := func(text, reason, hint string) (engine, error) {
 		log.Error().Msg(text)
@@ -219,7 +219,7 @@ func said(stderr string) string {
 	return ""
 }
 
-// Installed program, whether its daemon answers, the image, and a switch of image waiting for the person; and why Docker can't run as
+// Installed program, whether its daemon answers, the image, and a switch of image waiting for the user. And why Docker can't run as
 // check says it, from the same run of `docker version`
 func (r *registrant) doctor(cfg *config.Config, _ string, recent bool) ([]terminal.Check, error) {
 	found := r.engine(cfg)
@@ -254,7 +254,7 @@ func (r *registrant) doctor(cfg *config.Config, _ string, recent bool) ([]termin
 }
 
 // Image the profile's sandboxes run that the default image has since changed from, the one most of them run, and the containers on
-// another image; none when the image was chosen, which replaces them as they start. Recent takes a listing a few seconds old
+// another image. None when the image was chosen, which replaces them as they start. Recent takes a listing a few seconds old
 func (r *registrant) pendingSwitch(cfg *config.Config, docker engine, image string, recent bool) (string, []string) {
 	if pinned(cfg) {
 		return "", nil

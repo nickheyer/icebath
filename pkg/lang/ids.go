@@ -40,7 +40,7 @@ var bundled = []Known{
 // The languages icebath ships catalogs for, English first: English is said at the sites, the sixteen others from bundled catalogs
 func Bundled() []Known { return slices.Clone(bundled) }
 
-// The language of the id, as a bundled one names it, else what the language data of the program knows of it; false for an id that
+// The language of the id, as a bundled one names it, otherwise what the language data of the program knows of it. false for an id that
 // names no language
 func Describe(id string) (Known, bool) {
 	if i := slices.IndexFunc(bundled, func(k Known) bool { return k.ID == id }); i >= 0 {

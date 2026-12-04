@@ -25,7 +25,7 @@ import (
 // Screen of Sandbox, the page of its area
 const Screen = "sandbox"
 
-// Options of Sandbox in the order a person sets them up: these first, then those of the sections whose settings go into Sandbox, then
+// Options of Sandbox in the order a user sets them up: these first, then those of the sections whose settings go into Sandbox, then
 // the rest
 var (
 	firstOptions = []string{terminalconfig.Cwd, terminalconfig.HomeMode, terminalconfig.ContainerPersistent, terminalconfig.SudoPassword,
@@ -212,8 +212,8 @@ func (p *sandbox) rows() []sandboxRow {
 	return rows
 }
 
-// Options of Sandbox in the order a person sets them up, a setting whose page is its own last, and the cells of the row of the advanced ones
-// with what it opens; the advanced ones in place, no row, while they are few
+// Options of Sandbox in the order a user sets them up, a setting whose page is its own last, and the cells of the row of the advanced ones
+// with what it opens. The advanced ones in place, no row, while they are few
 func (p *sandbox) sandboxOptions() (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	everyday, rare := p.options.Section(terminalconfig.Key)
 	advanced, open, apart := p.options.Advanced(terminalconfig.Key)
@@ -353,7 +353,7 @@ func (p *sandbox) read(said, then func() tea.Cmd) tea.Cmd {
 				p.hub.Over(p.note)
 				p.note = 0
 			}
-			// What was read of the places shows whether or not the options can be read after it; an answer that comes after the answer of a
+			// What was read of the places shows whether or not the options can be read after it. An answer that comes after the answer of a
 			// later read keeps the places the later one found
 			if asked > p.taken {
 				p.taken = asked

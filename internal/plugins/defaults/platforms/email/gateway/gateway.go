@@ -42,8 +42,8 @@ const unclaimed = 24 * time.Hour
 const ownMark = "icebath-"
 
 const hint = "You are answering by email. Your reply is sent as a mail in plain text and HTML, so Markdown is fine: headings, lists, " +
-	"links and code all show. Write as one writes mail: a whole answer rather than a line at a time, since each reply is a mail of " +
-	"its own. To attach a file, put MEDIA:/absolute/path on a line of its own."
+	"links and code all show. Write a complete answer rather than one line at a time, since each reply is a separate " +
+	"mail. To attach a file, put MEDIA:/absolute/path on its own line."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
@@ -121,9 +121,9 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		}
 	}
 	if m.confirmed && m.server == "" {
-		link.Tell("Email reads no mail until Mail server ID in /settings email names the server your mail arrives at, the name that " +
-			"starts the Authentication-Results line it adds to each mail. Or turn Confirmed senders only off there to read mail whoever " +
-			"its From line names.")
+		link.Tell("Email does not read mail until Mail server ID in /settings email is set to your receiving mail server, the name that " +
+			"starts the Authentication-Results line it adds to each mail. Or turn Confirmed senders only off there to read mail from any " +
+			"From address.")
 	}
 	running, stop := context.WithCancel(link.Context())
 	m.stop = stop
@@ -160,7 +160,7 @@ func (m *mailbox) secure(host string, verify bool) *tls.Config {
 }
 
 // Most bytes one mail may be: a file as large as the settings take from a message, in the base64 mail carries files in with its line
-// ends, and a MiB more for the headers and the text; no limit where the settings set none
+// ends, and a MiB more for the headers and the text. No limit where the settings set none
 func (m *mailbox) largest() int64 {
 	limit := int64(m.link.Config.GetInt(gatewayconfig.MaxInbound))
 	if limit <= 0 || limit > math.MaxInt64/2 {
@@ -222,7 +222,7 @@ func (m *mailbox) watch(ctx context.Context, inbox *imap) {
 }
 
 // Reads the mail that arrived since the last look, each handed on, marked as read and the place moved past it. Where the server
-// numbered its mail anew since, the mail it holds now is taken as read, as the place kept counts in numbers that mean other mail now
+// numbered its mail again since, the mail it holds now is taken as read, as the place kept counts in numbers that mean other mail now
 func (m *mailbox) read(ctx context.Context, inbox *imap) error {
 	from, validity := m.place()
 	if inbox.validity != 0 && validity != inbox.validity {
@@ -232,7 +232,7 @@ func (m *mailbox) read(ctx context.Context, inbox *imap) error {
 				return err
 			}
 			m.link.Log().Warn().Uint32("before", validity).Uint32("now", inbox.validity).
-				Msg("The mail server numbered the mail of its inbox anew, so the mail in it now is taken as read")
+				Msg("The mail server renumbered its inbox, so the current inbox mail is treated as read")
 			return m.keep(next, inbox.validity)
 		}
 		if err := m.keep(max(from, 1), inbox.validity); err != nil {
@@ -302,7 +302,7 @@ func (m *mailbox) refused(l *letter) (why string, unconfirmed bool) {
 	case l.senders > 1:
 		return "it names more than one sender", false
 	case sender == "":
-		return "it names no sender", false
+		return "it has no sender", false
 	case sender == strings.ToLower(m.address):
 		return "the mailbox sent it", false
 	case l.automated:
@@ -415,7 +415,7 @@ func (m *mailbox) Close() error {
 func (m *mailbox) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	to, err := mail.ParseAddress(place.ID)
 	if err != nil {
-		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("%q is no email address.", place.ID))
+		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("%q is not an email address.", place.ID))
 	}
 	var files []attached
 	for _, file := range out.Files {

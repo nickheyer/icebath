@@ -136,7 +136,7 @@ func (r *registrant) Tools() []tools.Def {
 			Handler: r.read, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed},
 		{Name: WriteFile, Toolset: toolset, Title: "Write", About: "Create a file, or replace everything in one", Group: group, Icon: tools.IconWrite, Subject: "path", Risks: []string{sshConfigRisk}, Schema: writeSchema,
 			Handler: r.write, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true), Search: tools.Listed},
-		{Name: Patch, Toolset: toolset, Title: "Edit", About: "Change part of a file, or of several files at once", Group: group, Icon: tools.IconEdit, Subject: "path", Risks: []string{sshConfigRisk}, Schema: patchSchema(false),
+		{Name: Patch, Toolset: toolset, Title: "Edit", About: "Change part of one or more files", Group: group, Icon: tools.IconEdit, Subject: "path", Risks: []string{sshConfigRisk}, Schema: patchSchema(false),
 			Dynamic: r.patchSchema, Handler: r.patch, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true),
 			Search: tools.Listed},
 		{Name: SearchFiles, Toolset: toolset, Title: "Search", About: "Search inside files, or find files by their name", Group: group, Icon: tools.IconSearch, Subject: "pattern", Schema: searchSchema, Handler: r.search,
@@ -145,7 +145,7 @@ func (r *registrant) Tools() []tools.Def {
 }
 
 // Paths a call reads or writes, which calls of the same reply touching them wait on: the path asked for, the folder a search starts in,
-// every file a V4A patch names; none for a call that names none, which then runs alone
+// every file a V4A patch names. None for a call that names none, which then runs alone
 func paths(writes bool) func(env *tools.Env, args map[string]any) ([]string, bool) {
 	return func(_ *tools.Env, args map[string]any) ([]string, bool) {
 		if mode, _ := args["mode"].(string); mode == "patch" {
@@ -179,7 +179,7 @@ func (r *registrant) readSchema(env *tools.Env) map[string]any {
 	return tools.Schema("Read a text file with line numbers and pagination. Use this instead of cat/head/tail in terminal. Output format: "+
 		"'LINE_NUM|CONTENT'. Suggests similar filenames if not found. Use offset and limit for large files. Reads exceeding "+chars+" characters are "+
 		"truncated on a line boundary and return a next_offset. Continue with offset to read the rest. Documents auto-extract to readable text, "+
-		"recognized by their content whatever their file name: .ipynb, Office (.docx/.xlsx/.pptx and legacy .doc/.ppt/.xls), "+pdfs+", OpenDocument, "+
+		"recognized by their content regardless of file name: .ipynb, Office (.docx/.xlsx/.pptx and legacy .doc/.ppt/.xls), "+pdfs+", OpenDocument, "+
 		"RTF, EPUB, SQLite (.db/.sqlite: schema, row counts, first rows). Other binary files read as a hex view of 16 byte rows, offset and limit "+
 		"counting rows. Use vision_analyze for images.", []string{"path"}, map[string]any{
 		"path":   tools.Property("string", "Path to the file to read (absolute, relative, or ~/path)"),
@@ -192,7 +192,7 @@ func (r *registrant) readSchema(env *tools.Env) map[string]any {
 
 var writeSchema = tools.Schema("Write content to a file, completely replacing existing content. Use this instead of echo/cat heredoc in terminal. "+
 	"Creates parent directories automatically. OVERWRITES the entire file, so use 'patch' for targeted edits. For an EXISTING file, call read_file "+
-	"first: write_file refuses (file untouched) when this task has no current full read/write of the file or the file changed on disk since. On "+
+	"first: write_file refuses (file untouched) when this task has not fully read or written the current file, or the file changed on disk since. On "+
 	"refusal, read_file, merge, then retry. Auto-runs syntax checks on .py/.json/.yaml/.toml and other linted languages, and only NEW errors introduced "+
 	"by this write are surfaced (pre-existing errors are filtered out). The result's verified:true means the on-disk content hash was confirmed, so do "+
 	"NOT re-read the file to check the write landed.", []string{"path", "content"}, map[string]any{
@@ -295,7 +295,7 @@ func (r *registrant) cacheFor(lease *terminal.Lease) *commands {
 	return c
 }
 
-// Runs the operations of one call in the session's terminal environment, made when there is none and held until they end; what the
+// Runs the operations of one call in the session's terminal environment, made when there is none and held until they end. What the
 // file tools remember of sessions whose environment is gone is forgotten first, as it goes when an environment is cleaned up
 func (r *registrant) with(ctx context.Context, call *tools.Call, work func(o *ops) string) string {
 	cfg := call.Env.Config

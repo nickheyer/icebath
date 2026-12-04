@@ -18,7 +18,7 @@ import (
 func settings() []config.Setting {
 	return []config.Setting{
 		{Key: openrouterconfig.ResponseCache, Title: "Reuse answers", About: "Let OpenRouter reuse the answer of an identical earlier request.", Default: true},
-		{Key: openrouterconfig.ResponseCacheTTL, Title: "Keep answers for", About: "How long OpenRouter keeps an answer it may reuse.", Default: 300,
+		{Key: openrouterconfig.ResponseCacheTTL, Title: "Cache duration", About: "How long OpenRouter keeps an answer it may reuse.", Default: 300,
 			Counts: "seconds", Least: config.Num(1), Most: config.Num(86400), Advanced: true},
 		{Key: openrouterconfig.Routing, Title: "Routing", About: "Rules for which providers behind OpenRouter may serve requests.",
 			Help:    "Rules are only, ignore and order with lists of providers, sort, require_parameters, data_collection, and models with rules for one model.",
@@ -55,7 +55,7 @@ var pins = func() map[string]pin {
 // Model id prefixes of xAI's Grok on OpenRouter, which keeps a conversation's cache by its id
 var grokPrefixes = []string{"x-ai/grok-", "xai/grok-"}
 
-// Claude models that take reasoning as an optional field; every other Claude model always reasons
+// Claude models that take reasoning as an optional field. Every other Claude model always reasons
 var optionalReasoning = []string{
 	"claude-3", "claude-opus-4-0", "claude-opus-4.0", "claude-opus-4-1", "claude-opus-4.1", "claude-sonnet-4-0", "claude-sonnet-4.0",
 	"claude-opus-4-2025", "claude-sonnet-4-2025", "claude-opus-4-5", "claude-opus-4.5", "claude-sonnet-4-5", "claude-sonnet-4.5",
@@ -180,7 +180,7 @@ func shape(call *provider.Call) (map[string]any, map[string]any) {
 	return extra, top
 }
 
-// Reasoning object of the ask with its effort clamped to the catalog's for the model; false for turning off a model that can't be
+// Reasoning object of the ask with its effort clamped to the catalog's for the model. false for turning off a model that can't be
 func clamped(ask provider.Ask, model string, thinking provider.Thinking) (map[string]any, bool) {
 	off := ask.Off || ask.Effort == "none"
 	if ask.Effort == "" && !off || !thinking.Known || !thinking.Takes {

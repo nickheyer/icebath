@@ -73,7 +73,7 @@ func (b *bridge) say(ctx context.Context, chat gateway.Chat, markdown string) (s
 		b.link.Log().Warn().Err(err).Msg("A link could not be sent as a card over iMessage, so it goes as text")
 	}
 	text, format := b.worded(markdown)
-	text = strs.Fit(text, messageLimit, "…")
+	text = strs.Fit(text, messageLimit, "...")
 	return b.deliver(ctx, "/send", map[string]any{"spaceId": chat.ID, "text": text, "format": format}, text)
 }
 
@@ -107,7 +107,7 @@ func (b *bridge) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoi
 	switch {
 	case len(titles) >= 2:
 		// The choices go as a poll iMessage shows, whose question is what the message says as plain text
-		question := strs.Fit(markup.Render(strs.Filled(text, "Pick one"), markup.Plain), messageLimit, "…")
+		question := strs.Fit(markup.Render(strs.Filled(text, "Pick one"), markup.Plain), messageLimit, "...")
 		err := add(b.deliver(ctx, "/send-poll", map[string]any{"spaceId": chat.ID, "title": question, "options": titles}, question))
 		if err != nil {
 			// Where iMessage takes no poll the choices are named in words
@@ -154,7 +154,7 @@ func (b *bridge) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoi
 		if file.Caption != "" {
 			body["caption"] = file.Caption
 		}
-		// An answer to the file later is told what it answers: the caption, else what the file was
+		// An answer to the file later is told what it answers: the caption, otherwise what the file was
 		said := strs.Filled(file.Caption, "["+kind+": "+strs.Filled(file.Name, filepath.Base(path))+"]")
 		err = add(b.deliver(ctx, "/send-attachment", body, said))
 		drop()

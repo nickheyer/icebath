@@ -33,7 +33,7 @@ func (s *service) Mount(services *connect.Server) {
 	checkpointsv1connect.RegisterCheckpointServiceHandler(services, s)
 }
 
-// Checkpoints as the session sees them, of the profile the request names, else of its window's; a session of another profile is not
+// Checkpoints as the session sees them, of the profile the request names, otherwise of its window's. A session of another profile is not
 // found, so a window never reads nor restores the files of a session of a profile it did not name
 func (s *service) scope(ctx context.Context, name, id string) (*checkpoints.Scope, error) {
 	cfg, err := server.Profile(ctx, s.config, name)
@@ -89,7 +89,7 @@ func (s *service) List(ctx context.Context, request *checkpointsv1.ListRequest) 
 	return response, nil
 }
 
-// Why snapshots can't serve the session: they are off, or its backend is one they don't serve; nil when they can
+// Why snapshots can't serve the session: they are off, or its backend is one they don't serve. nil when they can
 func refuse(scope *checkpoints.Scope) error {
 	if scope.Refusal != "" {
 		return connect.NewError(connect.CodeFailedPrecondition, scope.Refusal)
@@ -129,7 +129,7 @@ func (s *service) Diff(ctx context.Context, request *checkpointsv1.DiffRequest) 
 }
 
 // What changed in the session's project since the checkpoint the reference names, or since its oldest kept one, the session's baseline,
-// for none; and the snapshot compared with. Its steps that read stop once the context ends, which it then answers
+// for none. And the snapshot compared with. Its steps that read stop once the context ends, which it then answers
 func Diff(ctx context.Context, scope *checkpoints.Scope, reference string) (*checkpoints.Diff, string, error) {
 	if reference == "" {
 		if err := refuse(scope); err != nil {
@@ -260,7 +260,7 @@ func Report(restored *checkpointsv1.RestoreResponse) []string {
 		lines = append(lines, "Kept the changes you made yourself to "+strs.AndMore(edits, 6)+".", "Run /rollback <N> --all to restore those files too.")
 	}
 	if oversize := restored.GetKeptOversize(); len(oversize) > 0 {
-		lines = append(lines, "Kept "+strs.AndMore(oversize, 6)+" as they are, because they are too large for checkpoints and no copy of them was saved.")
+		lines = append(lines, "Kept "+strs.AndMore(oversize, 6)+" unchanged, because they are too large for checkpoints and were not saved.")
 	}
 	if failed := restored.GetFailedDeletes(); len(failed) > 0 {
 		lines = append(lines, "⚠ Could not delete "+strs.AndMore(failed, 6)+", so they are still there.")

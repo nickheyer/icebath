@@ -18,7 +18,7 @@ const titleBytes = 15
 // Shape of a profile's name, the only words of a person a title takes
 var titleProfile = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// Name the process goes by: icebath, as alpha names every process; icebath server for the server; icebath and the profile a window works
+// Name the process goes by: icebath, as alpha names every process. Icebath server for the server. Icebath and the profile a window works
 // on when it is not the default one, cut to what the system keeps
 func (t Title) String() string {
 	switch {
@@ -40,7 +40,7 @@ var titled struct {
 
 // Names the process by the system's own means for what it is, at start and again whenever that changes: Linux names the first thread
 // of the process, which ps and top read, macOS the thread that asks, and Windows names a process only after its program file. Never
-// fatal; whether the system took the name is kept for Titled
+// fatal. Whether the system took the name is kept for Titled
 func Retitle(t Title) {
 	name := t.String()
 	taken := retitle(name)
@@ -49,7 +49,7 @@ func Retitle(t Title) {
 	titled.Unlock()
 }
 
-// Name the process was last given and whether the system took it; empty before Retitle
+// Name the process was last given and whether the system took it. Empty before Retitle
 func Titled() (string, bool) {
 	titled.Lock()
 	defer titled.Unlock()

@@ -28,7 +28,7 @@ func gitLacks(*config.Config) string {
 	if git.Installed(nil) {
 		return ""
 	}
-	return "git is not installed. Install git to attach the changes and the commits of a folder."
+	return "git is not installed. Install git to attach a folder's changes and commits."
 }
 
 // @diff: the changes of the working tree of the session's checkout that are not staged
@@ -47,7 +47,7 @@ func (b *builtin) log(ctx context.Context, ask references.Ask, ref references.Re
 	if word := strings.TrimSpace(ref.Target); word != "" {
 		n, err := strconv.Atoi(word)
 		if err != nil {
-			return "", fmt.Errorf("%q is no whole number of commits. Write @git:5 for the last five.", word)
+			return "", fmt.Errorf("%q is not a whole commit count. Write @git:5 for the last five.", word)
 		}
 		count = n
 	}
@@ -75,7 +75,7 @@ func (b *builtin) changes(ctx context.Context, ask references.Ask, args ...strin
 		return "", fmt.Errorf("What %s gives is larger than one reference may attach. Attach the files that changed with @file, or fewer "+
 			"commits.", label)
 	case result.Code != 0:
-		return "", fmt.Errorf("%s failed: %s", label, strs.Lower(strs.Full(strings.TrimSpace(strs.Filled(result.Stderr, "git gave no reason")))))
+		return "", fmt.Errorf("%s failed: %s", label, strs.Lower(strs.Full(strings.TrimSpace(strs.Filled(result.Stderr, "git did not print a reason")))))
 	}
 	content := strings.TrimSpace(result.Stdout)
 	if content == "" {
@@ -84,7 +84,7 @@ func (b *builtin) changes(ctx context.Context, ask references.Ask, args ...strin
 	return references.Block(ask, references.SignGit, label, "```diff\n"+content+"\n```"), nil
 }
 
-// Environment git runs in for the checkout the folder lies in, every filter driver of the repository's config turned off; an error when
+// Environment git runs in for the checkout the folder lies in, every filter driver of the repository's config turned off. An error when
 // the folder lies in no checkout or its config includes what can't be followed with certainty
 func repository(ctx context.Context, folder string) (map[string]string, error) {
 	if folder == "" {

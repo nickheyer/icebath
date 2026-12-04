@@ -25,7 +25,7 @@ func (s Standing) Moved() bool {
 	return s.Changed+s.Fresh+s.Edited > 0
 }
 
-// What the person asked of an import, asked again of its source
+// What the user asked of an import, asked again of its source
 func AskOf(imp Import) Ask {
 	return Ask{Source: imp.Source, Place: imp.Place, With: imp.With, Without: imp.Without, Preset: imp.Preset, Values: imp.Values,
 		Parts: imp.Parts, Keys: imp.Keys, Settle: imp.Settle}
@@ -70,7 +70,7 @@ func (m *Migrate) Standings(ctx context.Context, cfg *config.Config) ([]Standing
 	return out, nil
 }
 
-// Brings in again what changed at the source and place of the newest import of them into the profile of the settings, as the person asked
+// Brings in again what changed at the source and place of the newest import of them into the profile of the settings, as the user asked
 // of it then: what is unchanged is left, what changed there and is untouched here comes over what the import left, what changed here too
 // stays as it is. Anyway goes on while the program runs
 func (m *Migrate) Again(ctx context.Context, cfg *config.Config, source, place string, anyway bool, say Progress) (Result, error) {

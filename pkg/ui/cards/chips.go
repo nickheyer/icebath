@@ -97,7 +97,7 @@ func (c *Composer) reread() tea.Cmd {
 	}
 }
 
-// The files a message takes with their bytes, those not read yet read now, off the UI loop as a message is sent; each that can't be read
+// The files a message takes with their bytes, those not read yet read now, off the UI loop as a message is sent. Each that can't be read
 // is left out and said in a note
 func loaded(files []Attachment) ([]Attachment, []string) {
 	var out []Attachment

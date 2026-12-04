@@ -74,7 +74,7 @@ func (s *Store) changeIncidents(ctx context.Context, change func(book *incidents
 }
 
 // What a failed run of the job does to its incidents: the incident of its kind, made or added to, and whether the notice of this failure
-// goes out: once as the incident opens, again only after the gap of the settings, never once a person acknowledged it. Nil and true
+// goes out: once as the incident opens, again only after the gap of the settings, never once a user acknowledged it. Nil and true
 // where the incidents could not be kept, so the failure is told rather than lost
 func (s *Scheduler) failedRun(ctx context.Context, cfg *config.Config, job *Job, failure, output string) (*incidents.Incident, bool) {
 	now := time.Now()
@@ -91,7 +91,7 @@ func (s *Scheduler) failedRun(ctx context.Context, cfg *config.Config, job *Job,
 		return nil
 	})
 	if err != nil {
-		log.Warn().Str("job", job.ID).Err(err).Msg("The incidents of a scheduled job could not be kept, so its failure is told as it is")
+		log.Warn().Str("job", job.ID).Err(err).Msg("A scheduled job's incidents could not be saved, so its failure is reported directly")
 		return nil, true
 	}
 	if opened {
@@ -100,7 +100,7 @@ func (s *Scheduler) failedRun(ctx context.Context, cfg *config.Config, job *Job,
 	return held, due
 }
 
-// Notes that the notice of the incident went out, unless a person closed it meanwhile
+// Notes that the notice of the incident went out, unless a user closed it meanwhile
 func (s *Scheduler) alerted(cfg *config.Config, job *Job, id string) {
 	var held *incidents.Incident
 	err := storeOf(cfg).changeIncidents(context.Background(), func(book *incidents.Book) error {
@@ -111,7 +111,7 @@ func (s *Scheduler) alerted(cfg *config.Config, job *Job, id string) {
 		return nil
 	})
 	if err != nil {
-		log.Warn().Str("job", job.ID).Err(err).Msg("Could not keep that the incident of a scheduled job was told")
+		log.Warn().Str("job", job.ID).Err(err).Msg("Could not record that a scheduled job's incident was reported")
 		return
 	}
 	if held != nil {
@@ -129,7 +129,7 @@ func (s *Scheduler) recovered(ctx context.Context, cfg *config.Config, job *Job)
 		return nil
 	})
 	if err != nil {
-		log.Warn().Str("job", job.ID).Err(err).Msg("Could not resolve the incidents of a scheduled job that ran well")
+		log.Warn().Str("job", job.ID).Err(err).Msg("Could not resolve the incidents for a scheduled job after a successful run")
 		return
 	}
 	for i := range resolved {
@@ -137,8 +137,8 @@ func (s *Scheduler) recovered(ctx context.Context, cfg *config.Config, job *Job)
 	}
 }
 
-// Acknowledges the incident of the id as a person asks, so failures of its kind are no longer told, a failure with another error opening
-// an incident of its own; the incident as it is after
+// Acknowledges the incident of the id as a user asks, so failures of its kind are no longer told, a failure with another error opening
+// an incident of its own. The incident as it is after
 func (s *Scheduler) Ack(ctx context.Context, cfg *config.Config, id string) (*incidents.Incident, error) {
 	var held *incidents.Incident
 	acked := false
@@ -180,7 +180,7 @@ func (s *Scheduler) forgetIncidents(ctx context.Context, cfg *config.Config, job
 		book.Forget(job)
 		return nil
 	}); err != nil {
-		log.Warn().Str("job", job).Err(err).Msg("Could not forget the incidents of a scheduled job that was removed")
+		log.Warn().Str("job", job).Err(err).Msg("Could not delete the incidents for a removed scheduled job")
 	}
 }
 
@@ -196,7 +196,7 @@ func (s *Scheduler) tellIncident(cfg *config.Config, job *Job, i *incidents.Inci
 	host := s.told.hooks
 	s.told.mu.Unlock()
 	log.Info().Str("profile", cfg.Profile()).Str("job", i.Job).Str("incident", i.ID).Str("state", i.State).Str("kind", i.Kind).
-		Msg("An incident of a scheduled job changed")
+		Msg("A scheduled job incident changed")
 	if host == nil || !host.Has(cfg, hooks.CronIncident) {
 		return
 	}

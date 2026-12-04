@@ -210,7 +210,7 @@ type parts struct {
 
 var errHost = errors.New("invalid host")
 
-// Cuts a URL after dropping leading controls and spaces and every tab, CR and LF; the error of an authority whose host cannot be read
+// Cuts a URL after dropping leading controls and spaces and every tab, CR and LF. The error of an authority whose host cannot be read
 func split(ref string) (parts, error) {
 	ref = strings.Map(func(r rune) rune {
 		if r == '\t' || r == '\r' || r == '\n' {
@@ -472,7 +472,7 @@ func connectIPs(ctx context.Context, cfg *config.Config, host, scheme string) ([
 	} else {
 		resolved, err := lookup(ctx, hostname)
 		if err != nil {
-			return nil, &BlockedError{"Blocked request, as DNS resolution failed for: " + hostname}
+			return nil, &BlockedError{"Blocked request because DNS resolution failed for: " + hostname}
 		}
 		addresses = resolved
 	}
@@ -486,7 +486,7 @@ func connectIPs(ctx context.Context, cfg *config.Config, host, scheme string) ([
 		}
 	}
 	if len(safe) == 0 {
-		return nil, &BlockedError{"Blocked request, as DNS returned no results for: " + hostname}
+		return nil, &BlockedError{"Blocked request: DNS returned no results for: " + hostname}
 	}
 	return safe, nil
 }

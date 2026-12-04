@@ -1,7 +1,7 @@
 // Kinds of model provider the code of the extensions of the profiles registers, each one a profile adds as it adds one of icebath's own:
 // its requests sent over one of icebath's wires at the address the extension names with the quirks it declares, or carried by the
-// extension itself as a stream of icebath's own events; its models, their windows, prices and efforts, its credentials and the tokenizers
-// its models count with. A request whose extension stopped starts it again; one that fails as the extension stops fails as a provider's
+// extension itself as a stream of icebath's own events. Its models, their windows, prices and efforts, its credentials and the tokenizers
+// its models count with. A request whose extension stopped starts it again. One that fails as the extension stops fails as a provider's
 // failure of its own, which the retries and the fallbacks of the session take as they take any provider's
 package providers
 
@@ -165,7 +165,7 @@ func (p *providers) offered(profile string) []offer {
 	return out
 }
 
-// The kind of the name as the profile's extensions register it, else as those of any other profile do
+// The kind of the name as the profile's extensions register it, otherwise as those of any other profile do
 func (p *providers) find(profile, name string) (offer, bool) {
 	for _, o := range p.offered(profile) {
 		if o.name == name {
@@ -219,7 +219,7 @@ func (p *providers) Live() []provider.Spec {
 	return out
 }
 
-// Request format of a kind: the wire it names when icebath has one by that name, else the extension's own
+// Request format of a kind: the wire it names when icebath has one by that name, otherwise the extension's own
 func format(spec *protocolv1.ModelProvider) provider.APIMode {
 	switch mode := provider.APIMode(strings.TrimSpace(spec.GetWire())); mode {
 	case provider.ModeChatCompletions, provider.ModeAnthropicMessages, provider.ModeCodexResponses, provider.ModeGeminiNative,
@@ -351,7 +351,7 @@ func carriedCall(call *provider.Call) *protocolv1.ProviderCall {
 		UserTurn: call.UserTurn, Effort: call.Ask.Effort}
 }
 
-// Settings a request is asked under: the session's, else those of the profile in use
+// Settings a request is asked under: the session's, otherwise those of the profile in use
 func (p *providers) settings(cfg *config.Config) *config.Config {
 	if cfg != nil {
 		return cfg
@@ -377,7 +377,7 @@ func (p *providers) call(ctx context.Context, cfg *config.Config, o offer, reque
 	return guest.Call(ctx, kind, o.key, request, result, limit)
 }
 
-// A failure of the extension's code as the failure of a request the transports take: the provider's own words when it said why, else a
+// A failure of the extension's code as the failure of a request the transports take: the provider's own words when it said why, otherwise a
 // failure of the provider's own, which retries and fallbacks take as they take a server's
 func (p *providers) failed(route provider.Route, model string, err error) error {
 	if failure, ok := errors.AsType[*provider.APIError](err); ok {
@@ -536,7 +536,7 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 	return int(counted.GetTokens()), nil
 }
 
-// Models a route of a kind serves as its extension lists them, kept a while; the curated ones of its spec when it lists none
+// Models a route of a kind serves as its extension lists them, kept a while. The curated ones of its spec when it lists none
 func (p *providers) models(ctx context.Context, cfg *config.Config, route provider.Route, o offer, refresh bool) []*protocolv1.ProviderModel {
 	if !o.spec.GetLists() {
 		return o.spec.GetModels()
@@ -637,8 +637,8 @@ func (p *providers) VisionModel(ctx context.Context, env *models.Env) (string, b
 	return "", false
 }
 
-// Credential of an account of a kind of an extension: none needed for a kind that takes none, else the key the account keeps, one a
-// sign-in gave among them, else the first variable of the kind's that is set
+// Credential of an account of a kind of an extension: none needed for a kind that takes none, otherwise the key the account keeps, one a
+// sign-in gave among them, otherwise the first variable of the kind's that is set
 func (p *providers) Credential(account credentials.Account) (credentials.Credential, bool) {
 	o, ok := p.find(account.Fields.Profile(), account.Spec())
 	if !ok {

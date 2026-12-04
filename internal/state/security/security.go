@@ -32,8 +32,8 @@ func (c checks) backend(_ context.Context, cfg *config.Config) ([]security.Findi
 	}
 	shown := state.Address(backend)
 	return []security.Finding{{Severity: security.High, Title: "The profile reaches its server over plain HTTP on another computer",
-		About: "Windows of the profile " + cfg.Profile() + " reach the server at " + shown + " unencrypted, so the password of that server " +
-			"and everything the windows send and read cross the network where others on it can read them.",
+		About: "Windows for the profile " + cfg.Profile() + " connect to the server at " + shown + " unencrypted, so the server's password " +
+			"and all window traffic cross the network in plain text.",
 		Fix: "Reach that server through an SSH tunnel to its 127.0.0.1 address, or through a proxy that adds HTTPS, and set the address " +
 			"it gets in /server."}}, nil
 }

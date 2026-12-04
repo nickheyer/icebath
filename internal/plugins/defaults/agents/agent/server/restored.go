@@ -31,6 +31,6 @@ func (a *Agent) restoredNote(r *run, settings *config.Config, session *sessionsv
 		}
 		lines = append(lines, "These files were put back as checkpoint "+restore.To+" had them: "+strs.AndMore(paths, 10)+".")
 	}
-	return "[System note: files of this session's folder changed outside this conversation. " + strings.Join(lines, " ") +
+	return "[System note: files in this session's folder changed outside this conversation. " + strings.Join(lines, " ") +
 		" Read them again before you change them.]"
 }

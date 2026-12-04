@@ -61,7 +61,7 @@ func Thumbnail(data []byte) ([]byte, string) {
 	return out.Bytes(), mime
 }
 
-// Thumbnail of the picture in a file as a data URL, which a call's Display carries for its view to draw; empty when it is no picture that
+// Thumbnail of the picture in a file as a data URL, which a call's Display carries for its view to draw. Empty when it is no picture that
 // can be read
 func ThumbnailFile(file string) string {
 	if !fsx.IsFile(file) {

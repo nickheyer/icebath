@@ -114,7 +114,7 @@ func SaveAnchor(ctx context.Context, store sessions.Store, session string, ancho
 	}
 }
 
-// The anchor stored with the session when its messages still begin with what it priced; a stale one is cleared. Nil when none holds
+// The anchor stored with the session when its messages still begin with what it priced. A stale one is cleared. Nil when none holds
 func LoadAnchor(ctx context.Context, store sessions.Store, session string, messages []*sessionsv1.Message) *Anchor {
 	if store == nil || session == "" || len(messages) == 0 {
 		return nil

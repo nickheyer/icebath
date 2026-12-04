@@ -41,7 +41,7 @@ type voice struct {
 }
 
 // The route the profile's voice takes into the call: as the settings name it, the device where this computer has one ready when they
-// leave it to icebath, else the page
+// leave it to icebath, otherwise the page
 func routeOf(ctx context.Context, setting string) string {
 	switch setting {
 	case meetconfig.Page:
@@ -98,7 +98,7 @@ func (v *voice) say(ctx context.Context, text string) error {
 			}
 			if v.route == meetconfig.Device {
 				if feed == nil {
-					return errors.New("Nothing plays the voice into the audio device.")
+					return errors.New("The voice player for the audio device is not running.")
 				}
 				_, err := feed.Write(data)
 				return err
@@ -153,7 +153,7 @@ func (v *voice) toPage(format string, rate int, data []byte) error {
 }
 
 // Starts what plays audio of the kind into the virtual microphone, PCM at its rate as it comes or a clip decoded first: paplay on Linux,
-// fed by ffmpeg for a clip; ffmpeg into AudioToolbox on macOS
+// fed by ffmpeg for a clip. Ffmpeg into AudioToolbox on macOS
 func (v *voice) player(ctx context.Context, format string, rate int) (*exec.Cmd, io.WriteCloser, error) {
 	var steps []*exec.Cmd
 	pcmRate := deviceRate
@@ -167,7 +167,7 @@ func (v *voice) player(ctx context.Context, format string, rate int) (*exec.Cmd,
 			steps = []*exec.Cmd{play}
 		} else {
 			if v.ffmpeg == "" {
-				return nil, nil, errors.New("ffmpeg is needed to play speech into the audio device, and icebath has none.")
+				return nil, nil, errors.New("ffmpeg is needed to play speech into the audio device, and it is not installed.")
 			}
 			decode := exec.CommandContext(ctx, v.ffmpeg, "-hide_banner", "-loglevel", "error", "-i", "-", "-f", "s16le", "-ar", deviceRate, "-ac",
 				"1", "-")
@@ -175,7 +175,7 @@ func (v *voice) player(ctx context.Context, format string, rate int) (*exec.Cmd,
 		}
 	case "darwin":
 		if v.ffmpeg == "" {
-			return nil, nil, errors.New("ffmpeg is needed to play speech into BlackHole, and icebath has none.")
+			return nil, nil, errors.New("ffmpeg is needed to play speech into BlackHole, and it is not installed.")
 		}
 		input := []string{"-i", "-"}
 		if format == "pcm" {
@@ -185,7 +185,7 @@ func (v *voice) player(ctx context.Context, format string, rate int) (*exec.Cmd,
 		args = append(args, "-f", "audiotoolbox", "-audio_device_index", deviceIndex(ctx, v.ffmpeg, v.bridge.sink), "-")
 		steps = []*exec.Cmd{exec.CommandContext(ctx, v.ffmpeg, args...)}
 	default:
-		return nil, nil, errors.New("icebath drives a virtual microphone on Linux and macOS alone.")
+		return nil, nil, errors.New("icebath only supports a virtual microphone on Linux and macOS.")
 	}
 	feed, err := steps[0].StdinPipe()
 	if err != nil {
@@ -231,7 +231,7 @@ func (c *chained) Close() error {
 	return err
 }
 
-// Stops what is being said, as a person speaks over the bot or the call ends
+// Stops what is being said, as a user speaks over the bot or the call ends
 func (v *voice) stop() {
 	v.mu.Lock()
 	cancel, players := v.cancel, v.players

@@ -38,15 +38,15 @@ var (
 // and macOS
 const folding = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
 
-// Slug of a project as typed, made lower case and checked: an error the person reads when it can't be one
+// Slug of a project as typed, made lower case and checked: an error the user reads when it can't be one
 func Slug(text string) (string, error) {
 	text = strings.TrimSpace(text)
 	slug := strings.ToLower(text)
 	switch {
 	case slug == "":
-		return "", errors.New("Name the project by a slug, such as payments.")
+		return "", errors.New("Give a project slug, such as payments.")
 	case !slugPattern.MatchString(slug):
-		return "", fmt.Errorf("%s can't be the slug of a project. A slug has up to 64 lower case letters, digits, dashes and underscores, and "+
+		return "", fmt.Errorf("%s is not a valid project slug. A slug has up to 64 lower case letters, digits, dashes and underscores, and "+
 			"starts with a letter or a digit.", strconv.Quote(text))
 	}
 	if err := reserved(slug); err != nil {
@@ -56,21 +56,21 @@ func Slug(text string) (string, error) {
 }
 
 // Why a slug of the right form still can't be one of a project: it stands for no project, reads like an id, or would start branches icebath
-// keeps for its own; nil when it can
+// keeps for its own. nil when it can
 func reserved(slug string) error {
 	switch {
 	case slug == "none":
-		return errors.New("none can't be the slug of a project, as it stands for no project. Choose another.")
+		return errors.New("none is reserved and can't be a project slug. Choose another.")
 	case idPattern.MatchString(slug):
-		return fmt.Errorf("%s can't be the slug of a project, as it reads like the id of one. Choose another.", slug)
+		return fmt.Errorf("%s can't be a project slug because it looks like a project id. Choose another.", slug)
 	case worktrees.Claimed(slug + "/"):
-		return fmt.Errorf("%s can't be the slug of a project: the branches of its tasks would start %s/, a name icebath keeps for branches of "+
-			"its own. Choose another.", slug, slug)
+		return fmt.Errorf("%s can't be a project slug: its task branches would start with %s/, a prefix that icebath reserves for its own "+
+			"branches. Choose another.", slug, slug)
 	}
 	return nil
 }
 
-// Slug made of the name: lower case letters and digits, each run of anything else a dash, 64 at most; project when nothing is left, and
+// Slug made of the name: lower case letters and digits, each run of anything else a dash, 64 at most. Project when nothing is left, and
 // project- before one that can't be a slug of its own
 func slugify(name string) string {
 	slug := strings.Trim(titleWords.ReplaceAllString(strings.ToLower(strings.TrimSpace(name)), "-"), "-_")
@@ -85,7 +85,7 @@ func slugify(name string) string {
 }
 
 // Slug made from the base that no project holds, that can be one and that names no branch of the repository the project's tasks branch in:
-// the base, else the base numbered from 2 on, cut so the whole fits 64
+// the base, otherwise the base numbered from 2 on, cut so the whole fits 64
 func unique(projects []Project, base string, heads map[string]bool) string {
 	slug := base
 	for n := 2; slugged(projects, slug) >= 0 || reserved(slug) != nil || heads[folded(slug)]; n++ {
@@ -140,7 +140,7 @@ type Unknown struct {
 
 func (e *Unknown) Error() string {
 	if len(e.Slugs) == 0 {
-		return fmt.Sprintf("There is no project %s, as no project has been made yet.", e.Ref)
+		return fmt.Sprintf("There is no project %s. No projects exist yet.", e.Ref)
 	}
 	return fmt.Sprintf("There is no project %s. The projects are %s.", e.Ref, strs.And(e.Slugs))
 }
@@ -153,10 +153,10 @@ type Taken struct {
 
 func (e *Taken) Error() string {
 	if e.Project.Archived {
-		return fmt.Sprintf("The folder %s is a folder of the archived project %s. Delete that project, or restore it to work in it.",
+		return fmt.Sprintf("The folder %s belongs to the archived project %s. Delete that project, or restore it to work in it.",
 			fsx.Tilde(e.Folder), e.Project.Title())
 	}
-	return fmt.Sprintf("The folder %s is a folder of the project %s already.", fsx.Tilde(e.Folder), e.Project.Title())
+	return fmt.Sprintf("The folder %s already belongs to the project %s.", fsx.Tilde(e.Folder), e.Project.Title())
 }
 
 // Slugs of the projects, in their order
@@ -171,7 +171,7 @@ func slugs(projects []Project) []string {
 // Place of the project of the id among the projects, archived ones too, the id in any case: an *Unknown when none has it
 func index(projects []Project, id string) (int, error) {
 	if id = strings.TrimSpace(id); id == "" {
-		return -1, errors.New("Name the project by its name, slug or id.")
+		return -1, errors.New("Give the project's name, slug or id.")
 	}
 	if at := slices.IndexFunc(projects, func(project Project) bool { return strings.EqualFold(project.ID, id) }); at >= 0 {
 		return at, nil
@@ -205,14 +205,14 @@ func about(text string) (string, error) {
 	return text, nil
 }
 
-// Mark of a project as typed, trimmed, empty for none: up to 4 characters as a person counts them, an emoji of several code points one
+// Mark of a project as typed, trimmed, empty for none: up to 4 characters as a user counts them, an emoji of several code points one
 func mark(text string) (string, error) {
 	text = strings.TrimSpace(text)
 	switch {
 	case characters(text) > 4 || utf8.RuneCountInString(text) > 64:
-		return "", errors.New("The mark of a project is at most 4 characters, such as an emoji.")
+		return "", errors.New("A project mark is at most 4 characters, such as an emoji.")
 	case controls(text, false):
-		return "", errors.New("The mark of a project can't hold control characters.")
+		return "", errors.New("A project mark can't contain control characters.")
 	}
 	return text, nil
 }
@@ -222,20 +222,20 @@ func labelOf(text string) (string, error) {
 	label := strings.Join(strings.Fields(text), " ")
 	switch {
 	case utf8.RuneCountInString(label) > 40:
-		return "", errors.New("The label of a folder is at most 40 characters.")
+		return "", errors.New("A folder label is at most 40 characters.")
 	case controls(label, false):
-		return "", errors.New("The label of a folder can't hold control characters.")
+		return "", errors.New("A folder label can't contain control characters.")
 	}
 	return label, nil
 }
 
-// Whether the text holds a control character, such as an escape a terminal acts on rather than shows; line breaks and tabs aside where they
+// Whether the text holds a control character, such as an escape a terminal acts on rather than shows. Line breaks and tabs aside where they
 // are kept
 func controls(text string, breaks bool) bool {
 	return strings.ContainsFunc(text, func(r rune) bool { return unicode.IsControl(r) && !(breaks && (r == '\n' || r == '\t')) })
 }
 
-// How many characters the text has as a person counts them, an emoji made of several code points one
+// How many characters the text has as a user counts them, an emoji made of several code points one
 func characters(text string) int {
 	count := 0
 	for rest := text; rest != ""; count++ {
@@ -249,7 +249,7 @@ func characters(text string) int {
 }
 
 // Path as typed with a leading ~ written out: the home folder for ~ alone or before a separator, the home folder of the user of the name
-// for ~name; left as it is when there is no such home
+// for ~name. Left as it is when there is no such home
 func expanded(text string) string {
 	if !strings.HasPrefix(text, "~") || text == "~" || strings.HasPrefix(text, "~/") || strings.HasPrefix(text, `~\`) {
 		return fsx.ExpandHome(text)
@@ -269,11 +269,11 @@ func expanded(text string) string {
 func folderOf(text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return "", errors.New("Name the folder by its whole path, such as ~/code/site.")
+		return "", errors.New("Give the folder as an absolute path, such as ~/code/site.")
 	}
 	path := expanded(text)
 	if !filepath.IsAbs(path) {
-		return "", fmt.Errorf("%s is not a whole path. Name the folder by its whole path, such as ~/code/site.", text)
+		return "", fmt.Errorf("%s is not an absolute path. Give the folder as an absolute path, such as ~/code/site.", text)
 	}
 	path = filepath.Clean(path)
 	folder, err := filepath.EvalSymlinks(path)
@@ -285,21 +285,21 @@ func folderOf(text string) (string, error) {
 	}
 	switch {
 	case errors.Is(err, fs.ErrPermission):
-		return "", fmt.Errorf("The folder %s can't be opened, as you may not read it. Name a folder you may open.", fsx.Tilde(path))
+		return "", fmt.Errorf("The folder %s can't be opened because you have no read access. Give a folder you can open.", fsx.Tilde(path))
 	case err != nil:
 		return "", fmt.Errorf("There is no folder %s on this computer.", fsx.Tilde(path))
 	case filepath.Dir(folder) == folder:
-		return "", fmt.Errorf("%s is the top of a disk, which can't be a folder of a project. Name the folder of the work itself.", folder)
+		return "", fmt.Errorf("%s is a disk root, which can't be a project folder. Give the actual work folder.", folder)
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		home = fsx.Resolved(home)
 		switch {
 		case key(home) == key(folder):
-			return "", errors.New("Your home folder can't be a folder of a project, as every folder under it would be in the project. Name the " +
-				"folder of the work itself.")
+			return "", errors.New("Your home folder can't be a project folder because every folder under it would be in the project. Give the " +
+				"actual work folder.")
 		case holds(folder, home):
-			return "", fmt.Errorf("%s holds your home folder, so every folder of yours would be in the project. Name the folder of the work "+
-				"itself.", folder)
+			return "", fmt.Errorf("%s contains your home folder, so all your folders would be in the project. Give the actual work "+
+				"folder.", folder)
 		}
 	}
 	return folder, nil

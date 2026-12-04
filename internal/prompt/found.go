@@ -18,7 +18,7 @@ const (
 )
 
 // What icebath did with text the scanner found an attack in: gave it to the model fenced off as data, left it out, refused to keep it, or
-// loaded it all the same, as with the person's own file
+// loaded it all the same, as with the user's own file
 const (
 	DidFence  = "fenced"
 	DidRemove = "removed"
@@ -27,7 +27,7 @@ const (
 )
 
 // A finding of the scanner in text the agent read: the profile and the session it was read in, the kind of text and what it came from as a
-// person reads it, the ids of the patterns it matched, what icebath did with it, and how the person reads the text themselves
+// person reads it, the ids of the patterns it matched, what icebath did with it, and how the user reads the text themselves
 type Found struct {
 	Profile, Session string
 	Source           string
@@ -65,7 +65,7 @@ func (r *Registry) hear(ctx context.Context, found Found) {
 	}
 }
 
-// What the person is told of the finding, alpha's notice made whole: what the text came from flagged as high risk with what was found in
+// What the user is told of the finding, alpha's notice made whole: what the text came from flagged as high risk with what was found in
 // it, what icebath did with it, and how to read it
 func (f Found) Notice() string {
 	said := "⚠ " + strs.Capital(f.From) + " was flagged as high risk"

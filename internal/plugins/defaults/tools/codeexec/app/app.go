@@ -65,7 +65,7 @@ type ran struct {
 	} `json:"tool_errors"`
 }
 
-// How the run ended, how long it took and the tools it called, over what it printed; a failure heads it with what went wrong
+// How the run ended, how long it took and the tools it called, over what it printed. A failure heads it with what went wrong
 func result(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r ran
 	if !call.Decode(&r) {
@@ -112,7 +112,7 @@ func result(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// Last row that is not blank, trimmed, such as what a run printed last, found from the end; empty when every row is blank
+// Last row that is not blank, trimmed, such as what a run printed last, found from the end. Empty when every row is blank
 func lastRow(rows []string) string {
 	for _, row := range slices.Backward(rows) {
 		if row = strings.TrimSpace(row); row != "" {
@@ -122,7 +122,7 @@ func lastRow(rows []string) string {
 	return ""
 }
 
-// What a Python traceback comes to: its last line, the exception raised; any other text as it is
+// What a Python traceback comes to: its last line, the exception raised. Any other text as it is
 func raised(text string) string {
 	if !strings.HasPrefix(strings.TrimSpace(text), "Traceback") {
 		return text

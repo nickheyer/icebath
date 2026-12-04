@@ -21,7 +21,7 @@ var systemBrowsers = []string{"google-chrome", "google-chrome-stable", "chromium
 // Flags the agent's launch on the screen and the dock icon share: on the screen's X display even under a Wayland session, maximized
 var SharedArgs = []string{"--test-type", "--ozone-platform=x11", "--start-maximized", fmt.Sprintf("--disk-cache-size=%d", diskCache)}
 
-// Profile folder the screen's browser keeps: browser.user_data_dir, else the screen's own
+// Profile folder the screen's browser keeps: browser.user_data_dir, otherwise the screen's own
 func ProfileDir(cfg *config.Config) string {
 	if pinned := browser.ProfileDir(cfg); pinned != "" {
 		return pinned
@@ -32,7 +32,7 @@ func ProfileDir(cfg *config.Config) string {
 func windowed(exe string) bool { return fsx.Executable(exe) && !browser.Headless(exe) }
 
 // Chromium the screen runs: the pinned one, then the packaged one, then the system's, the last two swapped under the AppArmor user namespace
-// rule when not root; empty when there is none
+// rule when not root. Empty when there is none
 func (d *Desktop) Executable(cfg *config.Config) string {
 	if pinned := browser.Pinned(cfg); pinned != "" && windowed(pinned) {
 		return pinned

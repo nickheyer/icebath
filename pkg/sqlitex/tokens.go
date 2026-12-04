@@ -9,7 +9,7 @@ type token struct {
 	start, end int
 }
 
-// Kinds of token: a word, number or operator; a string literal; a quoted name; one of the marks ( ) , ;
+// Kinds of token: a word, number or operator. A string literal. A quoted name. One of the marks ( ) , ;
 const (
 	word    = 'w'
 	literal = 's'

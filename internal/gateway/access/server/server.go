@@ -31,7 +31,7 @@ func (s *service) Mount(services *connect.Server) {
 	accessv1connect.RegisterAccessServiceHandler(services, s)
 }
 
-// What the engine refuses is the person's to put right, said as the engine words it
+// What the engine refuses is the user's to put right, said as the engine words it
 func invalid(err error) error {
 	if err == nil {
 		return nil
@@ -42,7 +42,7 @@ func invalid(err error) error {
 	return connect.NewError(connect.CodeInvalidArgument, err.Error())
 }
 
-// A person as the screens show them
+// A user as the screens show them
 func person(p access.Person, origin accessv1.Origin) *accessv1.Person {
 	out := &accessv1.Person{Platform: p.Platform, User: p.User, Name: p.Name, Aliases: p.Aliases, Origin: origin}
 	if !p.At.IsZero() {

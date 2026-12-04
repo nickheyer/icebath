@@ -52,7 +52,7 @@ func (p *providers) advanced(name string) tea.Cmd {
 		Key:     "providers:" + name + ":advanced",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return []string{"Settings of " + entry.GetDisplayName() + " that few people change."} },
+		Intro:   func() []string { return []string{"Advanced " + entry.GetDisplayName() + " settings."} },
 		Columns: pageColumns,
 		Rows: func() [][]string {
 			_, rare := p.options.Section(entry.GetSection())
@@ -186,9 +186,9 @@ func (p *providers) limitsByModel(name string) tea.Cmd {
 		},
 		Detail: func(i int) []string {
 			if i < len(models) {
-				return []string{"The time limits of " + models[i] + " over those of " + entry.GetDisplayName() + "."}
+				return []string{"Time limits for " + models[i] + ". They override the " + entry.GetDisplayName() + " limits."}
 			}
-			return []string{"Pick a model of " + entry.GetDisplayName() + " and give it time limits of its own."}
+			return []string{"Pick a " + entry.GetDisplayName() + " model and give it separate time limits."}
 		},
 		Free: map[string]bool{"hub.add": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -209,7 +209,7 @@ func (p *providers) limitsByModel(name string) tea.Cmd {
 					return nil
 				}
 				model := models[i]
-				l.Confirm(cards.Question{Text: "Remove the time limits of " + model + "? It takes those of " + entry.GetDisplayName() + " again.",
+				l.Confirm(cards.Question{Text: "Remove the time limits for " + model + "? It goes back to the " + entry.GetDisplayName() + " limits.",
 					Verb: "Remove"}, func() tea.Cmd {
 					return p.keepLimits(entry, model, nil, model+" takes the time limits of "+entry.GetDisplayName()+" again.")
 				})
@@ -246,14 +246,14 @@ func limitFields(limits map[string]any) []cards.Field {
 		{ID: providerconfig.ModelRequestTimeout, Label: "Timeout", Value: value(providerconfig.ModelRequestTimeout), Check: check, Unit: "seconds",
 			Help: "Longest one request to this model may take."},
 		{ID: providerconfig.ModelStaleTimeout, Label: "Silence", Value: value(providerconfig.ModelStaleTimeout), Check: check, Unit: "seconds",
-			Help: "Longest a reply of this model may stay silent."},
+			Help: "Maximum silence during a reply from this model."},
 	}
 }
 
-// Picks a model of the provider, then asks its time limits; written once they are given
+// Picks a model of the provider, then asks its time limits. Written once they are given
 func (p *providers) addModelLimit(entry *providerv1.Provider) tea.Cmd {
 	key := entry.GetSection() + "." + providerconfig.ModelTimeouts
-	ask := tui.Ask{Title: "Add a limit for a model", Intro: []string{"Pick the model of " + entry.GetDisplayName() + " to give time limits of its own."},
+	ask := tui.Ask{Title: "Add a limit for a model", Intro: []string{"Pick a " + entry.GetDisplayName() + " model to give separate time limits."},
 		Key: key, Values: map[string]string{}, Profile: p.profile}
 	ask.Done = func(values map[string]string) tea.Cmd {
 		var model string
@@ -267,10 +267,10 @@ func (p *providers) addModelLimit(entry *providerv1.Provider) tea.Cmd {
 	return cmd
 }
 
-// Asks the time limits of one model of the provider and keeps them; none given removes them
+// Asks the time limits of one model of the provider and keeps them. None given removes them
 func (p *providers) modelLimits(entry *providerv1.Provider, model string) tea.Cmd {
 	j := newJob(p.kit, p.hub, model)
-	return j.Ask("The time limits of "+model+" over those of "+entry.GetDisplayName()+".", limitFields(p.timeouts(entry)[model]), "Save",
+	return j.Ask("Time limits for "+model+". They override the "+entry.GetDisplayName()+" limits.", limitFields(p.timeouts(entry)[model]), "Save",
 		func(values map[string]string) tea.Cmd {
 			limits := map[string]any{}
 			for _, name := range []string{providerconfig.ModelRequestTimeout, providerconfig.ModelStaleTimeout} {

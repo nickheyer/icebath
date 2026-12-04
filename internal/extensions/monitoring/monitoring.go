@@ -59,21 +59,21 @@ func (m measures) Metrics() []monitoring.Metric {
 	profiled := []monitoring.Label{{Name: "profile", Opaque: true}}
 	asked := []monitoring.Label{{Name: "request"}, {Name: "outcome", Values: extensions.AnswerOutcomes}}
 	return []monitoring.Metric{
-		{Name: "icebath.extensions.installed", About: "Extensions each profile installed", Unit: "{extension}", Kind: monitoring.Gauge,
+		{Name: "icebath.extensions.installed", About: "Installed extensions per profile", Unit: "{extension}", Kind: monitoring.Gauge,
 			Labels: profiled, Read: m.each(func(cfg *config.Config) int { return len(m.extensions.Installed(cfg)) })},
 		{Name: "icebath.extensions.running", About: "Extensions whose code runs now in this icebath", Unit: "{extension}", Kind: monitoring.Gauge,
 			Labels: profiled, Read: m.each(func(cfg *config.Config) int { return len(m.extensions.Running(cfg.Profile())) })},
 		{Name: "icebath.extensions.updates", About: "Extensions with a newer version waiting", Unit: "{extension}", Kind: monitoring.Gauge,
 			Labels: profiled, Read: m.each(func(cfg *config.Config) int { return len(m.extensions.Updates(cfg)) })},
-		{Name: "icebath.extensions.requests", About: "Requests the code of extensions made of icebath, by request and how each ended",
+		{Name: "icebath.extensions.requests", About: "Requests from extension code to icebath, by request and outcome",
 			Unit: "{request}", Kind: monitoring.Counter, Labels: asked, From: request},
-		{Name: "icebath.extensions.request.duration", About: "How long the requests the code of extensions made of icebath took", Unit: "s",
+		{Name: "icebath.extensions.request.duration", About: "Duration of requests from extension code to icebath", Unit: "s",
 			Kind: monitoring.Histogram, Labels: asked, From: request, Value: "duration"},
 	}
 }
 
 func (measures) Happenings() []monitoring.Happening {
-	return []monitoring.Happening{{Name: request, About: "The code of an extension asked icebath for something a feature answers",
+	return []monitoring.Happening{{Name: request, About: "Extension code sent icebath a request that a feature answers",
 		Severity: monitoring.Info, Labels: []monitoring.Label{{Name: "request"}, {Name: "outcome", Values: extensions.AnswerOutcomes},
 			{Name: "profile", Opaque: true}, {Name: "extension", Opaque: true}}, Values: []string{"duration"}}}
 }

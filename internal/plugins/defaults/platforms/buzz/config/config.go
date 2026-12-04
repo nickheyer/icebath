@@ -8,7 +8,8 @@ const Name = "buzz"
 // Settings each profile has for Buzz
 const (
 	Key = gatewayconfig.Key + "." + Name
-	// The community's relay, and what the account is: its private key, or a file that holds it, else the credentials the buzz program keeps
+	// The community's relay, and what the account is: its private key, or a file that holds it, otherwise the credentials the buzz program
+	// keeps
 	RelayURL    = Key + ".relay_url"
 	PrivateKey  = Key + ".private_key"
 	Credentials = Key + ".credentials_file"

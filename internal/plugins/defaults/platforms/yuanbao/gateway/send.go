@@ -142,7 +142,7 @@ func calling(id, words string) element {
 }
 
 // A piece of text of a group as the parts of a body: each name written after an at sign that is a member's, what the group calls them
-// or what they call themselves, becomes a part that calls that member by the name written, and the rest stays text; none for text of
+// or what they call themselves, becomes a part that calls that member by the name written, and the rest stays text. None for text of
 // nothing but space
 func (b *bot) named(ctx context.Context, code, text string) []element {
 	if strings.TrimSpace(text) == "" {
@@ -247,7 +247,7 @@ func (b *bot) shown(ctx context.Context, file gateway.File) ([]element, error) {
 		return nil, gateway.Refuse(fmt.Errorf("The file is more than the %s that is sent to Yuanbao.", strs.Size(uploadLimit)))
 	}
 	if len(data) == 0 {
-		return nil, gateway.Refuse(errors.New("The file holds nothing, and Yuanbao takes no such file."))
+		return nil, gateway.Refuse(errors.New("The file is empty, and Yuanbao does not accept empty files."))
 	}
 	name := strs.Filled(file.Name, filepath.Base(file.Path), "file")
 	kind := strs.Filled(file.MIME, mime.TypeByExtension(strings.ToLower(filepath.Ext(name))))

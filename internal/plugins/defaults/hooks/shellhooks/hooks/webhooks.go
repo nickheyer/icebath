@@ -45,7 +45,7 @@ type Target struct {
 	Key string
 	// Address the posts go to, as it is read for use, each ${NAME} in it the variable it names
 	URL string
-	// Address as the settings write it, every ${NAME} in its place: what a person is shown
+	// Address as the settings write it, every ${NAME} in its place: what a user is shown
 	Address string
 	Events  []string
 	// Name it was given, as the settings write it
@@ -119,8 +119,8 @@ func (r *Registrant) parseTargets(cfg *config.Config, written, raw any) []*Targe
 	return out
 }
 
-// One target of the table as it is read for use, with the entry as the settings write it, which every value a warning or a person is shown
-// comes from; nil with a warning when it is malformed
+// One target of the table as it is read for use, with the entry as the settings write it, which every value a warning or a user is shown
+// comes from. nil with a warning when it is malformed
 func (r *Registrant) target(cfg *config.Config, key string, raw, written any) *Target {
 	warn := func(format string, args ...any) {
 		r.warn(cfg.Profile(), shellconfig.Outbound+"."+key+fmt.Sprintf(format, args...))
@@ -281,7 +281,7 @@ func postBody(ctx context.Context, cfg *config.Config, event string, fields map[
 type sending struct {
 	// Settings of the profile whose webhook posts, whose rules of which addresses may be reached the post follows
 	cfg *config.Config
-	// Address the post goes to, as it is read for use, and as the settings write it, which is what a person is shown
+	// Address the post goes to, as it is read for use, and as the settings write it, which is what a user is shown
 	url, address string
 	label, event string
 	body         []byte
@@ -344,7 +344,7 @@ func (q *queue) client(cfg *config.Config) *http.Client {
 	return kept.client
 }
 
-// Queues the post, starting the worker the first time; a post the full queue has no room for is dropped with a warning
+// Queues the post, starting the worker the first time. A post the full queue has no room for is dropped with a warning
 func (q *queue) put(s *sending) {
 	q.mu.Lock()
 	if !q.started {
@@ -382,7 +382,7 @@ func (q *queue) work() {
 	}
 }
 
-// Waits until every queued post was delivered or the time passed; whether they all were
+// Waits until every queued post was delivered or the time passed. Whether they all were
 func (q *queue) flush(wait time.Duration) bool {
 	timer := time.AfterFunc(wait, q.idle.Broadcast)
 	defer timer.Stop()

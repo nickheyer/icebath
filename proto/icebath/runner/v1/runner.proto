@@ -32,7 +32,7 @@ service RunnerService {
 
 // Work an icebath keeps going on its own while it runs, such as the chat apps or the scheduled jobs
 message Service {
-  // Name a person controls it by, what a person calls it and what it does
+  // Name a user controls it by, what a user calls it and what it does
   string name = 1;
   string title = 2;
   string about = 3;
@@ -40,7 +40,7 @@ message Service {
   int32 pid = 4;
   bool server = 5;
   bool elsewhere = 6;
-  // It is wanted up, and a person took it down, which every icebath of this computer keeps until they bring it up
+  // It is wanted up, and a user took it down, which every icebath of this computer keeps until they bring it up
   bool wanted = 7;
   bool held = 8;
   // A run of it goes on, and since when it is up or down
@@ -55,7 +55,7 @@ message Service {
   string unready = 15;
   // It is not started again once its run ends
   bool once = 16;
-  // Why it stays down until a person brings it up, as it said; empty when it does not
+  // Why it stays down until a user brings it up, as it said. Empty when it does not
   string gone = 17;
   // Runs started in its icebath, runs that died, and how many in a row died before they lasted ten seconds
   int32 starts = 18;
@@ -126,7 +126,7 @@ message WaitResponse {
 
 message Run {
   string id = 1;
-  // What started it, and what a person calls that
+  // What started it, and what a user calls that
   string source = 2;
   string source_title = 3;
   string title = 4;
@@ -161,7 +161,7 @@ message Sending {
   string id = 6;
   // Whether it reached the place is not known: icebath ended while it was being sent, and it was not sent again
   bool unknown = 7;
-  // Why it waits without being tried, such as icebath being paused; empty when it does not
+  // Why it waits without being tried, such as icebath being paused. Empty when it does not
   string held = 8;
   // It tells why the run failed
   bool failure = 9;
@@ -172,7 +172,7 @@ message Attempt {
   string id = 1;
   // run or delivery
   string kind = 2;
-  // Run it is of, empty for a delivery of no run, what started that, what of it, and what a person calls it
+  // Run it is of, empty for a delivery of no run, what started that, what of it, and what a user calls it
   string run = 3;
   string source = 4;
   string origin = 5;
@@ -204,7 +204,7 @@ message Attempt {
   // Place a try was sent to, and the result it is a try of
   string address = 24;
   string delivery = 25;
-  // delivered, waiting, given up or unknown; for a run, how its results came out
+  // delivered, waiting, given up or unknown. For a run, how its results came out
   string outcome = 26;
 }
 

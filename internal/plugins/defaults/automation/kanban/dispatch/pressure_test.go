@@ -10,7 +10,7 @@ import (
 )
 
 // Low memory that holds back the starts of a board is logged when it begins to and when it holds them back otherwise, once for each
-// board, however many passes it lasts; the cap on running tasks the memory gives is logged when it changes, not as icebath starts
+// board, however many passes it lasts. The cap on running tasks the memory gives is logged when it changes, not as icebath starts
 func TestLowMemoryIsLoggedAsItChangesNotAtEveryPass(t *testing.T) {
 	var out bytes.Buffer
 	was := log.Logger
@@ -37,7 +37,7 @@ func TestLowMemoryIsLoggedAsItChangesNotAtEveryPass(t *testing.T) {
 	}
 	d.pressured("pressed-board", pressureCritical)
 	d.pressured("pressed-board", pressureCritical)
-	if n := logged("the board pressed-board starts no tasks"); n != 1 {
+	if n := logged("the board pressed-board does not start tasks"); n != 1 {
 		t.Errorf("memory that became almost full was logged %d times, want once", n)
 	}
 	d.pressured("pressed-board", "")

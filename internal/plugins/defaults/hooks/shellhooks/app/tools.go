@@ -99,7 +99,7 @@ func (t *tools) title(name string) string {
 	return name
 }
 
-// A pattern as a person reads it: the titles of the tools it names one by one, and any other part of it as it is written
+// A pattern as a user reads it: the titles of the tools it names one by one, and any other part of it as it is written
 func (t *tools) words(pattern string) string {
 	var said []string
 	for _, part := range parts(pattern) {
@@ -146,7 +146,7 @@ func parts(pattern string) []string {
 	return slices.DeleteFunc(out, func(part string) bool { return strings.TrimSpace(part) == "" })
 }
 
-// Tells whether the pattern matches the name of a tool as a hook matches it, the whole name; a pattern that is no expression matches the
+// Tells whether the pattern matches the name of a tool as a hook matches it, the whole name. A pattern that is no expression matches the
 // name it spells alone. The pattern is compiled once, for every name asked about after
 func matcher(pattern string) func(name string) bool {
 	re, err := regexp2.Compile(`\A(?:`+pattern+`)\z`, regexp2.None)
@@ -189,15 +189,12 @@ type ticks struct {
 	covered []bool
 }
 
-// Opens the tools to tick over the hub: every tool, then each tool under its group ticked while the pattern names it, enter ticking or
-// unticking it and handing the pattern back at once, and last a row to type a pattern of names. The tools as last read show at once and are
-// read again behind them; while they were never read the note along the bottom says they are being read
+// Opens the tools to tick over the hub: a row to type a pattern of names, then each tool under its group ticked while the pattern names
+// it, enter ticking or unticking it and handing the pattern back at once. While the pattern names a tool the empty key leaves it empty,
+// which is every tool. The tools as last read show at once and are read again behind them. While they were never read the note along the
+// bottom says they are being read
 func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	pattern := held(ask)
-	every := "Every tool"
-	if len(ask.First) > 0 && ask.First[0].Title != "" {
-		every = ask.First[0].Title
-	}
 	var list *cards.List
 	var emptying func()
 	keep := func(next string) tea.Cmd {
@@ -209,7 +206,7 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		}
 		return ask.Done(map[string]string{ask.Key: value})
 	}
-	// While the pattern lists tools, the empty key picks every tool, like the first row.
+	// While the pattern lists tools, the empty key leaves it empty.
 	emptying = func() {
 		if pattern == "" {
 			hub.Empties(nil, nil)
@@ -227,10 +224,9 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		}
 		named := parts(pattern)
 		matching := matcher(pattern)
-		next := ticks{ok: true, gen: gen, pattern: pattern, look: look.ID(), listed: listed, rows: make([][]string, 0, len(listed)+2),
+		next := ticks{ok: true, gen: gen, pattern: pattern, look: look.ID(), listed: listed, rows: make([][]string, 0, len(listed)+1),
 			named: make([]bool, len(listed)), covered: make([]bool, len(listed))}
-		next.rows = append(next.rows, []string{kit.Mark(true, pattern == ""), every, ""},
-			[]string{"", "Type a pattern", render.Dim(look.Glyphs.Forward, look)})
+		next.rows = append(next.rows, []string{"", "Type a pattern", render.Dim(look.Glyphs.Forward, look)})
 		for i, tool := range listed {
 			box := "[ ]"
 			if next.named[i] = slices.Contains(named, tool.GetName()); next.named[i] {
@@ -245,12 +241,12 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		}
 		shown = next
 	}
-	// Tool of row i, nil for the rows before the tools and for no row
+	// Tool of row i, nil for the row before the tools and for no row
 	tool := func(i int) *toolsv1.Tool {
-		if i < 2 || i-2 >= len(shown.listed) {
+		if i < 1 || i-1 >= len(shown.listed) {
 			return nil
 		}
-		return shown.listed[i-2]
+		return shown.listed[i-1]
 	}
 	list = cards.NewList(kit.Env, cards.ListSpec{
 		Title:   cmp.Or(ask.Title, "Tools"),
@@ -271,14 +267,12 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		Detail: func(i int) []string {
 			switch {
 			case i == 0:
-				return []string{"Leaves no tool out."}
-			case i == 1:
 				return []string{"Tool names joined by |, or a pattern such as web_.* for every tool whose name starts so."}
 			case tool(i) == nil:
 				return nil
 			}
 			lines := []string{strs.Full(tool(i).GetAbout())}
-			if shown.covered[i-2] {
+			if shown.covered[i-1] {
 				lines = append(lines, render.Dim("The pattern covers it.", kit.Env.Theme))
 			}
 			return lines
@@ -288,12 +282,10 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 			case i < 0:
 				return nil
 			case i == 0:
-				return []wm.Hint{{Action: "hub.use", Label: "choose"}}
-			case i == 1:
 				return []wm.Hint{{Action: "hub.use", Label: "type"}}
 			case tool(i) == nil:
 				return nil
-			case shown.named[i-2]:
+			case shown.named[i-1]:
 				return []wm.Hint{{Action: "hub.use", Label: "untick"}}
 			}
 			return []wm.Hint{{Action: "hub.use", Label: "tick"}}
@@ -302,8 +294,6 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 			"hub.use": func(l *cards.List, i int) tea.Cmd {
 				switch {
 				case i == 0:
-					return tea.Batch(hub.Close(l), keep(""))
-				case i == 1:
 					return t.typed(kit, hub, pattern, keep)
 				case tool(i) == nil:
 					return nil

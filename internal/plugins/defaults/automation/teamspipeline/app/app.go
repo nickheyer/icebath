@@ -38,7 +38,7 @@ var pageKeys = []keys.Action{
 	{ID: "teams.maintain", Context: pageContext, Label: "renew", Doc: "Renew the subscriptions now", Default: []string{"m"}},
 	{ID: "teams.retry", Context: pageContext, Label: "retry", Doc: "Try the newest failed meeting again", Default: []string{"r"}},
 	{ID: "teams.summary", Context: pageContext, Label: "summary", Doc: "Read the newest summary", Default: []string{"v"}},
-	{ID: "teams.settings", Context: pageContext, Label: "settings", Doc: "Open the settings of Teams meetings", Default: []string{"s"}},
+	{ID: "teams.settings", Context: pageContext, Label: "settings", Doc: "Open the Teams meetings settings", Default: []string{"s"}},
 }
 
 type screens struct{}
@@ -135,9 +135,9 @@ func (p *page) view(w int) []string {
 	wrap := func(text string) []string { return strings.Split(render.Wrap(text, width), "\n") }
 	switch {
 	case !p.loaded:
-		return []string{cards.Spinning("Reading how the meetings stand...", p.asked, t)}
+		return []string{cards.Spinning("Reading the meeting status...", p.asked, t)}
 	case p.err != nil && p.standing == nil:
-		return wrap(render.Bad("How the meetings stand could not be read. "+tui.Reason(p.err), t))
+		return wrap(render.Bad("The meeting status could not be read. "+tui.Reason(p.err), t))
 	}
 	s := p.standing
 	var lines []string
@@ -153,12 +153,12 @@ func (p *page) view(w int) []string {
 			goes = deliver
 		}
 		lines = append(lines, render.Dim(t.Glyphs.Hollow+" Off", t))
-		lines = append(lines, wrap(render.Dim("Once it is on, the transcript of each Teams meeting Microsoft tells of leaves Microsoft for the "+
-			"helper model of meeting summaries, and the summary goes to "+goes+" and to any other place the settings name.", t))...)
+		lines = append(lines, wrap(render.Dim("When it is on, each subscribed Teams meeting's transcript is sent from Microsoft to the "+
+			"meeting summaries helper model, and the summary goes to "+goes+" and any other configured destination.", t))...)
 	}
 	lines = append(lines, "")
 	facts := [][2]string{{"App", s.GetClient()}, {"Organisation", s.GetTenant()}, {"Posts to", s.GetNotify()},
-		{"Told of", strings.Join(s.GetResources(), ", ")}, {"Summary goes to", s.GetDeliver()}}
+		{"Resources", strings.Join(s.GetResources(), ", ")}, {"Summary destination", s.GetDeliver()}}
 	for _, fact := range facts {
 		if fact[1] != "" {
 			lines = append(lines, wrap(render.Dim(fact[0]+": ", t)+fact[1])...)
@@ -272,8 +272,8 @@ func (p *page) toggle(card *cards.Page) tea.Cmd {
 	on := !p.standing.GetEnabled()
 	question := cards.Question{Text: "Stop summarizing Teams meetings?", Verb: "Disable"}
 	if on {
-		question = cards.Question{Text: "Send the transcript of each Teams meeting Microsoft tells of to the helper model of meeting summaries, " +
-			"and its summary to the places of the settings?", Verb: "Enable"}
+		question = cards.Question{Text: "Send each subscribed Teams meeting's transcript to the meeting summaries helper model, " +
+			"and its summary to the configured destinations?", Verb: "Enable"}
 	}
 	card.Confirm(question, func() tea.Cmd {
 		p.hub.Busy("Changing it...")

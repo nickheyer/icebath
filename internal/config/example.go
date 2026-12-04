@@ -11,13 +11,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Text a config.yaml of one scope is made with when there is none to edit: every setting of the scope a person changes, commented out at
+// Text a config.yaml of one scope is made with when there is none to edit: every setting of the scope a user changes, commented out at
 // its default under the titles of its section, in the order the settings screen lists them, with what it does, the values it takes, what
 // an empty or zero value means, its bounds, its unit and the variables that override it. Every setting is read in one reading, so the
 // values each lists are found in the sections made once for all of them
 func (c *Config) Example(global bool) ([]byte, error) {
 	var b bytes.Buffer
-	b.WriteString("# icebath settings, every one at its default.\n")
+	b.WriteString("# icebath settings, all at their defaults.\n")
 	b.WriteString("# To change one, copy it into config.yaml without its leading \"# \", or change it in /settings.\n\n")
 	c = c.Reading()
 	sections := Listed(c.Sections())
@@ -96,7 +96,7 @@ func (s Setting) described() []string {
 	if len(s.Env) > 0 {
 		lines = append(lines, "The "+strs.Or(s.Env)+" environment variable overrides it.")
 		if _, records := s.Default.([]any); s.Kind() == List && !records {
-			lines = append(lines, "Written as one text, as a variable holds it, the list is a JSON list, or "+s.Split.said()+".")
+			lines = append(lines, "As a single string, such as in a variable, the list is a JSON list, or "+s.Split.said()+".")
 		}
 	}
 	return lines

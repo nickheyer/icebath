@@ -16,7 +16,7 @@ func Register(host *uninstall.Uninstall) {
 	host.Register(left{})
 }
 
-// The folders of other agent programs a profile put aside at the person's ask, which an uninstall never removes: they are the programs'
+// The folders of other agent programs a profile put aside at the user's ask, which an uninstall never removes: they are the programs'
 // own, and renaming one back gives it to its program again
 func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
@@ -35,9 +35,9 @@ func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftove
 				continue
 			}
 			seen[aside.To] = true
-			out = append(out, uninstall.Leftover{Title: "Folder of " + aside.Title + " put aside", Where: fsx.Tilde(aside.To),
+			out = append(out, uninstall.Leftover{Title: aside.Title + " folder (renamed)", Where: fsx.Tilde(aside.To),
 				Part: uninstall.Data, Profile: name,
-				Kept: "It is the program's own folder, renamed at your ask; it stays. Rename it back to " + fsx.Tilde(aside.From) +
+				Kept: "It is the program's own folder, renamed at your request, so it stays. Rename it back to " + fsx.Tilde(aside.From) +
 					" to use the program again."})
 		}
 		for _, imp := range record.Imports {
@@ -50,8 +50,8 @@ func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftove
 				}
 				seen[held.Landed.Name] = true
 				out = append(out, uninstall.Leftover{Title: "Instruction file an import wrote", Where: fsx.Tilde(held.Landed.Name),
-					Part: uninstall.Data, Profile: name, Kept: "It is an instruction file of your project now, which the agent of any program " +
-						"may read; it stays."})
+					Part: uninstall.Data, Profile: name, Kept: "It is now a project instruction file that any agent program " +
+						"may read, so it stays."})
 			}
 		}
 	}

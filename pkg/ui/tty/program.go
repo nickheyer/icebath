@@ -75,7 +75,7 @@ func (p *Program) OnFrame(fn func(FrameStat)) { p.onFrame = fn }
 func (p *Program) OnPanic(fn func(any)) { p.onPanic = fn }
 
 // Has fn say the line written to the terminal given back as a stop signal of the operating system suspends the program, as Suspend's line
-// is for a suspend the model asks for; called on the event loop, set before Run, none when nil
+// is for a suspend the model asks for. Called on the event loop, set before Run, none when nil
 func (p *Program) SuspendLine(fn func() string) { p.line = fn }
 
 // Writes bytes to the terminal ahead of the next frame, in the order they are written, as the text of a raw command is: what pictures hand
@@ -108,7 +108,7 @@ func (p *Program) Send(msg tea.Msg) {
 }
 
 // Model wrapper that hands each view to the renderer and runs exec requests on the event loop. Bubble Tea asks for the view after every
-// message, so a burst of messages, such as the events of a session read back, would compose the whole screen once each; the host composes
+// message, so a burst of messages, such as the events of a session read back, would compose the whole screen once each. The host composes
 // it at most once a frame instead, the last state of a burst always composed at the next frame
 type host struct {
 	inner tea.Model
@@ -211,7 +211,7 @@ func (p *Program) Run() (model tea.Model, err error) {
 	p.r.SetProfile(profile)
 	p.r.onRestore = p.guard.restore
 	p.r.onFrame, p.r.onDead = p.onFrame, p.gone
-	// The stop signals are tty's own, so the model always hears of one and ends the session itself; the answers of a color the terminal
+	// The stop signals are tty's own, so the model always hears of one and ends the session itself. The answers of a color the terminal
 	// sends reach the model whole as well (tap.go), each handed over beside the reading so the reading never waits on the model
 	input, colors := tapped(p.in, func(msg tea.Msg) { go p.Send(msg) }, p.inputEnded)
 	p.colors = colors

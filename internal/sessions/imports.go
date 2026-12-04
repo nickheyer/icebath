@@ -51,7 +51,7 @@ type Imported struct {
 	Messages  []*sessionsv1.Message
 }
 
-// Messages between the person and the agent
+// Messages between the user and the agent
 func (f *Imported) Turns() int {
 	n := 0
 	for _, m := range f.Messages {
@@ -90,7 +90,7 @@ func (r *Registry) Importer(name string) (Importer, bool) {
 }
 
 // Where an agent the server imports from keeps its sessions, as a sentence the app or the command line says ends with it: in its folder,
-// else on the server's computer
+// otherwise on the server's computer
 func Kept(importer *sessionsv1.Importer) string {
 	if folder := importer.GetFolder(); folder != "" {
 		return "in " + fsx.Tilde(folder)
@@ -172,7 +172,7 @@ func Lines(path string) ([]map[string]any, time.Time, error) {
 var scaffolding = regexp.MustCompile(`(?i)^<(user_instructions|environment_context|recommended_plugins|skills_instructions|` +
 	`permissions[_-]instructions|turn_context|command-name|command-message|local-command-stdout|system-reminder)\b`)
 
-// Message of text the person or the model wrote, none for what an agent wrote itself into the person's turn
+// Message of text the user or the model wrote, none for what an agent wrote itself into the user's turn
 func Said(role, text, reasoning string) []*sessionsv1.Message {
 	if role == "user" {
 		if scaffolding.MatchString(strings.TrimLeft(text, " \t\r\n")) || strings.TrimSpace(text) == "" {
@@ -299,7 +299,7 @@ func ImportedOf(t *sessionsv1.Transcript) (*Imported, bool) {
 	return &Imported{Importer: held.From.Tool, Path: held.From.Path, ID: held.From.Foreign}, true
 }
 
-// Transcripts with each session placed after the one it continues when that one is among them, so every one finds its parent stored; a loop
+// Transcripts with each session placed after the one it continues when that one is among them, so every one finds its parent stored. A loop
 // of parents keeps the order it came in
 func ParentsFirst(transcripts []*sessionsv1.Transcript) []*sessionsv1.Transcript {
 	held := map[string]*sessionsv1.Transcript{}
@@ -328,7 +328,7 @@ func ParentsFirst(transcripts []*sessionsv1.Transcript) []*sessionsv1.Transcript
 	return out
 }
 
-// The conversation as a new session of the profile, the one in use for none, with where it came from; the store gives it its id
+// The conversation as a new session of the profile, the one in use for none, with where it came from. The store gives it its id
 func (f *Imported) Transcript(title, profile string) *sessionsv1.Transcript {
 	var held origin
 	held.From.Tool, held.From.Path, held.From.Foreign = f.Importer, f.Path, f.ID

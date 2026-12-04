@@ -254,7 +254,7 @@ func (s *service) Resume(ctx context.Context, request *cronv1.JobRequest) (*cron
 	return s.respond(cfg, job, err, "Resumed.")
 }
 
-// The moment a person wrote to resume at, read in the profile's zone; zero for none
+// The moment a user wrote to resume at, read in the profile's zone. Zero for none
 func untilIn(cfg *config.Config, text string) (time.Time, error) {
 	if strings.TrimSpace(text) == "" {
 		return time.Time{}, nil
@@ -481,7 +481,7 @@ func (s *service) Preview(ctx context.Context, request *cronv1.PreviewRequest) (
 	if tz := strings.TrimSpace(request.GetTimezone()); tz != "" {
 		z, err := time.LoadLocation(tz)
 		if err != nil {
-			return &cronv1.PreviewResponse{Problem: "There is no time zone " + tz + ". Name one such as America/New_York."}, nil
+			return &cronv1.PreviewResponse{Problem: "There is no time zone " + tz + ". Use a name such as America/New_York."}, nil
 		}
 		loc = z
 	}

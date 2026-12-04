@@ -19,7 +19,7 @@ import (
 type facts struct {
 	// People in it, zero when that could not be read
 	people int
-	// What it is called: its name, else its address, else in a room of two the other person's name
+	// What it is called: its name, otherwise its address, otherwise in a room of two the other user's name
 	title string
 	// It has a name of its own
 	named bool
@@ -79,7 +79,7 @@ func (a *account) about(ctx context.Context, room id.RoomID) facts {
 }
 
 // The room as a chat of the app: a direct chat where it has two people at most, or where the account's m.direct names it and it has no
-// name of its own, a chat of several people otherwise; titled by what it is called, and part of the server its id names
+// name of its own, a chat of several people otherwise. Titled by what it is called, and part of the server its id names
 func (a *account) place(ctx context.Context, room id.RoomID) gateway.Chat {
 	known := a.about(ctx, room)
 	a.mu.Lock()
@@ -118,7 +118,7 @@ func (a *account) directs(chats *event.DirectChatsEventContent) {
 }
 
 // What the sync tells of the people of a room: what is known of the room changes, and an invitation of the account is taken up in the
-// background where the profile has it join rooms and lets the person who invited it in, as a join may take a while
+// background where the profile has it join rooms and lets the user who invited it in, as a join may take a while
 func (a *account) member(evt *event.Event) {
 	a.forget(evt.RoomID)
 	member := evt.Content.AsMember()
@@ -171,7 +171,7 @@ func (a *account) join(ctx context.Context, room id.RoomID, inviter id.UserID, d
 		}
 		a.link.Log().Info().Stringer("room", room).Msg("An invitation to a room nobody can reach was declined")
 	default:
-		a.link.Log().Warn().Stringer("room", room).Err(err).Msg("A room the account was invited to could not be joined")
+		a.link.Log().Warn().Stringer("room", room).Err(err).Msg("The account could not join a room after an invite")
 	}
 }
 
@@ -182,11 +182,11 @@ func dead(err error) bool {
 		strings.Contains(said, "room not found")
 }
 
-// Keeps the room in the account's m.direct as its direct chat with the person, as the apps of Matrix do with a chat they start as one
+// Keeps the room in the account's m.direct as its direct chat with the user, as the apps of Matrix do with a chat they start as one
 func (a *account) chose(ctx context.Context, room id.RoomID, person id.UserID) {
 	chats := event.DirectChatsEventContent{}
 	if err := a.client.GetAccountData(ctx, event.AccountDataDirectChats.Type, &chats); err != nil && !errors.Is(err, mautrix.MNotFound) {
-		a.link.Log().Warn().Err(err).Msg("The direct chats of the account could not be read")
+		a.link.Log().Warn().Err(err).Msg("The account's direct chats could not be read")
 		return
 	}
 	if chats == nil {
@@ -269,7 +269,7 @@ func (a *account) took(root id.EventID, in bool) {
 	a.mu.Unlock()
 }
 
-// The name a person goes by in a room, else the name of their account
+// The name a user goes by in a room, otherwise the name of their account
 func (a *account) named(ctx context.Context, room id.RoomID, user id.UserID) string {
 	if a.client.StateStore != nil {
 		if member, err := a.client.StateStore.TryGetMember(ctx, room, user); err == nil && member != nil && member.Displayname != "" {
@@ -283,7 +283,7 @@ func (a *account) named(ctx context.Context, room id.RoomID, user id.UserID) str
 func (a *account) Describe(ctx context.Context, chat string) (gateway.Chat, error) {
 	room := id.RoomID(strings.TrimSpace(chat))
 	if !strings.HasPrefix(string(room), "!") {
-		return gateway.Chat{}, gateway.Refuse(errors.New("A room of Matrix is named by its id, which starts with !."))
+		return gateway.Chat{}, gateway.Refuse(errors.New("A Matrix room needs its id, which starts with !."))
 	}
 	asking, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()

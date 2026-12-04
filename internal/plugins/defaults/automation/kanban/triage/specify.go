@@ -15,7 +15,7 @@ import (
 
 // Has the helper model of task specs write up the triage task as a spec a worker picks up, then moves it to todo with its new title and
 // body, on as its parents allow, the author named as who did. A reply that holds no JSON is taken as the body whole. The helper session
-// runs as the planner profile of the settings, else the default, which is also the author when none is given
+// runs as the planner profile of the settings, otherwise the default, which is also the author when none is given
 func (t *Triage) Specify(ctx context.Context, store *board.Store, id, author string) Outcome {
 	task, reason := t.waiting(ctx, store, id)
 	if reason != "" {

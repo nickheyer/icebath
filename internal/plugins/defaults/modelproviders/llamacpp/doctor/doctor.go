@@ -57,8 +57,8 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 var cudaDrivers = map[int]int{13: 580, 12: 525}
 
 // The graphics processors as the local models see them: an installed CUDA engine the NVIDIA driver is too old for, with the driver it
-// needs; each processor no engine runs models on here and why, else the engine that does; and one the settings leave unused, as they name
-// an engine of the processor alone
+// needs. Each processor no engine runs models on here and why, otherwise the engine that does. And one the settings leave unused, as they
+// name an engine of the processor alone
 func (c checks) graphics(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	machine := llamacpppackages.ThisMachine()
 	installed := c.engine.Installed()
@@ -122,7 +122,7 @@ func (c checks) graphics(_ context.Context, cfg *config.Config) ([]doctor.Findin
 	return out, nil
 }
 
-// The engine that runs the models: one installed that starts, else why none does, each one that did not start here with why
+// The engine that runs the models: one installed that starts, otherwise why none does, each one that did not start here with why
 func (c checks) engineCheck(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	installed := c.engine.Installed()

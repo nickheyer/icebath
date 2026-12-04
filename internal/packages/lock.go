@@ -57,7 +57,7 @@ func (h *Packages) lock() *lockfile {
 // User pins of the lock files read, kept until a file changes
 var keptPins kept[map[string]Pin]
 
-// User pins of the file, none when it is missing or damaged, a damaged one kept beside it; a map of the caller's own
+// User pins of the file, none when it is missing or damaged, a damaged one kept beside it. A map of the caller's own
 func readPins(path string) map[string]Pin {
 	pins, err := keptPins.of(path, func() (map[string]Pin, error) {
 		data, err := os.ReadFile(path)
@@ -105,7 +105,7 @@ func (l *lockfile) set(name, version string, artifacts map[string]Archives) {
 	l.touched[name] = true
 }
 
-// Drops the person's pin of a package, the pin its declaration carries in force again once save publishes it
+// Drops the user's pin of a package, the pin its declaration carries in force again once save publishes it
 func (l *lockfile) reset(name string, declared Pin) {
 	delete(l.user, name)
 	if declared.Version != "" {
@@ -188,7 +188,7 @@ type facts struct {
 	packages map[string]fact
 }
 
-// Facts of a store, missing ones reading as none; strict refuses a damaged file
+// Facts of a store, missing ones reading as none. Strict refuses a damaged file
 func readFacts(root string, strict bool) (*facts, error) {
 	f := &facts{path: filepath.Join(root, "facts.json")}
 	return f, f.reload(strict)

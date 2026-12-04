@@ -9,7 +9,7 @@ import (
 )
 
 // Kind and id a reference names: the last two parts of a spotify: URI, such as spotify:track:ID or spotify:user:NAME:playlist:ID, or of the
-// path of an open.spotify.com address, a part such as intl-de before them left out; false for a bare id
+// path of an open.spotify.com address, a part such as intl-de before them left out. false for a bare id
 func parts(value string) (kind, id string, ok bool) {
 	if rest, uri := strings.CutPrefix(value, "spotify:"); uri {
 		fields := strings.Split(rest, ":")
@@ -46,7 +46,7 @@ func mismatch(kind, expected string) error {
 	return fmt.Errorf("That is a Spotify %s, not a %s.", kind, expected)
 }
 
-// The id a reference names: a bare id, a spotify: URI or an open.spotify.com address; its kind checked when one is expected
+// The id a reference names: a bare id, a spotify: URI or an open.spotify.com address. Its kind checked when one is expected
 func ID(value, expected string) (string, error) {
 	cleaned := strings.TrimSpace(value)
 	if cleaned == "" {
@@ -62,7 +62,7 @@ func ID(value, expected string) (string, error) {
 	return id, nil
 }
 
-// The URI a reference names, a bare id made into one of the kind expected; a reference of no known kind as it is
+// The URI a reference names, a bare id made into one of the kind expected. A reference of no known kind as it is
 func URI(value, expected string) (string, error) {
 	cleaned := strings.TrimSpace(value)
 	if cleaned == "" {
@@ -80,7 +80,7 @@ func URI(value, expected string) (string, error) {
 	return cleaned, nil
 }
 
-// The URIs the references name, each once in the order first named; at least one is needed
+// The URIs the references name, each once in the order first named. At least one is needed
 func URIs(values []string, expected string) ([]string, error) {
 	var out []string
 	for _, value := range values {

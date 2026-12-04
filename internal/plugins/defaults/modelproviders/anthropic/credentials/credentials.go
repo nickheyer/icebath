@@ -29,8 +29,8 @@ func Env(account credentials.Account) PoolEnv {
 }
 
 // Credential of an account: its own sign-in, a setup token, an API key, the key in the variable it reads, or the sign-in of Claude Code on
-// this computer for an account that uses that. Outside the accounts: a token or key in the variables Claude Code reads, else the sign-in
-// of Claude Code on this computer
+// this computer for an account that uses that. Outside the accounts: a token or key in the variables Claude Code reads, otherwise the
+// sign-in of Claude Code on this computer
 func (source) Credential(account credentials.Account) (credentials.Credential, bool) {
 	if account.Spec() != anthropicconfig.Name {
 		return credentials.Credential{}, false
@@ -60,7 +60,7 @@ func (source) Credential(account credentials.Account) (credentials.Credential, b
 }
 
 // Credential outside the accounts: the token or key in the variables Claude Code reads, Claude Code's renewable sign-in over a static token
-// it holds too, else the sign-in of Claude Code on this computer
+// it holds too, otherwise the sign-in of Claude Code on this computer
 func outside(account credentials.Account) (credentials.Credential, bool) {
 	env := Env(account)
 	token := ResolveAnthropicToken(env)
@@ -96,7 +96,7 @@ func claudeCodeCredential(env PoolEnv, token string) credentials.Credential {
 	return credential
 }
 
-// How a token signs in: a sign-in or setup token, else an API key
+// How a token signs in: a sign-in or setup token, otherwise an API key
 func auth(token string) provider.AuthKind {
 	if IsAnthropicOAuthToken(token) {
 		return provider.AuthOAuth

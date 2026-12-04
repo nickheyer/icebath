@@ -88,7 +88,7 @@ message Job {
   int64 grace = 34;
   // run or skip for the runs missed while icebath was off, empty for the profile's setting
   string catch_up = 35;
-  // Every run goes on in the one session of the job, which the person can open and answer
+  // Every run goes on in the one session of the job, which the user can open and answer
   bool attach = 36;
   // Session the runs go on in, once one was made
   string session = 37;
@@ -103,7 +103,7 @@ message Job {
   google.protobuf.Timestamp retry_at = 41;
   int32 retry_attempt = 42;
   int32 retries = 43;
-  // A provider's limit holds it until then, the provider named; none while nothing holds it
+  // A provider's limit holds it until then, the provider named. None while nothing holds it
   google.protobuf.Timestamp held_until = 44;
   string held_by = 45;
   // What its schedule means in plain English, and its next three fires
@@ -111,9 +111,9 @@ message Job {
   repeated google.protobuf.Timestamp next_runs = 47;
   // It names its own model or provider, so it runs on them whatever the main model becomes, and never falls back
   bool pinned = 48;
-  // When it resumes by itself, paused until then; none for a pause with no end
+  // When it resumes by itself, paused until then. None for a pause with no end
   google.protobuf.Timestamp resume_at = 49;
-  // How fast its provider serves its runs: normal, slow, fast or ultrafast; empty for Speed of the jobs settings
+  // How fast its provider serves its runs: normal, slow, fast or ultrafast. Empty for Speed of the jobs settings
   string speed = 50;
   // Folders its runs change without asking, besides the session's folder
   repeated string writable = 51;
@@ -164,7 +164,7 @@ message Incident {
   string error = 10;
   // Failures it holds
   int32 failures = 11;
-  // Name of its job as a person reads it, the job's id once the job is gone
+  // Name of its job as a user reads it, the job's id once the job is gone
   string job_name = 12;
 }
 
@@ -199,7 +199,7 @@ message ListRequest {
 
 message ListResponse {
   repeated Job jobs = 1;
-  // The outside scheduler that decides when the jobs run, as a person reads it, empty for this icebath's own clock; and why the scheduler
+  // The outside scheduler that decides when the jobs run, as a user reads it, empty for this icebath's own clock. And why the scheduler
   // the settings name does not decide, empty when it does
   string scheduler = 2;
   string scheduler_problem = 3;
@@ -214,7 +214,7 @@ message Names {
 
 // Toolsets the runs of a job may use
 message Toolsets {
-  // The runs may use those named alone, none for an empty list; the usual ones when false
+  // The runs may use those named alone, none for an empty list. The usual ones when false
   bool restricted = 1;
   repeated string names = 2;
 }
@@ -250,7 +250,7 @@ message Changes {
   optional bool attach = 22;
   // Seconds a run may take, zero for no limit
   optional int64 limit = 23;
-  // Hold the job to the main model as it is now, or let it follow the main model again; a model named beside it wins
+  // Hold the job to the main model as it is now, or let it follow the main model again. A model named beside it wins
   optional bool pinned = 24;
   // On making alone: made paused, for a person to look at first, and why
   optional bool paused = 25;
@@ -276,7 +276,7 @@ message SaveResponse {
 message JobRequest {
   string profile = 1;
   string id = 2;
-  // For Pause: when it resumes by itself; for Resume: when to resume instead of now, or when a one-time job that ran runs once more. As a
+  // For Pause: when it resumes by itself. For Resume: when to resume instead of now, or when a one-time job that ran runs once more. As a
   // person writes it: a length such as 3h, a time of day such as 9am, or a date and time such as 2026-12-02T09:00; empty for none
   string until = 3;
 }
@@ -346,7 +346,7 @@ message Blueprint {
   repeated Slot slots = 5;
   string deliver = 6;
   repeated string skills = 7;
-  // Extension that offers it, by the title a person knows it by; empty for icebath's own
+  // Extension that offers it, by the title a user knows it by. Empty for icebath's own
   string plugin = 8;
 }
 
@@ -395,7 +395,7 @@ message PreviewRequest {
   string profile = 1;
   string schedule = 2;
   string timezone = 3;
-  // Job the schedule is for, whose id H takes its value from; empty for one not made yet
+  // Job the schedule is for, whose id H takes its value from. Empty for one not made yet
   string job = 4;
 }
 
@@ -407,6 +407,6 @@ message PreviewResponse {
   string problem = 3;
   // What the schedule means in plain English
   string meaning = 4;
-  // What the person should know of the runs shown, such as that H takes its value from the job's id once it is made
+  // What the user should know of the runs shown, such as that H takes its value from the job's id once it is made
   string note = 5;
 }

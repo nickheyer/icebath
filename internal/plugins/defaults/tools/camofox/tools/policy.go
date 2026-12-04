@@ -255,7 +255,7 @@ func unescapeJS(body string) (string, bool) {
 	return b.String(), true
 }
 
-// Code point of the hex after a backslash-u, four digits or one to six in braces, and the bytes they take; a surrogate pair joined
+// Code point of the hex after a backslash-u, four digits or one to six in braces, and the bytes they take. A surrogate pair joined
 func unicodeEscape(s string) (rune, int, bool) {
 	if strings.HasPrefix(s, "{") {
 		end := strings.IndexByte(s, '}')
@@ -289,7 +289,7 @@ func searches(re *regexp2.Regexp, subject string) bool {
 	return err == nil && ok
 }
 
-// Why a script is risky, by how it spells a sensitive primitive or by the tokens its string literals hold; empty when it is not
+// Why a script is risky, by how it spells a sensitive primitive or by the tokens its string literals hold. Empty when it is not
 func riskyReason(expression string) string {
 	if expression == "" {
 		return ""
@@ -333,7 +333,7 @@ func (s *scope) threshold() int64 {
 	return int64(s.cfg.GetInt(browserconfig.SnapshotThreshold))
 }
 
-// The whole snapshot, masked, kept in the web cache at the path the agent's file tools see; empty on failure
+// The whole snapshot, masked, kept in the web cache at the path the agent's file tools see. Empty on failure
 func (s *scope) storeSnapshot(snapshot string) string {
 	path, err := func() (string, error) {
 		content := redactText(snapshot)
@@ -403,7 +403,7 @@ func (s *scope) truncate(snapshot string, limit int64) string {
 var cutNote = regexp.MustCompile(`\n?\n\[\.\.\. (\d+) more lines truncated(?:\. Full snapshot: read_file path="([^"]*)" offset=\d+ ` +
 	`limit=200|, use browser_snapshot for full content)\]$`)
 
-// Snapshot without the note a cut left at its end, the lines the cut left out and the file the whole tree is in; the snapshot as it is, no
+// Snapshot without the note a cut left at its end, the lines the cut left out and the file the whole tree is in. The snapshot as it is, no
 // lines and no file for one kept whole
 func Cut(snapshot string) (string, int, string) {
 	at := cutNote.FindStringSubmatchIndex(snapshot)

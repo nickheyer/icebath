@@ -205,7 +205,7 @@ func proportion(value string) (float64, bool) {
 	return a / b, true
 }
 
-// Supported value nearest the one asked for: by pixel height for resolutions, by proportion for ratios; the value itself when nothing is
+// Supported value nearest the one asked for: by pixel height for resolutions, by proportion for ratios. The value itself when nothing is
 // listed or it is listed
 func nearest(value string, supported []string, heights bool) string {
 	if len(supported) == 0 || slices.Contains(supported, value) {

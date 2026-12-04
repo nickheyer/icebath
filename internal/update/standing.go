@@ -26,7 +26,7 @@ type Standing struct {
 	// What the last look found, false when it never looked
 	Offer   Offer
 	Offered bool
-	// The update going on now in this process or another, as it says itself; empty when none
+	// The update going on now in this process or another, as it says itself. Empty when none
 	Going string
 	// The last update, nil when none is kept
 	Last *Receipt
@@ -71,11 +71,11 @@ func (s Standing) Unwritable() bool {
 	return s.code == codeFolder
 }
 
-// What a person may pick to follow: stable and main, then the channels the archive lists; why the archive could not be read, empty when
+// What a user may pick to follow: stable and main, then the channels the archive lists. Why the archive could not be read, empty when
 // it was
 func (u *Updater) Channels(ctx context.Context) ([]Channel, string) {
 	out := []Channel{
-		{Name: Stable, Title: "Stable", About: "The latest release, the newest a person can count on"},
+		{Name: Stable, Title: "Stable", About: "The latest stable release"},
 		{Name: Main, Title: "Main", About: "Every build of the main branch, as soon as it is made"},
 	}
 	r, err := parseRepo(u.repository(install.Current()))
@@ -98,7 +98,7 @@ func (u *Updater) History() []Receipt {
 	return readReceipts(u.receipts(), install.ID())
 }
 
-// The update of the id, or the one whose id starts with it; false when none or several
+// The update of the id, or the one whose id starts with it. false when none or several
 func (u *Updater) Receipt(id string) (Receipt, bool) {
 	return readReceipt(u.receipts(), id)
 }

@@ -38,7 +38,7 @@ func (f *follow) busyEnd() mail.End {
 var transient = strs.Set(string(provider.ErrRateLimit), string(provider.ErrServer), string(provider.ErrNetwork),
 	string(provider.ErrEmptyResponse))
 
-// Word of why a reply failed: the kind of failure of its provider when it failed on one, else unknown
+// Word of why a reply failed: the kind of failure of its provider when it failed on one, otherwise unknown
 func reason(reply runner.Reply) string {
 	if cause := strings.TrimSpace(reply.Cause); cause != "" {
 		return cause
@@ -47,9 +47,9 @@ func reason(reply runner.Reply) string {
 }
 
 // What the run of the delivery came to, began saying whether its reply began: refused for its queue wait, or for icebath stopping under
-// it time after time before it began; cancelled for a stop asked of it, or of its run; back to wait when icebath stopped, the profile's
-// folder moved or its session was deleted before its reply began, not known when its reply began; failed past the limit of its time, or
-// with what its reply failed for, once a failure a try again may mend was tried again; else settled with the reply, silent when the bot
+// it time after time before it began. Cancelled for a stop asked of it, or of its run. Back to wait when icebath stopped, the profile's
+// folder moved or its session was deleted before its reply began, not known when its reply began. Failed past the limit of its time, or
+// with what its reply failed for, once a failure a try again may mend was tried again. Else settled with the reply, silent when the bot
 // said nothing or only that it has nothing to say. A run whose icebath went away before it ended, which the runner's keeper ended as cut,
 // is cut as one icebath stopped under is
 func (f *follow) judge(reply runner.Reply, began bool) verdict {
@@ -74,7 +74,7 @@ func (f *follow) judge(reply runner.Reply, began bool) verdict {
 			"whether it finished is not known. The message reached it, so don't send it again."}}
 	case reply.Halt == runner.HaltLimit || reply.Halt == runner.HaltIdle:
 		return verdict{end: mail.End{Status: mail.Failed, Reason: mail.Deadline, Error: strs.Full(strs.Filled(reply.Failure,
-			"The reply went past the limit of its time."))}}
+			"The reply exceeded its time limit."))}}
 	case reply.Stopped:
 		return verdict{end: mail.End{Status: mail.Cancelled, Reason: mail.Stopped, Error: strs.Full(strs.Filled(reply.Failure,
 			"It was stopped before it was answered."))}}

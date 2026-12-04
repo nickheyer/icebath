@@ -79,10 +79,10 @@ const degradedExit = 75
 const hint = "You are texting via iMessage (Photon). Write like a person texting: short and conversational, answer first, no preamble or " +
 	"recap. Markdown mostly does not survive here: any message containing a link is sent as plain text with all formatting stripped, " +
 	"headings flatten to bold, tables to pipe-separated lines, and backtick or code-block text turns into Unicode look-alike glyphs that " +
-	"break when copied. So no headers, tables, code fences or backticks; an occasional **bold** word is fine in a message without links. " +
-	"Put a command or code snippet on its own line as plain text so it copies and runs. Write links as bare URLs; a message that is only " +
+	"break when copied. So no headers, tables, code fences or backticks. An occasional **bold** word is fine in a message without links. " +
+	"Put a command or code snippet on its own line as plain text so it copies and runs. Write links as bare URLs. A message that is only " +
 	"a URL sends as a rich preview card. You can send files natively: write MEDIA:/absolute/path/to/file in your response (images and " +
-	"video appear inline, audio as voice notes, other files as attachments). Recipient identifiers are E.164 phone numbers; never expose " +
+	"video appear inline, audio as voice notes, other files as attachments). Recipient identifiers are E.164 phone numbers. Never expose " +
 	"them in responses unless the user asked."
 
 func Register(registry *gateway.Registry, manager *packages.Packages, commands *terminal.Terminal) {
@@ -96,7 +96,7 @@ func Register(registry *gateway.Registry, manager *packages.Packages, commands *
 		// The id of a chat is a phone number or what iMessage names a group by, whole
 		Address: func(address string) gateway.Chat { return gateway.Chat{ID: strings.TrimSpace(address)} },
 		Access:  photonconfig.Shape,
-		// A project is made by signing in once the app is turned on, and a program the person runs themselves is reached at the port and
+		// A project is made by signing in once the app is turned on, and a program the user runs themselves is reached at the port and
 		// with the token they set
 		Ready: func(cfg *config.Config) bool {
 			return cfg.GetBool(photonconfig.Autostart) ||
@@ -111,7 +111,7 @@ func Register(registry *gateway.Registry, manager *packages.Packages, commands *
 // A program that talks to Photon: where it listens and the token its calls carry
 type running struct {
 	base, token string
-	// Its process tree and the input it ends with, nil for a program the person runs themselves
+	// Its process tree and the input it ends with, nil for a program the user runs themselves
 	tree *terminal.HostProc
 	in   *os.File
 	// Closed once it ended, with the code it ended with
@@ -154,7 +154,7 @@ type bridge struct {
 	typing map[string]time.Time
 	// When Photon was last heard from: a message arrived, or it answered being asked
 	heard time.Time
-	// The person was told to text the line first, which stays shown until they did
+	// The user was told to text the line first, which stays shown until they did
 	invited bool
 	// The line people text, as far as Photon told it
 	line string
@@ -192,7 +192,7 @@ func connect(ctx context.Context, link *gateway.Link, manager *packages.Packages
 	b.stop = stop
 	var code deviceCode
 	if b.project == "" || b.secret == "" {
-		// The person signs in to Photon first, which is told where to do so and waited on beside the connection
+		// The user signs in to Photon first, which is told where to do so and waited on beside the connection
 		var err error
 		if code, err = b.signIn(ctx); err != nil {
 			stop()
@@ -270,8 +270,8 @@ func (b *bridge) unpack() error {
 	return nil
 }
 
-// Node and the environment the programs of it run with: the one the settings name, else icebath's own, set up when it is not there yet.
-// The environment is the one the profile's commands get, with what icebath's Node needs over it
+// Node and the environment the programs of it run with: the one the settings name, otherwise icebath's own, set up when it is not there
+// yet. The environment is the one the profile's commands get, with what icebath's Node needs over it
 func (b *bridge) node(ctx context.Context) (string, map[string]string, error) {
 	cfg := b.link.Config
 	env := b.terminal.ChildEnv(cfg, nil)
@@ -386,19 +386,19 @@ func (b *bridge) step(ctx context.Context, limit time.Duration, dir string, env 
 	}
 }
 
-// Mends Photon's library, which loses the words of a message that also carries files; the program still runs without the mend
+// Mends Photon's library, which loses the words of a message that also carries files. The program still runs without the mend
 func (b *bridge) patch(ctx context.Context, node string, env map[string]string) {
 	dir := b.dir()
 	if out, err := b.step(ctx, patchLimit, dir, env, node, filepath.Join(dir, "patch-spectrum-mixed-attachments.mjs"), dir); err != nil {
 		b.link.Log().Warn().Err(err).Str("output", strs.Line(out)).
-			Msg("Photon's library could not be mended, so the words of a message with files may be lost")
+			Msg("Photon's library could not be patched, so the text in a message with files may be lost")
 	}
 }
 
 // What the program writes once it listens, which ends in the port it took
 var listening = regexp.MustCompile(`photon-sidecar: listening on \S+:(\d+)\s*$`)
 
-// Starts the program, or reaches the one the person runs themselves, and waits until it answers
+// Starts the program, or reaches the one the user runs themselves, and waits until it answers
 func (b *bridge) start(ctx context.Context) (*running, error) {
 	cfg := b.link.Config
 	if err := b.unpack(); err != nil {
@@ -458,7 +458,7 @@ func (b *bridge) start(ctx context.Context) (*running, error) {
 		fsx.CloseAll(inR, inW)
 		return nil, err
 	}
-	// The program ends when what it reads from ends, so it never outlives icebath; what it writes and its errors come on one pipe
+	// The program ends when what it reads from ends, so it never outlives icebath. What it writes and its errors come on one pipe
 	command.Stdin, command.Stdout, command.Stderr = inR, outW, outW
 	terminal.NewSession(command)
 	err = command.Start()
@@ -566,7 +566,7 @@ func ended(program *running) error {
 }
 
 // Ends a program icebath started: its input closed, which it ends with, and asked to shut down, then its whole tree killed once the
-// grace runs out. A program the person runs themselves is left running
+// grace runs out. A program the user runs themselves is left running
 func (b *bridge) end(program *running) {
 	if program.tree == nil {
 		return
@@ -630,11 +630,11 @@ func (b *bridge) call(ctx context.Context, program *running, path string, body, 
 	}
 	json.Unmarshal(raw, &told)
 	if response.StatusCode != http.StatusOK || !told.OK {
-		said := strs.Full(strs.Filled(told.Error, strs.Clip(string(raw), 200), "The program gave no reason"))
+		said := strs.Full(strs.Filled(told.Error, strs.Clip(string(raw), 200), "The program did not give a reason"))
 		failed := &refusal{said: said, class: told.Class, later: told.Retryable, status: response.StatusCode}
 		if told.Class == "target_not_allowed" {
 			failed.said, failed.later = "A shared Photon line can't be the first to write to someone. They have to text the line first, or "+
-				"the project needs a line of its own.", false
+				"the project needs its own line.", false
 		}
 		return failed
 	}
@@ -652,7 +652,7 @@ func (b *bridge) current() *running {
 }
 
 // Keeps the program running until the connection ends: it is started, what arrives from it is read, it is asked how it is doing, and one
-// that ended or lost Photon for good is started anew after a wait. A program that could not be started five times in a row loses the
+// that ended or lost Photon for good is started again after a wait. A program that could not be started five times in a row loses the
 // connection
 func (b *bridge) run(ctx context.Context) {
 	cfg := b.link.Config
@@ -679,7 +679,7 @@ func (b *bridge) run(ctx context.Context) {
 		b.mu.Lock()
 		b.program = program
 		b.mu.Unlock()
-		// The person's number is named to the project once the program runs, so Photon lets it text the agent
+		// The user's number is named to the project once the program runs, so Photon lets it text the agent
 		enrolled.Do(func() { go b.enrol(ctx) })
 		began := time.Now()
 		serving, stop := context.WithCancel(ctx)
@@ -698,7 +698,7 @@ func (b *bridge) run(ctx context.Context) {
 		}
 		tries++
 		wait := wire.Backoff(tries, time.Minute)
-		b.link.Log().Warn().Str("why", why).Str("again", strs.Span(wait)).Msg("The program that talks to Photon is started anew")
+		b.link.Log().Warn().Str("why", why).Str("again", strs.Span(wait)).Msg("The program that talks to Photon is started again")
 		if !wire.Sleep(ctx, wait) {
 			return
 		}
@@ -737,9 +737,9 @@ func (b *bridge) probe(ctx context.Context, program *running) string {
 	return "unsure"
 }
 
-// Watches the program until it has to be started anew, and says why: it ended, its connection to Photon broke, or Photon stopped
+// Watches the program until it has to be started again, and says why: it ended, its connection to Photon broke, or Photon stopped
 // answering it. Photon is only asked whether it still answers after nothing arrived for as long as the settings say, since a line may be
-// quiet for hours, and only by a program icebath started, which it can start anew
+// quiet for hours, and only by a program icebath started, which it can start again
 func (b *bridge) watch(ctx context.Context, program *running, probeEvery time.Duration, mostHung int) string {
 	health := time.NewTicker(healthEvery)
 	defer health.Stop()

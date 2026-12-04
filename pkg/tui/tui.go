@@ -65,15 +65,15 @@ type Screen struct {
 	// Pickers the screen offers every other screen, by the kind of thing each picks
 	Pickers map[string]Picker
 	// Pages inside the area the screen is the page of, as a search of Settings finds them: read each time a search starts, off the UI
-	// thread on a kit Still made as it started, so it may ask a service; the profile is the one whose settings are shown
+	// thread on a kit Still made as it started, so it may ask a service. The profile is the one whose settings are shown
 	Pages func(kit *Kit, profile string) []Page
 	// Runs once as the app starts, for what a screen learns before anyone opens it
 	Start func(kit *Kit) tea.Cmd
-	// Values a hole of its usage takes as a person completes its slash line, such as the styles for [name]: called off the UI loop on a kit
-	// Still made on it, with the hole as the usage names it and the words typed before it; nil for a screen whose holes take anything
+	// Values a hole of its usage takes as a user completes its slash line, such as the styles for [name]: called off the UI loop on a kit
+	// Still made on it, with the hole as the usage names it and the words typed before it. nil for a screen whose holes take anything
 	Values func(kit *Kit, hole string, words []string) []cards.Offer
 	// Card of the screen made again for one it made the run before under the key, as the window opens the windows the last run kept: a new
-	// card, which is handed the state the old one kept (wm.Stateful) before it starts, so the key it has now may differ; nil for a key that
+	// card, which is handed the state the old one kept (wm.Stateful) before it starts, so the key it has now may differ. nil for a key that
 	// is not the screen's or a card it makes no more of, such as a window that showed no session. The state is what the old card kept, nil
 	// for none
 	Reopen func(kit *Kit, key string, state json.RawMessage) wm.Card
@@ -88,7 +88,7 @@ type Page struct {
 	About string
 	// More words a search reads, such as the names of what the page shows
 	Words string
-	// Argument the screen opens the area with to show the page, as its Open takes it after the profile; empty for the area's own page
+	// Argument the screen opens the area with to show the page, as its Open takes it after the profile. Empty for the area's own page
 	Argument string
 	// Keys of the settings the page shows rows or controls of, so a setting found by a search opens the page with its control over it; a
 	// key ending in a dot stands for every key under it
@@ -137,7 +137,7 @@ var remembered struct {
 }
 
 // Pages as last read under the key, read again behind so the next answer is fresh: how Pages answers at once for a screen whose things take
-// time to find, such as places found by probing this computer. The first call for a key waits for its reading; a reading that fails, nil,
+// time to find, such as places found by probing this computer. The first call for a key waits for its reading. A reading that fails, nil,
 // keeps what was read before
 func Remembered(key string, read func() []Page) []Page {
 	remembered.Lock()
@@ -188,7 +188,7 @@ type Area struct {
 	ID, Title, Group, About string
 }
 
-// Headings the command palette lists screens under, in the order they show: what a person reaches for first comes first
+// Headings the command palette lists screens under, in the order they show: what a user reaches for first comes first
 const (
 	GroupSessions   = "Sessions"
 	GroupModels     = "Models"
@@ -238,15 +238,15 @@ type Options struct {
 	// Styles beside those of the kit by where they come from, such as the styles folder of the profile
 	Styles map[string][]theme.Theme
 	// What the terminal's background was the run before, LookLight, LookDark or empty, which the first frame is worn for until the terminal
-	// answers; and how what the window learns of it is kept for the next run, called off the UI loop, nil for not at all
+	// answers. And how what the window learns of it is kept for the next run, called off the UI loop, nil for not at all
 	Background string
 	Remember   func(dark bool)
 	// Told what the terminal was found to draw and the way pictures are drawn in it each time that changed, off the UI loop, so the doctor
-	// and the report of the installation can say it; nil for no one
+	// and the report of the installation can say it. nil for no one
 	Graphics func(report gfx.Report)
 	// The server the window runs on is this process's own, so the replies it runs wait while the window is suspended to the shell
 	Own bool
-	// Windows the last run kept, opened again as the terminal starts, nil for none; and what keeps the windows for the next run, called off
+	// Windows the last run kept, opened again as the terminal starts, nil for none. And what keeps the windows for the next run, called off
 	// the UI loop a moment after they change and once the program ended, nil for nothing
 	Layout *wm.Layout
 	Keep   func(layout wm.Layout)
@@ -342,7 +342,7 @@ func Followed(screens []Screen) []string {
 
 // Tells every screen that follows the setting its new value, as YAML, and every card that it changed. A value as the settings service shows
 // it that is not the value in use, such as text that names a variable as ${NAME}, is read again for use first, off the UI loop, so what
-// follows the setting acts on what it comes to and never on the reference; one that could not be read is said in the log and told to none
+// follows the setting acts on what it comes to and never on the reference. One that could not be read is said in the log and told to none
 func (k *Kit) Changed(key, value string) tea.Cmd {
 	if k.read == nil || k.shown == nil || !k.shown(value) {
 		return k.changed(key, value)
@@ -397,9 +397,9 @@ func Theme(name string) tea.Cmd {
 	}
 }
 
-// Wears the saved style again once a source handed the app's styles anew, as one of a source has it now; while they lack it the one worn
-// stays as long as they still have that, else the default one is worn. A style of the kit is left to whatever follows the saved one. The
-// light style stands in for the saved one where the look says the window wears it
+// Wears the saved style again once a source handed the app's styles again, as one of a source has it now. While they lack it the one worn
+// stays as long as they still have that, otherwise the default one is worn. A style of the kit is left to whatever follows the saved one.
+// The light style stands in for the saved one where the look says the window wears it
 func (k *Kit) Wear(saved string) tea.Cmd {
 	saved = k.as(saved)
 	if _, kit := theme.Named(saved); kit {
@@ -438,7 +438,7 @@ type applyToMsg struct {
 }
 
 // Async for work whose outcome one card alone shows, such as what a view reads again every little while: what the work hands back runs
-// on the UI loop, after which the card, or the hub or menu holding it, reads what it shows anew and draws again while every other card
+// on the UI loop, after which the card, or the hub or menu holding it, reads what it shows again and draws again while every other card
 // stays as it is drawn, however many windows are open. Work that found nothing to apply hands back nil, and then nothing reaches the UI
 // loop. Work whose outcome other cards show too, such as a setting kept, goes through Async
 func AsyncTo(card wm.Card, work func() func() tea.Cmd) tea.Cmd {
@@ -462,7 +462,7 @@ type rereadMsg struct {
 
 // AsyncTo for a reading that mostly finds what its card shows already, such as what a card reads as it opens or reads again when
 // something it follows changed: what the work hands back runs on the UI loop, where what the card holds now is known, and answers whether
-// it changed anything the card shows. The card is drawn again only when it did; a reading that found what the card holds already, or
+// it changed anything the card shows. The card is drawn again only when it did. A reading that found what the card holds already, or
 // that a later one overtook, draws nothing at all and wakes no frames. Looking on the UI loop rather than where the work ran means the
 // answer is held against what the card holds as it arrives, not against what the card held as the reading began
 func Reread(card wm.Card, work func() func() bool) tea.Cmd {
@@ -522,7 +522,7 @@ func (k *Kit) ApplyTo(card wm.Card, apply func() tea.Cmd) {
 }
 
 // Context for what a view reads to show itself, by the hub it shows on: it ends once the hub leaves the screen, so a reading still under
-// way for a page a person left stops rather than running on behind, and it is made anew the next time it is asked for after that. Asked
+// way for a page a person left stops rather than running on behind, and it is made again the next time it is asked for after that. Asked
 // for on the UI loop as a reading starts. Whoever takes the reading in drops what it found once the context ended and reads again when
 // the page is back, as what a stopped reading answers is no answer
 func (k *Kit) While(hub *cards.Hub) func() context.Context {
@@ -548,7 +548,7 @@ func (k *Kit) Hub(key string, root wm.Card) *cards.Hub {
 	return cards.NewHub(k.Env, key, root, k.WM.Size)
 }
 
-// Shows the first view of a screen: as the page of its area when the settings menu is opening it, else in a dialog of its own. Called
+// Shows the first view of a screen: as the page of its area when the settings menu is opening it, otherwise in a dialog of its own. Called
 // by Open before it returns
 func (k *Kit) Show(key string, root wm.Card) (*cards.Hub, tea.Cmd) {
 	hub := k.Hub(key, root)
@@ -560,7 +560,7 @@ func (k *Kit) Show(key string, root wm.Card) (*cards.Hub, tea.Cmd) {
 }
 
 // Opens the screen that names the area as the page of that area, handing it the argument: the hub its first view went into, with what
-// its Open returned. False when no screen names the area; a nil hub when the screen showed nothing
+// its Open returned. False when no screen names the area. A nil hub when the screen showed nothing
 func (k *Kit) Mount(area, argument string) (*cards.Hub, tea.Cmd, bool) {
 	for _, screen := range k.screens {
 		if screen.Area != area || area == "" {
@@ -680,7 +680,7 @@ func actionsOf(screen Screen) []string {
 	return ids
 }
 
-// Readies a screen in the keymap: the action that opens it, the contexts it names and the actions it adds; the ids of those actions, or
+// Readies a screen in the keymap: the action that opens it, the contexts it names and the actions it adds. The ids of those actions, or
 // why a context could not be added
 func (k *Kit) ready(screen Screen) ([]string, error) {
 	for context, where := range screen.Where {
@@ -700,7 +700,7 @@ func (k *Kit) ready(screen Screen) ([]string, error) {
 	return actionsOf(screen), nil
 }
 
-// Hands each setting the screen follows its value: the one known, else the one read off the UI thread
+// Hands each setting the screen follows its value: the one known, otherwise the one read off the UI thread
 func (k *Kit) follow(screen Screen) tea.Cmd {
 	var cmds []tea.Cmd
 	for key, follow := range screen.Follows {
@@ -773,7 +773,7 @@ func (k *Kit) Slash(line string) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// Picker of the kind a setting's Picks names, the argument after the kind left to the picker; false when no screen offers one. Every row of
+// Picker of the kind a setting's Picks names, the argument after the kind left to the picker. false when no screen offers one. Every row of
 // a setting that names a kind asks, so the pickers are gathered by kind once and again only when the screens changed, the first screen
 // that offers a kind winning as the screens are ordered
 func (k *Kit) Picker(picks string) (Picker, bool) {
@@ -802,7 +802,7 @@ func (k *Kit) pickers() map[string]Picker {
 }
 
 // Opens the picker of a kind of thing over the hub, handed what of the kind to list when picks names it after the kind and the ask does
-// not; false when no screen offers one
+// not. false when no screen offers one
 func (k *Kit) Choose(hub *cards.Hub, picks string, ask Ask) (tea.Cmd, bool) {
 	picker, ok := k.Picker(picks)
 	if !ok {
@@ -815,7 +815,7 @@ func (k *Kit) Choose(hub *cards.Hub, picks string, ask Ask) (tea.Cmd, bool) {
 }
 
 // Kind of thing a setting's Picks names and what of that kind the picker lists, written kind:argument, such as model:openrouter for the
-// models of OpenRouter alone. The argument is the picker's own to read; empty for every thing of the kind
+// models of OpenRouter alone. The argument is the picker's own to read. Empty for every thing of the kind
 func PickOf(picks string) (kind, of string) {
 	kind, of, _ = strings.Cut(picks, ":")
 	return kind, of
@@ -832,7 +832,7 @@ func (k *Kit) TerminalCommand(line string) *cards.Terminal {
 	return cards.NewTerminalCommand(k.Env, k.terminals, k.Env.WorkDir(), line)
 }
 
-// Terminal window that runs a program with its arguments in the folder the window works in, with no shell between, such as the person's
+// Terminal window that runs a program with its arguments in the folder the window works in, with no shell between, such as the user's
 // editor on a file: it closes once the program ends well and stays open with what the program printed when it fails. done is told once how
 // the program ended and what it left on the screen, or that it did not start or its window was closed while it ran
 func (k *Kit) TerminalProgram(argv []string, done func(cards.TerminalEnd) tea.Cmd) *cards.Terminal {
@@ -884,7 +884,7 @@ type SessionDesk interface {
 	Open(profile, id string) tea.Cmd
 	// Clones the session of the profile into a new session of this terminal, shown in a window of its own
 	Clone(profile, id string) tea.Cmd
-	// One line that says who runs the session when this terminal may not write it, empty when it may; nil owner when the screen read none
+	// One line that says who runs the session when this terminal may not write it, empty when it may. nil owner when the screen read none
 	RunBy(id string, owner *Owner) string
 	// The same in a few words, as a list's column says it
 	Runner(id string, owner *Owner) string
@@ -938,7 +938,7 @@ func (k *Kit) OwnServer() bool { return k.shared != nil && k.own }
 func (k *Kit) SetRefusing(refuses func(profile, backend, then string) string) { k.refuses = refuses }
 
 // Why the window can't go to the profile with the server at backend, the profile's saved one when empty: one line naming the work under
-// way on this terminal's own server that the move would leave, ending "then " and what to do then; empty when it can. Asks the server,
+// way on this terminal's own server that the move would leave, ending "then " and what to do then. Empty when it can. Asks the server,
 // so it is called off the UI loop
 func (k *Kit) Refuses(profile, backend, then string) string {
 	if k.shared == nil || k.refuses == nil {
@@ -1061,7 +1061,7 @@ func New(ctx context.Context, screens []Screen, options Options) (*Window, error
 	return &Window{model: m, options: options}, nil
 }
 
-// Makes the window of the screens and runs it on the terminal until the person quits or the context ends
+// Makes the window of the screens and runs it on the terminal until the user quits or the context ends
 func Run(ctx context.Context, screens []Screen, options Options) error {
 	window, err := New(ctx, screens, options)
 	if err != nil {
@@ -1070,7 +1070,7 @@ func Run(ctx context.Context, screens []Screen, options Options) error {
 	return window.Run()
 }
 
-// Runs the window on the terminal until the person quits or the context it was made with ends
+// Runs the window on the terminal until the user quits or the context it was made with ends
 func (w *Window) Run() error {
 	m, options, ctx := w.model, w.options, w.model.kit.Env.Ctx
 	program := tty.NewProgram(context.WithoutCancel(ctx), m)
@@ -1087,7 +1087,7 @@ func (w *Window) Run() error {
 		if timed != nil {
 			timed(stat)
 		}
-		// A screen erased whole took the pictures placed by position with it, which are drawn again (pictures.go); the frame loop never
+		// A screen erased whole took the pictures placed by position with it, which are drawn again (pictures.go). The frame loop never
 		// waits on the program
 		if stat.Erased {
 			go program.Send(erasedMsg{})
@@ -1105,7 +1105,7 @@ func (w *Window) Run() error {
 	frames.start(program.Send)
 	defer context.AfterFunc(ctx, func() { program.Send(endMsg{}) })()
 	_, err := program.Run()
-	// The windows as the person quit are kept for the next run, never those of a window that ended on a failure
+	// The windows as the user quit are kept for the next run, never those of a window that ended on a failure
 	if m.ended && options.Keep != nil {
 		options.Keep(m.kit.WM.Layout())
 	}
@@ -1209,7 +1209,7 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 	m.followed = tea.Batch(follows...)
 	m.kit.WM.SetCommandSource(m.commands)
 	m.kit.suggest()
-	// The bar gets the status the reports made last; they are asked again only once one of them called Restatus
+	// The bar gets the status the reports made last. They are asked again only once one of them called Restatus
 	m.kit.status.Cards = map[wm.Card]wm.Signal{}
 	m.kit.WM.SetBar(func() wm.Status {
 		if m.kit.restatus {
@@ -1271,7 +1271,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tty.TerminateMsg, tty.GoneMsg, endMsg:
 		return m, m.quit()
 	case tty.SuspendRefusedMsg:
-		// Nothing takes the window to the shell without job control, which the person is told in words
+		// Nothing takes the window to the shell without job control, which the user is told in words
 		return m, m.kit.WM.Toast(suspendRefused(), wm.Warn, wm.DefaultToastTTL)
 	case tea.ResumeMsg:
 		// Back from the shell, after which the terminal may have other colors, as one left suspended overnight turns dark with the system
@@ -1339,11 +1339,11 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, msg()
 	case applyToMsg:
 		cmd := msg.apply()
-		// The cards read what they show anew the next time they are drawn, and only the one the work was for is drawn now
+		// The cards read what they show again the next time they are drawn, and only the one the work was for is drawn now
 		cards.Stir()
 		return m, tea.Batch(cmd, m.kit.WM.Touch(msg.card))
 	case rereadMsg:
-		// A reading that changed nothing is handed to no one, as work done behind is; one that did is drawn as work for its card is
+		// A reading that changed nothing is handed to no one, as work done behind is. One that did is drawn as work for its card is
 		if !msg.take() {
 			return m, nil
 		}
@@ -1464,7 +1464,7 @@ func (m *model) suspend() tea.Cmd {
 func (m *model) suspended() string {
 	line := "\n" + lang.T("icebath has been suspended. Run `fg` to bring icebath back.")
 	if m.kit.own {
-		line += " " + lang.T("Replies under way wait until then.")
+		line += " " + lang.T("Replies in progress wait until then.")
 	}
 	return line
 }
@@ -1478,7 +1478,7 @@ func suspendRefused() string {
 }
 
 // Title of the command that suspends the window to the shell, none on Windows: no job control takes it there, so the palette leaves it
-// out, and a key a person gave it still says why
+// out, and a key a user gave it still says why
 func suspendTitle() string {
 	if runtime.GOOS == "windows" {
 		return ""
@@ -1509,7 +1509,7 @@ func (m *model) commands() []wm.Command {
 	return commands
 }
 
-// ID of the command that opens the screen: the one it names, else open. and its id
+// ID of the command that opens the screen: the one it names, otherwise open. and its id
 func commandOf(screen Screen) string { return cmp.Or(screen.Command, "open."+screen.ID) }
 
 // Commands of the screens under their headings, the areas of the settings menu and those of the app itself

@@ -271,7 +271,7 @@ func (c *widgetCard) rearm() {
 }
 
 // Refreshes a widget on its interval off the UI loop until the run is ended: its tick when it answers one, then its lines at the size. A
-// refresh that changed nothing it holds or shows, or failed as it shows already, goes no further; any other goes to the UI loop, which ends
+// refresh that changed nothing it holds or shows, or failed as it shows already, goes no further. Any other goes to the UI loop, which ends
 // the run and starts the next from what the widget holds then
 func refreshes(ctx context.Context, c *widgetCard, from outset) {
 	timer := time.NewTimer(from.every)
@@ -318,8 +318,8 @@ func (got answer) news(from outset) bool {
 }
 
 // Takes what a refresh came to, unless its run was ended meanwhile: the state it answered, then the lines it rendered while the widget is
-// still the size they were asked at, else its lines asked for again at the size it is now. A tick that failed shows why and stops the
-// refreshing until the widgets are read again; any other refresh starts the next run from what the widget holds now
+// still the size they were asked at, otherwise its lines asked for again at the size it is now. A tick that failed shows why and stops the
+// refreshing until the widgets are read again. Any other refresh starts the next run from what the widget holds now
 func (c *widgetCard) refreshed(ctx context.Context, from outset, got answer) tea.Cmd {
 	switch {
 	case ctx.Err() != nil || c.closed:
@@ -532,7 +532,7 @@ func (c *widgetCard) linesAt(cols, rows int, t theme.Theme) []string {
 // Count that moves each time what the widget shows changed, the pictures the kit laid out for it coming ready among that
 func (c *widgetCard) seen() uint64 { return c.version + c.shelf.kit.Env.Graphics.Laid() }
 
-// Framed box of an ambient widget at most the columns and rows, its command in the top edge and a spinner in it while it loads; none for
+// Framed box of an ambient widget at most the columns and rows, its command in the top edge and a spinner in it while it loads. None for
 // one that shows nothing, or where there is no room for one
 func (c *widgetCard) boxAt(cols, rows int, t theme.Theme) []string {
 	width := int(c.spec.GetWidth())

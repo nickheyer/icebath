@@ -53,7 +53,7 @@ func upload(ctx context.Context, client *http.Client, text string, _ time.Durati
 	return address, nil
 }
 
-// Deletes the paste at the address; one already gone counts as deleted
+// Deletes the paste at the address. One already gone counts as deleted
 func remove(ctx context.Context, client *http.Client, address string) error {
 	id := strings.TrimPrefix(strings.TrimPrefix(strings.TrimRight(address, "/"), "https://paste.rs/"), "http://paste.rs/")
 	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, base+id, nil)

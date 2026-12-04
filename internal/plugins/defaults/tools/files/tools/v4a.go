@@ -33,7 +33,7 @@ type hunk struct {
 	lines []hunkLine
 }
 
-// One operation of a patch; to is set only for a move
+// One operation of a patch. To is set only for a move
 type operation struct {
 	kind  string
 	path  string
@@ -57,7 +57,7 @@ var (
 		{v4aMove, regexp.MustCompile(`^\*\*\*` + space + `*Move` + space + `+File:` + space + `*(.+?)` + space + `*->` + space + `*(.+)`)},
 	}
 	hintRe = regexp.MustCompile(`^@@` + space + `*(.+?)` + space + `*@@`)
-	// Headers of a whole patch: the prefix, the operation and the path; and the prefix, source and destination of a move
+	// Headers of a whole patch: the prefix, the operation and the path. And the prefix, source and destination of a move
 	singleHeader = regexp.MustCompile(`(?m)^(\*\*\*` + space + `*(Update|Add|Delete)` + space + `+File:` + space + `*)(.+)$`)
 	moveHeader   = regexp.MustCompile(`(?m)^(\*\*\*` + space + `*Move` + space + `+File:` + space + `*)(.+?)` + space + `*->` + space + `*(.+)$`)
 )
@@ -153,7 +153,7 @@ func parseV4A(text string) ([]*operation, string) {
 	return operations, ""
 }
 
-// Every path the headers name, those whose text the patch writes, and those it acts on as entries; the error result when one climbs out
+// Every path the headers name, those whose text the patch writes, and those it acts on as entries. The error result when one climbs out
 func headerPaths(patch string) ([]string, []string, []string, string) {
 	type header struct {
 		raw    string
@@ -674,7 +674,7 @@ func (o *ops) applyUpdate(op *operation) applied {
 	if !result.ok {
 		return result
 	}
-	if note := fuzzy.BoundaryNote(used, "the hunk's", " in "+op.path); note != "" {
+	if note := fuzzy.BoundaryNote(used, "the hunk", " in "+op.path); note != "" {
 		notes = append(notes, note)
 	}
 	result.notes = notes

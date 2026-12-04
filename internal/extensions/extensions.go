@@ -44,7 +44,7 @@ func (p Parts) Runtimes() []Runtime { return p.Run }
 func (p Parts) Kinds() []Kind       { return p.Take }
 func (p Parts) Answers() []Answer   { return p.Serve }
 
-// Kind of thing the code of an extension registers, such as a tool: what a person calls one, and the message one holds, whose type names
+// Kind of thing the code of an extension registers, such as a tool: what a user calls one, and the message one holds, whose type names
 // the kind in the protocol
 type Kind struct {
 	Noun string
@@ -52,16 +52,16 @@ type Kind struct {
 	// Each is a slash command, shown with its slash
 	Slash bool
 	// Word the grants of a manifest name under kinds for its code to bring the kind, which reaches far enough to be a matter of trust, such
-	// as being the agent's memory; empty for a kind every extension brings
+	// as being the agent's memory. Empty for a kind every extension brings
 	Grant string
-	// What an extension that brings the kind may do, one sentence a person reads where it is installed, on its page and in the audit
+	// What an extension that brings the kind may do, one sentence a user reads where it is installed, on its page and in the audit
 	Trust string
 	// Taken only from an extension installed from the catalog at an official or verified entry
 	Vetted bool
 	// Each serves one session at a time, so an extension a project keeps may bring it to the sessions working in that project alone
 	Project bool
 	// What is wrong with one registration of the kind that its spec reading does not say, a whole sentence each that a validation and
-	// Doctor tell whoever wrote the extension, such as a voice that streams at no rate; nil for a kind with nothing more to check
+	// Doctor tell whoever wrote the extension, such as a voice that streams at no rate. nil for a kind with nothing more to check
 	Faults func(spec proto.Message) []string
 }
 
@@ -186,15 +186,15 @@ type Extensions struct {
 	// or an update found, by the number each was added under
 	listeners map[int]func(profile string)
 	listened  int
-	// Inspections of sources waiting for the person's answer, by token
+	// Inspections of sources waiting for the user's answer, by token
 	reviews map[string]*review
-	// Packs read and waiting for the person's word, by token
+	// Packs read and waiting for the user's word, by token
 	packed map[string]*packReview
 	// What the code of each extension used of its grants, what it offered to register and its calls that ran out of time
 	used used
-	// Slash commands of the profile, which a validation tells an extension's commands that are taken from; nil until main hands them over
+	// Slash commands of the profile, which a validation tells an extension's commands that are taken from. nil until main hands them over
 	commands func(cfg *config.Config) []slash.Command
-	// The extensions of the projects sessions work in: their guests, what was asked of the person and when each project was worked in
+	// The extensions of the projects sessions work in: their guests, what was asked of the user and when each project was worked in
 	projects placing
 	// Updates the last checks found, by profile and name
 	updates map[guestKey]Available
@@ -240,7 +240,7 @@ func New(cfg *config.Config, toolset *tools.Registry, sk *skills.Registry, tm *t
 	return h
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (h *Extensions) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = h
@@ -285,7 +285,7 @@ func (h *Extensions) changed(profile string) {
 	}
 }
 
-// Runs fn behind the caller, waited for as the host closes; nothing once the host is closing, so none is added while it waits
+// Runs fn behind the caller, waited for as the host closes. Nothing once the host is closing, so none is added while it waits
 func (h *Extensions) Go(fn func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -371,13 +371,13 @@ func (h *Extensions) Holds(profile string) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.busy[profile] > 0 {
-		return fmt.Sprintf("Extensions of the profile %s are being fetched. Wait for that to finish before you rename or delete the profile.",
+		return fmt.Sprintf("Extensions for the profile %s are being fetched. Wait for that to finish before you rename or delete the profile.",
 			profile)
 	}
 	return ""
 }
 
-// Lets go of a deleted profile's extensions, the reviews waiting for it and the updates found for them; its folder goes with the profile
+// Lets go of a deleted profile's extensions, the reviews waiting for it and the updates found for them. Its folder goes with the profile
 func (h *Extensions) Delete(profile string) error {
 	err := h.Stop(profile)
 	h.mu.Lock()
@@ -390,7 +390,7 @@ func (h *Extensions) Delete(profile string) error {
 	return err
 }
 
-// Moves the updates found for a profile's extensions to its new name once its folder moved; its extensions start again under that name
+// Moves the updates found for a profile's extensions to its new name once its folder moved. Its extensions start again under that name
 func (h *Extensions) Move(old, renamed string) ([]string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -439,7 +439,7 @@ type Cache struct {
 	closed  bool
 }
 
-// What the runtime keeps open of the folder, made by open the first time with what lets it go as the cache closes; nil once the cache
+// What the runtime keeps open of the folder, made by open the first time with what lets it go as the cache closes. nil once the cache
 // closed or when open fails
 func (c *Cache) Hold(open func(dir string) (held any, release func() error, err error)) any {
 	c.mu.Lock()

@@ -110,7 +110,7 @@ func parseBundle(data []byte, path string) (Bundle, bool, error) {
 		return skip("has an empty skills list")
 	}
 	if empty > 0 {
-		log.Warn().Str("path", path).Int("count", empty).Msg("skills: a bundle has empty skills entries; ignoring them")
+		log.Warn().Str("path", path).Int("count", empty).Msg("skills: a bundle has empty skills entries, ignoring them")
 	}
 	slug := Slug(name)
 	if slug == "" {
@@ -141,7 +141,7 @@ func (s *Scope) Bundles() (map[string]Bundle, error) {
 		}
 		if prior, taken := out[bundle.Slug]; taken {
 			log.Warn().Str("command", "/"+bundle.Slug).Str("skipped", path).Str("kept", prior.Path).
-				Msg("skills: two bundles share a slash command; the first is kept")
+				Msg("skills: two bundles share a slash command, keeping the first")
 			continue
 		}
 		out[bundle.Slug] = bundle
@@ -182,8 +182,8 @@ type marked struct {
 func (m marked) Error() string        { return m.text }
 func (m marked) Is(target error) bool { return target == m.target }
 
-// File a bundle of the name is kept in: the file the bundle of its slash command was read from, which a person may have named as they
-// liked, else one named after the slash command
+// File a bundle of the name is kept in: the file the bundle of its slash command was read from, which a user may have named as they
+// liked, otherwise one named after the slash command
 func (s *Scope) bundlePath(name string) (string, error) {
 	slug := Slug(name)
 	if slug == "" {
@@ -197,7 +197,7 @@ func (s *Scope) bundlePath(name string) (string, error) {
 	return filepath.Join(s.BundlesDir(), slug+".yaml"), nil
 }
 
-// Writes a bundle, refusing to replace one unless asked; its file
+// Writes a bundle, refusing to replace one unless asked. Its file
 func (s *Scope) SaveBundle(name string, skills []string, description, instruction string, overwrite bool) (string, error) {
 	if name = strings.TrimSpace(name); name == "" {
 		return "", errors.New("Give the bundle a name.")
@@ -216,7 +216,7 @@ func (s *Scope) SaveBundle(name string, skills []string, description, instructio
 		return "", err
 	}
 	if fsx.Exists(path) && !overwrite {
-		return "", marked{fmt.Sprintf("A bundle of that name exists already, in %s.", path), fs.ErrExist}
+		return "", marked{fmt.Sprintf("A bundle with that name already exists in %s.", path), fs.ErrExist}
 	}
 	// The description a bundle is read with while its file gives none is not one to keep: it counts the skills, which change
 	if have, ok, _ := s.Bundle(name); description == plainDescription(len(members)) || ok && description == plainDescription(len(have.Skills)) {
@@ -237,7 +237,7 @@ func (s *Scope) SaveBundle(name string, skills []string, description, instructio
 	return path, err
 }
 
-// Deletes the bundle of a name; its file
+// Deletes the bundle of a name. Its file
 func (s *Scope) DeleteBundle(name string) (string, error) {
 	path, err := s.bundlePath(name)
 	if err != nil {
@@ -266,7 +266,7 @@ func (s *Scope) invokeBundle(ctx context.Context, name, instruction string) (Inv
 		return fmt.Sprintf("[Loaded as part of the \"%s\" skill bundle.]", bundle.Name)
 	}, blockOptions{disabled: s.Disabled()})
 	if len(blocks) == 0 {
-		return Invocation{}, false, fmt.Errorf("No skill of the %s bundle could be loaded: %s.", bundle.Name, Missing(append(missing, disabled...)))
+		return Invocation{}, false, fmt.Errorf("No skill in the %s bundle could be loaded: %s.", bundle.Name, Missing(append(missing, disabled...)))
 	}
 	header := scaffold(fmt.Sprintf("\"%s\" skill bundle", bundle.Name), names, []string{"Bundle: " + bundle.Name}, missing, disabled, bundle.Instruction, instruction)
 	return Invocation{Message: strings.Join(append([]string{header}, blocks...), "\n\n"), Loaded: names, Missing: missing}, true, nil

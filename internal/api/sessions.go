@@ -35,9 +35,9 @@ func named(r *http.Request, header string) (string, error) {
 	case value == "":
 		return "", nil
 	case strings.ContainsAny(value, "\r\n\x00"), header == sessionHeader && (strings.ContainsAny(value, `/\`) || value == "." || value == ".."):
-		return "", invalid("%s holds a character it may not hold. Send a plain word.", header)
+		return "", invalid("%s has an invalid character. Send a plain word.", header)
 	case len([]rune(value)) > headerLimit:
-		return "", invalid("%s is longer than the %d characters it may be.", header, headerLimit)
+		return "", invalid("%s is over the %d character limit.", header, headerLimit)
 	}
 	return value, nil
 }
@@ -49,8 +49,8 @@ func derived(system, first string) string {
 	return "chat:" + hex.EncodeToString(sum[:16])
 }
 
-// The messages a person and the agent wrote in the session, as a program would tell them: each message of the person, and after it the
-// last thing the agent wrote before the person wrote again
+// The messages a person and the agent wrote in the session, as a program would tell them: each message of the user, and after it the
+// last thing the agent wrote before the user wrote again
 func (a *API) transcript(ctx context.Context, store sessions.Store, session string) ([]said, error) {
 	messages, err := store.Messages(ctx, session, sessions.Display)
 	if err != nil {
@@ -117,7 +117,7 @@ func (a *API) open(ctx context.Context, cfg *config.Config, store sessions.Store
 	return session.GetId(), nil
 }
 
-// The session of the profile a program names, followed to where a compression continued it; not found for one of another profile
+// The session of the profile a program names, followed to where a compression continued it. Not found for one of another profile
 func (a *API) resolve(ctx context.Context, cfg *config.Config, store sessions.Store, ref string) (*sessionsv1.Session, error) {
 	session, err := store.Resolve(ctx, cfg.Profile(), ref)
 	if errors.Is(err, sessions.ErrNotFound) || err == nil && session.GetProfile() != cfg.Profile() {

@@ -26,7 +26,7 @@ func newLearning() *learning {
 	return &learning{outages: map[string]outage{}, refused: map[string]bool{}}
 }
 
-// What the calls of the tasks of the registry learned: the host's, else the registry's own for a registry of no host
+// What the calls of the tasks of the registry learned: the host's, otherwise the registry's own for a registry of no host
 func (r *Registry) learned() *learning {
 	if r.host != nil {
 		return r.host.learning

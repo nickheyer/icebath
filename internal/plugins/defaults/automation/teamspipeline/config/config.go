@@ -1,6 +1,6 @@
 package config
 
-// Settings each profile has for the summaries of its Microsoft Teams meetings; the app registration Graph is reached with, the address
+// Settings each profile has for the summaries of its Microsoft Teams meetings. The app registration Graph is reached with, the address
 // Microsoft posts to and the subscriptions' upkeep are the settings of Microsoft Graph, one for every feature of the profile
 const (
 	Key = "teams_pipeline"

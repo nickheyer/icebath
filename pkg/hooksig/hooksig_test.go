@@ -129,7 +129,7 @@ func TestEverySignatureSchemeTakesWhatItsSenderSignsAndNothingElse(t *testing.T)
 	check("Standard Webhooks partial", request(map[string]string{"webhook-id": "gl_2", "webhook-timestamp": stamp(0),
 		"webhook-signature": "v1,AAAA"}, "{}"), Auto, one("legacy-token"), false)
 
-	// A scheme the webhook names takes that scheme alone; a webhook with no secret takes nothing; a name of no scheme refuses
+	// A scheme the webhook names takes that scheme alone. A webhook with no secret takes nothing. A name of no scheme refuses
 	github := request(map[string]string{"X-Hub-Signature-256": "sha256=" + hexOf("s", push)}, string(push))
 	check("GitHub where GitHub is named", github, GitHub, one("s"), true)
 	check("GitHub where the generic scheme is named", github, Generic, one("s"), false)

@@ -154,7 +154,7 @@ func TestWhatsAppSelfChat(t *testing.T) {
 	d, heard := linked(t, map[string]any{whatsappconfig.Mode: whatsappconfig.ModeSelf})
 	ada := types.NewJID("15552223333", types.DefaultUserServer)
 	account := types.NewJID("15550001111", types.DefaultUserServer)
-	// Only what the person writes to themselves is answered: not what others write, and not what the person writes to others
+	// Only what the user writes to themselves is answered: not what others write, and not what the user writes to others
 	d.arrived(&events.Message{Info: info(ada, ada, "M1", false), Message: &waE2E.Message{Conversation: proto.String("from someone else")}})
 	d.arrived(&events.Message{Info: info(ada, account, "M2", true), Message: &waE2E.Message{Conversation: proto.String("to someone else")}})
 	d.arrived(&events.Message{Info: info(account, account, "M3", true), Message: &waE2E.Message{Conversation: proto.String("note to self")}})

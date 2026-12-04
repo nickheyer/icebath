@@ -91,9 +91,9 @@ func keysCommand(kit *tui.Kit, settings configv1connect.ConfigServiceClient, arg
 				if err != nil {
 					return kit.WM.Toast("Could not read your shortcuts: "+strings.TrimSuffix(tui.Reason(err), ".")+".", wm.Error, wm.DefaultToastTTL)
 				}
-				// As the app starts: every saved action lets go of its default keys first, so two that trade keys both take them; a saved key of
-				// an action no screen has now waits for the screen that brings it; one the keys refuse leaves its action on its default keys,
-				// and the rest are read all the same
+				// As the app starts: every saved action lets go of its default keys first, so two that trade keys both take them. A saved
+				// key of an action no screen has now waits for the screen that brings it. One the keys refuse leaves its action on its
+				// default keys, and the rest are read all the same
 				bound.ResetAll()
 				ids := slices.Sorted(maps.Keys(saved))
 				for _, id := range ids {
@@ -126,7 +126,7 @@ func keysCommand(kit *tui.Kit, settings configv1connect.ConfigServiceClient, arg
 	return kit.Open(generalScreen, strings.TrimSpace(atKeys+" "+argument))
 }
 
-// Why a key can't be used, as a person reads it
+// Why a key can't be used, as a user reads it
 func refusal(err error) string {
 	return strings.TrimPrefix(err.Error(), "keys: ")
 }
@@ -197,9 +197,9 @@ func (b *bindings) push(target string) tea.Cmd {
 	return cmd
 }
 
-// Cells of every shortcut, made again only once the keys, the words of the app or the style changed, else the very cells made before, which
-// the list takes as rows that did not change. The actions are listed again then too, so those a screen added or took away meanwhile come
-// and go
+// Cells of every shortcut, made again only once the keys, the words of the app or the style changed, otherwise the very cells made before,
+// which the list takes as rows that did not change. The actions are listed again then too, so those a screen added or took away meanwhile
+// come and go
 func (b *bindings) table() [][]string {
 	bound, t := b.kit.Env.Keys, b.kit.Env.Theme
 	if m := &b.made; m.ok && m.keys == bound.Version() && m.words == lang.Version() && m.look == t.ID() {
@@ -216,9 +216,7 @@ func (b *bindings) table() [][]string {
 	b.cells, b.groups, b.words = make([][]string, len(b.rows)), make([]string, len(b.rows)), make([]string, len(b.rows))
 	for i, action := range b.rows {
 		chords := bound.Sequences(action.ID)
-		if chords == "" {
-			chords = render.Dim("No key", t)
-		} else if !bound.AtDefault(action.ID) {
+		if chords != "" && !bound.AtDefault(action.ID) {
 			chords = render.Cool(chords, t)
 		}
 		b.cells[i] = []string{b.title(action), chords, render.Dim(action.DocText(), t)}

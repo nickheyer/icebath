@@ -177,7 +177,7 @@ func secretName(key string) bool {
 }
 
 // Whether the value kept under the key of the settings is a credential: a setting marked secret, or for a key no setting is registered for
-// one named like a credential; an empty value or a reference to a variable never is
+// one named like a credential. An empty value or a reference to a variable never is
 func credential(cfg *config.Config, key string, value *yaml.Node) bool {
 	// An alias is what it stands for
 	if value.Kind == yaml.AliasNode && value.Alias != nil {
@@ -348,11 +348,11 @@ func clearTarget(target string) error {
 
 // Refusal of an archive member that would land or lead outside the folder it unpacks into
 func escapes(name string) error {
-	return &ValueError{fmt.Sprintf("The archive holds %s, a link that leads outside the archive, so nothing was imported.", name)}
+	return &ValueError{fmt.Sprintf("The archive contains %s, a link that points outside the archive, so nothing was imported.", name)}
 }
 
 // Unpacks a profile archive into the folder: files, folders and links that stay inside it, every link checked again once all are in, and no
-// more content than the folder's volume has room for; the top folders it holds
+// more content than the folder's volume has room for. The top folders it holds
 func unpack(data []byte, dest string) (map[string]bool, error) {
 	zr, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
@@ -577,8 +577,8 @@ func (p *Profiles) Import(data []byte, name string) (string, error) {
 	return dir, nil
 }
 
-// Saves a profile's archive where asked, always as a .tar.gz, else under the file name its export gave it in the folder exports go to of
-// icebath's folder on this machine: where it went
+// Saves a profile's archive where asked, always as a .tar.gz, otherwise under the file name its export gave it in the folder exports go to
+// of icebath's folder on this machine: where it went
 func SaveArchive(data []byte, file, output string) (string, error) {
 	if output == "" {
 		root, _, err := Home()
@@ -614,12 +614,12 @@ func inCheckout(dir string) bool {
 }
 
 // Where an export goes when no output is named, under the file name the export gave it: the profile-exports folder of icebath's folder,
-// else of the user's home or the temporary folder when that lies in a git checkout, refused when every one does, or the folder is a link
-// or another user's
+// otherwise of the user's home or the temporary folder when that lies in a git checkout, refused when every one does, or the folder is a
+// link or another user's
 func ExportPath(root, file string) (string, error) {
 	// The name is the server's to give and never a path
 	if file = filepath.Base(file); file == "." || file == string(filepath.Separator) {
-		return "", &ValueError{"The export gave its archive no file name. Name the file yourself."}
+		return "", &ValueError{"The export has no archive file name. Give a file name."}
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -635,18 +635,18 @@ func ExportPath(root, file string) (string, error) {
 	}
 	if dir == "" {
 		return "", &ValueError{"Every folder icebath would export to is inside a git repository, where the archive could be committed by mistake. " +
-			"Name a file outside the repository yourself, such as ~/profile.tar.gz."}
+			"Give a file outside the repository, such as ~/profile.tar.gz."}
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
-		return "", &ValueError{fmt.Sprintf("The export folder %s is a link, and icebath does not write an archive through a link. Name the file "+
-			"yourself.", dir)}
+		return "", &ValueError{fmt.Sprintf("The export folder %s is a link, and icebath does not write an archive through a link. Give a file "+
+			"path.", dir)}
 	}
 	if owner, ok := OwnerOf(dir); ok && owner != os.Getuid() {
-		return "", &ValueError{fmt.Sprintf("The export folder %s belongs to another user, so icebath does not write an archive there. Name the "+
-			"file yourself.", dir)}
+		return "", &ValueError{fmt.Sprintf("The export folder %s belongs to another user, so icebath does not write an archive there. Give a "+
+			"file path.", dir)}
 	}
 	return filepath.Join(dir, file), nil
 }

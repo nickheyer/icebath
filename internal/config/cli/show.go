@@ -79,7 +79,7 @@ func showConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient,
 		c.Say(title, cli.Cyan, cli.Bold)
 	}
 	c.Blank()
-	c.Say("Settings of the profile "+listed.GetProfile(), cli.Bold)
+	c.Say("Settings for profile "+listed.GetProfile(), cli.Bold)
 	if keys, env := files.GetManagedKeys(), files.GetManagedEnv(); len(keys) > 0 || len(env) > 0 {
 		c.Blank()
 		c.Say("⚠ Your administrator sets some of these in "+files.GetManagedDir()+". They can't be changed here.", cli.Yellow)

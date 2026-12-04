@@ -18,8 +18,8 @@ func Register(registry *backup.Registry, store *room.Store) {
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "rooms", Shared: true, Kind: backup.State, Database: true, Title: "Rooms"},
-		{Path: "rooms/files", Shared: true, Title: "Files of rooms"},
-		{Path: "rooms/guests", Shared: true, Title: "Files of rooms"},
+		{Path: "rooms/files", Shared: true, Title: "Room files"},
+		{Path: "rooms/guests", Shared: true, Title: "Room guest files"},
 	}
 }
 

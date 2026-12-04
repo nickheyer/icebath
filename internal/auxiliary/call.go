@@ -99,7 +99,7 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 			maps.Copy(call.Extra, provider.TierFields(model, next.route.Spec, next.route.BaseURL, tier))
 		}
 	}
-	// A task with no effort of its own thinks as the profile has its model think: the effort of that model by name, else the profile's
+	// A task with no effort of its own thinks as the profile has its model think: the effort of that model by name, otherwise the profile's
 	if call.Reasoning.Effort == "" && request.Reasoning == nil && !hasReasoning(call.Extra) {
 		if effort, ok := c.Providers.EffortOf(c.Config, model); ok {
 			call.Reasoning.Effort = effort
@@ -159,7 +159,7 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 		errors.As(err, &failure)
 		text := strings.ToLower(err.Error())
 		var late *timeout
-		// A refusal the kind keeps a schedule of its own for, such as an overload it reports, is retried as the kind says, else a rate
+		// A refusal the kind keeps a schedule of its own for, such as an overload it reports, is retried as the kind says, otherwise a rate
 		// limit is waited out once and briefly
 		var retry provider.Retry
 		if failure != nil {
@@ -220,7 +220,7 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 	}
 }
 
-// Text of a reply: the answer without blocks of thinking, else the reasoning when that is all the model sent
+// Text of a reply: the answer without blocks of thinking, otherwise the reasoning when that is all the model sent
 func answer(task Task, response *provider.Response) (string, error) {
 	message := response.Message
 	if strings.TrimSpace(message.GetText()) == shim && len(message.GetToolCalls()) == 0 {

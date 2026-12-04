@@ -22,18 +22,18 @@ import (
 // A tool or runtime a feature needs, and how the archives of its pin become a working store entry
 type Package struct {
 	Name string
-	// What it does, as a person reads it, and the feature that needs it, the heading it is listed under; every package but an internal one
+	// What it does, as a user reads it, and the feature that needs it, the heading it is listed under. Every package but an internal one
 	// says both
 	About, Feature string
 	// Ecosystem OSV tracks the releases of the program in, such as PyPI or crates.io, and its name there, the program's own name when
-	// empty, which the security audit asks about the version installed; none for a program OSV does not track
+	// empty, which the security audit asks about the version installed. None for a program OSV does not track
 	Ecosystem, Project string
 	// Packages installed before it, on every target and on some only
 	Deps       []string
 	TargetDeps map[string][]string
 	// Installed only when asked for by name or by a feature that needs it
 	Optional bool
-	// Installed with the required ones though optional, unless the person removed it
+	// Installed with the required ones though optional, unless the user removed it
 	Default bool
 	// Tooling of icebath itself: never listed among the programs nor put on the user's PATH
 	Internal bool
@@ -63,7 +63,7 @@ type Package struct {
 	Digest func(cfg *config.Config, version, url string) (string, error)
 	// Store entry of a version, name-version-target when nil
 	Entry func(version, target string) string
-	// Binary relative to the entry, by exact target, else by "win32" or "posix"
+	// Binary relative to the entry, by exact target, otherwise by "win32" or "posix"
 	Binary map[string]string
 	// Finds the binary when its place in the entry isn't fixed, in place of Binary
 	Locate func(entry, target string) string
@@ -83,7 +83,7 @@ type Package struct {
 	Unpack func(b *Build, archive string) error
 	// Readies the staged tree once every archive is in, hoisting a lone top folder when nil
 	Stage func(b *Build) error
-	// Why an entry does not work on the target, empty when it does; standard runs the usual checks
+	// Why an entry does not work on the target, empty when it does. Standard runs the usual checks
 	Verify func(entry, target string, standard func() string) string
 	// Fixes what made a fresh entry fail its checks, returning the checks' new verdict and a remedy for what it could not fix
 	Repair func(ctx context.Context, h *Packages, r Reporter, entry, target, reason string) (string, string)
@@ -264,12 +264,12 @@ func Pins(data []byte) map[string]Pin {
 		Packages map[string]Pin `json:"packages"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
-		panic("packages: embedded pins do not read: " + err.Error())
+		panic("packages: embedded pins are invalid: " + err.Error())
 	}
 	return doc.Packages
 }
 
-// Failure of a package, why it failed and what the person can do about it
+// Failure of a package, why it failed and what the user can do about it
 type InstallError struct {
 	Package string
 	Cause   string
@@ -308,7 +308,7 @@ func sentenceAbout(text, name string) string {
 
 func (e *InstallError) Unwrap() error { return e.Err }
 
-// What a person can do about a failure that says nothing more
+// What a user can do about a failure that says nothing more
 const usualRemedy = "Try again, or choose Check in /programs to see what is wrong."
 
 // Install failure with the usual remedy when none is given
@@ -400,7 +400,7 @@ func presence(bin, entry, target string, emulated []string) string {
 		if err != nil {
 			rel = bin
 		}
-		return fmt.Sprintf("%s is missing from %s, which holds %s", filepath.ToSlash(rel), entry, listing(entry, 12))
+		return fmt.Sprintf("%s is missing from %s, which contains %s", filepath.ToSlash(rel), entry, listing(entry, 12))
 	}
 	if match, known := archMatches(bin, target); known && !match && !slices.Contains(emulated, target) {
 		return fmt.Sprintf("%s is not a program for %s", filepath.Base(bin), target)

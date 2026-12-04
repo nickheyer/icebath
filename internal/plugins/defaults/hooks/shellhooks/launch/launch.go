@@ -1,5 +1,5 @@
-// Consent to the shell hooks a launch runs with: --accept-hooks allows every hook of the profile, else each hook not allowed yet is asked
-// about at the terminal before the app starts
+// Consent to the shell hooks a launch runs with: --accept-hooks allows every hook of the profile, otherwise each hook not allowed yet is
+// asked about at the terminal before the app starts
 package launch
 
 import (
@@ -28,7 +28,7 @@ func (flags) Flags() []launch.Flag {
 	return []launch.Flag{{Names: []string{"--accept-hooks"}, Help: "Allow new shell hooks without asking, for runs with no terminal to ask in"}}
 }
 
-// Takes consent for the profile's hooks, then runs the app; a launch that leaves the profile's config out has no hooks to consent to
+// Takes consent for the profile's hooks, then runs the app. A launch that leaves the profile's config out has no hooks to consent to
 func (flags) Around(ctx context.Context, conn *connect.Client, given launch.Given, run launch.Run) error {
 	bare := given.Has("--safe-mode") || given.Has("--ignore-user-config") || config.Yes(os.Getenv("ICEBATH_SAFE_MODE")) ||
 		config.Yes(os.Getenv("ICEBATH_IGNORE_USER_CONFIG"))
@@ -40,7 +40,7 @@ func (flags) Around(ctx context.Context, conn *connect.Client, given launch.Give
 	return run(ctx)
 }
 
-// Allows every hook when the launch or the profile accepts them all, else asks at the terminal about each hook not allowed yet
+// Allows every hook when the launch or the profile accepts them all, otherwise asks at the terminal about each hook not allowed yet
 func consent(ctx context.Context, service hooksv1connect.HooksServiceClient, accept bool) error {
 	listing, err := service.List(ctx, &hooksv1.ListRequest{})
 	if err != nil {

@@ -27,8 +27,8 @@ type ListSpec struct {
 	Columns []render.Column
 	// Rows of the table. Returning the very slice returned before says nothing changed: not its rows nor what Group, Detail and Words say
 	// of them, so the list keeps what it sifted, measured and painted without looking at a cell, which a long list does to stay quick. A
-	// spec that changes rows returns them in another slice and never changes a row it returned in place; rows read anew with the same cells
-	// keep what was measured and painted of them
+	// spec that changes rows returns them in another slice and never changes a row it returned in place. Rows read again with the same
+	// cells keep what was measured and painted of them
 	Rows    func() [][]string
 	Detail  func(i int) []string
 	Actions map[string]func(l *List, i int) tea.Cmd
@@ -64,7 +64,7 @@ type ListSpec struct {
 	Group func(i int) string
 	// Words the filter reads for row i besides its cells, such as a description the row does not show
 	Words func(i int) string
-	// Columns as they are now, for a list whose columns change with what it shows, such as while it is searched; Columns when nil
+	// Columns as they are now, for a list whose columns change with what it shows, such as while it is searched. Columns when nil
 	Layout func() []render.Column
 }
 
@@ -111,7 +111,7 @@ type List struct {
 	// Cells of the columns in view of every row as last cut from the full rows, and the columns in view they were cut for
 	cells    [][]string
 	cellsFor uint64
-	// The next read of the rows only cuts the rows already read anew, for columns that came into view or left it
+	// The next read of the rows only cuts the rows already read again, for columns that came into view or left it
 	recut bool
 	// Columns kept at the width they were last fitted for
 	kept   []int
@@ -259,7 +259,7 @@ func (l *List) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 }
 
 // Counts the message before the list takes it: one the list answers draws it again, and any but its own cursor or scroll moving may have
-// changed what every card shows, which they read anew the next time they are drawn
+// changed what every card shows, which they read again the next time they are drawn
 func (l *List) count(msg tea.Msg) {
 	switch msg.(type) {
 	case wm.FocusMsg, wm.ActionMsg, tea.KeyPressMsg, tea.PasteMsg, tea.ClipboardMsg, tea.MouseClickMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg,
@@ -305,7 +305,7 @@ func (l *List) update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return l, cmd
 }
 
-// Action enter runs in a list to pick from: the first button shown for the row under the cursor, the one lit, else the primary action
+// Action enter runs in a list to pick from: the first button shown for the row under the cursor, the one lit, otherwise the primary action
 func (l *List) entered() string {
 	if l.hints != nil {
 		if hints := l.hints(l.lister, l.index()); len(hints) > 0 {
@@ -342,8 +342,8 @@ func (l *List) Answers(id string) bool {
 	return has && (l.free[id] || l.index() >= 0)
 }
 
-// Puts the cursor on the shown row whose first cell of words is the query, else starts with it, else has a word starting with it. A
-// cell that holds only a mark, such as the one before the choice in use, is no cell of words
+// Puts the cursor on the shown row whose first cell of words is the query, otherwise starts with it, otherwise has a word starting with it.
+// A cell that holds only a mark, such as the one before the choice in use, is no cell of words
 func (l *List) selectBest(q string) {
 	// The first cell of words of a row is read once for each version of the rows, so a key typed into a long list reads none of them again
 	if l.firstsOf != l.data.ver || len(l.firsts) != len(l.data.rows) {
@@ -402,7 +402,7 @@ func (l *List) View(w, h int) string {
 		}
 	}
 	// The rows are read before the columns are fitted to them, and the rows of the columns that fit are cut from those. The columns fit
-	// the width the table takes, short of the scrollbar while the rows run past the room; should the scrollbar come or go as the list is
+	// the width the table takes, short of the scrollbar while the rows run past the room. Should the scrollbar come or go as the list is
 	// drawn, the columns are fitted again to the width left and the list drawn again
 	l.fresh()
 	var view string
@@ -432,8 +432,8 @@ func (l *List) View(w, h int) string {
 	return view
 }
 
-// Columns of the spec to show at width w: all of them while each keeps a readable width, else fewer. A column of sentences goes first,
-// the last such column before the others, once the width cannot hold every cell of it whole; then the columns that yield, in their order.
+// Columns of the spec to show at width w: all of them while each keeps a readable width, otherwise fewer. A column of sentences goes first,
+// the last such column before the others, once the width cannot hold every cell of it whole. Then the columns that yield, in their order.
 // The cells are those measured when the rows were read, and the columns are fitted again only for another width, other cells or other
 // columns
 func (l *List) fit(w int) []int {
@@ -500,7 +500,7 @@ func (l *List) Shows(c int) bool {
 	return len(l.keep) == 0 || slices.Contains(l.keep, c)
 }
 
-// Cells of the columns in view for every row of the spec: the rows read anew, or those already read when only the columns in view changed,
+// Cells of the columns in view for every row of the spec: the rows read again, or those already read when only the columns in view changed,
 // cut again only when either changed, so rows the spec says did not change come back as the very rows cut before
 func (l *List) shownRows() [][]string {
 	drift := rowsSame
@@ -546,7 +546,7 @@ func (l *List) Query() string { return l.bar.Query() }
 // Rows the filter shows as indexes into the rows, every row while nothing is searched
 func (l *List) Found() []int { return slices.Clone(l.shown) }
 
-// Names the list anew, as its hub then names it in its trail, once what it shows was renamed
+// Names the list again, as its hub then names it in its trail, once what it shows was renamed
 func (l *List) Retitle(title string) { l.title = title }
 
 // Recomputes the rows now

@@ -97,7 +97,7 @@ func (r *retried) Stream(ctx context.Context, request *provider.Request, fn prov
 	}
 	retries := cfg.GetInt(transportconfig.StreamRetries)
 	giveup := cfg.GetInt(transportconfig.StaleGiveup)
-	// Stalls count for a session on one route, a fallback or another model starting afresh; requests of no session aren't counted
+	// Stalls count for a session on one route, a fallback or another model starting again. Requests of no session aren't counted
 	route := r.client.Route()
 	session := ""
 	if request.SessionID != "" {
@@ -126,7 +126,7 @@ func (r *retried) Stream(ctx context.Context, request *provider.Request, fn prov
 		if _, stalled := errors.AsType[*StallError](err); stalled && session != "" {
 			r.stalls.bump(session)
 		} else if waited, ok := errors.AsType[*WaitedError](err); ok && waited.Waited > 0 && session != "" {
-			log.Warn().Msgf("Interrupted provider wait counted as stale; consecutive stale attempts=%d.", r.stalls.bump(session))
+			log.Warn().Msgf("Interrupted provider wait counted as stale, consecutive stale attempts=%d.", r.stalls.bump(session))
 		}
 		if ctx.Err() != nil {
 			return nil, err
@@ -166,7 +166,7 @@ func (r *retried) dropped(fn provider.StreamFunc, err error, attempt, attempts i
 	name := route.Provider
 	name = cmp.Or(name, "provider")
 	reason := dropReason(err)
-	log.Warn().Bool("mid_tool_call", tool).Msgf("Stream %s on attempt %d/%d — retrying. provider=%s base_url=%s error=%s", kind, attempt,
+	log.Warn().Bool("mid_tool_call", tool).Msgf("Stream %s on attempt %d/%d, retrying. provider=%s base_url=%s error=%s", kind, attempt,
 		attempts, name, route.Shown(), strs.Head(err.Error(), 240))
 	Say(fn, provider.EventStatus, fmt.Sprintf("The reply from %s dropped after %s: %s. Connecting again, try %d of %d.", name,
 		strs.Span(max(after.Round(100*time.Millisecond), 100*time.Millisecond)), reason, attempt, attempts))

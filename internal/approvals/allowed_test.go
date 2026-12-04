@@ -17,7 +17,7 @@ import (
 )
 
 // Approvals of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes only what it
-// writes; the approvals, the settings and the path of the file
+// writes. The approvals, the settings and the path of the file
 func approving(t *testing.T, text string) (*Approvals, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -73,7 +73,7 @@ func captured(t *testing.T) *bytes.Buffer {
 	return &out
 }
 
-// An allowlist with a pattern, a command that refers to a variable under a comment of its own, and a command; blocked commands with one
+// An allowlist with a pattern, a command that refers to a variable under a comment of its own, and a command. Blocked commands with one
 // that refers to a variable
 const allowlist = "approvals:\n  # what runs without asking\n  allowlist:\n    - npm run *\n    # the build\n    - make ${BUILD_TARGET}\n" +
 	"    - git status\n  deny:\n    - git push ${PROTECTED_REMOTE} *\n"

@@ -4,7 +4,7 @@ package config
 const (
 	Key = "msgraph"
 	// The app registration Graph is reached with: its organisation, client id and secret, the address it signs in at, the scope its token
-	// asks for and the address of Graph; each empty one taken from the sign-in a chat app of the organisation keeps
+	// asks for and the address of Graph. Each empty one taken from the sign-in a chat app of the organisation keeps
 	TenantID     = Key + ".tenant_id"
 	ClientID     = Key + ".client_id"
 	ClientSecret = Key + ".client_secret"

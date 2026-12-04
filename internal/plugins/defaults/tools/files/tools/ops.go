@@ -79,11 +79,11 @@ type ops struct {
 	track *track
 	// First failure of the environment, which ends the call
 	err error
-	// What the call would change, gathered while it runs with nothing written; nil while it runs for real
+	// What the call would change, gathered while it runs with nothing written. nil while it runs for real
 	trial *trial
 }
 
-// Runs a command in the folder, the call's folder when empty; the first failure of the environment ends every later one
+// Runs a command in the folder, the call's folder when empty. The first failure of the environment ends every later one
 func (o *ops) exec(command, cwd string, timeout time.Duration) run {
 	return o.execStdin(command, cwd, timeout, nil)
 }
@@ -278,7 +278,7 @@ func integer(s string) (int, bool) {
 
 var base64Text = regexp.MustCompile(`^[A-Za-z0-9+/]+={0,2}$`)
 
-// Bytes of base64 a command printed, whitespace joined; false when it is not clean base64
+// Bytes of base64 a command printed, whitespace joined. false when it is not clean base64
 func unbase64(text string) ([]byte, bool) {
 	encoded := strings.Join(fields(clean(text)), "")
 	if encoded == "" {
@@ -291,7 +291,7 @@ func unbase64(text string) ([]byte, bool) {
 	return data, err == nil
 }
 
-// Segments of the body's output and of each further command between sentinel lines, the body's exit status, and the reply; fenced is
+// Segments of the body's output and of each further command between sentinel lines, the body's exit status, and the reply. Fenced is
 // false when the reply did not come back in its segments
 func (o *ops) fenced(body string, more ...string) (segments []string, status int, statusOK bool, reply run, fenced bool) {
 	mark := sentinel("__ICEBATH_RB_")
@@ -332,7 +332,7 @@ func (o *ops) sample(path string, n int) ([]byte, bool) {
 	return unbase64(segments[0])
 }
 
-// Exact bytes of a file: directly on this machine, else base64 through the environment checked against wc, od where base64 is missing;
+// Exact bytes of a file: directly on this machine, otherwise base64 through the environment checked against wc, od where base64 is missing;
 // the failure as a run when there are none
 func (o *ops) exactBytes(path string) ([]byte, *run) {
 	if o.native {
@@ -380,7 +380,7 @@ func (o *ops) exactBytesOd(path string) ([]byte, *run) {
 	return data, nil
 }
 
-// What the environment said of a read that failed, else its exit status
+// What the environment said of a read that failed, otherwise its exit status
 func readFailure(path, payload string, status int) *run {
 	message := strings.TrimSpace(clean(payload))
 	if message == "" {
@@ -417,8 +417,8 @@ func (o *ops) probe(path string) (int64, string) {
 		}
 	}
 	arg := o.path(path)
-	result := o.exec("if [ -f "+arg+" ]; then wc -c < "+arg+" 2>/dev/null; elif [ -e "+arg+" ] || [ -L "+arg+" ]; then echo "+notRegularMark+
-		"; else echo "+missingMark+"; fi", "", 0)
+	result := o.exec("if [ -f "+arg+" ];then wc -c < "+arg+" 2>/dev/null;elif [ -e "+arg+" ] || [ -L "+arg+" ];then echo "+notRegularMark+
+		";else echo "+missingMark+";fi", "", 0)
 	out := strings.TrimSpace(clean(result.output))
 	switch {
 	case out == missingMark:

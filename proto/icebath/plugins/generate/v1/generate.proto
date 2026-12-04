@@ -9,7 +9,7 @@ service GenerateService {
   rpc List(ListRequest) returns (ListResponse);
   // Models of one service, read live where the service lists its own
   rpc Models(ModelsRequest) returns (ModelsResponse);
-  // Uses a service for a kind, the model it has kept as it was; the first service that is ready for none
+  // Uses a service for a kind, the model it has kept as it was. The first service that is ready for none
   rpc Choose(ChooseRequest) returns (ChooseResponse);
   // Turns the making of videos on or off
   rpc Videos(VideosRequest) returns (ChooseResponse);
@@ -51,10 +51,10 @@ message Service {
   string section = 7;
   // Setting of its own model for the kind
   string model_setting = 8;
-  // Setting of the API key of its own and where to get one; empty for a service that uses an account at a provider
+  // Setting of the API key of its own and where to get one. Empty for a service that uses an account at a provider
   string key = 9;
   string link = 10;
-  // Provider of the profile whose account it uses and its name, empty while the profile has none; the kind of provider a person adds
+  // Provider of the profile whose account it uses and its name, empty while the profile has none. The kind of provider a user adds
   // otherwise
   string provider = 11;
   string provider_title = 12;
@@ -77,7 +77,7 @@ message ListResponse {
   string chosen = 2;
   // Whether the agent makes things of the kind: images always, videos while Make videos is on
   bool on = 3;
-  // What keeps the agent from making them, a sentence; empty when nothing does
+  // What keeps the agent from making them, a sentence. Empty when nothing does
   string hindrance = 4;
   // Title of the service that makes them now, empty while none does
   string serving = 5;

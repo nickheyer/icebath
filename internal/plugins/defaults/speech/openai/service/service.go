@@ -80,7 +80,7 @@ func Register(registry *speech.Registry) {
 	})
 }
 
-// Key and address of OpenAI speech: the voice key of the keys file, then the OpenAI key or account; the refusal saying where a key goes
+// Key and address of OpenAI speech: the voice key of the keys file, then the OpenAI key or account. The refusal saying where a key goes
 // when none is set
 func speakRoute(job *speech.Job) (string, string, error) {
 	if key := job.OpenAIKey(); key != "" {
@@ -199,8 +199,8 @@ func private(address string) bool {
 }
 
 // Key and address of OpenAI transcription: the voice key of the keys file with the configured endpoint, the key of OpenAI's speech that it
-// is; a private endpoint with no key; else the OpenAI key or account, which goes to the configured endpoint only when STT_OPENAI_BASE_URL
-// set it, else to OpenAI
+// is. A private endpoint with no key. Otherwise the OpenAI key or account, which goes to the configured endpoint only when
+// STT_OPENAI_BASE_URL set it, otherwise to OpenAI
 func listenRoute(job *speech.Job) (string, string, error) {
 	base := job.Text(config.STTBaseURL, "")
 	switch key := job.Getenv(speech.OpenAIAudioKey); {
@@ -221,7 +221,7 @@ func listenRoute(job *speech.Job) (string, string, error) {
 }
 
 // Transcription client of an OpenAI compatible service, such as Groq and DeepInfra beside OpenAI itself, tried and bounded as the OpenAI
-// recognition settings say, through the proxy and authorities of the job's profile; an error in words for a header of OpenAI's own host
+// recognition settings say, through the proxy and authorities of the job's profile. An error in words for a header of OpenAI's own host
 // that can't be sent, which no request goes without
 func Client(job *speech.Job, key, base string) (speech.OpenAI, error) {
 	headers, err := attributed(job, base)
@@ -233,9 +233,9 @@ func Client(job *speech.Job, key, base string) (speech.OpenAI, error) {
 		Headers: headers}, nil
 }
 
-// Headers of speech requests to OpenAI's own host: the organization and project of the OpenAI provider's settings, else of OPENAI_ORG_ID
-// and OPENAI_PROJECT_ID, with the provider's own Headers; none for another service, which never hears of them. An error in words for a
-// value that can't be sent, as the provider's own routes are refused with it
+// Headers of speech requests to OpenAI's own host: the organization and project of the OpenAI provider's settings, otherwise of
+// OPENAI_ORG_ID and OPENAI_PROJECT_ID, with the provider's own Headers. None for another service, which never hears of them. An error in
+// words for a value that can't be sent, as the provider's own routes are refused with it
 func attributed(job *speech.Job, base string) (map[string]string, error) {
 	if !provider.BaseHostMatches(strs.Filled(base, speech.OpenAIBase), openaiapiconfig.Host) {
 		return nil, nil

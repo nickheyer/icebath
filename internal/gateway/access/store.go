@@ -41,7 +41,7 @@ const (
 	threadsLife = 90 * 24 * time.Hour
 )
 
-// Someone the person let in or shut out on one chat app
+// Someone the user let in or shut out on one chat app
 type Person struct {
 	// App they are on, by its name
 	Platform string `json:"-"`
@@ -62,7 +62,7 @@ type Asking struct {
 	Salt     string `json:"salt"`
 	User     string `json:"user"`
 	Name     string `json:"name,omitempty"`
-	// Other things the app knew the sender by, kept with the person once approved
+	// Other things the app knew the sender by, kept with the user once approved
 	Aliases []string `json:"aliases,omitempty"`
 	// Chat the code was given in
 	Chat string    `json:"chat,omitempty"`
@@ -109,7 +109,7 @@ type read struct {
 }
 
 // What one profile keeps of who may write to its chat apps, in the folder of the profile. Every change is made under the lock file of the
-// folder and lands as a whole file, so any number of icebaths share it; a read takes the files as they stand and reads one again only
+// folder and lands as a whole file, so any number of icebaths share it. A read takes the files as they stand and reads one again only
 // once it changed
 type store struct {
 	dir   string
@@ -192,7 +192,7 @@ func written(held any) []byte {
 }
 
 // Takes the lock every change of the folder is made under, waiting a while for another icebath that holds it. The folder is made when
-// missing, for the person alone
+// missing, for the user alone
 func (s *store) lock(ctx context.Context) (release func(), err error) {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return nil, err

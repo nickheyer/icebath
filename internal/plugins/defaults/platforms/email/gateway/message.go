@@ -35,7 +35,7 @@ type letter struct {
 	// What it is about, its own id, the ids of the mails it answers and the one it answers directly
 	subject, id, references, answers string
 	date                             time.Time
-	// Its text, plain where the mail has such a part, else what its HTML says
+	// Its text, plain where the mail has such a part, otherwise what its HTML says
 	text string
 	// Files it carries, each with its bytes
 	files []attached
@@ -311,16 +311,16 @@ func confirmed(results []string, sender, server string) (bool, string) {
 	case domain == "":
 		return false, "the sender's address has no domain"
 	case len(results) == 0:
-		return false, "no server said what it found of the sender"
+		return false, "it has no authentication results for the sender"
 	case server == "":
 		return false, "no mail server is named whose findings are trusted"
 	}
 	parts, ok := clauses(strings.Join(strings.Fields(results[0]), " "))
 	if !ok {
-		return false, "the findings of the server are not written right"
+		return false, "the server's authentication results are malformed"
 	}
 	if named := strings.Fields(parts[0]); len(named) == 0 || strings.ToLower(named[0]) != server {
-		return false, "the topmost findings are of another server than the one named"
+		return false, "the first authentication results come from a different server"
 	}
 	found := map[string][]finding{}
 	for _, part := range parts[1:] {
@@ -366,7 +366,7 @@ func confirmed(results []string, sender, server string) (bool, string) {
 	return false, "the server did not confirm the sender: " + strs.Head(results[0], 120)
 }
 
-// The parts of a line of findings, split at the semicolons outside quotes and comments, each comment become a space; false for a line
+// The parts of a line of findings, split at the semicolons outside quotes and comments, each comment become a space. false for a line
 // whose quotes or comments do not close
 func clauses(text string) ([]string, bool) {
 	runes := []rune(text)

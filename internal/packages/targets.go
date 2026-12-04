@@ -65,7 +65,7 @@ func detect() string {
 	switch {
 	case nativeArm64():
 		arch = "arm64"
-	// 32 bit userlands, such as Termux on an armv7 or i686 Android, whose programs no 64 bit pin serves; a 32 bit build on 64 bit Windows
+	// 32 bit userlands, such as Termux on an armv7 or i686 Android, whose programs no 64 bit pin serves. A 32 bit build on 64 bit Windows
 	// runs the x64 programs beside it
 	case runtime.GOARCH == "arm":
 		arch = "arm"

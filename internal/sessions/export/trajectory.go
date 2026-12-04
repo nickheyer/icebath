@@ -130,8 +130,8 @@ func turn(from string, value any) *jsonx.Object {
 }
 
 // The session as the ShareGPT turns training sets read: the function calling prompt with the tools, then a human turn for each message of
-// the person, a gpt turn for each of the agent with its reasoning in think tags and its calls in tool_call tags, and one tool turn holding
-// the results of the calls that follow each, in tool_response tags. The person's pictures stand as [screenshot]
+// the user, a gpt turn for each of the agent with its reasoning in think tags and its calls in tool_call tags, and one tool turn holding
+// the results of the calls that follow each, in tool_response tags. The user's pictures stand as [screenshot]
 func Trajectory(t *sessionsv1.Transcript, definitions []map[string]any) ([]any, error) {
 	out := []any{turn(TurnSystem, strings.Replace(trajectoryPrompt, "{tools}", toolList(definitions), 1))}
 	messages := trajectoryMessages(t)
@@ -163,7 +163,7 @@ func Trajectory(t *sessionsv1.Transcript, definitions []map[string]any) ([]any, 
 	return out, nil
 }
 
-// What a human turn holds: the text the person sent, or with pictures the parts of the message, each picture as [screenshot]
+// What a human turn holds: the text the user sent, or with pictures the parts of the message, each picture as [screenshot]
 func humanValue(m *sessionsv1.Message) any {
 	text := sentText(m)
 	if len(m.GetMedia()) == 0 {
@@ -221,7 +221,7 @@ func callTurn(m *sessionsv1.Message) (string, error) {
 }
 
 // The tool_response blocks of the results that follow the reply from start on, and where the next message after them is. A result
-// names the call it answers by its id, else the call in its place, else the tool it is of
+// names the call it answers by its id, otherwise the call in its place, otherwise the tool it is of
 func toolResponses(m *sessionsv1.Message, messages []*sessionsv1.Message, start int) ([]string, int, error) {
 	calls := m.GetToolCalls()
 	var responses []string

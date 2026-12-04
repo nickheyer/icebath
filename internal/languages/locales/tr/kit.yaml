@@ -105,7 +105,7 @@
 "%s line ⟨plural⟩ %s lines":
   one: "%s satır"
   other: "%s satır"
-"%s message put aside ⟨plural⟩ %s messages put aside":
+"%s stashed message ⟨plural⟩ %s stashed messages":
   one: "%s mesaj kenara kondu"
   other: "%s mesaj kenara kondu"
 "just now": "az önce"
@@ -115,13 +115,13 @@
 "%s day ago ⟨plural⟩ %s days ago":
   one: "%s gün önce"
   other: "%s gün önce"
-"Deleted the message put aside: %s": "Kenara konan mesaj silindi: %s"
-"No message is put aside.": "Kenara konmuş mesaj yok."
-"Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
+"Deleted the stashed message: %s": "Kenara konan mesaj silindi: %s"
+"No stashed messages.": "Kenara konmuş mesaj yok."
+"Deleted %s stashed message. ⟨plural⟩ Deleted %s stashed messages.":
   one: "Kenara konan %s mesaj silindi."
   other: "Kenara konan %s mesaj silindi."
 "%s brings back: %s": "%s geri getirir: %s"
-"%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
+"%[1]s browses %[2]s stashed message ⟨plural⟩ %[1]s browses %[2]s stashed messages":
   one: "%[1]s kenara konan %[2]s mesaj arasında gezinir"
   other: "%[1]s kenara konan %[2]s mesaj arasında gezinir"
 "(images only)": "(yalnızca görseller)"
@@ -163,13 +163,13 @@
 "%s is done.": "%s bitti."
 "Press %s again to quit.": "Çıkmak için %s tuşuna yeniden basın."
 "icebath has been suspended. Run `fg` to bring icebath back.": "icebath askıya alındı. icebath uygulamasını geri getirmek için `fg` çalıştırın."
-"Replies under way wait until then.": "Süren yanıtlar o zamana kadar bekler."
+"Replies in progress wait until then.": "Süren yanıtlar o zamana kadar bekler."
 "Suspending to the shell is not supported on Windows.": "Kabuğa askıya alma Windows'ta desteklenmiyor."
 "%s session ⟨plural⟩ %s sessions":
   one: "%s oturum"
   other: "%s oturum"
 "The desktop clipboard is unavailable.": "Bu terminalden hiçbir masaüstü panosuna ulaşılamıyor."
-"The image is %s; the limit is %s.": "Boyutu %s, bir görsel için sınır olan %s değerinden fazla."
+"The image is %s, and the limit is %s.": "Boyutu %s, bir görsel için sınır olan %s değerinden fazla."
 "Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "PNG, JPEG, GIF, WebP, BMP veya TIFF gibi modelin okuyabileceği bir görsel değil."
 "The image is %s by %s pixels and exceeds the pixel limit.": "%s × %s piksel, bir görselin olabileceğinden fazla."
 "Could not read the image.": "Görsel olarak okunamadı."

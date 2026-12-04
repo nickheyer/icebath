@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// File of the extensions folder naming the default extensions the profile was given once, so one removed or turned off stays the person's
+// File of the extensions folder naming the default extensions the profile was given once, so one removed or turned off stays the user's
 // choice
 const givenFile = ".defaults.json"
 
@@ -133,7 +133,7 @@ func writeGiven(cfg *config.Config, names []string) error {
 	return fsx.Write(filepath.Join(Folder(cfg), givenFile), append(data, '\n'), 0o644)
 }
 
-// Looks after a profile just made, its default extensions installed behind the making so it is not held up by a download; one cloned with
+// Looks after a profile just made, its default extensions installed behind the making so it is not held up by a download. One cloned with
 // every file keeps the extensions it was copied with
 func (h *Extensions) Seed(making profile.Making) ([]string, error) {
 	h.attend(making.Profile)

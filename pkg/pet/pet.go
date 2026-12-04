@@ -17,7 +17,7 @@ const (
 // Time one frame of an animation is shown before the next
 const Frame = 160 * time.Millisecond
 
-// How big a pet is drawn, as a share of the pixels of its sheet: the least, the most and the size it has unless a person sets another
+// How big a pet is drawn, as a share of the pixels of its sheet: the least, the most and the size it has unless a user sets another
 const (
 	MinScale     = 0.1
 	MaxScale     = 3.0
@@ -49,7 +49,7 @@ const (
 )
 
 // Ways a pet of the second layout looks: 0 up, then on clockwise in steps of 22.5 degrees (4 right, 8 down, 12 left), the frames of rows 9
-// and 10 of its sheet in that order; the way its head turns back to, down toward the person, before it faces front; and the frame of Look
+// and 10 of its sheet in that order. The way its head turns back to, down toward the user, before it faces front. And the frame of Look
 // that faces front, the neutral frame in row 0, column 6 of the sheet, which a sheet may leave blank
 const (
 	Directions = 16
@@ -78,7 +78,7 @@ func Turn(from, to int) int {
 // Every state a pet is shown in, in the order a preview goes through them
 var States = []State{Idle, Wave, Run, Failed, Review, Jump, Waiting, Asleep}
 
-// Rows of a sheet of nine rows, the first layout of petdex; the two rows a sheet of eleven adds, its second layout (spriteVersionNumber 2),
+// Rows of a sheet of nine rows, the first layout of petdex. The two rows a sheet of eleven adds, its second layout (spriteVersionNumber 2),
 // which hold the sixteen ways the pet looks, Directions in their order, with the neutral frame facing front in row 0, column 6; and the
 // rows of a sheet of eight, the layout of older pets
 var (
@@ -128,7 +128,7 @@ func Clamp(scale float64) float64 {
 	return max(MinScale, min(MaxScale, scale))
 }
 
-// Columns a pet drawn in text blocks takes: those set when any are, else those the size gives, never fewer than the least
+// Columns a pet drawn in text blocks takes: those set when any are, otherwise those the size gives, never fewer than the least
 func Cols(scale float64, set int) int {
 	if set > 0 {
 		return set

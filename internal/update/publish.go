@@ -30,7 +30,7 @@ type Published struct {
 // Tag of a build of a channel of the archive: a version whose prerelease is the channel's name and the build's place in it
 var channelTag = regexp.MustCompile(`^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-([a-z0-9]+(?:-[a-z0-9]+)*)\.([1-9][0-9]*)$`)
 
-// Channel and place in it a release tag publishes to, vX.Y.Z-<channel>.<sequence>; false for a stable tag, a build of main, whose
+// Channel and place in it a release tag publishes to, vX.Y.Z-<channel>.<sequence>. false for a stable tag, a build of main, whose
 // releases GitHub lists, and any other tag
 func PublishedTo(tag string) (string, int64, bool) {
 	m := channelTag.FindStringSubmatch(tag)
@@ -50,10 +50,10 @@ func PublishedTo(tag string) (string, int64, bool) {
 // which the pipeline signs
 func Publish(dir string, p Published) ([]string, error) {
 	if channel, sequence, ok := PublishedTo(p.Tag); !ok || channel != p.Channel || sequence != p.Sequence {
-		return nil, fmt.Errorf("%s is no tag of the build %d of the channel %s.", p.Tag, p.Sequence, p.Channel)
+		return nil, fmt.Errorf("%s is not the tag for build %d on the channel %s.", p.Tag, p.Sequence, p.Channel)
 	}
 	if !commitShape.MatchString(p.Commit) {
-		return nil, fmt.Errorf("%q is no commit of 40 hex digits.", p.Commit)
+		return nil, fmt.Errorf("%q is not a 40-digit hex commit.", p.Commit)
 	}
 	sum := sha256.Sum256([]byte(p.Channel + "/" + strconv.FormatInt(p.Sequence, 10) + "/" + p.Commit))
 	key := "channel-builds/" + hex.EncodeToString(sum[:])[:32] + "/build.json"

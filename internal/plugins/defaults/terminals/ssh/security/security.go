@@ -22,7 +22,7 @@ func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{{Name: "ssh.login", Title: "How commands sign in by SSH", Run: login}}
 }
 
-// Whether the key the commands sign in with is readable by others, who then sign in to that machine as the person, and whether they sign
+// Whether the key the commands sign in with is readable by others, who then sign in to that machine as the user, and whether they sign
 // in as root, so a tricked command takes that whole machine
 func login(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	host := strings.TrimSpace(cfg.GetString(sshconfig.Host))

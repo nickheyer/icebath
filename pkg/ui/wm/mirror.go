@@ -127,7 +127,7 @@ func (m *Model) keeperAt(x, y int) (Box, bool) {
 }
 
 // The cells from start to end in the order a paragraph of a right to left language shows them, appended to out with the column each was
-// composed at; a wide character keeps the cell its width takes after it, and what points a way is mirrored where it reads right to left
+// composed at. A wide character keeps the cell its width takes after it, and what points a way is mirrored where it reads right to left
 func partRightToLeft(line uv.Line, start, end int, out uv.Line, from []int) (uv.Line, []int) {
 	var cells []stretch
 	var runes []rune

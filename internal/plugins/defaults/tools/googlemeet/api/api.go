@@ -13,7 +13,7 @@ import (
 )
 
 // Programs and other icebaths reach the calls of a profile over the HTTP API: they have the bot join a call here, read how it stands and
-// what was said, have it speak and leave, and list the calls kept; another icebath that asked for a call fetches its summary here
+// what was said, have it speak and leave, and list the calls kept. Another icebath that asked for a call fetches its summary here
 func Register(registry *api.Registry, calls *meet.Meet) {
 	registry.Register(served{calls: calls})
 }
@@ -103,7 +103,7 @@ func (s served) transcribing(w http.ResponseWriter, r *http.Request, cfg *config
 	if text := strings.TrimSpace(query.Get("last")); text != "" {
 		n, err := strconv.Atoi(text)
 		if err != nil || n < 0 {
-			return refuse(w, http.StatusBadRequest, "invalid", errors.New("The last of the request is no whole number. Send one, such as last=20."))
+			return refuse(w, http.StatusBadRequest, "invalid", errors.New("The request's last value is not a whole number. Send one, such as last=20."))
 		}
 		last = n
 	}

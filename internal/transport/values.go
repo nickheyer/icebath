@@ -15,7 +15,7 @@ func Text(v any) string {
 	return s
 }
 
-// Copy of JSON shaped data that shares nothing with it; values of other Go types in it come back as JSON decodes them
+// Copy of JSON shaped data that shares nothing with it. Values of other Go types in it come back as JSON decodes them
 func DeepCopy(v any) any {
 	switch t := v.(type) {
 	case nil, string, bool, float64, float32, int, int64, int32, uint, uint64, uint32, json.Number:

@@ -84,7 +84,7 @@ var (
 )
 
 // Text with the blocks of the harnesses named kept without their tags, the blocks of every other known harness dropped and runs of
-// blank lines squeezed to one; as it is when it holds no known block
+// blank lines squeezed to one. As it is when it holds no known block
 func compileBlocks(content string, active ...string) string {
 	keep := map[string]bool{}
 	for _, tag := range active {
@@ -115,7 +115,7 @@ func stripRules(content string) string {
 }
 
 // Text with icebath's tokens filled and the list of available commands written: the commands named, those never suggested left out,
-// else every word of /impeccable
+// otherwise every word of /impeccable
 func placeholders(content string, commands []string) string {
 	prefix := tokens["command_prefix"]
 	var list []string
@@ -455,8 +455,8 @@ func (t *Tree) ImpeccableScripts() string {
 }
 
 // Impeccable's skill built for icebath, by path below its folder: SKILL.md from its source with icebath's blocks kept, the tokens filled,
-// the rule markers gone and its frontmatter written again; its references rendered alike; its agents as roles run inline under
-// reference/degraded; its scripts with their markers set, the Windows ones with CRLF line ends; scriptsPath written for the scripts' folder
+// the rule markers gone and its frontmatter written again. Its references rendered alike. Its agents as roles run inline under
+// reference/degraded. Its scripts with their markers set, the Windows ones with CRLF line ends. scriptsPath written for the scripts' folder
 func renderImpeccable(scriptsPath string) (map[string]file, error) {
 	src, err := File(ImpeccableSkill + "/SKILL.src.md")
 	if err != nil {

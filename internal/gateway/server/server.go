@@ -95,7 +95,7 @@ func (s *service) Reconnect(ctx context.Context, request *gatewayv1.ReconnectReq
 	if err != nil {
 		return nil, err
 	}
-	// What the host refuses is the person's to put right, said as the host words it
+	// What the host refuses is the user's to put right, said as the host words it
 	if err := s.gateway.Reconnect(cfg.Profile(), request.GetApp()); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}

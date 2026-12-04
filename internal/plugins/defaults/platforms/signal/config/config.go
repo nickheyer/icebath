@@ -5,7 +5,7 @@ import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 // Name of the app, which its sessions record as their source
 const Name = "signal"
 
-// Settings each profile has for its Signal account, which a signal-cli of the person's own keeps
+// Settings each profile has for its Signal account, which a signal-cli of the user's own keeps
 const (
 	Key = gatewayconfig.Key + "." + Name
 	// Address signal-cli serves its HTTP API at

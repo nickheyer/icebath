@@ -77,7 +77,7 @@ type client struct {
 func (c *client) Route() provider.Route { return c.route }
 
 // Runs one turn of the subagent on the extension: started with the messages so far, then followed until it ended, what it writes
-// streamed, each step it takes stored as it comes, what the person sends meanwhile handed over and what it asks of the person answered
+// streamed, each step it takes stored as it comes, what the user sends meanwhile handed over and what it asks of the user answered
 // through the session's approvals and questions. A turn the caller stops is stopped on the extension too
 func (c *client) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
 	cfg := request.Config
@@ -222,8 +222,8 @@ func (f *following) step(step *protocolv1.DelegationStep) error {
 		ToolName: tool, Text: step.GetResult(), Failed: step.GetFailed()}})
 }
 
-// Answers what the turn asks of the person through the session: leave for an action, decided by the session's rules and approvals, or
-// answers to questions, which wait for the person; an answer that can't be had says why
+// Answers what the turn asks of the user through the session: leave for an action, decided by the session's rules and approvals, or
+// answers to questions, which wait for the user. An answer that can't be had says why
 func (f *following) answer(ctx context.Context, query *protocolv1.DelegationQuery) *protocolv1.DelegationAnswer {
 	out := &protocolv1.DelegationAnswer{Id: query.GetId()}
 	session := f.request.Session

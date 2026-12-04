@@ -125,7 +125,7 @@ type Coverage struct {
 	Ranges []Range
 }
 
-// Bytes done of every destination and their total, the last coverage being the destination that moved; an error stops the download
+// Bytes done of every destination and their total, the last coverage being the destination that moved. An error stops the download
 type Progress func(done, total int64, coverage []Coverage) error
 
 // One file of a download: where it comes from, where it goes, its pinned digest and the pinned mirrors that serve the same bytes
@@ -156,7 +156,7 @@ func withHeaders(source, request map[string]string) map[string]string {
 // Resumable download of a set of files, ranges of each fetched at once and every file checked before it is published
 type Download struct {
 	Sources []Source
-	// Starts afresh rather than from the partial an earlier run kept
+	// Starts again rather than from the partial an earlier run kept
 	NoResume bool
 	// Ranges at once, eight when zero
 	Connections int
@@ -181,7 +181,7 @@ type remote struct {
 	etag   string
 }
 
-// Fetches every source, the context's end stopping it as paused with its partials kept; the published destinations in source order
+// Fetches every source, the context's end stopping it as paused with its partials kept. The published destinations in source order
 func (d *Download) Run(ctx context.Context, progress Progress) ([]string, error) {
 	conns := cmp.Or(d.Connections, connections)
 	if err := paused(ctx); err != nil {
@@ -341,7 +341,7 @@ func (d *Download) trying(ctx context.Context, s Source, operation func(Source) 
 			}
 			return Source{}, &DownloadError{Kind: Failed, Message: strings.Join(messages, "\n"), Err: de}
 		}
-		log.Debug().Msgf("%s; trying pinned mirror %s", de, urls[i+1])
+		log.Debug().Msgf("%s, trying pinned mirror %s", de, urls[i+1])
 	}
 	return Source{}, downloadError(Failed, "There is no download address for %s.", s.Dest)
 }
@@ -392,7 +392,7 @@ func (d *Download) probe(ctx context.Context, rawURL string, headers map[string]
 			return remote{}, downloadError(RangeChanged, "The server answered a request for part of the file with the wrong number of bytes.")
 		}
 		if resp.StatusCode != 200 {
-			return remote{}, downloadError(Failed, "The server answered the first request of the download with the status %d.", resp.StatusCode)
+			return remote{}, downloadError(Failed, "The server answered the first download request with status %d.", resp.StatusCode)
 		}
 		total, _ := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("Content-Length")), 10, 64)
 		return remote{total: total, etag: etag}, nil
@@ -418,13 +418,13 @@ func strongETag(value string) string {
 func validRange(resp *http.Response, start, end, total int64, haveTotal bool) (int64, error) {
 	m := contentRange.FindStringSubmatch(resp.Header.Get("Content-Range"))
 	if resp.StatusCode != 206 || m == nil {
-		return 0, downloadError(RangeChanged, "The server sent another part of the file than the one asked for.")
+		return 0, downloadError(RangeChanged, "The server sent a different byte range than requested.")
 	}
 	first, _ := strconv.ParseInt(m[1], 10, 64)
 	last, _ := strconv.ParseInt(m[2], 10, 64)
 	length, _ := strconv.ParseInt(m[3], 10, 64)
 	if first != start || last != end-1 || length < end || (haveTotal && length != total) {
-		return 0, downloadError(RangeChanged, "The server sent another part of the file, or a file of another size.")
+		return 0, downloadError(RangeChanged, "The server sent a different byte range, or the file size changed.")
 	}
 	if values := resp.Header.Values("Content-Length"); len(values) > 0 {
 		if n, err := strconv.ParseInt(values[0], 10, 64); err != nil || n != end-start {
@@ -639,7 +639,7 @@ func (d *Download) ranged(ctx context.Context, s Source, info remote, conns int,
 		}
 		if len(errs) > 0 {
 			if conns > 1 && refusedAll(errs) {
-				log.Warn().Msgf("parallel range fetch refused for %s; retrying with one connection", s.URL)
+				log.Warn().Msgf("parallel range fetch refused for %s, retrying with one connection", s.URL)
 				conns = 1
 				continue
 			}
@@ -836,7 +836,7 @@ func (d *Download) single(ctx context.Context, s Source, info remote, tick func(
 		return 0, downloadError(RangeChanged, "The file on the server changed during the download.")
 	}
 	if enc := resp.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
-		return 0, downloadError(Failed, "The server compressed the file, so it cannot be used as it is.")
+		return 0, downloadError(Failed, "The server sent the file compressed, so it cannot be used.")
 	}
 	declared, _ := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("Content-Length")), 10, 64)
 	f, err := os.OpenFile(part, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o666)
@@ -892,7 +892,7 @@ func (d *Download) finish(ctx context.Context, s Source, part, side string) erro
 			if err := os.Remove(part); err == nil || os.IsNotExist(err) {
 				os.Remove(side)
 			}
-			return downloadError(HashMismatch, "The file from %s is not the one pinned: its SHA-256 is %s, not %s.", s.URL, actual, s.SHA256)
+			return downloadError(HashMismatch, "The file from %s does not match its pin: its SHA-256 is %s, not %s.", s.URL, actual, s.SHA256)
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(s.Dest), 0o777); err != nil {

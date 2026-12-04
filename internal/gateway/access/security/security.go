@@ -33,7 +33,7 @@ func (c checks) open(_ context.Context, cfg *config.Config) ([]security.Finding,
 		finding := security.Finding{Key: o.Key, Severity: security.High, Title: "Anyone who writes is let in " + o.Where,
 			About: "Whoever writes there talks to the agent, which reads and writes files and runs commands as you with the tools the " +
 				"profile gives it.",
-			Fix: "Let in only the people you mean, listed in the settings of the chat apps or approved with /pairing, and set " + title +
+			Fix: "Allow only specific users, listed in the chat app settings or approved with /pairing, and set " + title +
 				" back.",
 			Repairs: "Sets " + title + " back, so only people listed or approved get in there.",
 			Repair: func(context.Context) (string, error) {
@@ -48,14 +48,14 @@ func (c checks) open(_ context.Context, cfg *config.Config) ([]security.Finding,
 			finding.Title = "Every bot that writes is answered " + o.Where
 			finding.About = "Other bots in a chat with this one are answered whatever they write, so one that a stranger runs, or one tricked " +
 				"by a message, can drive the agent there."
-			finding.Fix = "Answer other bots only when they name this one, or not at all, in the settings of " + o.Title + "."
-			finding.Repairs = "Has " + o.Title + " answer other bots only when they name this one."
+			finding.Fix = "In the " + o.Title + " settings, answer other bots only when they mention this bot, or never."
+			finding.Repairs = "Makes " + o.Title + " answer other bots only when they mention this bot."
 		case o.Direct:
 			finding.Severity = security.Critical
 		}
 		if o.Commands && !o.Bots {
-			finding.About += " They may run every command of the chat too, such as /yolo, which has the agent stop asking before risky " +
-				"commands, since the settings name nobody who alone may."
+			finding.About += " They can also run every chat command, such as /yolo, which stops the agent asking before risky " +
+				"commands, because the settings do not restrict commands to specific users."
 		}
 		out = append(out, finding)
 	}

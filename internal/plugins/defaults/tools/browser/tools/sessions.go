@@ -96,8 +96,8 @@ func (r *registrant) childEnv(ctx context.Context, cfg *config.Config) map[strin
 	return browserEnv(r.desktop.Env(ctx, cfg, r.terminal.ChildEnv(cfg, nil)))
 }
 
-// Variables of a browser of the person's own that /browser connect starts: the profile's child environment without credentials in the
-// person's own home and on their own display, loopback past any proxy and a short temp folder
+// Variables of a browser of the user's own that /browser connect starts: the profile's child environment without credentials in the
+// user's own home and on their own display, loopback past any proxy and a short temp folder
 func (r *registrant) personalEnv(cfg *config.Config) map[string]string {
 	env := r.terminal.ChildEnv(cfg, nil)
 	if real := env["ICEBATH_REAL_HOME"]; real != "" {
@@ -129,7 +129,7 @@ func shortTemp() string {
 	return "/tmp"
 }
 
-// Whether a local session shares the Bot Desktop's screen: its display is up, or a person's hold still fences it
+// Whether a local session shares the Bot Desktop's screen: its display is up, or a user's hold still fences it
 func (r *registrant) sharesScreen(ctx context.Context, cfg *config.Config, s *session) bool {
 	if s == nil || !s.features["local"] {
 		return false
@@ -143,8 +143,8 @@ func (r *registrant) sharesScreen(ctx context.Context, cfg *config.Config, s *se
 const takenOver = "A human took over the agent desktop while this browser command ran, so its result was discarded. Tell the user what you " +
 	"need, and retry once they hand back."
 
-// Runs work under the Bot Desktop's lease when the session shares its screen: refused while a person holds it, voided when one took it
-// meanwhile; the refusal as the result
+// Runs work under the Bot Desktop's lease when the session shares its screen: refused while a user holds it, voided when one took it
+// meanwhile. The refusal as the result
 func (r *registrant) fenced(ctx context.Context, cfg *config.Config, s *session, work func() (any, error)) (any, map[string]any, error) {
 	if !r.sharesScreen(ctx, cfg, s) {
 		out, err := work()
@@ -185,7 +185,7 @@ func ownerOf(key string) string {
 	return key
 }
 
-// Session of the task by its exact key, else the first not on the side it owns; nil for none
+// Session of the task by its exact key, otherwise the first not on the side it owns. nil for none
 func (r *registrant) sessionFor(task string) *session {
 	task = cmp.Or(task, "default")
 	r.sessions.mu.Lock()
@@ -256,7 +256,7 @@ func (r *registrant) createLightpanda(ctx context.Context, cfg *config.Config, k
 	return s, nil
 }
 
-// Local session: the user's own profile when allowed and it loads, else a fresh browser carrying why it did not
+// Local session: the user's own profile when allowed and it loads, otherwise a fresh browser carrying why it did not
 func (r *registrant) createLocal(ctx context.Context, cfg *config.Config, key string, allowReal bool) (*session, error) {
 	note := ""
 	if allowReal {
@@ -330,7 +330,8 @@ func (r *registrant) createFor(ctx context.Context, cfg *config.Config, key stri
 	return r.createCloud(ctx, cfg, key, cloud)
 }
 
-// Backend the profile names for the key now, read without the network: the attached endpoint, else the cloud service, else this machine
+// Backend the profile names for the key now, read without the network: the attached endpoint, otherwise the cloud service, otherwise this
+// machine
 func (r *registrant) backendOf(cfg *config.Config, key string) string {
 	if sidecar(key) {
 		return "local"
@@ -359,7 +360,7 @@ func (r *registrant) dead(ctx context.Context, cfg *config.Config, s *session) b
 	return false
 }
 
-// The key's live session that has not expired, else the old one torn down and a replacement another call made meanwhile; nil for none
+// The key's live session that has not expired, otherwise the old one torn down and a replacement another call made meanwhile. nil for none
 func (r *registrant) reuse(ctx context.Context, cfg *config.Config, key string) *session {
 	r.sessions.mu.Lock()
 	existing := r.sessions.get(key)
@@ -386,7 +387,7 @@ func (r *registrant) reuse(ctx context.Context, cfg *config.Config, key string) 
 	return nil
 }
 
-// Session of the key, made when it has none; one made while a /browser connect published another endpoint is made again
+// Session of the key, made when it has none. One made while a /browser connect published another endpoint is made again
 func (r *registrant) info(ctx context.Context, cfg *config.Config, key string) (*session, error) {
 	key = cmp.Or(key, "default")
 	r.startJanitor(cfg)

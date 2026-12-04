@@ -88,8 +88,8 @@ func addSearch(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var oldest bool
 	search := &cobra.Command{Use: "search <words...>", Short: "Search session messages",
 		Long: "Searches what you and the agent wrote in every stored session and prints each match: its session, when it was written, who " +
-			"wrote it and the words around it. With -p, only the sessions of that profile are searched. Go on in a session a match is in " +
-			"from the Sessions screen of the terminal app, or with icebath -r and its id.",
+			"wrote it and the words around it. With -p, only that profile's sessions are searched. Continue a matching session " +
+			"from the Sessions screen in the terminal app, or with icebath -r and its id.",
 		Example: "  icebath sessions search login bug\n  icebath sessions search --limit 5 \"rate limit\"",
 		Args:    cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			r := at(cmd)
@@ -103,7 +103,7 @@ func addSearch(parent *cobra.Command, at func(*cobra.Command) *run) {
 			}
 			hits := response.GetHits()
 			if len(hits) == 0 {
-				r.print("No message of your sessions holds those words.")
+				r.print("No message in your sessions matches those words.")
 				return nil
 			}
 			c := cli.NewConsole(cmd)
@@ -153,7 +153,7 @@ func (r *run) facts(pairs [][2]string) {
 	}
 }
 
-// Session as a sentence names it: its title in quotes, else its id
+// Session as a sentence names it: its title in quotes, otherwise its id
 func named(s *sessionsv1.Session) string {
 	if s.GetTitle() != "" {
 		return "“" + s.GetTitle() + "”"
@@ -173,7 +173,7 @@ func (r *run) resolve(raw string) (*sessionsv1.Session, error) {
 	return response.GetSession(), nil
 }
 
-// Whether the person answers yes: declined says the text and goes on with nothing done, a closed stdin with no terminal tells how to
+// Whether the user answers yes: declined says the text and goes on with nothing done, a closed stdin with no terminal tells how to
 // run it unattended
 func (r *run) confirm(question, declined, unattended string) (bool, error) {
 	c := cli.NewConsole(r.cmd)
@@ -197,7 +197,7 @@ func (r *run) confirm(question, declined, unattended string) (bool, error) {
 	return false, nil
 }
 
-// How long ago a time was, as listings show it: in its largest whole unit within a week, a day ago as yesterday, else its day
+// How long ago a time was, as listings show it: in its largest whole unit within a week, a day ago as yesterday, otherwise its day
 func ago(t time.Time) string {
 	switch d := time.Since(t); {
 	case t.IsZero():
@@ -212,7 +212,7 @@ func ago(t time.Time) string {
 	return t.Local().Format("2006-01-02")
 }
 
-// Full path of a path as the person typed it in this shell: ~ for the home folder, one that is not full inside this shell's folder whatever
+// Full path of a path as the user typed it in this shell: ~ for the home folder, one that is not full inside this shell's folder whatever
 // folder the server works in, and a folder typed with its separator after it keeping it; - and empty as they are
 func full(path string) string {
 	expanded := fsx.ExpandHome(strings.TrimSpace(path))
@@ -319,7 +319,7 @@ func addList(parent *cobra.Command, at func(*cobra.Command) *run) {
 		}}
 	list.Flags().StringVar(&sourceFlag, "source", "", "Only sessions from this source, such as cli or telegram")
 	list.Flags().IntVar(&limit, "limit", 20, "Largest number of sessions to show")
-	list.Flags().StringVar(&workspaceFlag, "workspace", "", "Only sessions of one project, matched by part of its path or its name")
+	list.Flags().StringVar(&workspaceFlag, "workspace", "", "Only sessions for one project, matched by its name or by any part in its path")
 	parent.AddCommand(list)
 }
 
@@ -390,7 +390,7 @@ func addRename(parent *cobra.Command, at func(*cobra.Command) *run) {
 
 func addStats(parent *cobra.Command, at func(*cobra.Command) *run) {
 	parent.AddCommand(&cobra.Command{Use: "stats", Short: "Show session counts and storage use",
-		Long: "Shows statistics of the session store, such as how many sessions and messages it holds and how much space it takes.",
+		Long: "Shows session store statistics, such as its session count, message count and size.",
 		Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 			r := at(cmd)
 			stats, err := r.service.Stats(r.ctx(), &sessionsv1.StatsRequest{})
@@ -405,7 +405,7 @@ func addStats(parent *cobra.Command, at func(*cobra.Command) *run) {
 					pairs = append(pairs, [2]string{"  From " + count.GetSource(), strs.Count(int(count.GetSessions()), "session")})
 				}
 			}
-			pairs = append(pairs, [2]string{"Database of every profile", strs.Size(float64(stats.GetBytes()))})
+			pairs = append(pairs, [2]string{"Database for all profiles", strs.Size(float64(stats.GetBytes()))})
 			if stats.GetPath() != "" {
 				pairs = append(pairs, [2]string{"File", stats.GetPath()}, [2]string{"Journal mode", stats.GetJournalMode()})
 			}
@@ -533,7 +533,7 @@ func addDiscard(parent *cobra.Command, at func(*cobra.Command) *run) {
 			}
 			if len(unknown) > 0 {
 				slices.Sort(unknown)
-				return errors.New("These are not lost messages of this session: " + strings.Join(unknown, ", ") + ".")
+				return errors.New("These are not lost messages from this session: " + strings.Join(unknown, ", ") + ".")
 			}
 			if len(chosen) == 0 {
 				r.printf("The session %s has no lost message, so there is nothing to discard.", lost.GetSessionId())
@@ -569,7 +569,7 @@ func addDiscard(parent *cobra.Command, at func(*cobra.Command) *run) {
 func addRepairPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var apply, asJSON bool
 	command := &cobra.Command{Use: "repair-prompts [session_id]", Short: "Find and clear damaged system prompts",
-		Long: "Finds saved system prompts that lack the guidance their tools need, so a session would go on with a damaged prompt. Clearing " +
+		Long: "Finds saved system prompts that lack the guidance their tools need, so a session would continue with a damaged prompt. Clearing " +
 			"a prompt makes the next reply build and save a healthy one. Prompts whose tools cannot be read are reported and never changed by " +
 			"a scan. Nothing changes unless you pass --apply. Naming a session clears its prompt even when the prompt is healthy.",
 		Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
@@ -602,7 +602,7 @@ func addRepairPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 				default:
 					r.print("✓ No saved system prompt is damaged.")
 					if n := len(report.GetUnverifiable()); n > 0 {
-						r.printf("%s could not be checked, because they keep too little about their tools, and were left as they are.",
+						r.printf("%s could not be checked because they have too little tool information, and were not changed.",
 							strs.Count(n, "saved prompt"))
 					}
 				}
@@ -653,8 +653,8 @@ func addRefreshPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var asJSON bool
 	command := &cobra.Command{Use: "refresh-prompts", Short: "Rebuild session system prompts",
 		Long: "After you change SOUL.md, skills or context files, refresh-prompts asks every session, or the one --session names, to rebuild " +
-			"its saved system prompt once, at its next message. History and session ids stay. Each refreshed session costs one miss of the " +
-			"prompt cache. refresh-prompts works while a server runs and across restarts.",
+			"its saved system prompt once, at its next message. History and session ids stay. Each refreshed session costs one prompt " +
+			"cache miss. refresh-prompts works while a server runs and across restarts.",
 		Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 			r := at(cmd)
 			response, err := r.service.RefreshPrompts(r.ctx(), &sessionsv1.RefreshPromptsRequest{SessionId: session})
@@ -682,7 +682,7 @@ func addRefreshPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 			}
 			r.printf("✓ Asked %s to build its system prompt again. %s a saved prompt.", scope, strs.Count(int(response.GetSessions()), "session")+" had")
 			r.print("Each builds its prompt from SOUL.md, the context files and the settings at its next message, which misses the prompt cache once. " +
-				"The history of each session stays.")
+				"Each session keeps its history.")
 			return nil
 		}}
 	command.Flags().StringVar(&session, "session", "", "Session to refresh, by id or the unique start of one")

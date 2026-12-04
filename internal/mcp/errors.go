@@ -24,7 +24,7 @@ func (e *NonMCPError) Error() string { return e.Msg }
 // Address of a remote server stripped, or why it is unusable
 func ValidURL(server string, raw any) (string, error) {
 	bad := func(detail string) error {
-		return &InvalidURLError{Msg: fmt.Sprintf("The address of the MCP server %s cannot be used, because %s.", server, detail)}
+		return &InvalidURLError{Msg: fmt.Sprintf("The URL for the MCP server %s cannot be used because %s.", server, detail)}
 	}
 	text, ok := raw.(string)
 	if !ok {
@@ -41,9 +41,9 @@ func ValidURL(server string, raw any) (string, error) {
 	case u.Scheme != "http" && u.Scheme != "https":
 		return "", bad(fmt.Sprintf("“%s” does not start with http:// or https://", stripped))
 	case u.Host == "":
-		return "", bad(fmt.Sprintf("“%s” names no computer", stripped))
+		return "", bad(fmt.Sprintf("“%s” is not a host name", stripped))
 	case u.Hostname() == "":
-		return "", bad(fmt.Sprintf("“%s” names no computer", stripped))
+		return "", bad(fmt.Sprintf("“%s” is not a host name", stripped))
 	}
 	return stripped, nil
 }

@@ -26,8 +26,8 @@ import (
 // Folders a Homebrew or hand built ffmpeg sits in that a program started from a desktop may not have on its PATH
 var localBins = []string{"/opt/homebrew/bin", "/usr/local/bin"}
 
-// Program of the name in the local folders, else on PATH, else in the package store, installed now when the profile allows installs on
-// first use; empty when there is none
+// Program of the name in the local folders, otherwise on PATH, otherwise in the package store, installed now when the profile allows
+// installs on first use. Empty when there is none
 func (j *Job) program(ctx context.Context, name, pkg string) string {
 	for _, dir := range localBins {
 		if candidate := filepath.Join(dir, name); fsx.Executable(candidate) {
@@ -38,7 +38,7 @@ func (j *Job) program(ctx context.Context, name, pkg string) string {
 		return j.Which(name)
 	}
 	found := j.Speech.packages.Program(ctx, j.Config, pkg, name, true)
-	// The call may install it, which the readings of how services stand then look for anew
+	// The call may install it, which the readings of how services stand then look for again
 	j.Speech.forget()
 	return found
 }
@@ -48,7 +48,7 @@ func (j *Job) FFmpeg(ctx context.Context) string {
 	return j.program(ctx, "ffmpeg", speechpackages.FFmpeg)
 }
 
-// ffprobe beside ffmpeg, else of this machine, empty when there is none
+// ffprobe beside ffmpeg, otherwise of this machine, empty when there is none
 func (j *Job) FFprobe(ctx context.Context) string {
 	if ffmpeg := j.FFmpeg(ctx); ffmpeg != "" {
 		beside := filepath.Join(filepath.Dir(ffmpeg), "ffprobe"+filepath.Ext(ffmpeg))
@@ -74,7 +74,7 @@ func Run(ctx context.Context, argv []string, timeout time.Duration, env []string
 	return captured, captured.Err(argv)
 }
 
-// What a failed helper said, its error output first, then its output, else the error itself
+// What a failed helper said, its error output first, then its output, otherwise the error itself
 func Detail(captured *terminal.Captured, err error) string {
 	if exited, ok := errors.AsType[*terminal.ExitError](err); ok {
 		if detail := strings.TrimSpace(exited.Stderr); detail != "" {
@@ -208,7 +208,7 @@ func sniff(path string) string {
 // Arguments of the voip tuned mono Opus encode
 var opusArgs = []string{"-acodec", "libopus", "-ac", "1", "-b:a", "48k", "-vbr", "on", "-application", "voip", "-compression_level", "10"}
 
-// Encodes audio ffmpeg reads into voip tuned Ogg Opus at the path, in place when it is the source; empty when ffmpeg is missing or fails
+// Encodes audio ffmpeg reads into voip tuned Ogg Opus at the path, in place when it is the source. Empty when ffmpeg is missing or fails
 func (j *Job) Opus(ctx context.Context, source, output string) string {
 	ffmpeg := j.FFmpeg(ctx)
 	if ffmpeg == "" {
@@ -266,7 +266,7 @@ func VoiceNoteType(format string) string {
 }
 
 // The recording as a file of the kind a chat app plays as a voice message, the kind named by how such a file ends: the file itself when
-// it holds that already, else one made of it in the job's scratch folder, which is the caller's to delete. False where ffmpeg makes
+// it holds that already, otherwise one made of it in the job's scratch folder, which is the caller's to delete. False where ffmpeg makes
 // none of the kind, is missing, or fails
 func (j *Job) VoiceNote(ctx context.Context, source, format string) (string, bool) {
 	format = Normal(strings.TrimPrefix(format, "."))
@@ -347,7 +347,7 @@ func (j *Job) WriteWAV(ctx context.Context, wav []byte, output string) (string, 
 	}
 	ffmpeg := j.FFmpeg(ctx)
 	if ffmpeg == "" {
-		log.Warn().Msgf("ffmpeg not found; writing raw WAV to %s (extension may be misleading)", output)
+		log.Warn().Msgf("ffmpeg not found, writing raw WAV to %s (extension may be misleading)", output)
 		return output, os.WriteFile(output, wav, 0o666)
 	}
 	tmp, err := os.CreateTemp(j.Scratch(), "speech-*.wav")

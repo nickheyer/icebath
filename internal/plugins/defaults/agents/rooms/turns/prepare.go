@@ -61,7 +61,7 @@ func (r *Runtime) prepare(ctx context.Context, binding room.Binding, force bool)
 	// Failures are forgotten only where some were noted, so a room that goes well is written nothing
 	if !stall.At.IsZero() {
 		if err := r.store.Unstall(ctx, binding.Room); err != nil {
-			r.troubled(ctx, err, "The failures of the preparation of a room could not be forgotten once it went well")
+			r.troubled(ctx, err, "A room's preparation failure count could not be reset after a success")
 		}
 	}
 	return wrote, nil
@@ -69,7 +69,7 @@ func (r *Runtime) prepare(ctx context.Context, binding room.Binding, force bool)
 
 // One preparation: the outcomes not yet in the log written, each on the log it was worked out from, then the next reply queued or
 // the discussion told at rest, both on the log they were planned from. A write that found the log moved on has the room read again,
-// a few times; a write that landed has it read again as often as it takes, since each one leaves less to write
+// a few times. A write that landed has it read again as often as it takes, since each one leaves less to write
 func (r *Runtime) advance(ctx context.Context, binding room.Binding) (bool, error) {
 	limits, err := r.limits(ctx)
 	if err != nil {
@@ -121,7 +121,7 @@ const (
 )
 
 // Writes how the replies that ended or were put off came out, as far as the log does not tell it yet: for each the reply it posted
-// and then its outcome, every event fenced on the log as it stood when the events were worked out, as a newer message of the person
+// and then its outcome, every event fenced on the log as it stood when the events were worked out, as a newer message of the user
 // changes what is told of a reply. An event the log holds already is left where it is
 func (r *Runtime) publish(ctx context.Context, found room.Room, shot room.Snapshot) (step, error) {
 	owed, err := r.store.Unpublished(ctx, found.ID)
@@ -160,7 +160,7 @@ func (r *Runtime) publish(ctx context.Context, found room.Room, shot room.Snapsh
 // Queues the next reply the room owes, or writes that its discussion came to rest, unless a reply of the room is still to come: one
 // that waits, runs or is being stopped. The policy plans from the log alone, so while a reply waits, the outcome of another that
 // lands meanwhile would have it plan that member a second reply. A reply put off is told in the log, so the discussion goes on past
-// it; one that was lost is planned again as the same reply, which queues nothing, and no reply starts before it is found
+// it. One that was lost is planned again as the same reply, which queues nothing, and no reply starts before it is found
 func (r *Runtime) plan(ctx context.Context, found room.Room, shot room.Snapshot, limits policy.Limits) (step, error) {
 	coming, err := r.store.Tasks(ctx, found.ID, room.Queued, room.Running, room.Stopping)
 	if err != nil || len(coming) > 0 {
@@ -184,7 +184,7 @@ func (r *Runtime) plan(ctx context.Context, found room.Room, shot room.Snapshot,
 			return stepNone, err
 		}
 		log.Debug().Str("room", found.ID).Str("task", decision.Identity.Task).Str("member", decision.Work.Member).
-			Msg("Queued the next reply of a room")
+			Msg("Queued a room's next reply")
 		return stepWrote, nil
 	case policy.Rest:
 		_, replayed, err := r.store.Append(ctx, decision.Draft)
@@ -200,13 +200,13 @@ func (r *Runtime) plan(ctx context.Context, found room.Room, shot room.Snapshot,
 	return stepNone, nil
 }
 
-// Whether a write fenced on the log found the log moved on, which reading the room again mends; files of a message that are not
+// Whether a write fenced on the log found the log moved on, which reading the room again mends. Files of a message that are not
 // kept for it are no such thing
 func clashed(err error) bool {
 	return errors.Is(err, room.ErrChanged) && !errors.Is(err, room.ErrFiles)
 }
 
-// Whether a failure of a preparation is one no later try needs the person for, so it does not count toward the stall of the room: the
+// Whether a failure of a preparation is one no later try needs the user for, so it does not count toward the stall of the room: the
 // file busy, the log moved on, the room gone or hosted elsewhere by now, the lease another's, icebath stopping
 func passing(err error) bool {
 	for _, kind := range []error{room.ErrBusy, room.ErrAuthority, room.ErrNoRoom, room.ErrLeaseHeld, room.ErrStaleLease, room.ErrClosed,
@@ -218,7 +218,7 @@ func passing(err error) bool {
 	return clashed(err)
 }
 
-// Notes that the preparation of the room failed: the room stalled at once when the person asked for the try, else the failure
+// Notes that the preparation of the room failed: the room stalled at once when the user asked for the try, otherwise the failure
 // counted toward its stall, and the room told once in its log when this failure stalls it
 func (r *Runtime) failed(ctx context.Context, binding room.Binding, cause error, force bool) {
 	if ctx.Err() != nil || errors.Is(cause, room.ErrClosed) || errors.Is(cause, room.ErrNoRoom) {
@@ -233,7 +233,7 @@ func (r *Runtime) failed(ctx context.Context, binding room.Binding, cause error,
 	}
 	stalled, err := r.store.Failed(ctx, binding.Room, why, !passing(cause))
 	if err != nil {
-		r.troubled(ctx, err, "A failure of the preparation of a room could not be noted")
+		r.troubled(ctx, err, "A room preparation failure could not be recorded")
 		return
 	}
 	if passing(cause) {
@@ -264,6 +264,6 @@ func (r *Runtime) outage(ctx context.Context, binding room.Binding, why string) 
 		_, _, err = r.store.Append(ctx, policy.Outage(found, found.Latest, "Members could not be woken: "+why))
 	}
 	if err != nil {
-		r.troubled(ctx, err, "A room that stalled could not be told so in its log")
+		r.troubled(ctx, err, "A room's stall could not be written to its log")
 	}
 }

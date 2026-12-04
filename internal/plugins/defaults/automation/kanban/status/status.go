@@ -25,7 +25,7 @@ func Register(registry *status.Registry, boards *board.Boards, dispatcher *dispa
 var statuses = []struct{ name, said string }{{board.Triage, "in triage"}, {board.Todo, "to do"}, {board.Scheduled, "scheduled"},
 	{board.Ready, "ready"}, {board.Running, "running"}, {board.Blocked, "blocked"}, {board.Review, "in review"}, {board.Done, "done"}}
 
-// The task boards every profile shares: how many tasks run now at every depth; whether the dispatcher starts the ready ones and why not,
+// The task boards every profile shares: how many tasks run now at every depth. Whether the dispatcher starts the ready ones and why not,
 // and each board with its tasks by status and why its ready work waits in the full one
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	listed, err := r.boards.List(false)

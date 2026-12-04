@@ -91,7 +91,7 @@ func Register(cfg *config.Config) {
 				Help: "Measured from the first message, even if more keep arriving.", Default: time.Second, Unit: time.Millisecond,
 				Empty: true, Min: config.Bound(0), Advanced: true},
 			{Key: ProfileRoutes, Title: "Profile routes", About: "Route chats to other profiles through this profile's accounts.",
-				Help:    "Match chats, threads or users to a profile. The most specific rule takes priority.",
+				Help:    "Match chats, threads or users to a profile. More specific rules win.",
 				Default: []any{}, Advanced: true, Entry: &config.Entry{Noun: "route", Fields: []config.Setting{
 					{Key: RouteProfile, Title: "Profile", About: "Profile used for matching chats.", Default: "", Need: true},
 					{Key: RouteApp, Title: "App", About: "Chat app name to match.", Default: "",
@@ -132,14 +132,14 @@ func Register(cfg *config.Config) {
 		About:  "Stream replies to chat apps",
 		Order:  30,
 		Settings: []config.Setting{
-			{Key: Streaming, Title: "Stream replies", About: "Update the chat message as the agent writes its reply.",
+			{Key: Streaming, Title: "Stream replies", About: "Update the chat message while the agent writes its reply.",
 				Help:    "When disabled, post completed replies only. Each app also has its own streaming setting.",
 				Default: true},
 			{Key: StreamingTransport, Title: "Method", About: "Method for displaying streamed replies.", Default: TransportAuto,
 				Advanced: true, Options: config.Options(
-					config.Option{Value: TransportAuto, Title: "Automatic", About: "Use drafts when supported; otherwise edit a message"},
+					config.Option{Value: TransportAuto, Title: "Automatic", About: "Use drafts when supported, or edit a message otherwise"},
 					config.Option{Value: TransportEdit, Title: "Edit message", About: "Update a posted message as the reply grows"},
-					config.Option{Value: TransportDraft, Title: "Draft", About: "Use native drafts; do not stream if unsupported"},
+					config.Option{Value: TransportDraft, Title: "Draft", About: "Use native drafts, and do not stream if unsupported"},
 					config.Option{Value: TransportOff, Title: "Off", About: "Post the completed reply only"},
 				)},
 			{Key: EditInterval, Title: "Update interval", About: "Minimum time between streaming updates.",
@@ -179,7 +179,7 @@ func Register(cfg *config.Config) {
 
 // Section of how every chat app shows the work on a reply: the settings each app's section has, but for the words an app shows while the
 // agent thinks, which only some apps have. A value given here holds for each app given none of its own, over the defaults of the app
-// (Shown); the section has no variables and no commands, those being each app's
+// (Shown). The section has no variables and no commands, those being each app's
 func everyApp() config.Section {
 	settings := display(EveryName, Has{})
 	for i := range settings {
@@ -189,7 +189,7 @@ func everyApp() config.Section {
 			settings[i].About = "Stream replies where streaming is enabled."
 		case Every(LeafStill):
 			settings[i].About = "Custom progress reminder phrases."
-			settings[i].Help = "Choose randomly without repeating the last five. Applies to phrase-only reminders; apps can override these phrases."
+			settings[i].Help = "Choose randomly without repeating the last five. Applies to phrase-only reminders. Apps can override these phrases."
 		}
 	}
 	return config.Section{
@@ -207,13 +207,13 @@ func everyApp() config.Section {
 type Has struct {
 	// Messages there can be marked with an emoji
 	Reactions bool
-	// The marks of Reactions are set unless the person turns them off, as the app's people are used to
+	// The marks of Reactions are set unless the user turns them off, as the app's people are used to
 	ReactionsOn bool
 	// A message there can be posted without a sound
 	Silent bool
 	// Threads can be started under a message of a chat of several people
 	Threads bool
-	// The app needs nothing set to connect, as turning it on is what sets it up or starts it, so it stays off until the person turns it
+	// The app needs nothing set to connect, as turning it on is what sets it up or starts it, so it stays off until the user turns it
 	// on: an account linked by a code they scan, or a server other programs reach
 	Off bool
 	// A message there can quote the message it answers
@@ -222,7 +222,7 @@ type Has struct {
 	Private bool
 	// The tools a reply runs can show as a card of tasks, each marked as it ends
 	Tasks bool
-	// Tier of the defaults of how the app's chats show the work on a reply, one of the Tier values; none takes the defaults every app has,
+	// Tier of the defaults of how the app's chats show the work on a reply, one of the Tier values. None takes the defaults every app has,
 	// which are those of TierHigh but for the built-in preview length
 	Tier string
 	// The app's own defaults of those settings over its tier's, each by the leaf of its key, such as LeafStreaming: false
@@ -259,7 +259,8 @@ func preview(name string, has Has) any {
 	return 0
 }
 
-// Default of the setting of the leaf for an app that has what has says: the app's own, else its tier's, else the one every app has
+// Default of the setting of the leaf for an app that has what has says: the app's own, otherwise its tier's, otherwise the one every app
+// has
 func displayed(has Has, leaf string, every any) any {
 	if value, ok := has.Display[leaf]; ok {
 		return value
@@ -303,7 +304,7 @@ func Common(name, title string, has Has) []config.Setting {
 			About: "Which parts of a reply quote your original message.", Default: QuoteFirst,
 			Env: []string{env + "_REPLY_TO_MODE"}, Advanced: true, Options: config.Options(
 				config.Option{Value: QuoteFirst, Title: "First", About: "Quote your message in the first part"},
-				config.Option{Value: QuoteAll, Title: "Every message", About: "Quote your message in every part"},
+				config.Option{Value: QuoteAll, Title: "All", About: "Quote your message in every part"},
 				config.Option{Value: QuoteOff, Title: "None", About: "Do not quote your message"},
 			)})
 	}
@@ -335,7 +336,7 @@ func Common(name, title string, has Has) []config.Setting {
 }
 
 // Settings of how the chats of the app of the name show the work on a reply, each defaulting to what the app's own defaults and its tier
-// say, else to what every app has
+// say, otherwise to what every app has
 func display(name string, has Has) []config.Setting {
 	env := Env(name)
 	variable := func(leaf string) []string {
@@ -346,10 +347,10 @@ func display(name string, has Has) []config.Setting {
 			Help: "Where supported, progress updates a single message. Log saves tool_calls.log in the profile's logs folder.", Default: displayed(has, LeafProgress, ProgressAll),
 			Env: variable(LeafProgress), Slash: "verbose", Apply: config.NextMessage, Options: config.Options(
 				config.Option{Value: ProgressOff, Title: "Off"},
-				config.Option{Value: ProgressNew, Title: "New tools", About: "Show a line when the tool changes"},
-				config.Option{Value: ProgressAll, Title: "Every call", About: "A line for each tool call"},
-				config.Option{Value: ProgressVerbose, Title: "With arguments", About: "Include each tool call's arguments"},
-				config.Option{Value: ProgressLog, Title: "Log file", About: "Save calls to a log without posting them in chat"},
+				config.Option{Value: ProgressNew, Title: "New", About: "Show a line when the tool changes"},
+				config.Option{Value: ProgressAll, Title: "All", About: "A line for each tool call"},
+				config.Option{Value: ProgressVerbose, Title: "Verbose", About: "Include each tool call's arguments"},
+				config.Option{Value: ProgressLog, Title: "Log", About: "Save calls to a log without posting them in chat"},
 			)},
 		{Key: ProgressGrouping(name), Title: "Progress grouping",
 			About:   "Group tool progress in one message or post separate messages.",
@@ -377,7 +378,7 @@ func display(name string, has Has) []config.Setting {
 			Help:    "Frequency is set by Reminder interval in Chat apps.",
 			Default: displayed(has, LeafLongRunning, LongOn), Env: variable(LeafLongRunning), Advanced: true, Apply: config.NextMessage,
 			Options: config.Options(
-				config.Option{Value: LongOn, Title: "With detail", About: "Show elapsed time and current activity"},
+				config.Option{Value: LongOn, Title: "Detailed", About: "Show elapsed time and current activity"},
 				config.Option{Value: LongGeneric, Title: "Simple", About: "Show a reminder phrase without activity details"},
 				config.Option{Value: LongOff, Title: "Off"},
 			)},
@@ -407,8 +408,8 @@ func display(name string, has Has) []config.Setting {
 		{Key: Display(name, LeafLiveStatus), Title: "Status line",
 			About:   "Activity details shown in the app's status line, when supported.",
 			Default: displayed(has, LeafLiveStatus, StatusFull), Env: variable(LeafLiveStatus), Advanced: true, Options: config.Options(
-				config.Option{Value: StatusFull, Title: "Tool and subject", About: "Active tool and its target"},
-				config.Option{Value: StatusVerb, Title: "Tool only"},
+				config.Option{Value: StatusFull, Title: "Full", About: "Active tool and its target"},
+				config.Option{Value: StatusVerb, Title: "Tool", About: "Active tool without its target"},
 				config.Option{Value: StatusOff, Title: "Off"},
 			)},
 		{Key: Display(name, LeafQuietWarnings), Title: "Hide warnings", About: "Keep the agent's warnings out of the chat.",

@@ -21,14 +21,14 @@ import (
 )
 
 // Page of what bringing in one program would do: every thing it holds grouped by kind, each with where it comes from and where it goes,
-// taken or left, and its conflict settled, which the person changes before bringing it in
+// taken or left, and its conflict settled, which the user changes before bringing it in
 type plan struct {
 	kit     *tui.Kit
 	service migratev1connect.MigrateServiceClient
 	profile string
 	hub     *cards.Hub
 	source  *migratev1.Source
-	// What the person asked so far, as they settled it
+	// What the user asked so far, as they settled it
 	ask *migratev1.Ask
 	// Runs once an import ended, to read the programs again
 	ended   func() tea.Cmd
@@ -75,7 +75,7 @@ func (p *plan) open() tea.Cmd {
 			}
 			return ""
 		},
-		Empty: func() string { return tui.Waiting(p.loaded, p.err, "It holds nothing icebath can bring in.") },
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, "It has nothing to import.") },
 		Free:  map[string]bool{"migrate.keys": true, "migrate.into": true, "migrate.value": true, "migrate.run": true, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			var hints []wm.Hint
@@ -252,7 +252,7 @@ func (p *plan) detail(item *migratev1.Item) []string {
 		lines = append(lines, item.GetDoes()+".")
 	}
 	if held := item.GetHeld(); held != "" && item.GetState() == migratev1.State_STATE_DIFFERS {
-		lines = append(lines, render.Warm("This profile holds: "+held+".", t))
+		lines = append(lines, render.Warm("This profile has: "+held+".", t))
 	}
 	switch item.GetAgain() {
 	case migratev1.Again_AGAIN_UNCHANGED:
@@ -260,8 +260,8 @@ func (p *plan) detail(item *migratev1.Item) []string {
 	case migratev1.Again_AGAIN_CHANGED:
 		lines = append(lines, "It came with an earlier import, changed there since and is untouched here, so it comes again.")
 	case migratev1.Again_AGAIN_EDITED:
-		lines = append(lines, render.Warm("It came with an earlier import and changed both there and here since; what is here stays unless you "+
-			"settle it otherwise.", t))
+		lines = append(lines, render.Warm("It came from an earlier import and has since changed in both places. The local version stays unless you "+
+			"choose otherwise.", t))
 	case migratev1.Again_AGAIN_DROPPED:
 		lines = append(lines, render.Dim("You left it last time.", t))
 	}
@@ -377,7 +377,7 @@ func (p *plan) take(item *migratev1.Item) tea.Cmd {
 func (p *plan) settle(item *migratev1.Item) tea.Cmd {
 	ways := append([]string{"keep"}, item.GetSettles()...)
 	if len(ways) == 1 {
-		return p.hub.Say("It holds no conflict to settle.", cards.NoteInfo)
+		return p.hub.Say("It has no conflict to resolve.", cards.NoteInfo)
 	}
 	at := slices.Index(ways, item.GetSettle())
 	next := ways[(at+1)%len(ways)]
@@ -399,7 +399,7 @@ func (p *plan) part(item *migratev1.Item) tea.Cmd {
 	} else {
 		p.ask.With = append(p.ask.With, id)
 	}
-	// What the person chose of single things of the part gives way to the part as a whole
+	// What the user chose of single things of the part gives way to the part as a whole
 	for _, other := range p.planned.GetItems() {
 		if other.GetOptionId() == id {
 			delete(p.ask.Choices, other.GetKey())
@@ -421,7 +421,7 @@ func (p *plan) optionOff(id string) bool {
 // Asks for a profile made for the setup, or none to bring it into this one
 func (p *plan) into() tea.Cmd {
 	field := cards.Field{ID: "into", Label: "Profile", Value: p.ask.GetInto(),
-		Help: "A new profile made for it, which takes no key of this one."}
+		Help: "A new profile for the import. It does not copy keys from this profile."}
 	return p.kit.AskAny(p.hub, "Destination", field, "Plan", func(name string) tea.Cmd {
 		p.ask.Into = strings.TrimSpace(name)
 		return p.load("Planning...")
@@ -432,7 +432,7 @@ func (p *plan) into() tea.Cmd {
 func (p *plan) value() tea.Cmd {
 	fields := p.source.GetFields()
 	if len(fields) == 0 {
-		return p.hub.Say(p.source.GetTitle()+" takes no value.", cards.NoteInfo)
+		return p.hub.Say(p.source.GetTitle()+" does not accept a value.", cards.NoteInfo)
 	}
 	ask := func(field *migratev1.Field) tea.Cmd {
 		input := cards.Field{ID: field.GetName(), Label: field.GetTitle(), Help: field.GetAbout(), Value: p.ask.GetValues()[field.GetName()]}
@@ -464,7 +464,7 @@ func (p *plan) value() tea.Cmd {
 	})
 }
 
-// Brings in what the plan takes, once the person said so, on a job page
+// Brings in what the plan takes, once the user said so, on a job page
 func (p *plan) run() tea.Cmd {
 	if p.planned == nil {
 		return nil
@@ -484,7 +484,7 @@ func (p *plan) run() tea.Cmd {
 	}
 	digest := p.planned.GetDigest()
 	ended := func() tea.Cmd { return tea.Batch(p.load("Reading it again..."), p.ended()) }
-	// The import as asked, past the program running when anyway says so; one the program refused, as it started since the plan was read,
+	// The import as asked, past the program running when anyway says so. One the program refused, as it started since the plan was read,
 	// offers to go on anyway. The job reads its own copy of the ask, which the page goes on changing
 	var bring func(anyway bool) tea.Cmd
 	bring = func(anyway bool) tea.Cmd {

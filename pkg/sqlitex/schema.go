@@ -42,7 +42,7 @@ type Object struct {
 type Table struct {
 	Name    string
 	Columns []Column
-	// Columns of the primary key in order; those of each UNIQUE constraint, joined by commas
+	// Columns of the primary key in order. Those of each UNIQUE constraint, joined by commas
 	Key    []string
 	Unique []string
 	// Foreign keys and CHECK rules, as any spelling of the same one writes it
@@ -215,7 +215,7 @@ func parseTable(statement string) (map[string]definition, []string) {
 		if len(part) == 0 {
 			continue
 		}
-		// A table constraint starts with a bare keyword; a column of such a name is quoted
+		// A table constraint starts with a bare keyword. A column of such a name is quoted
 		if part[0].kind == word {
 			switch part[0].norm() {
 			case "constraint", "primary", "unique", "check", "foreign":

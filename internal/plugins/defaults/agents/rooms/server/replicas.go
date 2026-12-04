@@ -50,7 +50,7 @@ func (v *Verbs) replicaState(ctx context.Context, copied room.Replica, whole boo
 	if copied.Status != "" {
 		var told Told
 		if err := json.Unmarshal([]byte(copied.Status), &told); err != nil {
-			log.Warn().Str("room", copied.Room.ID).Err(err).Msg("How the work of a shared room stands could not be read as its home told it")
+			log.Warn().Str("room", copied.Room.ID).Err(err).Msg("A shared room's work status from its host could not be read")
 		} else {
 			state.Standing, state.Stall = told.Standing, told.Stall
 			if whole {
@@ -70,7 +70,7 @@ func (v *Verbs) replicaState(ctx context.Context, copied room.Replica, whole boo
 	return state, nil
 }
 
-// Queues a change of the copy for its home, refused for a copy of a room disbanded there; the id it is queued under
+// Queues a change of the copy for its home, refused for a copy of a room disbanded there. The id it is queued under
 func (v *Verbs) queue(ctx context.Context, copied room.Replica, op string, params any) (string, error) {
 	if !copied.Room.Live() {
 		return "", refuse(room.ErrNoRoom, "%s was disbanded at its home, so nothing more is done in it.", copied.Room.Name)
@@ -133,7 +133,7 @@ type queuedChange struct {
 	File       string `json:"file,omitempty"`
 }
 
-// The bytes of a file of the copy as its home sent them; else a fetch of it queued for the home, and a refusal that says it comes
+// The bytes of a file of the copy as its home sent them. Otherwise a fetch of it queued for the home, and a refusal that says it comes
 func (v *Verbs) downloadCopy(ctx context.Context, copied room.Replica, file string) (room.File, []byte, error) {
 	found, data, ok, err := v.store.Fetched(ctx, copied.Room.ID, file)
 	if err != nil {
@@ -159,6 +159,6 @@ func (v *Verbs) downloadCopy(ctx context.Context, copied room.Replica, file stri
 		}
 		v.pump.Wake()
 	}
-	return room.File{}, nil, refuse(room.ErrNoFile, "The file is on its way from %s, the home of the room. Ask for it again in a moment.",
+	return room.File{}, nil, refuse(room.ErrNoFile, "The file is being fetched from %s, the room's host. Ask for it again in a moment.",
 		copied.Label)
 }

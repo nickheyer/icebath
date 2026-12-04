@@ -2,7 +2,7 @@
 // GOOS=wasip1, names the function icebath runs as it loads it with Register, and that function registers tools, hooks, slash commands,
 // widgets, prompt sections, skills, event subscriptions, services, chat apps, helper tasks, video services, job schedulers, request
 // middlewares, language packs, redaction patterns, and through Kind any other kind icebath takes, on the Host it is handed. Through the same Host the extension asks icebath for what the grants of its manifest allow: its settings, variables,
-// files, the web, the agent's tools and sessions of its profile, the profile's helper models, questions to the person and side questions
+// files, the web, the agent's tools and sessions of its profile, the profile's helper models, questions to the user and side questions
 // to the agent, the tools of MCP servers, subagents, what it does in chats, and the folders sessions work in
 package extensionsdk
 
@@ -41,7 +41,7 @@ type Registration interface {
 // What the extension keeps of one registration as it is registered: its spec as icebath reads it, its key among those of its kind, and the
 // code that serves its requests
 type binding struct {
-	// What a person calls one, for the failures of registering it
+	// What a user calls one, for the failures of registering it
 	noun string
 	key  string
 	// A second registration of the key is numbered, as a second hook on one point is
@@ -93,14 +93,14 @@ type Host interface {
 	// can answer. The folder is the session's working folder as a ToolCall, CommandCall or Turn tells it, the session's own when empty, the
 	// extension's data folder with no session
 	RunTool(ctx context.Context, sessionID, cwd, name string, args map[string]any) (string, error)
-	// Sends text to a session of the profile as the person's next message, for a manifest whose requests name messages
+	// Sends text to a session of the profile as the user's next message, for a manifest whose requests name messages
 	Send(ctx context.Context, sessionID, text string) error
 	// Answer of a helper model of the profile, for a manifest whose requests name models, as long as the model allows when maxTokens is zero
 	Complete(ctx context.Context, system, prompt string, maxTokens int) (string, error)
 	// Answer of a helper model of the profile to a question as Completion takes it, for a manifest whose requests name models: with a schema
 	// the answer is one JSON value that follows it, asked of the model by its provider's own structured output where the route takes one and
 	// in words where not, checked against the schema before it is answered, a refusal of the model or an answer cut before its JSON ended
-	// an error in words; with images it goes to the helper model of Extensions with images, one that sees them, and is refused with an
+	// an error in words. With images it goes to the helper model of Extensions with images, one that sees them, and is refused with an
 	// error Unavailable tells when none is set up. Its tokens count to the extension and to the session named, never a key held:
 	//
 	//	screenshot, err := host.ReadFile(ctx, "$EXTENSION_DATA/screen.png")
@@ -137,10 +137,10 @@ type Host interface {
 	//	}
 	//	return strings.TrimSpace(reply.Text), nil
 	RunTask(ctx context.Context, task string, call TaskCall) (TaskReply, error)
-	// Asks the person of a session of the profile the questions at once, for a manifest whose requests name questions, and waits for the
-	// answers at most the timeout, 5 minutes when zero and an hour at most. They are shown as asked by the extension wherever the session is:
-	// the terminal app, a chat app, an editor or a run of the HTTP API; a secret's answer comes back to the extension alone. Where nobody can
-	// answer, such as a run nobody watches, the error is one Unavailable tells:
+	// Asks the user of a session of the profile the questions at once, for a manifest whose requests name questions, and waits for the
+	// answers at most the timeout, 5 minutes when zero and an hour at most. They are shown as asked by the extension wherever the session
+	// is: the terminal app, a chat app, an editor or a run of the HTTP API. A secret's answer comes back to the extension alone. Where
+	// nobody can answer, such as a run nobody watches, the error is one Unavailable tells:
 	//
 	//	answers, err := host.AskUser(ctx, call.Session, []extensionsdk.Question{
 	//		{ID: "target", Header: "Deploy", Text: "Deploy to which environment?", Choices: []string{"staging", "production"}},
@@ -158,7 +158,7 @@ type Host interface {
 	AskUser(ctx context.Context, sessionID string, questions []Question, timeout time.Duration) (Answers, error)
 	// Asks the agent of a session of the profile a question about the session as it stands, for a manifest whose requests name
 	// side_questions, the session and what waits to be sent to it left as they are: over the session's own last request, which keeps
-	// the provider's prompt cache, tools refused, else by the helper model of side questions over a transcript of it, whose answer is
+	// the provider's prompt cache, tools refused, otherwise by the helper model of side questions over a transcript of it, whose answer is
 	// maxTokens long at most (2048 when zero). It waits at most the timeout, a minute when zero and 3 minutes at most, and its tokens count to
 	// the session as a side question of the extension:
 	//
@@ -169,8 +169,8 @@ type Host interface {
 	//	host.Log(extensionsdk.LevelInfo, "Session summary: "+answer.Text)
 	SideQuestion(ctx context.Context, sessionID, question string, maxTokens int, timeout time.Duration) (SideAnswer, error)
 	// Calls a tool of an MCP server of the profile, by the tool's own name, as the agent calls it, for a manifest whose requests name mcp and
-	// only for a server, or a server/tool, the person allows the extension under Allowed in its settings. The server's trust and spending
-	// limit ask the person of the session named; with no session nobody is asked, so a call that needs asking is refused. It waits at most
+	// only for a server, or a server/tool, the user allows the extension under Allowed in its settings. The server's trust and spending
+	// limit ask the user of the session named. With no session nobody is asked, so a call that needs asking is refused. It waits at most
 	// the timeout, 30 seconds when zero, from 1 second to 10 minutes. A tool that failed answers with Failed and why in Text:
 	//
 	//	result, err := host.CallMCP(ctx, call.SessionID, "github", "search_issues", map[string]any{"query": "is:open label:bug"}, 0)
@@ -184,7 +184,7 @@ type Host interface {
 	//	}
 	//	return result.Text, nil
 	CallMCP(ctx context.Context, sessionID, server, tool string, args map[string]any, timeout time.Duration) (MCPResult, error)
-	// The tools of the MCP servers the person allows the extension, as the servers offer them now, for a manifest whose requests name mcp:
+	// The tools of the MCP servers the user allows the extension, as the servers offer them now, for a manifest whose requests name mcp:
 	//
 	//	tools, err := host.MCPTools(ctx)
 	//	for _, tool := range tools {
@@ -194,7 +194,7 @@ type Host interface {
 	// Starts a subagent for a session of the profile in the background, for a manifest whose requests name subagents, through the agent's own
 	// delegation: its limits, the session's approvals and rules, never a tool the session is not offered. Its result stays with the extension,
 	// and goes into the session too when Report asks. The extension follows it with SubagentStatus, AwaitSubagent, SteerSubagent and
-	// StopSubagent by its id; the life of every subagent of a session is heard by a Hook on subagent_start, subagent_progress and
+	// StopSubagent by its id. The life of every subagent of a session is heard by a Hook on subagent_start, subagent_progress and
 	// subagent_stop:
 	//
 	//	sub, err := host.SpawnSubagent(ctx, call.SessionID, extensionsdk.Spawn{Goal: "Find every TODO in the repository and group them by file",
@@ -214,17 +214,17 @@ type Host interface {
 	SpawnSubagent(ctx context.Context, sessionID string, spawn Spawn) (Spawned, error)
 	// A subagent the extension started in the session, as it stands
 	SubagentStatus(ctx context.Context, sessionID, id string) (Spawned, error)
-	// Waits until a subagent the extension started ended, at most the timeout, a minute when zero and an hour at most; Done false when the
+	// Waits until a subagent the extension started ended, at most the timeout, a minute when zero and an hour at most. Done false when the
 	// time ran out first
 	AwaitSubagent(ctx context.Context, sessionID, id string, timeout time.Duration) (Spawned, error)
-	// Guidance a subagent the extension started reads at its next step; false and why when it was not taken
+	// Guidance a subagent the extension started reads at its next step. false and why when it was not taken
 	SteerSubagent(ctx context.Context, sessionID, id, text string) (bool, string, error)
 	// Stops a subagent the extension started, what it did so far kept as its result
 	StopSubagent(ctx context.Context, sessionID, id string) (Spawned, error)
 	// Acts in a chat of a chat app the profile is connected to, as the bot, for a manifest whose requests name chats and only in the chats
-	// the person allows the extension under Allowed in its settings: post (text, files the grants let it read, a voice message), edit,
-	// delete, react, unreact, typing, pin, unpin, thread, rename, topic, describe, history; abilities says which of them the app of the chat
-	// has, places lists the chats it may act in. An app with no way to do it is refused with an error Unknown tells, naming the app:
+	// the user allows the extension under Allowed in its settings: post (text, files the grants let it read, a voice message), edit,
+	// delete, react, unreact, typing, pin, unpin, thread, rename, topic, describe, history. Abilities says which of them the app of the
+	// chat has, places lists the chats it may act in. An app with no way to do it is refused with an error Unknown tells, naming the app:
 	//
 	//	done, err := host.PlatformAct(ctx, extensionsdk.PlatformAct{Place: "telegram", Action: "post", Text: "The deploy finished."})
 	//	if err != nil {
@@ -235,8 +235,8 @@ type Host interface {
 	//		host.Log(extensionsdk.LevelInfo, "This chat app has no pins: "+err.Error())
 	//	}
 	PlatformAct(ctx context.Context, act PlatformAct) (PlatformActed, error)
-	// Puts a message into the session of a chat as if the person who last wrote there had sent it, so the agent answers it there, for a
-	// manifest whose requests name inject, only in the chats the person allows the extension; a strong right the person is warned of:
+	// Puts a message into the session of a chat as if the user who last wrote there had sent it, so the agent answers it there, for a
+	// manifest whose requests name inject, only in the chats the user allows the extension. A strong right the user is warned of:
 	//
 	//	place, err := host.InjectMessage(ctx, "slack:C0123ABC", "The nightly build failed. Look at the log and tell the channel what broke.")
 	InjectMessage(ctx context.Context, place, text string) (PlatformPlace, error)
@@ -249,14 +249,15 @@ type Host interface {
 	//	}
 	SessionFolder(ctx context.Context, sessionID string) (SessionWhere, error)
 	// Moves a session of the profile to work in another folder, whole or relative to its own, for a manifest whose requests name cd, under
-	// the rules of a person's /cd from a chat app: inside the folder the session works in or a folder of a project, one the profile's guard of
-	// the tools lets be read; its commands follow:
+	// the rules of a user's /cd from a chat app: inside the folder the session works in or a folder of a project, one the profile's guard
+	// of the tools lets be read. Its commands follow:
 	//
 	//	where, err := host.MoveSession(ctx, call.SessionID, "web")
 	//	if err != nil {
 	//		return "", err
 	//	}
-	//	return strings.Join(where.Lines, "\n"), nil
+	//	return strings.Join(where.Lines, "
+	// "), nil
 	MoveSession(ctx context.Context, sessionID, folder string) (SessionWhere, error)
 	// Whether another extension of the name is installed and on in the profile
 	On(ctx context.Context, name string) (bool, error)
@@ -389,7 +390,7 @@ func typed(value, def any) (any, error) {
 		case string:
 			return time.ParseDuration(held)
 		}
-		return nil, fmt.Errorf("%v is no length of time", value)
+		return nil, fmt.Errorf("%v is not a duration", value)
 	}
 	data, err := json.Marshal(value)
 	if err != nil {

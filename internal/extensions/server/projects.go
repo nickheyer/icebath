@@ -22,7 +22,7 @@ func (s *service) Projects(ctx context.Context, request *extensionsv1.ProjectsRe
 	return s.projects(ctx, cfg, strings.TrimSpace(request.GetFolder())), nil
 }
 
-// The extensions of the project the folder is in as the app shows them, and what the person said of those of the profile's other
+// The extensions of the project the folder is in as the app shows them, and what the user said of those of the profile's other
 // projects
 func (s *service) projects(ctx context.Context, cfg *config.Config, folder string) *extensionsv1.ProjectsResponse {
 	out := &extensionsv1.ProjectsResponse{On: extensions.ProjectsOn(cfg)}
@@ -56,7 +56,7 @@ func (s *service) projects(ctx context.Context, cfg *config.Config, folder strin
 	return out
 }
 
-// An extension of a project as the app shows it, with what a person reads before they allow it
+// An extension of a project as the app shows it, with what a user reads before they allow it
 func (s *service) projectExtension(ctx context.Context, cfg *config.Config, l *extensions.Local) *extensionsv1.ProjectExtension {
 	e := l.Extension
 	out := &extensionsv1.ProjectExtension{Name: e.Name, Title: e.Title(), Dir: l.Found.Dir, Root: e.Place, State: l.State, Why: l.Why,
@@ -129,7 +129,7 @@ func (v *Verbs) project(ctx context.Context, cfg *config.Config, folder, line st
 	}
 	host := v.service.host
 	if !extensions.ProjectsOn(cfg) {
-		return "This profile loads no extensions of projects. Turn on Project extensions in the settings of /extensions to have them.", nil
+		return "This profile does not load project extensions. Turn on Project extensions in the /extensions settings.", nil
 	}
 	if folder == "" {
 		return "", given.Wrong("This place works in no folder, so it has no project. Type it in a session that works in one.")
@@ -142,16 +142,16 @@ func (v *Verbs) project(ctx context.Context, cfg *config.Config, folder, line st
 	locals, refused := host.Locals(cfg, folder)
 	if verb == "list" {
 		if len(given.Words) > 0 {
-			return "", given.Wrong("/extensions project lists every extension of the project, and takes no name.")
+			return "", given.Wrong("/extensions project lists the project's extensions and does not accept a name.")
 		}
 		return projectsSaid(ctx, host, cfg, folder, locals, refused), nil
 	}
 	if verb != "set" {
-		if _, err := given.One("Name one extension of the project, as /extensions project lists it."); err != nil {
+		if _, err := given.One("Give one project extension from the /extensions project list."); err != nil {
 			return "", err
 		}
 	} else if len(given.Words) < 2 {
-		return "", given.Wrong("Name an extension of the project and one of its settings, then the value it takes.")
+		return "", given.Wrong("Give a project extension, one of its settings, then the value.")
 	}
 	name := given.Words[0]
 	at := slices.IndexFunc(locals, func(l *extensions.Local) bool { return l.Extension.Name == name })
@@ -170,7 +170,7 @@ func (v *Verbs) project(ctx context.Context, cfg *config.Config, folder, line st
 				keys = append(keys, s.Key)
 			}
 			if len(keys) == 0 {
-				return "", given.Wrong(l.Extension.Title() + " declares no settings.")
+				return "", given.Wrong(l.Extension.Title() + " has no settings.")
 			}
 			return "", given.Wrong(l.Extension.Title() + " has no setting " + key + ". It has " + strs.And(keys) + ".")
 		}
@@ -189,7 +189,7 @@ func (v *Verbs) project(ctx context.Context, cfg *config.Config, folder, line st
 		if err := host.AllowPlace(cfg, folder, l.Found.Dir, true); err != nil {
 			return "", err
 		}
-		return "Allowed " + l.Extension.Title() + " of this project, for its files as they are. It asks again once they change.", nil
+		return "Allowed " + l.Extension.Title() + " in this project for its current files. It asks again when they change.", nil
 	case "on", "off":
 		if err := host.TurnPlace(cfg, l.Found.Dir, verb == "on"); err != nil {
 			return "", err
@@ -209,17 +209,17 @@ func (v *Verbs) project(ctx context.Context, cfg *config.Config, folder, line st
 func projectsSaid(ctx context.Context, host *extensions.Extensions, cfg *config.Config, folder string, locals []*extensions.Local,
 	refused []places.Refused) string {
 	if len(locals) == 0 && len(refused) == 0 {
-		return "The project at " + places.Root(folder) + " keeps no extensions in a folder " + places.Holder + "."
+		return "The project at " + places.Root(folder) + " has no extensions in a " + places.Holder + " folder."
 	}
 	var out strings.Builder
-	out.WriteString("**Extensions of the project at " + places.Root(folder) + "**\n")
+	out.WriteString("**Extensions in the project at " + places.Root(folder) + "**\n")
 	for _, l := range locals {
 		out.WriteString("- **" + l.Extension.Title() + "** — " + l.State)
 		if l.Why != "" && l.State != extensions.PlaceOn {
 			out.WriteString(": " + l.Why)
 		}
 		if l.Replaces {
-			out.WriteString(" It takes the place of the one you installed here.")
+			out.WriteString(" It replaces your installed copy here.")
 		}
 		out.WriteString("\n")
 		if l.State == extensions.PlaceWaiting || l.State == extensions.PlaceChanged {

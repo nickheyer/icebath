@@ -135,7 +135,7 @@ func newKernel(k key) *localKernel {
 		raw: bounded{limit: maxStdout}, stderr: bounded{limit: maxStderr}}
 }
 
-// Whether a kernel that was started has ended; one still starting has not
+// Whether a kernel that was started has ended. One still starting has not
 func (k *localKernel) dead() bool {
 	p := k.proc.Load()
 	if p == nil {
@@ -183,7 +183,7 @@ func socketDir() string {
 	return "/tmp"
 }
 
-// Listens for the module's calls: on loopback TCP on Windows, else on a socket only its owner may open
+// Listens for the module's calls: on loopback TCP on Windows, otherwise on a socket only its owner may open
 func (k *localKernel) bind() (string, error) {
 	if windows {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -377,7 +377,7 @@ type kernels struct {
 	reaping bool
 }
 
-// Kernels nobody uses idle past their limit, taken out of the table; mu held
+// Kernels nobody uses idle past their limit, taken out of the table. Mu held
 func (ks *kernels) idle(now time.Time) []*localKernel {
 	var out []*localKernel
 	for k, kernel := range ks.held {
@@ -416,7 +416,7 @@ func (ks *kernels) discard(kernel *localKernel) {
 }
 
 // Kernel for the key, a new one when there is none or reset asks for it or the old one died, the idle reaped and the least recently used
-// past the cap of kernels torn down; whether the state of an old one was lost
+// past the cap of kernels torn down. Whether the state of an old one was lost
 func (r *registrant) acquire(call *tools.Call, k key, reset, pinned bool) (*localKernel, bool) {
 	cfg := call.Env.Config
 	limit, idle := cfg.GetInt(codeconfig.MaxSessionKernels), cfg.GetDuration(codeconfig.KernelIdleTimeout)

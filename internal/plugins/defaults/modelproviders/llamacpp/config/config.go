@@ -1,6 +1,6 @@
 package config
 
-// Kind of provider of the local models, and what a person calls it
+// Kind of provider of the local models, and what a user calls it
 const (
 	Name  = "llamacpp"
 	Title = "Local models"
@@ -34,7 +34,7 @@ const (
 	Reserve = Key + ".reserve"
 	// What the models do while the computer runs on its battery
 	OnBattery = Key + ".on_battery"
-	// Ports of servers a person runs, looked for beside the usual ones
+	// Ports of servers a user runs, looked for beside the usual ones
 	DetectPorts = Key + ".detect_ports"
 )
 

@@ -165,7 +165,7 @@ func extracted(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 }
 
 // Rows of the text of a page, at most keep of its lines with the middle a cut left out marked, the rest counted, and where the whole of
-// it is when it was cut to fit; and how many lines it came with
+// it is when it was cut to fit. And how many lines it came with
 func pageText(content string, keep int, look theme.Theme) ([]string, int) {
 	cut, stored := false, ""
 	if at := strings.LastIndex(content, "\n"+webtools.Truncated+"\n"); at >= 0 {

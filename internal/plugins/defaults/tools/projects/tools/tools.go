@@ -26,7 +26,7 @@ const Name = "projects"
 // trusted to run as the files are checked
 const risk = "makes projects elsewhere"
 
-// The tool that lists the projects, moves the session a person works in into one, and makes one of a folder
+// The tool that lists the projects, moves the session a user works in into one, and makes one of a folder
 type registrant struct {
 	projects *projects.Projects
 	// What starts sessions nobody types into, whose sessions work in the folder their feature chose and do without the tool
@@ -48,34 +48,34 @@ func (r registrant) Tools() []tools.Def {
 		Subject: "name",
 		Risks:   []string{risk},
 		Schema: tools.Schema("Projects are the user's named groups of folders on this computer, such as a repository and the repositories "+
-			"always opened with it. This session is in a project while its folder lies inside one of the project's folders. list shows the "+
-			"projects, the one this session is in and the one new sessions start in. switch moves this session into the main folder of the "+
-			"project name names, by its name, slug or id, or leaves it where it is when it works in one of that project's folders already: "+
-			"from the next call the file tools and the commands work there wherever the place they run in reaches that folder, as it always "+
-			"does on this computer, and from the next message the prompt names the project; what switch answers says where they start. "+
-			"create makes a project of a folder, this session's own when path is left out, and moves this session into it; a folder outside "+
-			"this session's own needs the user's approval. To work in another project, call switch: a cd in the terminal moves only where "+
-			"the commands and the file tools start from, and the session stays in its folder and its project.",
+			"always opened with it. This session is in a project while its folder is inside one of the project's folders. list shows the "+
+			"projects, this session's project and the default project for new sessions. switch moves this session into the main folder for the "+
+			"project given by name (a name, slug or id), or leaves it in place when it already works in one of that project's folders. "+
+			"From the next call the file tools and commands work there when their execution environment can reach that folder, which is always "+
+			"true on this computer, and from the next message the prompt shows the project. The switch result says where they start. "+
+			"create makes a project from a folder (this session's folder when path is omitted) and moves this session into it. A folder outside "+
+			"this session's folder needs the user's approval. To work in another project, call switch: a cd in the terminal only changes the "+
+			"starting folder for commands and file tools, and the session stays in its folder and its project.",
 			[]string{"action"},
 			map[string]any{
 				"action": map[string]any{"type": "string", "enum": []string{"list", "switch", "create"}, "description": "What to do."},
 				"name": tools.Property("string", "For switch: the project's name, slug or id. "+
-					"For create: the name a person reads, such as Payments."),
-				"path": tools.Property("string", "For create: the project's main folder, a whole path or one relative to this session's folder. "+
-					"Left out, this session's own folder."),
+					"For create: the name a user reads, such as Payments."),
+				"path": tools.Property("string", "For create: the project's main folder, as an absolute path or a path relative to this session's folder. "+
+					"Default: this session's folder."),
 				"description": tools.Property("string", "For create: what the project is for, in one sentence."),
 			}),
 		Handler: tools.Bind(r.handle),
 		Check:   r.check,
 		Lacks: func(*tools.Env) string {
-			return "It moves a session a person works in, so subagents, runs nobody types into and code editor sessions do without it."
+			return "It moves a session a user works in, so subagents, runs nobody types into and code editor sessions do without it."
 		},
 		Effect: tools.Mutates,
 		Search: tools.Rare,
 	}}
 }
 
-// Whether the session is one a person works in: not a subagent, which works for the session of its parent, not a run, whose session works
+// Whether the session is one a user works in: not a subagent, which works for the session of its parent, not a run, whose session works
 // in the folder its feature chose, such as the worktree of a task or the folder of a job, and not a code editor's, which names the folder of
 // its session itself
 func (r registrant) check(env *tools.Env) bool {
@@ -120,7 +120,7 @@ type place struct {
 }
 
 // What switch and create answer: the project, whether create made it, the folder this session works in now, whether it left another for it
-// and what moving it did, in a person's words
+// and what moving it did, in a user's words
 type answer struct {
 	Success bool   `json:"success"`
 	ID      string `json:"id"`
@@ -186,12 +186,12 @@ func (r registrant) enter(ctx context.Context, call *tools.Call, in input) (stri
 }
 
 // Makes a project of the folder the call names, this session's own when it names none, and moves this session into it. A name or what the
-// project is for that reads like instructions to the agent is refused, as the prompt of every session in the project carries them; a folder
+// project is for that reads like instructions to the agent is refused, as the prompt of every session in the project carries them. A folder
 // outside the one the session works in is made a project only once the user allows it, asked once the host checked the folder and before
 // anything is made
 func (r registrant) create(ctx context.Context, call *tools.Call, in input) (string, error) {
 	if strings.TrimSpace(in.Name) == "" {
-		return "", errors.New("name is required for create: the name a person reads, such as Payments.")
+		return "", errors.New("name is required for create: the name a user reads, such as Payments.")
 	}
 	if err := steers("The name", in.Name, "Give the project a plain name."); err != nil {
 		return "", err
@@ -202,7 +202,7 @@ func (r registrant) create(ctx context.Context, call *tools.Call, in input) (str
 	spec := projects.Spec{Name: in.Name, Description: in.Description, Folders: []string{whole(in.Path, call.Env.Cwd)}}
 	if call.SessionID != "" {
 		// The main folder is asked about as the host keeps it, its links resolved and every check of it made, so a folder the host refuses
-		// asks nothing; one inside the folder the session works in takes the session nowhere it did not work already
+		// asks nothing. One inside the folder the session works in takes the session nowhere it did not work already
 		spec.Allow = func(main string) error {
 			if within(main, call.Env.Cwd) {
 				return nil
@@ -226,17 +226,17 @@ func (r registrant) create(ctx context.Context, call *tools.Call, in input) (str
 }
 
 // Refusal of a text of a new project that matches a pattern of text that could steer the agent, such as an instruction to ignore its
-// rules, which the prompt of every session in the project would carry; nil for plain text
+// rules, which the prompt of every session in the project would carry. nil for plain text
 func steers(what, text, remedy string) error {
 	found := prompt.Threats(text, prompt.Context)
 	if len(found) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%s matches %s, a pattern of text that could steer the agent. It goes into the prompt of every session in the project, "+
+	return fmt.Errorf("%s matches %s, a text pattern that could steer the agent. It goes into the prompt for every session in the project, "+
 		"so no project was made. %s", what, found[0], remedy)
 }
 
-// Folder the path names: a relative path joined to the folder the session works in, the folder the session works in for no path; a whole
+// Folder the path names: a relative path joined to the folder the session works in, the folder the session works in for no path. A whole
 // path, or one starting with ~, which the host writes out for the home folder of the user it names, as it is
 func whole(path, cwd string) string {
 	switch path = strings.TrimSpace(path); {
@@ -256,8 +256,8 @@ func within(folder, cwd string) bool {
 
 // Asks the user to let a project be made of a folder outside the one the session works in, which the session then moves into and counts as
 // its own: every time, with no answer that lasts, where the session asks before changing a file outside its folder, as the file tools ask
-// there, since the move would let every later change in that folder through unasked; else as the approvals decide, an answer that lasts
-// letting it through. An error the model reads when it may not, nothing made
+// there, since the move would let every later change in that folder through unasked. Otherwise as the approvals decide, an answer that
+// lasts letting it through. An error the model reads when it may not, nothing made
 func approve(ctx context.Context, call *tools.Call, folder string) error {
 	shown := fsx.Tilde(folder)
 	unanswered := "Making a project of " + shown + ", outside the folder this session works in, needs the user's approval, and nobody " +

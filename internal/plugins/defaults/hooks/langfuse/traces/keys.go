@@ -39,20 +39,20 @@ var environmentPattern = regexp.MustCompile(`^[a-z0-9_-]{1,40}$`)
 
 // Where the traces of one profile go and with what, as its settings and variables say now
 type Target struct {
-	// The profile sends its traces, else why not, a sentence a person reads
+	// The profile sends its traces, otherwise why not, a sentence a user reads
 	On  bool
 	Off string
-	// The person turned sending on
+	// The user turned sending on
 	Enabled bool
 	// Keys of the project, and whether each is set
 	Public, Secret string
-	// Address of the Langfuse as it is used, and as the settings write it, every ${NAME} kept, which is what a person is told
+	// Address of the Langfuse as it is used, and as the settings write it, every ${NAME} kept, which is what a user is told
 	Base, Shown string
 	// Address the spans are posted to
 	Endpoint string
 	// The address is Langfuse Cloud's, whose keys carry their starts
 	Cloud bool
-	// What keeps the keys from being used, each a sentence; and what is odd of them without stopping them
+	// What keeps the keys from being used, each a sentence. And what is odd of them without stopping them
 	Problems, Warnings []string
 	// Environment and release the traces are marked with, empty for none
 	Environment, Release string
@@ -128,7 +128,7 @@ func Of(cfg *config.Config) Target {
 	return t
 }
 
-// What the traces carry of what sessions say, as the settings name it; a name they do not know is the masked text
+// What the traces carry of what sessions say, as the settings name it. A name they do not know is the masked text
 func capture(cfg *config.Config) string {
 	switch mode := strings.ToLower(strings.TrimSpace(cfg.GetString(langfuseconfig.Capture))); mode {
 	case langfuseconfig.CaptureMetadata, langfuseconfig.CaptureFull:
@@ -137,8 +137,8 @@ func capture(cfg *config.Config) string {
 	return langfuseconfig.CaptureSanitized
 }
 
-// Notes what is wrong with a key as given: a key a template holds, or one without the start Langfuse Cloud gives every key; elsewhere a
-// missing start is only said, a server of the person's own may issue keys of its own
+// Notes what is wrong with a key as given: a key a template holds, or one without the start Langfuse Cloud gives every key. Elsewhere a
+// missing start is only said, a server of the user's own may issue keys of its own
 func (t *Target) check(what, key, prefix string) {
 	if key == "" {
 		return
@@ -162,7 +162,7 @@ func (t *Target) check(what, key, prefix string) {
 }
 
 // Name of the service the traces come from and the other attributes of their resource, as OpenTelemetry's variables of the profile give
-// them: OTEL_SERVICE_NAME, then service.name of OTEL_RESOURCE_ATTRIBUTES, else icebath-agent
+// them: OTEL_SERVICE_NAME, then service.name of OTEL_RESOURCE_ATTRIBUTES, otherwise icebath-agent
 func resource(cfg *config.Config) (string, [][2]string) {
 	var pairs [][2]string
 	service := ""

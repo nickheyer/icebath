@@ -51,7 +51,7 @@ func TierNamed(name string) (Tier, bool) {
 	return 0, false
 }
 
-// How often the part changes, as a person reads it beside the heading Changes
+// How often the part changes, as a user reads it beside the heading Changes
 func (t Tier) Changes() string {
 	switch t {
 	case Stable:
@@ -77,7 +77,7 @@ func (t Tier) Holds() string {
 	return "profile, time and setup"
 }
 
-// Where a session may be shown, which changes what its prompt says of how replies show and files reach the person
+// Where a session may be shown, which changes what its prompt says of how replies show and files reach the user
 type Surface struct {
 	Name, Title string
 }
@@ -97,7 +97,7 @@ func SurfaceTitle(name string) string {
 
 type Section struct {
 	Tier Tier
-	// What the section is, such as "identity" or "context files", which prompt-size lists it by; a section without one is counted in its
+	// What the section is, such as "identity" or "context files", which prompt-size lists it by. A section without one is counted in its
 	// tier alone
 	Name string
 	Text string
@@ -130,16 +130,16 @@ type Env struct {
 	// The session works in a code project with the coding focus posture on, so what lies outside coding is offered by name only
 	Focus bool
 	// Whether the session works on code, as the coding posture decides, when what builds the prompt found that out already for its folder
-	// and surface; nil leaves the sections to find it out
+	// and surface. nil leaves the sections to find it out
 	Coding *bool
 	// The session answers one query and ends, such as icebath -z
 	OneShot bool
-	// Tells the user something about the prompt being built, such as a file cut to fit; nil when nobody is told
+	// Tells the user something about the prompt being built, such as a file cut to fit. nil when nobody is told
 	Note func(text string)
-	// Reports a finding of the scanner in text the prompt was to carry to the hearers of the host, which tell the session; nil leaves the
+	// Reports a finding of the scanner in text the prompt was to carry to the hearers of the host, which tell the session. nil leaves the
 	// finding to Note as its notice
 	Flagged func(found Found)
-	// Text the session keeps under the name from the first time it is made, so a prompt built again says it the same way; nil makes it
+	// Text the session keeps under the name from the first time it is made, so a prompt built again says it the same way. nil makes it
 	// each time
 	Keep func(name string, make func() string) string
 }
@@ -151,7 +151,7 @@ func (e *Env) Notify(text string) {
 	}
 }
 
-// Reports a finding of the scanner in text the prompt was to carry, the profile and session of the env filled in; its notice told as Note
+// Reports a finding of the scanner in text the prompt was to carry, the profile and session of the env filled in. Its notice told as Note
 // tells where nothing reports findings
 func (e *Env) Flag(found Found) {
 	if e.Flagged == nil {
@@ -300,7 +300,7 @@ func New() *Prompt {
 	return &Prompt{}
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (p *Prompt) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = p

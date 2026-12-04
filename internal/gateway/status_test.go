@@ -7,7 +7,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// How the connection of each app stands is told as the connection has it, with what it waits on the person for
+// How the connection of each app stands is told as the connection has it, with what it waits on the user for
 func TestHowTheChatAppsStand(t *testing.T) {
 	g, link, _, _, cfg := routed(t)
 	link.Tell("Enter the code 1234 on your phone.")
@@ -22,7 +22,7 @@ func TestHowTheChatAppsStand(t *testing.T) {
 	if s := g.Statuses("default")[0]; s.Note != "" {
 		t.Errorf("a connection that needs nothing more still says %q", s.Note)
 	}
-	// An app that is turned off is listed as one the profile does not want, with what a person calls it
+	// An app that is turned off is listed as one the profile does not want, with what a user calls it
 	type listed struct {
 		title string
 		set   bool

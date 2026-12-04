@@ -84,7 +84,7 @@ type instance struct {
 	timer *time.Timer
 }
 
-// What a person is told of a model icebath loaded
+// What a user is told of a model icebath loaded
 type Held struct {
 	Server, Model string
 	Context       int
@@ -113,7 +113,7 @@ func (l *Loader) Tallies() (map[string]int, map[string]int) {
 }
 
 // The Prepare of LM Studio's kind: before a request goes out, unless Load models says LM Studio loads it on the first request, the model
-// of the request is found in LM Studio's listing and loaded there when no instance of it is, the wait said in lines a person sees; a model
+// of the request is found in LM Studio's listing and loaded there when no instance of it is, the wait said in lines a user sees. A model
 // found loaded is taken as loaded for a while. LM Studio not answering, a model it does not have and a load it refused are refusals in
 // words. The route as it is
 func (l *Loader) Prepare(ctx context.Context, cfg *config.Config, route provider.Route, request *provider.Request,
@@ -157,8 +157,8 @@ func (l *Loader) Prepare(ctx context.Context, cfg *config.Config, route provider
 	return route, nil
 }
 
-// The model loaded in LM Studio: found loaded, else loaded with the options of the settings, other models unloaded to make room where the
-// load failed beside them and Make room says so
+// The model loaded in LM Studio: found loaded, otherwise loaded with the options of the settings, other models unloaded to make room where
+// the load failed beside them and Make room says so
 func (l *Loader) ensure(ctx context.Context, cfg *config.Config, s *server, model, key string, wait func(string)) error {
 	listed, status, err := s.list(ctx)
 	switch {
@@ -194,13 +194,13 @@ func (l *Loader) ensure(ctx context.Context, cfg *config.Config, s *server, mode
 		if spent >= time.Second {
 			text += ", " + strs.Span(spent.Truncate(time.Second)) + " so far"
 		}
-		wait(text + "…")
+		wait(text + "...")
 	})
 	if err != nil && words != "" {
 		others := othersLoaded(listed, model)
 		if len(others) > 0 && cfg.GetBool(lmstudioconfig.MakeRoom) {
 			for _, other := range others {
-				wait("Unloading " + other.model + " from LM Studio to make room for " + name + "…")
+				wait("Unloading " + other.model + " from LM Studio to make room for " + name + "...")
 				if failed := s.unload(ctx, other.id); failed != nil {
 					log.Warn().Str("model", other.model).Err(failed).Msg("LM Studio did not unload a model to make room")
 					continue
@@ -209,7 +209,7 @@ func (l *Loader) ensure(ctx context.Context, cfg *config.Config, s *server, mode
 			}
 			l.count(Room)
 			loaded, words, err = s.load(ctx, cfg, model, options, func(spent time.Duration) {
-				wait("Loading " + name + size + " in LM Studio, " + strs.Span(spent.Truncate(time.Second)) + " so far…")
+				wait("Loading " + name + size + " in LM Studio, " + strs.Span(spent.Truncate(time.Second)) + " so far...")
 			})
 		} else if len(others) > 0 && err != nil {
 			names := make([]string, len(others))
@@ -406,7 +406,7 @@ type server struct {
 	env              httpx.Env
 }
 
-// Every model LM Studio lists, with the status it answered; an error when it gave no list
+// Every model LM Studio lists, with the status it answered. An error when it gave no list
 func (s *server) list(ctx context.Context) ([]any, int, error) {
 	answer, status, err := s.call(ctx, http.MethodGet, "/api/v1/models", nil, listWait)
 	if err != nil {
@@ -419,7 +419,7 @@ func (s *server) list(ctx context.Context) ([]any, int, error) {
 	return listed, status, nil
 }
 
-// Loads the model with the options, telling how long it has taken every while: the instance as LM Studio answered it; on failure, LM
+// Loads the model with the options, telling how long it has taken every while: the instance as LM Studio answered it. On failure, LM
 // Studio's own words when it gave any
 func (s *server) load(ctx context.Context, cfg *config.Config, model string, options map[string]any, spent func(time.Duration)) (instance,
 	string, error) {
@@ -488,7 +488,7 @@ func said(err error) string {
 }
 
 // One call of LM Studio's own API, its JSON answer decoded, through the proxy and authorities of the profile's environment and the dial of
-// every connection of icebath; the status it answered with, 0 when none
+// every connection of icebath. The status it answered with, 0 when none
 func (s *server) call(ctx context.Context, method, path string, body any, limit time.Duration) (map[string]any, int, error) {
 	var reader io.Reader
 	if body != nil {
@@ -580,7 +580,7 @@ func othersLoaded(listed []any, model string) []other {
 	return out
 }
 
-// What LM Studio holds now: each model loaded with the window it runs with, by server and model; for the doctor and the report
+// What LM Studio holds now: each model loaded with the window it runs with, by server and model. For the doctor and the report
 func Holding(ctx context.Context, cfg *config.Config, route provider.Route) (map[string]int, error) {
 	s := &server{root: models.LMStudioRoot(route.BaseURL), shown: models.LMStudioRoot(route.Shown()), key: route.APIKey, env: cfg.Getenv}
 	listed, _, err := s.list(ctx)

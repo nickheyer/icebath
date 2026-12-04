@@ -18,7 +18,7 @@ func Register(registry *slash.Registry, verbs *server.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "bots", Usage: "[help|list|show|messages|message|send|stop|resend|add|title|remove|chat|fresh|unpause …]",
+		{Name: "bots", Usage: "[help|list|show|messages|message|send|stop|resend|add|title|remove|chat|fresh|unpause ...]",
 			Help: "The profiles that are bots, and the messages they send each other", Run: c.bots},
 	}
 }

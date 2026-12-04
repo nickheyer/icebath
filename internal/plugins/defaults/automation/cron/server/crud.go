@@ -39,11 +39,11 @@ type Spec struct {
 	Origin  *runner.Origin
 	// Suggestion or blueprint the job is made from
 	FromSuggestion string
-	// Made paused, with the reason, for a person to look at before it runs; on a change, paused with the reason or resumed in the save of
+	// Made paused, with the reason, for a person to look at before it runs. On a change, paused with the reason or resumed in the save of
 	// the change (pauses.go)
 	Paused       *bool
 	PausedReason *string
-	// Held to the main model as it is now, or let follow it again; a model named beside it wins (pins.go)
+	// Held to the main model as it is now, or let follow it again. A model named beside it wins (pins.go)
 	Pinned *bool
 	// How fast its provider serves its runs: normal, slow, fast or ultrafast, or empty for Speed of the jobs settings
 	Speed *string
@@ -77,7 +77,7 @@ func (s *Scheduler) Create(ctx context.Context, cfg *config.Config, spec Spec) (
 	}
 	err = storeOf(cfg).Change(ctx, func(jobs []*Job) ([]*Job, error) {
 		if len(jobs) >= maxJobs {
-			return nil, fmt.Errorf("The profile has %d jobs, the most it may hold. Remove some first.", maxJobs)
+			return nil, fmt.Errorf("The profile has %d jobs, which is the limit. Remove some first.", maxJobs)
 		}
 		if job.Name != "" && slices.ContainsFunc(jobs, func(j *Job) bool { return strings.EqualFold(j.Name, job.Name) }) {
 			return nil, fmt.Errorf("There is a job named %s already. Give this one another name.", job.Name)
@@ -122,7 +122,7 @@ func (s *Scheduler) Edit(ctx context.Context, cfg *config.Config, ref string, sp
 			return nil, fmt.Errorf("There is a job named %s already.", changed.Name)
 		}
 		// Paused or resumed in the save of the change where the spec says so, as alpha's one update is, so a change that is refused keeps
-		// nothing of itself; a job that is as the spec says already is left
+		// nothing of itself. A job that is as the spec says already is left
 		if spec.Paused != nil && *spec.Paused == changed.Enabled {
 			now := time.Now()
 			switch {
@@ -148,7 +148,7 @@ func (s *Scheduler) Edit(ctx context.Context, cfg *config.Config, ref string, sp
 	return out, s.register(ctx, cfg, out)
 }
 
-// The speed a job keeps, by its word: normal, slow, fast or ultrafast, empty for Speed of the jobs settings; refused for any other word
+// The speed a job keeps, by its word: normal, slow, fast or ultrafast, empty for Speed of the jobs settings. Refused for any other word
 func jobSpeed(word string) (string, error) {
 	if word == "" {
 		return "", nil
@@ -240,7 +240,7 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 		job.Timezone = trimmed(spec.Timezone)
 		if job.Timezone != "" {
 			if _, err := time.LoadLocation(job.Timezone); err != nil {
-				return fmt.Errorf("There is no time zone %s. Name one such as America/New_York.", job.Timezone)
+				return fmt.Errorf("There is no time zone %s. Use a name such as America/New_York.", job.Timezone)
 			}
 		}
 	}
@@ -339,7 +339,7 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 		return errors.New("A job without the agent needs a script, whose output is its result.")
 	}
 	if job.NoAgent && job.Attach {
-		return errors.New("A job without the agent has no session to go on in.")
+		return errors.New("An agentless job can't keep one session.")
 	}
 	if job.Prompt == "" && len(job.Skills) == 0 && !job.NoAgent {
 		return errors.New("A job needs a prompt or a skill to tell the agent what to do.")
@@ -492,7 +492,7 @@ func (s *Scheduler) Notes(ctx context.Context, cfg *config.Config, id string) (m
 	return storeOf(cfg).Notes(ctx, id)
 }
 
-// Offers the person a job they take or dismiss
+// Offers the user a job they take or dismiss
 func (s *Scheduler) Suggest(ctx context.Context, cfg *config.Config, suggestion Suggestion) (*Suggestion, error) {
 	return storeOf(cfg).Suggest(ctx, suggestion)
 }

@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Kinds of server a person runs models on
+// Kinds of server a user runs models on
 const (
 	LlamaCpp = "llama.cpp"
 	LMStudio = "LM Studio"
@@ -32,7 +32,7 @@ const (
 // Ports each kind of server listens on unless told otherwise
 var usualPorts = []int{8080, 1234, 11434, 8000}
 
-// A server of models a person runs on this computer
+// A server of models a user runs on this computer
 type Server struct {
 	Kind string
 	// Address of its OpenAI style API, and its port
@@ -44,11 +44,11 @@ type Server struct {
 	Keyed bool
 	// Provider of the profile at its address, empty for none
 	Provider string
-	// Computer it runs on and its port, as OLLAMA_HOST names another one; empty for this computer
+	// Computer it runs on and its port, as OLLAMA_HOST names another one. Empty for this computer
 	Host string
 }
 
-// Where the server is, as a person reads it: its port of this computer, or the computer and port OLLAMA_HOST names
+// Where the server is, as a user reads it: its port of this computer, or the computer and port OLLAMA_HOST names
 func (s Server) Where() string {
 	if s.Host != "" {
 		return "at " + s.Host
@@ -117,7 +117,7 @@ func here(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Answer of a request to a server, its status and body; status 0 when it did not answer
+// Answer of a request to a server, its status and body. Status 0 when it did not answer
 func ask(ctx context.Context, client *http.Client, address string) (int, []byte) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -134,7 +134,7 @@ func ask(ctx context.Context, client *http.Client, address string) (int, []byte)
 	return response.StatusCode, data
 }
 
-// The server at a place, by the routes only its kind answers; false when nothing answers there as one
+// The server at a place, by the routes only its kind answers. false when nothing answers there as one
 func probe(ctx context.Context, at spot) (Server, bool) {
 	root := at.root
 	s := Server{Address: root + "/v1", Port: at.port, Host: at.host}
@@ -327,7 +327,7 @@ func (e *Engine) Servers(ctx context.Context, cfg *config.Config) []Server {
 	return out
 }
 
-// The server of the port: one of this computer before the one OLLAMA_HOST names on another computer at that port; false for none
+// The server of the port: one of this computer before the one OLLAMA_HOST names on another computer at that port. false for none
 func OnPort(servers []Server, port int) (Server, bool) {
 	for _, remote := range []bool{false, true} {
 		for _, s := range servers {
@@ -355,9 +355,9 @@ func samePort(address string, port int) bool {
 	return (host == "127.0.0.1" || host == "localhost" || host == "::1") && parsed.Port() == strconv.Itoa(port)
 }
 
-// Adds a server a person runs to the profile as a provider: a llama.cpp one of the kind of the local models at its own address, else of the
-// kind whose own address it is, such as LM Studio's, else of the kind that takes any address; one OLLAMA_HOST names on another computer
-// is of the last
+// Adds a server a user runs to the profile as a provider: a llama.cpp one of the kind of the local models at its own address, otherwise of
+// the kind whose own address it is, such as LM Studio's, otherwise of the kind that takes any address. One OLLAMA_HOST names on another
+// computer is of the last
 func (e *Engine) AddServer(cfg *config.Config, s Server) (provider.Instance, error) {
 	if s.Provider != "" {
 		return provider.Instance{}, fmt.Errorf("The profile has the provider %s at %s already.", s.Provider, s.Address)

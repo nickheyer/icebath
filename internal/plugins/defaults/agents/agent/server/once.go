@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/reach"
 )
 
-// A pick for the person's next reply alone that the reply running took up: its record, with what the session held before, and the
+// A pick for the user's next reply alone that the reply running took up: its record, with what the session held before, and the
 // fallback state the session had, set aside while the pick's model is the one it runs on, so a fallback taken in that reply is never the
 // session's afterwards
 type onceTaken struct {
@@ -17,13 +17,13 @@ type onceTaken struct {
 	failover *failover
 }
 
-// The pick for the person's next reply alone that the session keeps, false for none
+// The pick for the user's next reply alone that the session keeps, false for none
 func (a *Agent) onceOf(r *run) (reach.Kept, bool) {
 	return reach.Read(a.ownSettings(r).GetString(agentconfig.ModelOnce))
 }
 
-// The reply starts: one a person started takes up the pick for their next reply alone, the session holding its model, provider and
-// effort and its fallback state set aside until the reply ends; true then. A pick a reply took up that never ended, cut by a restart, is
+// The reply starts: one a user started takes up the pick for their next reply alone, the session holding its model, provider and
+// effort and its fallback state set aside until the reply ends. true then. A pick a reply took up that never ended, cut by a restart, is
 // undone first
 func (a *Agent) takeOnce(ctx context.Context, r *run, personal bool) bool {
 	kept, ok := a.onceOf(r)
@@ -52,7 +52,7 @@ func (a *Agent) takeOnce(ctx context.Context, r *run, personal bool) bool {
 }
 
 // The reply that took the pick up ended, however it ended: the session holds what it held before again, its fallback state as it was, a
-// pick for a later reply made meanwhile waiting on; a reply that made no model call leaves the pick waiting for the next one
+// pick for a later reply made meanwhile waiting on. A reply that made no model call leaves the pick waiting for the next one
 func (a *Agent) endOnce(ctx context.Context, r *run) {
 	r.mu.Lock()
 	taken := r.once
@@ -64,7 +64,7 @@ func (a *Agent) endOnce(ctx context.Context, r *run) {
 	}
 }
 
-// Puts the session back as it was before a reply took the pick up, the person told; with again the pick waits for the next reply once more
+// Puts the session back as it was before a reply took the pick up, the user told. With again the pick waits for the next reply once more
 func (a *Agent) undoOnce(ctx context.Context, r *run, kept reach.Kept, stash *failover, again bool) {
 	picked := a.modelWords(r)
 	values := kept.Restore(agentconfig.ModelOnce)
@@ -77,14 +77,14 @@ func (a *Agent) undoOnce(ctx context.Context, r *run, kept reach.Kept, stash *fa
 	}
 	_, was, _ := a.routeBy(r, a.ownSettings(r), a.viewing(r))
 	if err := a.restoreOwn(context.WithoutCancel(ctx), r, values); err != nil {
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("The model of the session could not be put back after the reply picked for")
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("The session's model could not be restored after the one-reply override")
 		return
 	}
 	r.mu.Lock()
 	r.failover = stash
 	r.mu.Unlock()
 	if again {
-		a.tell(r, "The reply ended before it asked "+picked+" anything, so your next message is answered by it alone.")
+		a.tell(r, "The reply ended before it used "+picked+", so "+picked+" answers your next message instead.")
 		return
 	}
 	a.noteSwitch(r, was, false)

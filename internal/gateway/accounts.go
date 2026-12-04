@@ -45,7 +45,7 @@ func accountLocks(cfg *config.Config, platform, id string) []accountLock {
 
 // Takes the locks on the account the connection is signed in as, so no two profiles and no two processes connect the same account at once,
 // which every app answers by taking messages from one of them or from neither: nil once the locks are held, or while the connection tells
-// no account. Why the profile may not connect it, said for the person, when another holds it or no lock can be taken
+// no account. Why the profile may not connect it, said for the user, when another holds it or no lock can be taken
 func (g *Gateway) claim(link *Link, conn Connection) error {
 	identified, ok := conn.(Identified)
 	if !ok {
@@ -66,7 +66,7 @@ func (g *Gateway) claim(link *Link, conn Connection) error {
 		release, free, err := fsx.TryLock(held.lock)
 		if err != nil {
 			letGo()
-			return fmt.Errorf("%s didn't connect: icebath can't write to %s. Make the folder writable and %s reconnects by itself: %w",
+			return fmt.Errorf("%s didn't connect: icebath can't write to %s. Make the folder writable and %s reconnects automatically: %w",
 				link.Platform.Title, filepath.Dir(held.lock), link.Platform.Title, err)
 		}
 		if !free {
@@ -77,7 +77,7 @@ func (g *Gateway) claim(link *Link, conn Connection) error {
 			return g.elsewhere(link, account, held.said)
 		}
 		if err := fsx.Write(held.said, data, 0o600); err != nil {
-			link.Log().Warn().Err(err).Msg("Who connects the account of a chat app could not be kept beside its lock")
+			link.Log().Warn().Err(err).Msg("The owner record for a chat app account lock could not be saved")
 		}
 		said := held.said
 		// What the holder said goes before the lock does, so it never stands for the next holder
@@ -129,7 +129,7 @@ func (g *Gateway) elsewhere(link *Link, account Person, said string) error {
 		where = "profile " + held.Profile + " in another terminal"
 	}
 	return fmt.Errorf("%s account %s is already connected by %s. Only one profile can use an account at a time: turn %s off in one "+
-		"of them, or give each its own account. icebath tries again by itself.", title, who, where, title)
+		"of them, or give each its own account. icebath retries automatically.", title, who, where, title)
 }
 
 // Takes the account of each connection that told it only once it was made, and lets go of a connection whose account another profile or

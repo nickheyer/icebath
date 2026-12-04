@@ -22,7 +22,7 @@ func (shipping) Catalog(*config.Config) []mcp.Entry {
 }
 
 // Manager of the servers of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes
-// only what it writes; the manager, the settings and the path of the file
+// only what it writes. The manager, the settings and the path of the file
 func managed(t *testing.T, text string) (*Manager, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -159,7 +159,7 @@ func TestHeadersAndVariables(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A header added, a header spelled anew where names ignore case, and the masks of the rest, change those alone
+	// A header added, a header spelled again where names ignore case, and the masks of the rest, change those alone
 	before := file(t, path)
 	listed, _ := cfg.Listed(headers).(map[string]any)
 	if listed["Authorization"] != config.Hidden {

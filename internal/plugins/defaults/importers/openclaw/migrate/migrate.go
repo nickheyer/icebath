@@ -1,6 +1,6 @@
 // The setup of OpenClaw, and of ClawdBot and MoltBot as it was called before: its persona, memory, skills, chat apps and the people let
 // in on them, keys, model, MCP servers, approvals, scheduled jobs and sessions, each option of its catalog taken or left, and what has no
-// place here kept for the person; and its folder put aside once the person asks
+// place here kept for the user. And its folder put aside once the user asks
 package migrate
 
 import (
@@ -30,10 +30,10 @@ const title = "OpenClaw"
 // Where OpenClaw keeps its state under the home folder, a folder of each name it went by, its current name first
 var folders = []string{".openclaw", ".clawdbot", ".moltbot"}
 
-// Value the person may give: the folder its workspace instructions go to
+// Value the user may give: the folder its workspace instructions go to
 const workspaceField = "workspace"
 
-// The option catalog of OpenClaw's migration, in the order a plan lists them; those that move keys come only with keys
+// The option catalog of OpenClaw's migration, in the order a plan lists them. Those that move keys come only with keys
 var options = []migrate.Option{
 	{ID: "soul", Title: "SOUL.md", About: "Its persona, as who the agent is"},
 	{ID: "workspace-agents", Title: "Workspace instructions", About: "Its AGENTS.md, into a folder you give"},
@@ -218,7 +218,7 @@ func state(dir string) []string {
 }
 
 // Renames OpenClaw's folder so neither OpenClaw nor an agent finds it again by mistake: to its name and .pre-migration, then dated, then
-// numbered; nothing of it is removed, and renaming it back undoes it
+// numbered. Nothing of it is removed, and renaming it back undoes it
 func clean(_ context.Context, place migrate.Place, dry bool) (migrate.Cleaned, error) {
 	dir := filepath.Clean(place.Path)
 	if !fsx.IsDir(dir) {

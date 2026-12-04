@@ -23,12 +23,12 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 }
 
 // Whether the projects read, and every folder of a project that is not archived is there: a project whose main folder is gone starts its
-// sessions nowhere, and one gone of the others leaves it out of its sessions; such a folder is taken out of its project on repair
+// sessions nowhere, and one gone of the others leaves it out of its sessions. Such a folder is taken out of its project on repair
 func (c checks) folders(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	listed, err := c.projects.List(false)
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The projects can't be read", Detail: doctor.Said(err), Key: "unread",
-			Fix: "Fix or move away the file of the projects in the icebath folder."}}, nil
+			Fix: "Fix or move away the projects file in the icebath folder."}}, nil
 	}
 	active, hasActive := c.projects.Active(cfg)
 	var out []doctor.Finding
@@ -37,10 +37,10 @@ func (c checks) folders(_ context.Context, cfg *config.Config) ([]doctor.Finding
 			if fsx.IsDir(folder.Path) {
 				continue
 			}
-			finding := doctor.Finding{Status: doctor.Warn, Text: "A folder of the project " + project.Name + " is gone", Detail: folder.Path,
+			finding := doctor.Finding{Status: doctor.Warn, Text: "A folder in the project " + project.Name + " is gone", Detail: folder.Path,
 				Key: "gone:" + project.Slug + ":" + folder.Path, Fix: "Put the folder back, or take it out of the project in /projects."}
 			if i == 0 {
-				finding.Text = "The main folder of the project " + project.Name + " is gone"
+				finding.Text = "The main folder for the project " + project.Name + " is gone"
 				finding.Fix = "Put the folder back, or make another folder the main one in /projects."
 				if hasActive && active.ID == project.ID {
 					finding.Status = doctor.Fail

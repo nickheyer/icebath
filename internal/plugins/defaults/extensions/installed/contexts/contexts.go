@@ -1,6 +1,6 @@
 // Engines of long sessions the code of the extensions of a profile registers, each picked by the context engine setting as icebath's own
 // compressor is, with the tools and the slash commands they bring. An engine of an extension keeps icebath's own compressor beside it, told
-// all it is told: whatever the extension fails to answer in time, the compressor answers, and the person is told once in words, so a
+// all it is told: whatever the extension fails to answer in time, the compressor answers, and the user is told once in words, so a
 // session never loses a turn to an extension that is slow, stopped or updated
 package contexts
 
@@ -170,7 +170,7 @@ func (e engines) Live(profile string) []contexts.Kind {
 	return out
 }
 
-// Engine of icebath's own compressor, which answers whatever an engine of an extension does not; nil where the build has none
+// Engine of icebath's own compressor, which answers whatever an engine of an extension does not. nil where the build has none
 func (e engines) fallback() contexts.Engine {
 	host := e.contexts.Host()
 	if host == nil {
@@ -184,7 +184,7 @@ func (e engines) fallback() contexts.Engine {
 }
 
 // Engine of one session from an extension. It names its extension rather than holding its code, so every call reaches the code that runs
-// now; an engine the code no longer knows, as it started again or was updated, is opened anew with what the session last told it
+// now. An engine the code no longer knows, as it started again or was updated, is opened again with what the session last told it
 type engine struct {
 	of        engines
 	profile   string
@@ -198,7 +198,7 @@ type engine struct {
 	opening sync.Mutex
 	mu      sync.Mutex
 	env     *contexts.Env
-	// Handle the extension's engine answers to, empty before it is opened; bound once it took the newest env
+	// Handle the extension's engine answers to, empty before it is opened. Bound once it took the newest env
 	handle string
 	bound  bool
 	// Figures it last gave, and whether it gave any
@@ -206,7 +206,7 @@ type engine struct {
 	stated bool
 	// The compressor made the last compression, which it then hears the end of
 	standing bool
-	// The person was told the extension's engine failed, once a session
+	// The user was told the extension's engine failed, once a session
 	told bool
 }
 
@@ -233,7 +233,7 @@ func carried(env *contexts.Env) *protocolv1.EngineEnv {
 	return out
 }
 
-// Takes the figures the extension's engine gave, and tells the person what it asked to be told
+// Takes the figures the extension's engine gave, and tells the user what it asked to be told
 func (g *engine) take(state *protocolv1.EngineState) {
 	if state == nil {
 		return
@@ -300,7 +300,7 @@ func unknown(err error) bool {
 }
 
 // Asks the extension's engine one thing, the message made for its handle: its extension started when it does not run, the engine opened
-// when it is not, and once more opened anew when the extension no longer knows it
+// when it is not, and once more opened again when the extension no longer knows it
 func (g *engine) ask(ctx context.Context, what string, made func(handle string) proto.Message, result proto.Message,
 	limit time.Duration) error {
 	began := time.Now()
@@ -331,7 +331,7 @@ func (g *engine) asked(ctx context.Context, made func(handle string) proto.Messa
 	}
 }
 
-// Tells the person once a session that the extension's engine failed and the compressor answered for it, and counts it
+// Tells the user once a session that the extension's engine failed and the compressor answered for it, and counts it
 func (g *engine) stoodIn(what string, err error) {
 	g.of.told(fellBack, what, time.Now(), err)
 	g.mu.Lock()
@@ -662,7 +662,7 @@ func (g *engine) Compressed(previous, next string) {
 	g.take(&state)
 }
 
-// Ends the extension's engine of the session while its code runs; code that stopped holds no engine, so it is not started for this
+// Ends the extension's engine of the session while its code runs. Code that stopped holds no engine, so it is not started for this
 func (g *engine) End(messages []*sessionsv1.Message) {
 	if g.fallback != nil {
 		g.fallback.End(messages)

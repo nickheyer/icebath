@@ -60,12 +60,12 @@ func dialogPolicy(cfg *config.Config) (string, time.Duration) {
 // Folder of the profile
 func profileDir(cfg *config.Config) string { return cfg.ProfileDir(cfg.Profile()) }
 
-// Folder browser code keeps its files in for every task, ~ expanded; empty for one per task
+// Folder browser code keeps its files in for every task, ~ expanded. Empty for one per task
 func execWorkspace(cfg *config.Config) string {
 	return fsx.ExpandHome(strings.TrimSpace(cfg.GetString(browserconfig.ExecWorkspace)))
 }
 
-// Endpoint the profile attaches to without asking the network: a live /browser connect, else browser.cdp_url
+// Endpoint the profile attaches to without asking the network: a live /browser connect, otherwise browser.cdp_url
 func (r *registrant) overrideRaw(cfg *config.Config) string {
 	if live := r.live.get(cfg.Profile()); live != "" {
 		return live
@@ -73,7 +73,7 @@ func (r *registrant) overrideRaw(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(browserconfig.CDPURL))
 }
 
-// Endpoint the profile attaches to without asking the network as a person is told it: a live /browser connect as it was given, else
+// Endpoint the profile attaches to without asking the network as a user is told it: a live /browser connect as it was given, otherwise
 // browser.cdp_url as the settings write it, every ${NAME} kept rather than the value of the variable it names
 func (r *registrant) shownRaw(cfg *config.Config) string {
 	if shown := r.live.shown(cfg.Profile()); shown != "" {

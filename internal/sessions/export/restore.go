@@ -14,7 +14,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// A session of a JSONL backup as its line holds it, the fields of record read back; a null leaves its field empty
+// A session of a JSONL backup as its line holds it, the fields of record read back. A null leaves its field empty
 type kept struct {
 	ID             string        `json:"id"`
 	Profile        string        `json:"profile_name"`
@@ -138,7 +138,7 @@ type keptMessage struct {
 var roleOf = map[string]sessionsv1.Role{"user": sessionsv1.Role_ROLE_USER, "assistant": sessionsv1.Role_ROLE_ASSISTANT, "tool": sessionsv1.Role_ROLE_TOOL,
 	"system": sessionsv1.Role_ROLE_SYSTEM}
 
-// Sessions of a JSONL backup JSONL writes, each whole with its messages and system prompt, the sessions each continues before it; an error
+// Sessions of a JSONL backup JSONL writes, each whole with its messages and system prompt, the sessions each continues before it. An error
 // names the first line that is no session of a backup
 func Restore(data []byte) ([]*sessionsv1.Transcript, error) {
 	var out []*sessionsv1.Transcript
@@ -151,7 +151,7 @@ func Restore(data []byte) ([]*sessionsv1.Transcript, error) {
 		}
 		var k kept
 		if err := json.Unmarshal(text, &k); err != nil || k.ID == "" {
-			return nil, fmt.Errorf("Line %d is not a session of an icebath backup.", line)
+			return nil, fmt.Errorf("Line %d is not a session from an icebath backup.", line)
 		}
 		out = append(out, k.transcript())
 	}

@@ -110,7 +110,7 @@ func (r registrant) create(ctx context.Context, c *call) (string, error) {
 	// A profile is named in lower case, so a task given to Coder is one of coder
 	assignee := strings.ToLower(c.text("assignee"))
 	if assignee == "" {
-		return "", refused("assignee is required — name the profile that should execute this task (the dispatcher will only spawn tasks " +
+		return "", refused("assignee is required: give the profile that should execute this task (the dispatcher will only spawn tasks " +
 			"with an assignee)")
 	}
 	model, provider := c.text("model"), c.text("provider")
@@ -220,7 +220,7 @@ func (r registrant) follow(ctx context.Context, c *call, store *board.Store, id 
 	}
 	records, err := r.host.Store(c.Env.Config)
 	if err != nil {
-		log.Warn().Str("task", id).Err(err).Msg("A new task of the board could not be followed, as the sessions can't be read")
+		log.Warn().Str("task", id).Err(err).Msg("A new board task could not be followed because the sessions can't be read")
 		return false
 	}
 	session, err := records.Get(ctx, c.SessionID)
@@ -230,15 +230,15 @@ func (r registrant) follow(ctx context.Context, c *call, store *board.Store, id 
 		return false
 	case err != nil:
 		log.Warn().Str("task", id).Str("session", c.SessionID).Err(err).
-			Msg("A new task of the board could not be followed by the session it was made in")
+			Msg("A new board task could not be followed by its creating session")
 		return false
 	}
 	profile := cmp.Or(session.GetProfile(), c.actor)
 	sub := board.Subscription{Task: id, Place: board.PlaceSession, Chat: session.GetId(), Profile: profile, Mode: board.ModeNotify}
-	// A session a chat app has now follows in its chat; one the person took back to this computer follows in the session
+	// A session a chat app has now follows in its chat. One the user took back to this computer follows in the session
 	if peer, surface := session.GetPeer(), sessions.Surface(session); peer.GetChatId() != "" && !access.Local(surface) {
 		// The server or workspace the chat is part of, which an app posts into the chat through, is kept with where the session came
-		// from; an origin that does not read leaves it out
+		// from. An origin that does not read leaves it out
 		var origin struct {
 			Scope string `json:"scope_id"`
 		}
@@ -248,7 +248,7 @@ func (r registrant) follow(ctx context.Context, c *call, store *board.Store, id 
 	}
 	if _, err := store.Subscribe(ctx, sub); err != nil {
 		log.Warn().Str("task", id).Str("place", sub.Place).Err(err).
-			Msg("A new task of the board could not be followed by the session it was made in")
+			Msg("A new board task could not be followed by its creating session")
 		return false
 	}
 	return true
@@ -274,7 +274,7 @@ func (r registrant) unblock(ctx context.Context, c *call) (string, error) {
 	return succeeded(field{"task_id", id}, field{"status", landed.Status}), nil
 }
 
-// Makes the child wait on the parent; a worker linking its own running task as the child passes its run, so the task may then block on
+// Makes the child wait on the parent. A worker linking its own running task as the child passes its run, so the task may then block on
 // the parent
 func (r registrant) link(ctx context.Context, c *call) (string, error) {
 	parent, child := c.text("parent_id"), c.text("child_id")

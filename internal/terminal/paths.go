@@ -23,7 +23,7 @@ func SandboxDir(cfg *config.Config) (string, error) {
 // Characters a sandbox folder name may not hold
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
-// Name for a sandbox folder or container from a key: the key itself when it is safe, else a cleaned stem and a digest of it
+// Name for a sandbox folder or container from a key: the key itself when it is safe, otherwise a cleaned stem and a digest of it
 func SafeName(key string) string {
 	if key == "" {
 		return "default"

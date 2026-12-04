@@ -44,7 +44,7 @@ func (s *service) Share(ctx context.Context, request *debugv1.ShareRequest) (*de
 	if err != nil {
 		return nil, err
 	}
-	// Nothing leaving this computer is the person's to put right, said as the host words it
+	// Nothing leaving this computer is the user's to put right, said as the host words it
 	shared, err := s.debug.Share(ctx, cfg, request.GetToken())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())

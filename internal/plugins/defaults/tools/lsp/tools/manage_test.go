@@ -16,7 +16,7 @@ import (
 )
 
 // Language servers of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes only
-// what it writes; the manager, the settings and the path of the file
+// what it writes. The manager, the settings and the path of the file
 func managed(t *testing.T, text string) (*Manager, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -66,7 +66,7 @@ func looked(m *Manager, cfg *config.Config) {
 		found: map[string]string{}, staged: map[string]string{}}
 }
 
-// Folders trusted and skipped by reference, a server a person added with a reference in every field that may hold one, its variables
+// Folders trusted and skipped by reference, a server a user added with a reference in every field that may hold one, its variables
 // literal and by reference, and comments, then changes to a server icebath knows
 const servers = "tools:\n  trusted_workspaces:\n    - ${LSP_TEST_ROOT}/code\n" +
 	"  lsp:\n    exclude_roots:\n      - ${LSP_TEST_ROOT}/vendor\n" +
@@ -181,7 +181,7 @@ func TestRenameKeepsTheServer(t *testing.T) {
 	before := file(t, path)
 	first := m.service(cfg)
 	if first.byID("mine") == nil {
-		t.Fatal("the server a person added is not known")
+		t.Fatal("the server a user added is not known")
 	}
 	m.warnOnce("custom:mine", "a warning about mine")
 	looked(m, cfg)
@@ -279,7 +279,7 @@ func TestStatusShowsWhatIsWritten(t *testing.T) {
 	mine := byID["mine"]
 	if mine.Command != "${LSP_TEST_ROOT}/bin/mine --stdio" || mine.Description != "Mine, from ${LSP_TEST_ROOT}" ||
 		!slices.Equal(mine.Extensions, []string{".mine"}) || !mine.Added {
-		t.Fatalf("the server a person added is told as %+v", mine)
+		t.Fatalf("the server a user added is told as %+v", mine)
 	}
 	if mine.Install != "Install ${LSP_TEST_ROOT}/bin/mine yourself, since icebath can't install a server you added." {
 		t.Fatalf("how to install it is told as %q", mine.Install)

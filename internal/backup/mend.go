@@ -18,12 +18,12 @@ import (
 
 // A database a feature keeps that failed its check, and what came of mending it
 type Damage struct {
-	// Profile it is of, empty for one every profile shares; what a person calls it; where it is
+	// Profile it is of, empty for one every profile shares. What a user calls it. Where it is
 	Profile, Title, Path string
 	Problem              string
-	// Newest snapshot holding a good copy of it, which a repair restores; empty when none does
+	// Newest snapshot holding a good copy of it, which a repair restores. Empty when none does
 	Copy string
-	// Snapshot a good copy was restored from, empty when none was; why it could not be restored
+	// Snapshot a good copy was restored from, empty when none was. Why it could not be restored
 	Restored, Failure string
 }
 
@@ -103,7 +103,7 @@ func (b *Backup) health(ctx context.Context, db member) string {
 	return ""
 }
 
-// The damage of a database as a person reads it
+// The damage of a database as a user reads it
 func (b *Backup) damage(db member, problem string) Damage {
 	d := Damage{Title: db.title, Path: db.path, Problem: problem}
 	if rest, ok := strings.CutPrefix(db.name, profilesPart+"/"); ok {
@@ -181,7 +181,7 @@ func (b *Backup) mendOne(ctx context.Context, db member, snapshots []Snapshot, d
 	defer os.RemoveAll(scratch)
 	s, e, ok := b.goodCopy(ctx, db, snapshots, scratch)
 	if !ok {
-		return errors.New("No snapshot holds a good copy of it. Repair it with the tool of the feature that keeps it, or restore an archive.")
+		return errors.New("No snapshot has a good copy. Repair it with its feature's own tool, or restore an archive.")
 	}
 	scope := Scope{Shared: d.Profile == ""}
 	held := []string{d.Profile}
@@ -194,13 +194,13 @@ func (b *Backup) mendOne(ctx context.Context, db member, snapshots []Snapshot, d
 	}
 	return b.exclusive(ctx, time.Minute, func() error {
 		_, err := b.profiles.Hold(held, profile.Asking{Others: true}, func() error {
-			// What SQLite can still read of the damaged file is kept beside it, for a person who wants to look into what was lost
+			// What SQLite can still read of the damaged file is kept beside it, for a user who wants to look into what was lost
 			aside := db.path + ".damaged-" + time.Now().UTC().Format(stamp) + ".bak"
 			if err := sqlitex.Copy(ctx, db.path, aside, copyWait); err != nil {
 				log.Warn().Str("database", db.path).Err(err).Msg("No copy of a damaged database could be kept before it was restored")
 			}
 			if err := b.release(scope); err != nil {
-				log.Warn().Err(err).Msg("A feature could not let go of its files before a database was mended")
+				log.Warn().Err(err).Msg("A feature could not release its files before a database repair")
 			}
 			defer func() {
 				b.restored(scope)
@@ -216,7 +216,7 @@ func (b *Backup) mendOne(ctx context.Context, db member, snapshots []Snapshot, d
 }
 
 // Checks every database every feature keeps after an update, restoring one that fails from the newest snapshot holding a good copy while
-// Repair from snapshots is on, each step said as a line a person reads: what it found, none when every database is whole
+// Repair from snapshots is on, each step said as a line a user reads: what it found, none when every database is whole
 func (b *Backup) AfterUpdate(ctx context.Context, say func(line string)) []Damage {
 	if say == nil {
 		say = func(string) {}

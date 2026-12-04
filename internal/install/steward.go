@@ -42,7 +42,7 @@ var layouts = []struct {
 var apkVersion = regexp.MustCompile(`^(.+)-[0-9][^-]*-r[0-9]+$`)
 
 // What owns the program at the path when icebath does not, and the name it holds it under: its image when the image's marker describes it,
-// a package manager by the place it keeps programs in, or the system's package database; Loose for none
+// a package manager by the place it keeps programs in, or the system's package database. Loose for none
 func owner(exe string) (Method, string) {
 	if marker, there, _ := Marker(); there && marker.Describes(exe) {
 		return Image, marker.Image
@@ -82,7 +82,7 @@ func owner(exe string) (Method, string) {
 	return Loose, ""
 }
 
-// Package of the system's package database that holds the program, asked of dpkg, rpm, pacman and apk where they are; Loose for none
+// Package of the system's package database that holds the program, asked of dpkg, rpm, pacman and apk where they are. Loose for none
 func packaged(exe string) (Method, string) {
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		return Loose, ""
@@ -126,7 +126,7 @@ func packaged(exe string) (Method, string) {
 	return Loose, ""
 }
 
-// Who owns a program of the method, as a person names them; empty when icebath owns it or a checkout holds it
+// Who owns a program of the method, as a user names them. Empty when icebath owns it or a checkout holds it
 func stewardOf(method Method) string {
 	switch method {
 	case WinGet:
@@ -155,7 +155,7 @@ func stewardOf(method Method) string {
 	return ""
 }
 
-// How the program came onto this computer, as a person reads it at the start of a line
+// How the program came onto this computer, as a user reads it at the start of a line
 func (i Install) Said() string {
 	switch i.Method {
 	case Script:
@@ -196,7 +196,7 @@ func (i Install) elevated() string {
 	return ""
 }
 
-// Name of the package holding the program, else the name the method publishes icebath under
+// Name of the package holding the program, otherwise the name the method publishes icebath under
 func (i Install) named(fallback string) string {
 	if i.Package != "" {
 		return i.Package
@@ -212,7 +212,7 @@ func (i Install) image() string {
 	return publishedImage
 }
 
-// Words of what removes the program when icebath does not, whole sentences with the command; empty when icebath removes it itself
+// Words of what removes the program when icebath does not, whole sentences with the command. Empty when icebath removes it itself
 func (i Install) Removal() string {
 	switch i.Method {
 	case Checkout:
@@ -255,8 +255,8 @@ func (i Install) Removal() string {
 	return ""
 }
 
-// Words of what updates the program when icebath does not update it itself, whole sentences with the command; empty when it does, as for
-// an install of the script, a loose program and a checkout, which the update builds anew
+// Words of what updates the program when icebath does not update it itself, whole sentences with the command. Empty when it does, as for
+// an install of the script, a loose program and a checkout, which the update builds again
 func (i Install) Updating() string {
 	switch i.Method {
 	case Pinned:

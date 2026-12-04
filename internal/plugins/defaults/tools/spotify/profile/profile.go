@@ -15,7 +15,7 @@ func Register(registry *profile.Registry, accounts *account.Accounts) {
 	registry.Register(registrant{accounts: accounts})
 }
 
-// Stops the sign-in running for the profile; its sign-in goes with its folder
+// Stops the sign-in running for the profile. Its sign-in goes with its folder
 func (r registrant) Delete(name string) error {
 	r.accounts.Stop(name)
 	return nil

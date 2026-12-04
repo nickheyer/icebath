@@ -41,14 +41,14 @@ type State struct {
 	// This installation hosts it
 	Here     bool
 	Standing room.Standing
-	// Replies not over, in the order they go; nil in a list
+	// Replies not over, in the order they go. nil in a list
 	Tasks []room.Task
-	// Approvals the replies wait on, answered ones not taken up yet too; nil in a list
+	// Approvals the replies wait on, answered ones not taken up yet too. nil in a list
 	Asks  []room.Ask
 	Stall room.Stall
-	// How the discussion that came to rest last stands for letting it go on; zero in a list
+	// How the discussion that came to rest last stands for letting it go on. Zero in a list
 	Pause room.Pause
-	// How the room reaches each member of another icebath, by member; nil in a list
+	// How the room reaches each member of another icebath, by member. nil in a list
 	Links map[string]room.Link
 	// Peers the room is shared with, of a room hosted here
 	Shares []room.Share
@@ -79,7 +79,7 @@ type Limits struct {
 	Profiles []string
 }
 
-// A reply, or the preparation of the room, that waits on the person
+// A reply, or the preparation of the room, that waits on the user
 type Pending struct {
 	// What Retry and Discard take: the id of a task, or prepare: and the newest seq of the log for the preparation of a stalled room
 	Task string
@@ -107,7 +107,7 @@ func (s State) Blocked() bool {
 	return s.Standing.Counts[room.Indeterminate]+s.Standing.Counts[room.Stopping] > 0
 }
 
-// How many things wait on the person: approvals with no answer, replies to try again or let go, and the preparation of a stalled room
+// How many things wait on the user: approvals with no answer, replies to try again or let go, and the preparation of a stalled room
 func (s State) Waiting() int {
 	waiting := s.Standing.Asks + s.Standing.Counts[room.Deferred] + s.Standing.Counts[room.Indeterminate]
 	if s.Stall.Stalled {
@@ -116,7 +116,7 @@ func (s State) Waiting() int {
 	return waiting
 }
 
-// What waits on the person to have it tried again or let go, in the order the replies go and the preparation of a stalled room last: a
+// What waits on the user to have it tried again or let go, in the order the replies go and the preparation of a stalled room last: a
 // reply put off takes both, one whose outcome is not known takes Discard, the preparation takes Retry. Of a room as State gives it
 func (s State) Pending() []Pending {
 	var out []Pending
@@ -167,7 +167,7 @@ func refuse(kind *room.Refusal, format string, args ...any) error {
 	return &refusal{kind: kind, text: fmt.Sprintf(format, args...)}
 }
 
-// What a refusal says, in the words of the verbs or of the rooms, whatever wraps it; the error as it reads for any other
+// What a refusal says, in the words of the verbs or of the rooms, whatever wraps it. The error as it reads for any other
 func worded(err error) string {
 	if mine, ok := errors.AsType[*refusal](err); ok {
 		return mine.text
@@ -178,7 +178,7 @@ func worded(err error) string {
 	return err.Error()
 }
 
-// A refusal of the policy as the verbs give it: the refusal of the rooms or of the verbs it is, else a refusal of what was asked, in
+// A refusal of the policy as the verbs give it: the refusal of the rooms or of the verbs it is, otherwise a refusal of what was asked, in
 // its own words
 func ruled(err error) error {
 	if err == nil {
@@ -197,7 +197,7 @@ func ruled(err error) error {
 func (v *Verbs) profiles() ([]string, error) {
 	names, err := profile.Names(v.config)
 	if err != nil {
-		return nil, fmt.Errorf("The profiles of this computer could not be listed: %w. Check that the folder of the profiles can be read.", err)
+		return nil, fmt.Errorf("This computer's profiles could not be listed: %w. Check that the profiles folder is readable.", err)
 	}
 	return names, nil
 }

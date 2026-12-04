@@ -46,14 +46,14 @@ type Credentials struct {
 }
 
 // The app registration of the profile: the settings of Microsoft Graph, each empty one taken from the chat app of the organisation that
-// signs in at Microsoft; what is missing, in words a person reads
+// signs in at Microsoft. What is missing, in words a user reads
 func (g *Graph) Credentials(cfg *config.Config) (Credentials, string) {
 	own := Credentials{Tenant: strings.TrimSpace(cfg.GetString(msgraphconfig.TenantID)),
 		Client: strings.TrimSpace(cfg.GetString(msgraphconfig.ClientID)), Secret: strings.TrimSpace(cfg.GetString(msgraphconfig.ClientSecret)),
 		Login: strings.TrimSpace(cfg.GetString(msgraphconfig.Authority)),
 		Scope: strings.TrimSpace(cfg.GetString(msgraphconfig.Scope)),
 		Graph: strings.TrimRight(strings.TrimSpace(cfg.GetString(msgraphconfig.GraphURL)), "/"),
-		From:  "the settings of Microsoft Graph"}
+		From:  "the Microsoft Graph settings"}
 	if (own.Client == "" || own.Secret == "" || own.Tenant == "" || own.Login == "") && g.chats != nil {
 		if shared, title, ok := g.chats.SignIn(cfg, Provider); ok {
 			if own.Client == "" && own.Secret == "" {
@@ -120,7 +120,7 @@ type token struct {
 	until time.Time
 }
 
-// How the token of an app registration stands, as a person checks it
+// How the token of an app registration stands, as a user checks it
 type Health struct {
 	Cached  bool
 	Expires time.Time
@@ -145,7 +145,7 @@ type Client struct {
 	creds  Credentials
 	tokens *tokens
 	http   *http.Client
-	// A person's token the client sends in place of the app's, empty for the app's
+	// A user's token the client sends in place of the app's, empty for the app's
 	fixed string
 }
 
@@ -160,7 +160,7 @@ func (g *Graph) Client(cfg *config.Config) (*Client, error) {
 	return &Client{creds: creds, tokens: g.tokens, http: client}, nil
 }
 
-// The client sending a person's token in place of the app's, such as one that may post in a chat
+// The client sending a user's token in place of the app's, such as one that may post in a chat
 func (c *Client) As(token string) *Client {
 	copied := *c
 	copied.fixed = strings.TrimSpace(token)
@@ -241,7 +241,7 @@ func (c *Client) address(path string) string {
 	return c.creds.Graph + "/" + strings.TrimPrefix(path, "/")
 }
 
-// Whether an address is one of Graph, which the app's token is sent to; a download address Graph hands out carries its own permission
+// Whether an address is one of Graph, which the app's token is sent to. A download address Graph hands out carries its own permission
 func (c *Client) ours(address string) bool {
 	graph, err := url.Parse(c.creds.Graph)
 	target, err2 := url.Parse(address)
@@ -249,7 +249,7 @@ func (c *Client) ours(address string) bool {
 }
 
 // Makes one request with the app's token, trying again after a token refused once, a rate limit or a failure of Graph that passes, as
-// long as Retry-After asks or half a second doubling to eight; the answer whose status is below 400
+// long as Retry-After asks or half a second doubling to eight. The answer whose status is below 400
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body any, header http.Header) (*http.Response, error) {
 	address := c.address(path)
 	if len(query) > 0 {
@@ -376,7 +376,7 @@ func decode(answer *http.Response, out any) error {
 		return nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("Microsoft Graph answered %s with what is no JSON.", answer.Request.URL.Path)
+		return fmt.Errorf("Microsoft Graph answered %s with a response that is not JSON.", answer.Request.URL.Path)
 	}
 	return nil
 }

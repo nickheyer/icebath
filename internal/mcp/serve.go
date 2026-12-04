@@ -18,7 +18,7 @@ type ServerTool struct {
 	Name        string
 	Description string
 	InputSchema map[string]any
-	// Text of the result; an error comes back to the client as a tool error
+	// Text of the result. An error comes back to the client as a tool error
 	Handler func(ctx context.Context, arguments map[string]any) (string, error)
 }
 

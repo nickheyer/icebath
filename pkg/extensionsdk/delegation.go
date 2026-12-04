@@ -16,20 +16,20 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Way the agent's subagents run, which a person picks in /delegation as one of icebath's own. For each task the agent delegates it names
+// Way the agent's subagents run, which a user picks in /delegation as one of icebath's own. For each task the agent delegates it names
 // where the subagent runs: a model or provider of the profile, an address of its own, an agent program of this computer that speaks the
 // Agent Client Protocol (from an extension that runs as a program), or, with Runs, the extension itself, which then runs each turn of the
 // subagent its own way, such as on another agent program or a fleet of machines: it is handed the session's messages, writes its answer, tells
-// each step it takes and what the steps do, takes the guidance the person sends meanwhile, asks the person's leave and questions through
+// each step it takes and what the steps do, takes the guidance the user sends meanwhile, asks the user's leave and questions through
 // the session, and ends with its answer and the tokens it took. Running the agent's subagents reads the tasks and context the agent hands
-// them, so the manifest grants the kind subagents, which the person agrees to as the extension installs:
+// them, so the manifest grants the kind subagents, which the user agrees to as the extension installs:
 //
 //	grants:
 //	  kinds: [subagents]
 //	  net: [fleet.example]
 //	needs: [FLEET_TOKEN]
 //
-// A turn whose extension stops answering fails as a provider's failure would, naming the extension; a turn the agent stops is stopped
+// A turn whose extension stops answering fails as a provider's failure would, naming the extension. A turn the agent stops is stopped
 // here, its context ended. As the extension unloads, every turn it runs is stopped. A whole extension that runs every subagent on a
 // fleet:
 //
@@ -59,7 +59,7 @@ import (
 //
 //	func main() { extensionsdk.Main() }
 type Delegation struct {
-	// Value of the delegation method setting that picks it, in lower case, what a person calls it, and a line describing it in pickers
+	// Value of the delegation method setting that picks it, in lower case, what a user calls it, and a line describing it in pickers
 	Name    string
 	Title   string
 	Summary string
@@ -69,11 +69,11 @@ type Delegation struct {
 	Parameters  []DelegationParameter
 	// Variables it needs set before it can run
 	Needs []string
-	// Where the subagent of a task runs; an error, or a place with Refused, refuses that task alone
+	// Where the subagent of a task runs. An error, or a place with Refused, refuses that task alone
 	Route func(ctx context.Context, task DelegationTask) (DelegationPlace, error)
-	// Runs one turn of a subagent whose place said Runs, telling what it does through sub as it goes; nil for a way that only routes
+	// Runs one turn of a subagent whose place said Runs, telling what it does through sub as it goes. nil for a way that only routes
 	Run func(ctx context.Context, turn SubagentTurn, sub *Subagent) (SubagentResult, error)
-	// Compacts the messages the extension keeps for a subagent's session, saying what came of it in a sentence; nil for one that keeps
+	// Compacts the messages the extension keeps for a subagent's session, saying what came of it in a sentence. nil for one that keeps
 	// none, which is read whole from each turn's messages
 	Compact func(ctx context.Context, session string) (string, error)
 }
@@ -114,7 +114,7 @@ type DelegationPlace struct {
 	Args    []string
 	// The extension runs the subagent itself with Run
 	Runs bool
-	// Why the task was refused, its siblings still started; empty when it was not
+	// Why the task was refused, its siblings still started. Empty when it was not
 	Refused string
 }
 
@@ -142,7 +142,7 @@ type SubagentUsage struct {
 	Input, CacheRead, CacheWrite, Output, Reasoning int64
 }
 
-// An action a subagent asks the person's leave for: the name a lasting answer is remembered under, what it is, what would run or change,
+// An action a subagent asks the user's leave for: the name a lasting answer is remembered under, what it is, what would run or change,
 // and the changes to files it makes
 type SubagentAction struct {
 	Key         string
@@ -157,7 +157,7 @@ type SubagentEdit struct {
 	Before, After *string
 }
 
-// A question a subagent asks the person: its id in the set, a short heading and the question, the choices to pick from, none for one that
+// A question a subagent asks the user: its id in the set, a short heading and the question, the choices to pick from, none for one that
 // takes typed text, whether many may be picked, and whether the answer is a secret
 type SubagentQuestion struct {
 	ID      string
@@ -168,7 +168,7 @@ type SubagentQuestion struct {
 	Secret  bool
 }
 
-// What a turn the extension runs tells icebath and asks of the person as it goes, safe to use from any goroutine of the turn
+// What a turn the extension runs tells icebath and asks of the user as it goes, safe to use from any goroutine of the turn
 type Subagent struct {
 	mu     sync.Mutex
 	events []*protocolv1.DelegationEvent
@@ -176,7 +176,7 @@ type Subagent struct {
 	queued  []*protocolv1.DelegationQuery
 	waiting map[string]chan *protocolv1.DelegationAnswer
 	asked   int
-	// Guidance the person sent that the turn has not taken yet
+	// Guidance the user sent that the turn has not taken yet
 	guidance []string
 	// The turn ended: what it came to, or why it failed
 	over    bool
@@ -222,10 +222,10 @@ func (s *Subagent) Progress(step, tool, text string) {
 	s.add(&protocolv1.DelegationEvent{Progress: &protocolv1.DelegationProgress{Step: step, Tool: tool, Text: text}})
 }
 
-// Tells what the turn is doing, which shows the person it is alive
+// Tells what the turn is doing, which shows the user it is alive
 func (s *Subagent) Doing(text string) { s.add(&protocolv1.DelegationEvent{Activity: text}) }
 
-// Takes the guidance the person sent since it was last taken, each text as the subagent reads it; none when none waits
+// Takes the guidance the user sent since it was last taken, each text as the subagent reads it. None when none waits
 func (s *Subagent) Guidance() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -234,7 +234,7 @@ func (s *Subagent) Guidance() []string {
 	return taken
 }
 
-// Asks the query of the person through icebath and waits for the answer
+// Asks the query of the user through icebath and waits for the answer
 func (s *Subagent) ask(ctx context.Context, query *protocolv1.DelegationQuery) (*protocolv1.DelegationAnswer, error) {
 	got := make(chan *protocolv1.DelegationAnswer, 1)
 	s.mu.Lock()
@@ -255,7 +255,7 @@ func (s *Subagent) ask(ctx context.Context, query *protocolv1.DelegationQuery) (
 	}
 }
 
-// Asks the person's leave for the action as the session's rules and approvals decide it, nil when it may go ahead, else why not as the
+// Asks the user's leave for the action as the session's rules and approvals decide it, nil when it may go ahead, otherwise why not as the
 // subagent reads it
 func (s *Subagent) Approve(ctx context.Context, action SubagentAction) error {
 	query := &protocolv1.DelegationQuery{Key: action.Key, Description: action.Description, Target: action.Target}
@@ -272,7 +272,7 @@ func (s *Subagent) Approve(ctx context.Context, action SubagentAction) error {
 	return nil
 }
 
-// Asks the person the questions, answering what they picked or typed by the id of each, none for one skipped
+// Asks the user the questions, answering what they picked or typed by the id of each, none for one skipped
 func (s *Subagent) Ask(ctx context.Context, questions []SubagentQuestion) (map[string][]string, error) {
 	query := &protocolv1.DelegationQuery{}
 	for _, q := range questions {
@@ -293,7 +293,7 @@ func (s *Subagent) Ask(ctx context.Context, questions []SubagentQuestion) (map[s
 	return out, nil
 }
 
-// Hands each answer to the ask waiting for it and keeps the guidance the person sent
+// Hands each answer to the ask waiting for it and keeps the guidance the user sent
 func (s *Subagent) took(answers []*protocolv1.DelegationAnswer, guidance []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -306,7 +306,7 @@ func (s *Subagent) took(answers []*protocolv1.DelegationAnswer, guidance []strin
 	}
 }
 
-// What the turn did since icebath last asked, waiting up to wait for something to happen; with the end of the turn once all it did was
+// What the turn did since icebath last asked, waiting up to wait for something to happen. With the end of the turn once all it did was
 // taken
 func (s *Subagent) follow(ctx context.Context, wait time.Duration) *protocolv1.DelegationEvents {
 	// A module serves one call at a time, so it waits a little alone, which lets the turn's own work go on meanwhile
@@ -417,7 +417,7 @@ func (d Delegation) serve(ctx context.Context, held *turns, name string, request
 		if len(place.Overrides) > 0 {
 			overrides, err := structOf(place.Overrides)
 			if err != nil {
-				return nil, fmt.Errorf("the fields way %s adds to requests are no JSON object: %w", name, err)
+				return nil, fmt.Errorf("the request fields added by way %s are not a JSON object: %w", name, err)
 			}
 			out.Overrides = overrides
 		}
@@ -469,7 +469,7 @@ func (d Delegation) serve(ctx context.Context, held *turns, name string, request
 		return nil, nil
 	case *protocolv1.DelegationCompact:
 		if d.Compact == nil {
-			return &protocolv1.Text{Text: "The extension keeps no messages of its own to compact."}, nil
+			return &protocolv1.Text{Text: "The extension has no stored messages to compact."}, nil
 		}
 		said, err := d.Compact(ctx, asked.GetSession())
 		return &protocolv1.Text{Text: said}, err

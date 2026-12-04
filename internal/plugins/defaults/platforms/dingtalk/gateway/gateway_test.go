@@ -254,7 +254,7 @@ func TestDingTalk(t *testing.T) {
 	if kept, err := os.ReadFile(r.chatsPath()); err != nil || !strings.Contains(string(kept), `"staff": "staff1"`) {
 		t.Errorf("the chats are kept as %s, %v", kept, err)
 	}
-	// DingTalk asking for the socket to be opened anew gets a new one
+	// DingTalk asking for the socket to be opened again gets a new one
 	api.send("SYSTEM", "disconnect", map[string]string{})
 	<-api.answers
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -271,7 +271,7 @@ func TestDingTalk(t *testing.T) {
 	api.send("CALLBACK", messagesTopic, map[string]any{"msgId": "m5", "msgtype": "text", "conversationId": "cidDM", "conversationType": "1",
 		"senderStaffId": "staff1", "text": map[string]string{"content": "still there?"}})
 	if after := heard.Next(t); after.ID != "m5" {
-		t.Errorf("after the socket was opened anew came %+v", after)
+		t.Errorf("after the socket was opened again came %+v", after)
 	}
 }
 

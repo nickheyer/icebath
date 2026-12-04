@@ -17,7 +17,7 @@ func Register(registry *tokenizers.Registry) {
 	registry.Register(published{})
 }
 
-// The tokenizers of the open models Vertex serves as a service, Gemma's and the other makers', from the hub; Google publishes none of
+// The tokenizers of the open models Vertex serves as a service, Gemma's and the other makers', from the hub. Google publishes none of
 // Gemini's
 func (published) Tokenizers(_ context.Context, _ *config.Config, route provider.Route) []tokenizers.Source {
 	if route.Spec != vertexconfig.Name {

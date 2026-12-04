@@ -30,7 +30,7 @@ func wrong(why string) (string, error) {
 	return slash.Answered("", slash.Wrong("teams-pipeline", Usage, why))
 }
 
-// A meeting as the words name it: a join address, else an id
+// A meeting as the words name it: a join address, otherwise an id
 func meetingOf(word string) pipeline.Meeting {
 	if strings.HasPrefix(word, "https://") {
 		return pipeline.Meeting{JoinURL: word}
@@ -39,7 +39,7 @@ func meetingOf(word string) pipeline.Meeting {
 }
 
 // Runs the words after /teams-pipeline for the profile, typed where the platform names. Chat apps read how the pipeline stands and its
-// meetings; everything that changes it, or reaches Microsoft, is done at this computer
+// meetings. Everything that changes it, or reaches Microsoft, is done at this computer
 func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line, platform string) (string, error) {
 	fields := strings.Fields(line)
 	verb := "status"
@@ -48,11 +48,11 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 		fields = fields[1:]
 	}
 	if slash.Helping(verb) {
-		return "Usage: " + Usage + "\nWith nothing after it, /teams-pipeline says how the summaries of Teams meetings stand and what keeps " +
-			"them from working. token checks the app's sign-in, jobs lists the meetings (of a status such as failed), job shows one, run tries " +
-			"one again (force sends its summary again to places that took it), ask summarizes a meeting by its id or join address, fetch looks " +
-			"one up without keeping anything, subscriptions lists what Microsoft tells of, subscribe, renew and unsubscribe change that, " +
-			"maintain renews what ends soon (dry only says what), and on or off turns the summaries on or off.", nil
+		return "Usage: " + Usage + "\nWithout arguments, /teams-pipeline shows the Teams meeting summary status and any problems. " +
+			"token checks the app's sign-in, jobs lists the meetings (optionally by status, such as failed), job shows one, run retries " +
+			"one (force resends its summary to destinations that already received it), ask summarizes a meeting by its id or join address, fetch looks " +
+			"one up without saving anything, subscriptions lists the Microsoft subscriptions, subscribe, renew and unsubscribe change them, " +
+			"maintain renews subscriptions that end soon (dry only lists them), and on or off turns the summaries on or off.", nil
 	}
 	switch verb {
 	case "status", "show", "validate", "jobs", "list", "job":
@@ -76,7 +76,7 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 			return "", err
 		}
 		if verb == "off" {
-			return "Teams meetings are no longer summarized. Their subscriptions end by themselves within three days, or now with " +
+			return "Teams meetings are no longer summarized. Their subscriptions expire automatically within three days, or now with " +
 				"/teams-pipeline unsubscribe.", nil
 		}
 		return "Teams meetings are summarized from now on: the transcript of each leaves Microsoft for the helper model of meeting " +
@@ -90,7 +90,7 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 		if health.Cached {
 			said += " Its token lasts until " + health.Expires.Local().Format(time.DateTime) + "."
 		} else {
-			said += " It holds no token now; one is fetched when needed, or now with /teams-pipeline token refresh."
+			said += " It has no token now. One is fetched when needed, or now with /teams-pipeline token refresh."
 		}
 		return said, nil
 	case "jobs", "list":
@@ -112,7 +112,7 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 		return strings.Join(lines, "\n"), nil
 	case "job":
 		if len(fields) != 1 {
-			return wrong("job takes the id of one job.")
+			return wrong("job needs one job id.")
 		}
 		job, ok := pipeline.Find(cfg, fields[0])
 		if !ok {
@@ -121,7 +121,7 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 		return Detail(job), nil
 	case "run", "replay":
 		if len(fields) == 0 {
-			return wrong("run takes the id of a job.")
+			return wrong("run needs a job id.")
 		}
 		job, ok := pipeline.Find(cfg, fields[0])
 		if !ok {
@@ -134,7 +134,7 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 		return Detail(ran), nil
 	case "ask":
 		if len(fields) != 1 {
-			return wrong("ask takes the id or the join address of a meeting.")
+			return wrong("ask needs a meeting id or join address.")
 		}
 		job, err := teams.Ask(ctx, cfg, meetingOf(fields[0]))
 		if err != nil {
@@ -143,7 +143,7 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 		return "The meeting is summarized as job " + job.ID + " within a minute.", nil
 	case "fetch", "test":
 		if len(fields) == 0 {
-			return wrong("fetch takes the id or the join address of a meeting.")
+			return wrong("fetch needs a meeting id or join address.")
 		}
 		ref := meetingOf(fields[0])
 		for i := 1; i+1 < len(fields); i += 2 {
@@ -167,13 +167,13 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 			return "", err
 		}
 		if len(listed) == 0 {
-			return "Microsoft has no subscription of the app.", nil
+			return "Microsoft has no subscriptions for the app.", nil
 		}
 		var lines []string
 		for _, s := range listed {
 			line := s.ID + "  " + s.Resource + "  " + s.Change + ", ends " + s.Expires.Local().Format(time.DateTime)
 			if !s.Ours {
-				line += ", not this profile's"
+				line += ", from another profile"
 			}
 			lines = append(lines, line)
 		}
@@ -187,11 +187,11 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 		if err != nil {
 			return "", err
 		}
-		return "Microsoft tells of " + made.Resource + " through subscription " + made.ID + " until " +
+		return "Microsoft reports " + made.Resource + " through subscription " + made.ID + " until " +
 			made.Expires.Local().Format(time.DateTime) + ", renewed before it ends.", nil
 	case "renew":
 		if len(fields) == 0 {
-			return wrong("renew takes the id of a subscription.")
+			return wrong("renew needs a subscription id.")
 		}
 		var to time.Time
 		if len(fields) > 1 {
@@ -208,12 +208,12 @@ func Run(ctx context.Context, teams *pipeline.Pipeline, cfg *config.Config, line
 		return "The subscription " + renewed.ID + " lasts until " + renewed.Expires.Local().Format(time.DateTime) + ".", nil
 	case "unsubscribe", "delete":
 		if len(fields) != 1 {
-			return wrong("unsubscribe takes the id of a subscription.")
+			return wrong("unsubscribe needs a subscription id.")
 		}
 		if err := teams.Unsubscribe(ctx, cfg, fields[0]); err != nil {
 			return "", err
 		}
-		return "Microsoft no longer tells of meetings through " + fields[0] + ".", nil
+		return "Microsoft no longer reports meetings through " + fields[0] + ".", nil
 	case "maintain", "upkeep":
 		looking := len(fields) > 0 && strings.EqualFold(fields[0], "dry")
 		upkept, err := teams.Maintain(ctx, cfg, looking)
@@ -239,7 +239,7 @@ func Line(job pipeline.Job) string {
 	return line
 }
 
-// Everything of a job a person reads: its meeting, how it went, its summary and where it went
+// Everything of a job a user reads: its meeting, how it went, its summary and where it went
 func Detail(job pipeline.Job) string {
 	lines := []string{Line(job), "Meeting: " + job.Meeting.ID}
 	if job.Meeting.JoinURL != "" {
@@ -279,7 +279,7 @@ func Fetched(found pipeline.Fetched) string {
 
 // What an upkeep did, or would do when only looking
 func Upkept(u msgraph.Upkeep, looking bool) string {
-	line := fmt.Sprintf("Microsoft has %s of the app, %d of them this profile's.", strs.Count(u.Remote, "subscription"), u.Ours)
+	line := fmt.Sprintf("Microsoft has %s for the app, %d for this profile.", strs.Count(u.Remote, "subscription"), u.Ours)
 	switch {
 	case looking && len(u.Due) > 0:
 		line += " Due for renewal: " + strings.Join(u.Due, ", ") + "."
@@ -296,7 +296,7 @@ func Upkept(u msgraph.Upkeep, looking bool) string {
 		line += " Lost by Microsoft: " + strings.Join(u.Lost, ", ") + "."
 	}
 	if len(u.Removed) > 0 {
-		line += " Let go of, as nothing wants them any more: " + strings.Join(u.Removed, ", ") + "."
+		line += " Removed because they are no longer needed: " + strings.Join(u.Removed, ", ") + "."
 	}
 	for _, problem := range u.Problems {
 		line += " " + problem

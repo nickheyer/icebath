@@ -570,7 +570,7 @@ func cliJSON(ctx context.Context, argv []string, env map[string]string, name str
 			}
 		}
 		if attempt < cliAttempts-1 {
-			log.Warn().Msgf("cua-driver CLI fallback for %s got no JSON (attempt %d of %d), trying again in %.1fs", name, attempt+1,
+			log.Warn().Msgf("cua-driver CLI fallback for %s did not return JSON (attempt %d of %d), trying again in %.1fs", name, attempt+1,
 				cliAttempts, backoff.Seconds())
 			select {
 			case <-ctx.Done():

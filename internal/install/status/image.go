@@ -12,9 +12,9 @@ func image() []status.Row {
 	switch {
 	case !there:
 		return []status.Row{{Label: "Image", Value: "Not built from icebath's Dockerfile", Mark: status.Warn,
-			Notes: []string{"The image carries no provenance marker, so updates and uninstalls leave icebath to whoever builds it."}}}
+			Notes: []string{"The image has no provenance marker, so updates and uninstalls are left to its builder."}}}
 	case err != nil:
-		return []status.Row{{Label: "Image", Value: "Its provenance marker does not read", Mark: status.Warn, Notes: []string{err.Error()}}}
+		return []status.Row{{Label: "Image", Value: "Its provenance marker is unreadable", Mark: status.Warn, Notes: []string{err.Error()}}}
 	}
 	rows := []status.Row{{Label: "Image", Value: marker.Image}}
 	if marker.Version != "" {

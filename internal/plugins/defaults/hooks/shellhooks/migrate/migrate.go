@@ -16,7 +16,7 @@ type landers struct {
 	shell *hooks.Registrant
 }
 
-// Commands another agent ran on its events, added as shell hooks of the same events, each running only once the person allows it, as
+// Commands another agent ran on its events, added as shell hooks of the same events, each running only once the user allows it, as
 // every hook added here does
 func Register(registry *migrate.Registry, shell *hooks.Registrant) {
 	l := landers{shell: shell}

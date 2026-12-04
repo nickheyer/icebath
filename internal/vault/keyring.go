@@ -7,7 +7,7 @@ const keychainService = "icebath vault key"
 
 // OS credential store a vault key can live in
 type keyring interface {
-	// Name of the store as a person reads it
+	// Name of the store as a user reads it
 	name() string
 	// Value of the entry, false when there is none
 	get(service, account string) (string, bool, error)
@@ -15,7 +15,7 @@ type keyring interface {
 	remove(service, account string) error
 }
 
-// Failure of a keyring, of a class the code tells failures apart by and a sentence a person reads
+// Failure of a keyring, of a class the code tells failures apart by and a sentence a user reads
 type keyringError struct {
 	class string
 	text  string
@@ -37,7 +37,7 @@ func osKeyring() (keyring, error) {
 	return k, nil
 }
 
-// Keychain of this computer as a person reads its name, or why there is none
+// Keychain of this computer as a user reads its name, or why there is none
 func KeychainLabel() string {
 	k, err := osKeyring()
 	if err != nil {

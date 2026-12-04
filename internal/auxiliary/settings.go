@@ -51,7 +51,7 @@ func (c *Client) resolve(task Task, depth int) settings {
 	provider, _ := stored(auxiliaryconfig.Provider)
 	_, pinnedModel := stored(auxiliaryconfig.Model)
 	pinned := pinnedModel || provider != nil && cast.ToString(provider) != "" && cast.ToString(provider) != auxiliaryconfig.Auto
-	// route returns the task's own setting, else the inherited one, else the declared default.
+	// route returns the task's own setting, otherwise the inherited one, otherwise the declared default.
 	route := func(name, from string) string {
 		if value, ok := stored(name); ok {
 			return strings.TrimSpace(cast.ToString(c.Config.Expanded(value)))

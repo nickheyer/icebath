@@ -3,7 +3,7 @@ package board
 // Id every board's file carries in its header, KANB, which tells it from the files of other programs
 const application = 1262571074
 
-// Tables and indexes of a board's file, each made where it is missing; the shape sqlitex keeps the file in is read from them
+// Tables and indexes of a board's file, each made where it is missing. The shape sqlitex keeps the file in is read from them
 const schema = `
 CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,

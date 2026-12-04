@@ -59,7 +59,7 @@ type readHit struct {
 }
 
 // Reading mode over a text: a cursor row moved with the reading keys, prompts to jump between, a search with its matches, a selection of rows and
-// copying; the same for a transcript, a terminal's scrollback and a long text
+// copying. The same for a transcript, a terminal's scrollback and a long text
 type Reader struct {
 	src  Readable
 	keys *keys.Map
@@ -110,7 +110,7 @@ func (r *Reader) Stop() {
 	r.search, r.finding = r.search+1, false
 }
 
-// Keymap contexts while reading: the search bar and the field keys while a query is typed, else the reading keys
+// Keymap contexts while reading: the search bar and the field keys while a query is typed, otherwise the reading keys
 func (r *Reader) Contexts() []string {
 	if r.typing != nil {
 		return []string{keys.Search, keys.Text}
@@ -146,7 +146,7 @@ func (r *Reader) Take(msg tea.Msg) bool {
 	return true
 }
 
-// Carries out a reading key, reporting whether the reader took it; the open key is left to the text's owner
+// Carries out a reading key, reporting whether the reader took it. The open key is left to the text's owner
 func (r *Reader) Action(id string) (tea.Cmd, bool) {
 	if !r.on {
 		return nil, false
@@ -320,7 +320,7 @@ func (r *Reader) step(d int) {
 	r.reveal()
 }
 
-// Copies the selected rows, else the message or command output under the cursor, with a note of how much
+// Copies the selected rows, otherwise the message or command output under the cursor, with a note of how much
 func (r *Reader) copy() tea.Cmd {
 	from, to := r.src.ReadBlock(r.cursor)
 	if r.anchor >= 0 {

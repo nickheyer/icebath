@@ -45,7 +45,7 @@ message Project {
   string id = 1;
   string slug = 2;
   string name = 3;
-  // Name as a person reads it, its mark before it
+  // Name as a user reads it, its mark before it
   string title = 4;
   // What it is for
   string description = 5;
@@ -91,7 +91,7 @@ message ChangeResponse {
   ListResponse list = 1;
   // Id of the project made or changed
   string project = 2;
-  // What the change did besides, for the person, empty for nothing more
+  // What the change did besides, for the user, empty for nothing more
   string message = 3;
   // Folder the session moved to, empty when it stayed where it was
   string folder = 4;
@@ -130,7 +130,7 @@ message FolderRequest {
   string project = 2;
   // Whole path
   string path = 3;
-  // For AddFolder and Label: what the folder is to the project; for AddFolder, whether it becomes the main folder
+  // For AddFolder and Label: what the folder is to the project. For AddFolder, whether it becomes the main folder
   string label = 4;
   bool main = 5;
   string session = 6;

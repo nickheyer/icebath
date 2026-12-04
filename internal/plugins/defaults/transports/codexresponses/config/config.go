@@ -6,7 +6,7 @@ const (
 	Key = transportconfig.Key + ".codex_responses"
 	// Seconds a stream may go without its first event before it is dropped, 0 for no limit
 	FirstEventTimeout = Key + ".ttfb_timeout"
-	// Seconds a stream may go silent after its first event before it is dropped; empty picks it from the request's size
+	// Seconds a stream may go silent after its first event before it is dropped. Empty picks it from the request's size
 	EventTimeout = Key + ".event_stale_timeout"
 	// Tokens of context from which the first event limit is raised to the event limit, 0 never
 	FirstEventLargeAbove = Key + ".ttfb_disable_above_tokens"
@@ -16,7 +16,7 @@ const (
 	FirstEventMax = Key + ".ttfb_max"
 	// Most seconds a request's silence limit is raised to, 0 for no cap
 	HardTimeout = Key + ".hard_timeout"
-	// How long the model's answers are: low, medium or high; empty for the model's own
+	// How long the model's answers are: low, medium or high. Empty for the model's own
 	TextVerbosity = Key + ".text_verbosity"
 )
 

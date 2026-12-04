@@ -24,7 +24,7 @@ const (
 var sidecars = []string{"-wal", "-shm", "-journal"}
 
 // How a file meant to hold a database is damaged: Zeroed when it holds only zero bytes, or nothing while a journal of it is left;
-// NotADatabase when it starts some other way; empty when it starts as a database, is empty with no journal, as SQLite starts a new one
+// NotADatabase when it starts some other way. Empty when it starts as a database, is empty with no journal, as SQLite starts a new one
 // in, or is not there. Its size in bytes
 func Damaged(path string) (string, int64, error) {
 	f, err := os.Open(path)
@@ -79,7 +79,7 @@ func journaled(path string) bool {
 }
 
 // Moves the database file and its journals to a name beside it that says what it is and when: path.kind-YYYYMMDD-HHMMSS-pid.bak, numbered
-// when that is taken. The new path; the file stays where it was when it or a journal can't be moved
+// when that is taken. The new path. The file stays where it was when it or a journal can't be moved
 func Aside(path, kind string) (string, error) {
 	base := fmt.Sprintf("%s.%s-%s-%d", path, kind, time.Now().Format("20060102-150405"), os.Getpid())
 	backup := base + ".bak"
@@ -108,7 +108,7 @@ func Aside(path, kind string) (string, error) {
 	return backup, nil
 }
 
-// Runs the function holding the lock file, waiting for it until the timeout; told whether it got the lock
+// Runs the function holding the lock file, waiting for it until the timeout. Told whether it got the lock
 func Locked(lock string, timeout time.Duration, fn func(locked bool) error) error {
 	release, err := fsx.Lock(context.Background(), lock, timeout)
 	if err != nil {

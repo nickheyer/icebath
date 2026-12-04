@@ -37,7 +37,7 @@ func here(ctx context.Context) *skillsv1.Scope {
 	return &skillsv1.Scope{Directory: dir}
 }
 
-// Asks the question after the lines, true for yes; the end of the input is no, which says that nothing changed
+// Asks the question after the lines, true for yes. The end of the input is no, which says that nothing changed
 func confirm(cmd *cobra.Command, question string, lines ...string) bool {
 	c := cli.NewConsole(cmd)
 	for _, line := range lines {
@@ -70,7 +70,7 @@ func listed(out io.Writer, label string, items []string) {
 	}
 }
 
-// Names a copy of the built-in skills copied and updated, then each thing that went wrong in it or is left for the person to do, as a warning
+// Names a copy of the built-in skills copied and updated, then each thing that went wrong in it or is left for the user to do, as a warning
 func copies(cmd *cobra.Command, synced *skillsv1.Synced) {
 	out := cmd.OutOrStdout()
 	listed(out, "Copied", synced.GetCopied())

@@ -211,7 +211,7 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 		strs.Span(installTimeout))), nil
 }
 
-// Why an install failed, as a person reads it: what sudo or the package manager said last of its error, else the exit code it ended with
+// Why an install failed, as a user reads it: what sudo or the package manager said last of its error, otherwise the exit code it ended with
 func failure(output []string, code int) string {
 	for _, line := range slices.Backward(output) {
 		text := strings.TrimSpace(line)

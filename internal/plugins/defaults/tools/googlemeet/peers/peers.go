@@ -10,7 +10,7 @@ import (
 )
 
 // The bot as peers come and go: a peer is not removed while a call the profile asked of it is followed for its summary, which nothing could
-// fetch any more; and a check of a peer says whether it sits in calls, by the route its icebath lists
+// fetch any more. And a check of a peer says whether it sits in calls, by the route its icebath lists
 type needs struct {
 	calls *meet.Meet
 }

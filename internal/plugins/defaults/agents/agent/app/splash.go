@@ -66,7 +66,7 @@ type splash struct {
 	// The epoch of the window it rose for, from 1, 0 before it ever did
 	played int
 	// The backdrop last drawn, none for one that holds no picture, whether it goes into the corner of the window rather than its middle,
-	// whether the name stands alone where it holds no picture, and what it was drawn for; the backdrop asked for last, and the count
+	// whether the name stands alone where it holds no picture, and what it was drawn for. The backdrop asked for last, and the count
 	// of the askings, by which a backdrop being drawn off the UI loop knows that another was asked for since
 	banner [][]mosaic.Cell
 	corner bool
@@ -88,7 +88,7 @@ type splash struct {
 }
 
 // Rows of the splash in a window that many cells across with that many rows for it, and whether they go into the bottom right corner
-// rather than the middle; none while there is nothing to show, as before the banner is drawn or in a window too small for the name
+// rather than the middle. None while there is nothing to show, as before the banner is drawn or in a window too small for the name
 func (s *splash) rows(c *chat, t theme.Theme, w, room int) ([]string, bool) {
 	if t.Plain {
 		// A look with no colors draws no pictures: it writes the name where the logo is icebath's own
@@ -119,8 +119,9 @@ func (s *splash) rows(c *chat, t theme.Theme, w, room int) ([]string, bool) {
 	return s.draw(t, cells, w, left, s.playing), corner
 }
 
-// The banner art the style worn writes in text that a window that many cells across with that many rows for it holds: the wide art, else
-// the stacked art; none where the style has none, neither fits, or the logo of the window's size is a picture a person put in its place
+// The banner art the style worn writes in text that a window that many cells across with that many rows for it holds: the wide art,
+// otherwise the stacked art. None where the style has none, neither fits, or the logo of the window's size is a picture a person put in its
+// place
 func (s *splash) styled(t theme.Theme, w, room int) [][]mosaic.Cell {
 	if t.Brand.Logo == "" && t.Brand.Hero == "" || !brand.Mark(w, room) {
 		return nil
@@ -148,7 +149,7 @@ func plainName(t theme.Theme) string {
 // the window rather than its middle, and whether they are a picture: the backdrop as large as the window holds it, or the name alone
 // where the backdrop is that.
 // A backdrop drawn before is taken as it is kept. One no window has had is drawn off the UI loop once the window has held its size for
-// a moment, the backdrop drawn before standing in for it while it still fits and is of the same pictures; one whose size the window
+// a moment, the backdrop drawn before standing in for it while it still fits and is of the same pictures. One whose size the window
 // left meanwhile is dropped where it was drawn, so nothing reaches the UI loop for it and no card is drawn again
 func (s *splash) picture(c *chat, t theme.Theme, w, room int) (cells [][]mosaic.Cell, corner, pictured bool) {
 	name := func() ([][]mosaic.Cell, bool, bool) {
@@ -192,7 +193,7 @@ func (s *splash) picture(c *chat, t theme.Theme, w, room int) (cells [][]mosaic.
 				switch {
 				case s.asked != want:
 				case err != nil:
-					log.Warn().Err(err).Msg("The backdrop of a new session could not be drawn, so new sessions show the name alone")
+					log.Warn().Err(err).Msg("The new session backdrop could not be drawn, so new sessions only show the name")
 					s.broken = true
 				default:
 					s.banner, s.corner, s.alone, s.held = back.Cells, back.Corner, back.Named, want
@@ -272,7 +273,7 @@ func (s *splash) step(dt float64) bool {
 	return changed
 }
 
-// Whether the row of that many shows yet, the rows coming a band at a time from the last one up; every row once the splash rests
+// Whether the row of that many shows yet, the rows coming a band at a time from the last one up. Every row once the splash rests
 func (s *splash) risen(row, rows int) bool {
 	return !s.playing || (rows-1-row)*riseBands/rows < s.bands
 }

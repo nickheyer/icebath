@@ -26,7 +26,7 @@ func (r *run) maintain(request *sessionsv1.MaintainRequest) error {
 	return err
 }
 
-// Runs a maintenance task for the profile of the window the command runs through, printing the lines it reports; whether it found nothing
+// Runs a maintenance task for the profile of the window the command runs through, printing the lines it reports. Whether it found nothing
 // to do
 func (r *run) task(request *sessionsv1.MaintainRequest) (bool, error) {
 	stream, err := r.service.Maintain(r.ctx(), request)
@@ -57,7 +57,7 @@ func (r *run) task(request *sessionsv1.MaintainRequest) (bool, error) {
 	}
 }
 
-// Failure of a delete as the person reads it, with the way past a refusal of other processes holding the store
+// Failure of a delete as the user reads it, with the way past a refusal of other processes holding the store
 func refused(err error) error {
 	if connect.CodeOf(err) == connect.CodeAborted {
 		return errors.New(tui.Reason(err) + "\nTo delete them anyway at that risk, pass --force.")
@@ -78,8 +78,8 @@ func addPrune(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var f filters
 	var includeArchived, includePinned, force bool
 	command := &cobra.Command{Use: "prune", Short: "Delete old sessions",
-		Long: "Deletes the ended sessions of the profile that match the filters, after showing them and asking. With no filter, prune deletes " +
-			"sessions older than 90 days. With any filter, sessions of every age can match. Archived and pinned sessions stay unless you " +
+		Long: "Deletes the profile's ended sessions that match the filters, after showing them and asking. With no filter, prune deletes " +
+			"sessions older than 90 days. With a filter, sessions can match at any age. Archived and pinned sessions stay unless you " +
 			"include them. " + sessions.MomentHelp,
 		Example: "  icebath sessions prune --dry-run\n  icebath sessions prune --older-than 30 --source telegram\n" +
 			"  icebath sessions prune --title scratch --yes",
@@ -198,7 +198,7 @@ func addArchive(parent *cobra.Command, at func(*cobra.Command) *run) {
 				if err != nil {
 					return errors.New(strs.Sentence(tui.Reason(err)))
 				}
-				r.printf("✓ Archived %s. They are hidden from lists and kept whole, and you can bring them back.",
+				r.printf("✓ Archived %s. They are hidden from lists, and you can restore them.",
 					strs.Count(int(done.GetArchived()), "session"))
 				return nil
 			})
@@ -233,8 +233,8 @@ func addOptimize(parent *cobra.Command, at func(*cobra.Command) *run) {
 func addCleanMarkers(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var dryRun, noBackup bool
 	command := &cobra.Command{Use: "clean-markers", Short: "Clear tool markers saved as reply text",
-		Long: "Some local models save a bare marker such as [memory] as the text of a reply instead of real text. clean-markers clears that " +
-			"text once, in place, after backing up the database. Nothing else in those replies changes, the tool calls included.",
+		Long: "Some local models save a bare marker such as [memory] as the reply text instead of real text. clean-markers clears that " +
+			"text once, in place, after backing up the database. Nothing else in those replies changes, including the tool calls.",
 		Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 			return at(cmd).maintain(&sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_CLEAN_MARKERS, DryRun: dryRun, Backup: !noBackup})
 		}}
@@ -291,7 +291,7 @@ func addRepair(parent *cobra.Command, at func(*cobra.Command) *run) {
 func addJournalMode(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var path string
 	var force bool
-	command := &cobra.Command{Use: "set-journal-mode <delete|wal>", Short: "Switch the journal mode of the session store",
+	command := &cobra.Command{Use: "set-journal-mode <delete|wal>", Short: "Switch the session store's journal mode",
 		Long: "Switches the session database between the wal and delete journal modes. icebath never leaves wal on its own at startup, " +
 			"because another process may still have changes in the journal. So a journal mode of delete in the settings cannot change a " +
 			"store that is already wal. Stop every other icebath first. set-journal-mode refuses while any process holds the file, then " +
@@ -329,11 +329,11 @@ func addRecover(parent *cobra.Command, at func(*cobra.Command) *run) {
 		}}
 	command.Flags().StringVar(&source, "source", "", "Damaged session database or backup to read")
 	command.MarkFlagRequired("source")
-	command.Flags().StringVar(&output, "output", "", "Output database path; required unless --inspect-only")
+	command.Flags().StringVar(&output, "output", "", "Output database path (required unless --inspect-only)")
 	command.Flags().BoolVar(&inspectOnly, "inspect-only", false, "Report readable tables without creating a database")
-	command.Flags().StringVar(&workDir, "work-dir", "", "Working folder for a temporary source copy; defaults to the output folder")
+	command.Flags().StringVar(&workDir, "work-dir", "", "Working folder for a temporary source copy (default: the output folder)")
 	command.Flags().IntVar(&chunk, "chunk-size", 1000, "Rows saved in each batch")
 	command.Flags().BoolVar(&allowPartial, "allow-partial", false, "Continue past damaged rows and report skipped ranges")
-	command.Flags().StringVar(&report, "report", "", "JSON report path; defaults to the output path plus .recovery.json")
+	command.Flags().StringVar(&report, "report", "", "JSON report path (default: the output path plus .recovery.json)")
 	parent.AddCommand(command)
 }

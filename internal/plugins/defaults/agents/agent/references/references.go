@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// What brings the built-in prefixes, as a person reads it
+// What brings the built-in prefixes, as a user reads it
 const from = "icebath"
 
 // The prefixes icebath brings itself: the changes of the session's git checkout, its files and folders, its last commits and web pages
@@ -46,13 +46,13 @@ func Register(registry *references.Registry, guards *tools.Registry, chats *gate
 
 func (b *builtin) Prefixes(*config.Config) []references.Prefix {
 	return []references.Prefix{
-		{Name: "diff", About: "Changes of the working tree not staged yet", From: from, Bare: true, Expand: b.diff, Lacks: gitLacks},
+		{Name: "diff", About: "Unstaged working tree changes", From: from, Bare: true, Expand: b.diff, Lacks: gitLacks},
 		{Name: "staged", About: "Changes staged for the next commit", From: from, Bare: true, Expand: b.staged, Lacks: gitLacks},
 		{Name: "file", About: "A file, or lines of it such as :10-20", From: from, Lines: true, Expand: b.file, Complete: b.files,
 			Matches: b.matches},
-		{Name: "folder", About: "The files a folder holds", From: from, Expand: b.folder, Complete: b.folders},
+		{Name: "folder", About: "A folder's file list", From: from, Expand: b.folder, Complete: b.folders},
 		{Name: "git", About: "The last commits with their changes, up to 10", Example: "@git:5", From: from, Expand: b.log,
 			Complete: b.commits, Lacks: gitLacks},
-		{Name: "url", About: "The text of a web page", From: from, Expand: b.page, Lacks: b.reading},
+		{Name: "url", About: "A web page's text", From: from, Expand: b.page, Lacks: b.reading},
 	}
 }

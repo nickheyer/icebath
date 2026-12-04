@@ -21,9 +21,9 @@ const (
 	Good Status = iota + 1
 	// A fact worth knowing: a version, a size, where something is, a feature not set up that nobody asked for
 	Note
-	// Something is wrong that icebath works around, or that stops a feature the person turned on only in part
+	// Something is wrong that icebath works around, or that stops a feature the user turned on only in part
 	Warn
-	// Something is wrong that stops a feature the person uses
+	// Something is wrong that stops a feature the user uses
 	Fail
 )
 
@@ -97,7 +97,7 @@ func (a Area) place() int {
 	return len(Areas())
 }
 
-// What a person calls the area, its name for one that is not known
+// What a user calls the area, its name for one that is not known
 func (a Area) Title() string {
 	for _, area := range Areas() {
 		if area.ID == a {
@@ -123,16 +123,16 @@ const (
 // What a check found, one row of the report
 type Finding struct {
 	Status Status
-	// What was found, one line a person reads, sentence case and no trailing period
+	// What was found, one line a user reads, sentence case and no trailing period
 	Text string
 	// More about it, shown dim beside the line: a path, a version, a count
 	Detail string
-	// What to do about it, whole sentences; empty when nothing is to be done
+	// What to do about it, whole sentences. Empty when nothing is to be done
 	Fix string
-	// Repairs what was found when the person asks for repairs, answering what it did in a sentence; nil when only the person can. Repairs
+	// Repairs what was found when the user asks for repairs, answering what it did in a sentence. nil when only the user can. Repairs
 	// run one at a time, and the check runs again after those of its findings
 	Repair func(ctx context.Context) (string, error)
-	// Name of the finding within its check, the same from one run to the next, which a dismissal or a repair of it alone names; the text
+	// Name of the finding within its check, the same from one run to the next, which a dismissal or a repair of it alone names. The text
 	// when empty
 	Key string
 }
@@ -164,7 +164,7 @@ type Check struct {
 	// Longest it may take, the setting of the time checks may take when zero
 	Limit time.Duration
 	// Checks the profile of the settings and says what it found, no findings saying nothing. An error is a failure of the check itself,
-	// shown as a finding of its own. The context ends at the check's deadline and once the person leaves
+	// shown as a finding of its own. The context ends at the check's deadline and once the user leaves
 	Run func(ctx context.Context, cfg *config.Config) ([]Finding, error)
 }
 
@@ -208,7 +208,7 @@ func (r *Registry) Host() *Doctor {
 }
 
 // The checks every feature brings and the runs of them: which run, at most how many at once and for how long, the repairs asked for and
-// the findings the person dismissed
+// the findings the user dismissed
 type Doctor struct {
 	Registry
 	// Repairs run one at a time across every run, so two never change the same thing at once
@@ -223,7 +223,7 @@ func New(cfg *config.Config) *Doctor {
 	return d
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (d *Doctor) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = d
@@ -232,7 +232,7 @@ func (d *Doctor) Register(registrant Registrant) {
 }
 
 // What a check's name is made of: parts split by dots, the first the feature's in lower case words, digits, dashes and underscores, the
-// others with no space and no slash, such as the name of a server the person gave
+// others with no space and no slash, such as the name of a server the user gave
 var checkName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*(\.[^\s/.]+)+$`)
 
 // Every check of the profile of the settings, checked as it is read: a name that is not one, one taken twice, one with no title, no area
@@ -249,7 +249,7 @@ func (d *Doctor) all(cfg *config.Config) []Check {
 		case check.Title == "":
 			panic("doctor: check " + check.Name + " has no title")
 		case check.Area.place() == len(Areas()):
-			panic("doctor: check " + check.Name + " names no area the report has")
+			panic("doctor: check " + check.Name + " has an unknown area")
 		case check.Run == nil:
 			panic("doctor: check " + check.Name + " runs nothing")
 		}

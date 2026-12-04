@@ -11,11 +11,11 @@ import (
 	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
 )
 
-// The checks of what updating can make unsafe; who may change the program and its folder is the audit's own system.program
+// The checks of what updating can make unsafe. Who may change the program and its folder is the audit's own system.program
 func Register(host *security.Security) {
 	host.Register(security.Checks{
 		{Name: "update.source", Title: "Where updates come from", Global: true, Run: source},
-		{Name: "update.signatures", Title: "Signatures of releases", Global: true, Run: signatures},
+		{Name: "update.signatures", Title: "Release signatures", Global: true, Run: signatures},
 	})
 }
 
@@ -45,14 +45,14 @@ func source(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	return findings, nil
 }
 
-// Whether this build can check the signature of a release, else a release is trusted by its digests alone
+// Whether this build can check the signature of a release, otherwise a release is trusted by its digests alone
 func signatures(context.Context, *config.Config) ([]security.Finding, error) {
 	in := install.Current()
 	if install.Keyed() || in.Steward != "" || in.Method == install.Pinned || in.Method == install.Checkout {
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.Medium, Title: "Releases are taken without a signature to check",
-		About: "This build carries no key to check the signature of a release with, so an update trusts the digests GitHub serves beside " +
-			"it: someone who could publish a release of the repository could hand icebath another program.",
-		Fix: "Install a release of icebath that carries the key of its releases with the install script, then update from it."}}, nil
+		About: "This build has no release signing key, so an update trusts the digests that GitHub serves with " +
+			"the release. Anyone who can publish a release in the repository could give icebath another program.",
+		Fix: "Use the install script to install an icebath release that includes the release signing key, then update from it."}}, nil
 }

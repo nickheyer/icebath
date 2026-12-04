@@ -12,7 +12,7 @@ const (
 	Profile = Key + ".profile"
 	Program = Key + ".cli_path"
 	// Where hints that something waits arrive: the address, port and path listened on, one port picked when zero, what a hint may
-	// weigh at most, and the token whoever sends one shows, made anew for each connection when none is set
+	// weigh at most, and the token whoever sends one shows, made again for each connection when none is set
 	Host        = Key + ".host"
 	Port        = Key + ".port"
 	Path        = Key + ".path"

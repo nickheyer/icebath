@@ -40,7 +40,7 @@ var largest = map[string]int64{"image": 5 << 20, "video": 16 << 20, "audio": 16 
 
 const movingSticker = 500 << 10
 
-// Media types WhatsApp shows as each kind of message; a file of any other type goes as a document
+// Media types WhatsApp shows as each kind of message. A file of any other type goes as a document
 var shows = map[string][]string{"image": {"image/jpeg", "image/png"}, "video": {"video/mp4", "video/3gpp"},
 	"audio": {"audio/aac", "audio/amr", "audio/mpeg", "audio/mp4", "audio/ogg"}, "sticker": {"image/webp"}}
 
@@ -49,7 +49,7 @@ var types = map[string]string{".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png
 	".3gp": "video/3gpp", ".aac": "audio/aac", ".amr": "audio/amr", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg",
 	".opus": "audio/ogg"}
 
-// What every message to the person starts from
+// What every message to the user starts from
 func envelope(to, kind string, out gateway.Outgoing) map[string]any {
 	message := map[string]any{"messaging_product": "whatsapp", "recipient_type": "individual", "to": to, "type": kind}
 	if out.Reply != "" {
@@ -59,7 +59,7 @@ func envelope(to, kind string, out gateway.Outgoing) map[string]any {
 }
 
 // Posts one message and gives the id WhatsApp names it by. A token Meta took away ends the connection, so the host shows why and
-// connects again once the person put a new one in
+// connects again once the user put a new one in
 func (n *number) post(ctx context.Context, message map[string]any) (string, error) {
 	var posted struct {
 		Messages []struct {
@@ -79,8 +79,8 @@ func (n *number) post(ctx context.Context, message map[string]any) (string, erro
 	return posted.Messages[0].ID, nil
 }
 
-// A message kept to be posted once the person writes again: what is posted, what it said and the files it carried, where it stood
-// among what the number posted, when it began to wait, and whether the template told the person that it does
+// A message kept to be posted once the user writes again: what is posted, what it said and the files it carried, where it stood
+// among what the number posted, when it began to wait, and whether the template told the user that it does
 type pending struct {
 	Message map[string]any `json:"message"`
 	Text    string         `json:"text"`
@@ -90,9 +90,9 @@ type pending struct {
 	Told    bool           `json:"told"`
 }
 
-// Posts one message to the person, kept by the id WhatsApp names it by with what it said and the files it carried. What waited for the
-// person and goes now goes first. While messages wait for the person to write again, one more waits behind them, as WhatsApp would
-// refuse it as well, and so does one WhatsApp refuses as a day passed since the person last wrote
+// Posts one message to the user, kept by the id WhatsApp names it by with what it said and the files it carried. What waited for the
+// person and goes now goes first. While messages wait for the user to write again, one more waits behind them, as WhatsApp would
+// refuse it as well, and so does one WhatsApp refuses as a day passed since the user last wrote
 func (n *number) send(ctx context.Context, to string, message map[string]any, text string, files []gateway.File) (string, error) {
 	n.mu.Lock()
 	for n.flushing[to] != nil {
@@ -126,7 +126,7 @@ func (n *number) send(ctx context.Context, to string, message map[string]any, te
 	return id, nil
 }
 
-// How the person is named to someone reading of them
+// How the user is named to someone reading of them
 func shown(to string) string {
 	if digits(to) == to {
 		return "+" + to
@@ -134,7 +134,7 @@ func shown(to string) string {
 	return to
 }
 
-// Keeps the message for the person until they write again, in the order the number posted it, and sends the template the first time a
+// Keeps the message for the user until they write again, in the order the number posted it, and sends the template the first time a
 // message waits for them, which tells them that something does: on its own, as neither the send nor the post of Meta's that held the
 // message waits for it. Without a template nothing waits, so the refusal says why the message did not go
 func (n *number) hold(to string, item pending) error {
@@ -172,8 +172,8 @@ func (n *number) hold(to string, item pending) error {
 	return nil
 }
 
-// Sends the template on its own, which Close waits for: once it went, the messages that wait for the person are marked as told of, and
-// the person on the profile hears of one WhatsApp did not take. The caller added it to what Close waits for
+// Sends the template on its own, which Close waits for: once it went, the messages that wait for the user are marked as told of, and
+// the user on the profile hears of one WhatsApp did not take. The caller added it to what Close waits for
 func (n *number) announce(to string, item pending) {
 	defer n.flushes.Done()
 	ctx := n.link.Context()
@@ -193,7 +193,7 @@ func (n *number) announce(to string, item pending) {
 	n.save()
 }
 
-// Sends the person the template that tells them a message waits for them, the start of that message in its variable where the profile
+// Sends the user the template that tells them a message waits for them, the start of that message in its variable where the profile
 // says so
 func (n *number) remind(ctx context.Context, to string, item pending) error {
 	template := map[string]any{"name": n.template, "language": map[string]any{"code": n.language}}
@@ -203,7 +203,7 @@ func (n *number) remind(ctx context.Context, to string, item pending) error {
 			said = item.Files[0].Name
 		}
 		// WhatsApp takes no line breaks, tabs or long runs of spaces in the text of a variable
-		text := strs.Fit(strs.Line(strs.Filled(said, "A file")), templateText, "…")
+		text := strs.Fit(strs.Line(strs.Filled(said, "A file")), templateText, "...")
 		template["components"] = []map[string]any{{"type": "body", "parameters": []map[string]any{{"type": "text", "text": text}}}}
 	}
 	id, err := n.post(ctx, map[string]any{"messaging_product": "whatsapp", "recipient_type": "individual", "to": to, "type": "template",
@@ -212,13 +212,13 @@ func (n *number) remind(ctx context.Context, to string, item pending) error {
 		return err
 	}
 	n.mu.Lock()
-	n.keep(id, &kept{text: "[The template " + n.template + ", which told the person that a message waits for them]", own: true,
+	n.keep(id, &kept{text: "[The template " + n.template + ", which told the user that a message waits for them]", own: true,
 		template: true, to: to})
 	n.mu.Unlock()
 	return nil
 }
 
-// Tells the person on the profile that WhatsApp took no template, so a message waits for someone who is not told of it
+// Tells the user on the profile that WhatsApp took no template, so a message waits for someone who is not told of it
 func (n *number) untaken(to, why string) {
 	n.link.Log().Warn().Str("chat", to).Str("template", n.template).Str("error", why).
 		Msg("WhatsApp did not send the template that tells a person a message waits")
@@ -226,7 +226,7 @@ func (n *number) untaken(to, why string) {
 		"%s Check Template and Template language in /settings whatsapp business.", n.template, shown(to), strs.Full(why)))
 }
 
-// Takes the messages that wait for the person once they wrote again, marked as going until flush posted them, so a send to the person
+// Takes the messages that wait for the user once they wrote again, marked as going until flush posted them, so a send to the user
 // waits for them to go first. None while none wait, they are going already or the connection closes
 func (n *number) reopen(to string) ([]pending, chan struct{}) {
 	n.mu.Lock()
@@ -242,7 +242,7 @@ func (n *number) reopen(to string) ([]pending, chan struct{}) {
 	return queue, done
 }
 
-// Posts the messages that waited for the person, oldest first, now that they wrote again. One WhatsApp refuses for good is let go; where
+// Posts the messages that waited for the user, oldest first, now that they wrote again. One WhatsApp refuses for good is let go; where
 // WhatsApp still takes none, or a post fails in a way that may pass, those not posted wait on
 func (n *number) flush(to string, queue []pending, done chan struct{}) {
 	ctx := n.link.Context()
@@ -256,7 +256,7 @@ func (n *number) flush(to string, queue []pending, done chan struct{}) {
 	}()
 	for i, item := range queue {
 		if time.Since(item.At) > heldFor {
-			n.link.Log().Warn().Str("chat", to).Msg("A message waited too long for the person to write again, so it was let go")
+			n.link.Log().Warn().Str("chat", to).Msg("A message waited too long for the user to write again, so it was let go")
 			continue
 		}
 		id, err := n.post(ctx, item.Message)
@@ -272,7 +272,7 @@ func (n *number) flush(to string, queue []pending, done chan struct{}) {
 		}
 		if err != nil {
 			n.link.Log().Warn().Str("chat", to).Err(err).
-				Msg("WhatsApp refused for good a message that waited for the person to write again")
+				Msg("WhatsApp refused for good a message that waited for the user to write again")
 			continue
 		}
 		n.mu.Lock()
@@ -423,7 +423,8 @@ func captions(kind string) bool {
 	return kind == "image" || kind == "video" || kind == "document"
 }
 
-// The choices as WhatsApp shows them at once: three at most as buttons unless they are a list to pick from, else lists of ten rows each
+// The choices as WhatsApp shows them at once: three at most as buttons unless they are a list to pick from, otherwise lists of ten rows
+// each
 func groups(choices []gateway.Button, listed bool) [][]gateway.Button {
 	if !listed && len(choices) <= mostButtons {
 		return [][]gateway.Button{choices}
@@ -435,23 +436,23 @@ func groups(choices []gateway.Button, listed bool) [][]gateway.Button {
 	return out
 }
 
-// Text with choices under it as WhatsApp takes them: up to three as buttons unless they are a list to pick from, else a list of up to ten
-// rows, a choice whose words are longer than a row's title shown whole beneath it
+// Text with choices under it as WhatsApp takes them: up to three as buttons unless they are a list to pick from, otherwise a list of up to
+// ten rows, a choice whose words are longer than a row's title shown whole beneath it
 func interactive(text string, choices []gateway.Button, listed bool) map[string]any {
-	body := map[string]any{"text": strs.Fit(text, bodyLimit, "…")}
+	body := map[string]any{"text": strs.Fit(text, bodyLimit, "...")}
 	if !listed && len(choices) <= mostButtons {
 		var buttons []map[string]any
 		for _, choice := range choices {
-			reply := map[string]any{"id": choice.Data, "title": strs.Fit(choice.Label, 20, "…")}
+			reply := map[string]any{"id": choice.Data, "title": strs.Fit(choice.Label, 20, "...")}
 			buttons = append(buttons, map[string]any{"type": "reply", "reply": reply})
 		}
 		return map[string]any{"type": "button", "body": body, "action": map[string]any{"buttons": buttons}}
 	}
 	var rows []map[string]any
 	for _, choice := range choices[:min(len(choices), mostRows)] {
-		row := map[string]any{"id": choice.Data, "title": strs.Fit(choice.Label, 24, "…")}
+		row := map[string]any{"id": choice.Data, "title": strs.Fit(choice.Label, 24, "...")}
 		if len([]rune(choice.Label)) > 24 {
-			row["description"] = strs.Fit(choice.Label, 72, "…")
+			row["description"] = strs.Fit(choice.Label, 72, "...")
 		}
 		rows = append(rows, row)
 	}
@@ -465,7 +466,7 @@ type shaped struct {
 }
 
 // How the file goes: as the kind of message WhatsApp shows a file of its kind as, where WhatsApp takes its media type and its size as
-// that kind, else as a document, which WhatsApp takes of any type up to 100 MB. A larger file is refused, as WhatsApp takes it no way
+// that kind, otherwise as a document, which WhatsApp takes of any type up to 100 MB. A larger file is refused, as WhatsApp takes it no way
 func shape(file gateway.File) (shaped, error) {
 	how := shaped{kind: kindOf(file), name: called(file)}
 	how.mime = typeOf(file, how.name)
@@ -504,7 +505,7 @@ func kindOf(file gateway.File) string {
 	return "document"
 }
 
-// Name the file is sent under: the one it was given, else that of the file or of the address, else file
+// Name the file is sent under: the one it was given, otherwise that of the file or of the address, otherwise file
 func called(file gateway.File) string {
 	name := strings.TrimSpace(file.Name)
 	if name == "" && file.Path != "" {
@@ -519,7 +520,7 @@ func called(file gateway.File) string {
 	return name
 }
 
-// Media type of the file without what follows it: as it was given, else by how the name ends
+// Media type of the file without what follows it: as it was given, otherwise by how the name ends
 func typeOf(file gateway.File, name string) string {
 	end := strings.ToLower(filepath.Ext(name))
 	kind, _, _ := strings.Cut(strs.Filled(file.MIME, types[end], mime.TypeByExtension(end), "application/octet-stream"), ";")
@@ -540,7 +541,7 @@ func animated(name string) bool {
 	return string(head[0:4]) == "RIFF" && string(head[8:12]) == "WEBP" && string(head[12:16]) == "VP8X" && head[20]&0x02 != 0
 }
 
-// Sends one file as shaped: by its address when it has one, which WhatsApp reads itself, else uploaded first
+// Sends one file as shaped: by its address when it has one, which WhatsApp reads itself, otherwise uploaded first
 func (n *number) file(ctx context.Context, to string, out gateway.Outgoing, file gateway.File, how shaped, caption string) (string, error) {
 	item := map[string]any{}
 	posted := gateway.File{Kind: file.Kind, Name: how.name, MIME: how.mime, Caption: caption}
@@ -604,7 +605,7 @@ func (n *number) upload(ctx context.Context, file gateway.File, how shaped) (str
 	return uploaded.ID, nil
 }
 
-// Shows that the number is writing, which also marks the person's last message as read; WhatsApp shows it until a message is sent or
+// Shows that the number is writing, which also marks the user's last message as read. WhatsApp shows it until a message is sent or
 // twenty five seconds passed
 func (n *number) Typing(ctx context.Context, place gateway.Chat) error {
 	to := recipient(place.ID)

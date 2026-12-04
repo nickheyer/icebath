@@ -45,7 +45,7 @@ func (m *Manager) logEvents(server, what string, err error) {
 }
 
 // Starts keeping up the event subscriptions of a server whose settings opt in for as long as its session lives: every one subscribed again
-// at once, then each as its grant comes due, a failure tried again later; what stops it, which waits for it to end
+// at once, then each as its grant comes due, a failure tried again later. What stops it, which waits for it to end
 func (p *pool) refreshing(ctx context.Context, srv *server, session *mcp.Session) func() {
 	if srv.probe || p.loan != nil || !srv.currentSpec().Events {
 		return func() {}
@@ -99,7 +99,7 @@ func (p *pool) refreshing(ctx context.Context, srv *server, session *mcp.Session
 	}
 }
 
-// One pass over the subscriptions of the server: those due, every one when forced, subscribed again; when the next comes due
+// One pass over the subscriptions of the server: those due, every one when forced, subscribed again. When the next comes due
 func (p *pool) refresh(ctx context.Context, srv *server, session *mcp.Session, force bool) time.Time {
 	router, err := p.m.router()
 	if err != nil {
@@ -129,8 +129,8 @@ func earlier(a, b time.Time) time.Time {
 	return a
 }
 
-// Subscribes the route again under the server's lock, reading it anew: a route a person removed released at the server and forgotten, one
-// turned off left to lapse; a refusal for good ends it and tells its places, another failure is tried again later. When it comes due next
+// Subscribes the route again under the server's lock, reading it again: a route a user removed released at the server and forgotten, one
+// turned off left to lapse. A refusal for good ends it and tells its places, another failure is tried again later. When it comes due next
 func (p *pool) renew(ctx context.Context, srv *server, session *mcp.Session, router runner.Router, route string) time.Time {
 	if err := srv.lock(ctx); err != nil {
 		return time.Now().Add(events.MinWait)
@@ -192,7 +192,7 @@ func (p *pool) renew(ctx context.Context, srv *server, session *mcp.Session, rou
 	return due
 }
 
-// Notes a refresh of the route that failed, its next try backed off; when that is
+// Notes a refresh of the route that failed, its next try backed off. When that is
 func (p *pool) failedRefresh(ctx context.Context, server, route string, err error, now time.Time) time.Time {
 	retry := now.Add(events.MinWait)
 	tries := 0
@@ -224,7 +224,7 @@ func (p *pool) releaseAt(ctx context.Context, srv *server, session *mcp.Session,
 	}
 }
 
-// Delivers a notice of a subscription to the places its runs deliver to, through a run so a place that failed is tried again; logged alone
+// Delivers a notice of a subscription to the places its runs deliver to, through a run so a place that failed is tried again. Logged alone
 // for a subscription whose runs stay in their sessions
 func (m *Manager) tell(cfg *config.Config, sub *events.Subscription, words string) {
 	log.Info().Str("server", sub.Server).Str("event", sub.Event).Msg(words)
@@ -237,7 +237,7 @@ func (m *Manager) tell(cfg *config.Config, sub *events.Subscription, words strin
 			return "", &runner.Reply{Text: words}, nil
 		}}
 	if _, err := m.helpers.Runner.Dispatch(m.helpers.Runner.Context(), request, nil); err != nil {
-		m.logEvents(sub.Server, "a notice of the subscription "+sub.Route+" could not be delivered", err)
+		m.logEvents(sub.Server, "a notice for the subscription "+sub.Route+" could not be delivered", err)
 	}
 }
 
@@ -258,12 +258,12 @@ func (s *Subscribing) Sources() []runner.Source {
 func (s *Subscribing) Owns() string { return Owner }
 
 // What to make of what a server posted to the route of a subscription: the challenge of a check echoed, an end taken as the end of the
-// subscription and told, a gap's fresh cursor kept, an envelope of no known kind left; an occurrence's cursor kept and the run of it made,
+// subscription and told, a gap's fresh cursor kept, an envelope of no known kind left. An occurrence's cursor kept and the run of it made,
 // its data fenced as data
 func (s *Subscribing) Take(ctx context.Context, cfg *config.Config, route runner.Route, payload any) runner.Taken {
 	body, ok := payload.(map[string]any)
 	if !ok {
-		return runner.Taken{Code: 400, Answer: map[string]any{"error": "The event is no JSON object."}, Display: "Refused a post that is no JSON object."}
+		return runner.Taken{Code: 400, Answer: map[string]any{"error": "The event is not a JSON object."}, Display: "Refused a post that is not a JSON object."}
 	}
 	m := s.m
 	sub := m.Subscriptions(cfg).Subscriptions[route.Name]
@@ -273,10 +273,10 @@ func (s *Subscribing) Take(ctx context.Context, cfg *config.Config, route runner
 		challenge, ok := events.Challenge(body)
 		if !ok {
 			return runner.Taken{Code: 400, Answer: map[string]any{"error": "Invalid verification challenge"},
-				Display: "Refused a check of the route whose challenge is missing or too long."}
+				Display: "Refused a route check with a missing or oversized challenge."}
 		}
 		log.Info().Str("route", route.Name).Msg("MCP event route answered the server's verification challenge")
-		return runner.Taken{Code: 200, Answer: map[string]any{"challenge": challenge}, Display: "Answered the server's check of the route."}
+		return runner.Taken{Code: 200, Answer: map[string]any{"challenge": challenge}, Display: "Answered the server's route check."}
 	case events.Terminated:
 		reason := events.Ending(body)
 		taken := runner.Taken{Code: 200, Answer: map[string]any{"status": "terminated"}, Ended: true, Display: "The server ended the subscription: " +
@@ -304,7 +304,7 @@ func (s *Subscribing) Take(ctx context.Context, cfg *config.Config, route runner
 		if named != "" {
 			answer["type"] = named
 		}
-		return runner.Taken{Code: 200, Answer: answer, Display: "Left a message of the server of a kind icebath does not know."}
+		return runner.Taken{Code: 200, Answer: answer, Display: "Ignored a server message with an unknown kind."}
 	}
 	switch {
 	case sub == nil:
@@ -357,7 +357,7 @@ func (s *Subscribing) Ended(record runner.Record) {
 		}
 		return nil
 	}); err != nil {
-		s.m.logEvents(record.Origin, "keeping how a run of the subscription went failed", err)
+		s.m.logEvents(record.Origin, "saving a subscription run's result failed", err)
 		return
 	}
 	if paused == nil {

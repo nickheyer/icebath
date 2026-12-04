@@ -34,7 +34,7 @@ func (o *ops) tried(work func()) *trial {
 	return o.trial
 }
 
-// A file as a read finds it where the files are kept, with the sha256 of its exact bytes for one that holds no text too; nil for one
+// A file as a read finds it where the files are kept, with the sha256 of its exact bytes for one that holds no text too. nil for one
 // that is not there
 func (o *ops) found(path string) *readResult {
 	held := o.readDisk(path)
@@ -90,7 +90,7 @@ func textual(r *readResult) bool {
 	return r.Error == "" && !r.IsBinary
 }
 
-// What a file holds as a change to it is shown: its text, or what it is for one that holds no text such as an image; nil for one that is
+// What a file holds as a change to it is shown: its text, or what it is for one that holds no text such as an image. nil for one that is
 // not there
 func shownText(r *readResult) *string {
 	if r == nil {
@@ -99,7 +99,7 @@ func shownText(r *readResult) *string {
 	if textual(r) {
 		return &r.Content
 	}
-	text := "(a file of " + strs.Size(float64(r.FileSize)) + " that is no text)"
+	text := "(a " + strs.Size(float64(r.FileSize)) + " binary file)"
 	switch {
 	case r.IsImage:
 		text = "(an image of " + strs.Size(float64(r.FileSize)) + ")"
@@ -122,8 +122,8 @@ func (t *trial) edits() []tools.Edit {
 	return out
 }
 
-// The files of the call that changed where they are kept since the call ran with nothing written, such as one a person edited while they
-// were asked, as the person is shown them; none when every file is as the call found it
+// The files of the call that changed where they are kept since the call ran with nothing written, such as one a user edited while they
+// were asked, as the user is shown them. None when every file is as the call found it
 func (t *trial) changed(o *ops) []string {
 	var out []string
 	for _, path := range t.order {
@@ -200,7 +200,7 @@ func (o *ops) asks(edits []tools.Edit) bool {
 	return false
 }
 
-// A file as the person is shown it: under the folder the call works in by its path from there, else by its whole path
+// A file as the user is shown it: under the folder the call works in by its path from there, otherwise by its whole path
 func (o *ops) shown(path string) string {
 	if rel, under := relativeTo(path, o.base); under && rel != "" {
 		return rel
@@ -223,7 +223,7 @@ func (o *ops) proposal(edit tools.Edit) string {
 	return diff.Files(*edit.Before, *edit.After, name)
 }
 
-// Asks before the changes a call would make, where the session's settings say such changes are asked about: the person is shown every
+// Asks before the changes a call would make, where the session's settings say such changes are asked about: the user is shown every
 // change of the call in the one prompt and answers for this call alone. Empty when the changes may be made
 func (o *ops) approveEdits(planned *trial) string {
 	if planned == nil {
@@ -255,10 +255,10 @@ func (o *ops) approveEdits(planned *trial) string {
 	err := o.call.Env.Gate(o.ctx, tools.Gate{Key: editRisk, Description: description, Target: strings.Join(parts, "\n\n"), Strict: true,
 		Unanswered: unanswered, Edits: edits})
 	if err == nil {
-		// What was approved is what was shown, so a file that changed while the person was asked is not written over
+		// What was approved is what was shown, so a file that changed while the user was asked is not written over
 		if changed := planned.changed(o); len(changed) > 0 {
 			return "BLOCKED: " + strs.And(changed) + " changed while the change was asked about, so what was approved is no longer what would be " +
-				"written. No file was modified. Read the file again and make the change anew."
+				"written. No file was modified. Read the file again and make the change again."
 		}
 		return ""
 	}

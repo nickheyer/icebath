@@ -119,7 +119,7 @@ func writeState(path string, v any) error {
 	return fsx.Write(path, data, 0o600)
 }
 
-// Exclusive lock of a launcher state folder across processes; held is true whenever blocking
+// Exclusive lock of a launcher state folder across processes. Held is true whenever blocking
 func recordsLock(records string, blocking bool) (held bool, unlock func(), err error) {
 	path := filepath.Join(records, holdersLock)
 	if blocking {
@@ -216,6 +216,6 @@ func handOver(path string, rec record, heir *hold) error {
 		return err
 	}
 	log.Info().
-		Msgf("browser: Chromium pid %d is still used by Icebath pid %d, so it was handed over instead of stopped", rec.PID, heir.HolderPID)
+		Msgf("browser: Chromium pid %d is still used by Icebath pid %d, so it was transferred instead of stopped", rec.PID, heir.HolderPID)
 	return nil
 }

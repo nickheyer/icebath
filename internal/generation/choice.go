@@ -75,8 +75,8 @@ func (r *Registry) Standing(cfg *config.Config, kind Kind) Standing {
 		active: pick(making, chosen, func(i int) bool { return set[i] })}
 }
 
-// Place in the list of the service that makes the kind with the settings: the one chosen, set up or not, else the first set up; -1 when
-// the one chosen is not in the list or, with none chosen, none is set up
+// Place in the list of the service that makes the kind with the settings: the one chosen, set up or not, otherwise the first set up; -1
+// when the one chosen is not in the list or, with none chosen, none is set up
 func pick(making []Service, chosen string, set func(i int) bool) int {
 	for i, service := range making {
 		if chosen != "" && service.Name == chosen || chosen == "" && set(i) {
@@ -95,7 +95,7 @@ func (s Standing) Serving() string {
 	return s.Services[s.active].Name
 }
 
-// How the service at the place in Services stands: in use while it makes things of the kind for the agent, else ready, free or what it
+// How the service at the place in Services stands: in use while it makes things of the kind for the agent, otherwise ready, free or what it
 // lacks
 func (s Standing) State(i int) State {
 	service, set := s.Services[i], s.Set[i]
@@ -114,7 +114,7 @@ func (s Standing) State(i int) State {
 	return NotConnected
 }
 
-// What keeps the agent from making things of the kind, a sentence; empty when nothing does or the person turned them off
+// What keeps the agent from making things of the kind, a sentence. Empty when nothing does or the user turned them off
 func (s Standing) Hindrance() string {
 	if !s.on {
 		return ""
@@ -122,7 +122,7 @@ func (s Standing) Hindrance() string {
 	noun := s.kind.noun()
 	if s.active < 0 {
 		if s.chosen != "" {
-			return fmt.Sprintf("Your settings name the %s service %s, which this icebath does not have. Pick one below.", s.kind, s.chosen)
+			return fmt.Sprintf("Your settings use the %s service %s, which is not available. Pick one below.", s.kind, s.chosen)
 		}
 		return "The agent can't make " + noun + " until a service is ready. Pick one below."
 	}
@@ -138,8 +138,8 @@ func (s Standing) Hindrance() string {
 	return service.Title + " can't make " + noun + " until its account is connected."
 }
 
-// Uses the service of the name for things of the kind, the model it has kept as it was; Automatic for auto, and for no name, which a
-// reset of the setting writes. A name no service of the kind has is refused in a person's words
+// Uses the service of the name for things of the kind, the model it has kept as it was. Automatic for auto, and for no name, which a
+// reset of the setting writes. A name no service of the kind has is refused in a user's words
 func (r *Registry) Choose(cfg *config.Config, kind Kind, name string) error {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if name == "" || name == generationconfig.Auto {
@@ -177,7 +177,7 @@ func (k Kind) noun() string {
 	return strs.Plural(string(k))
 }
 
-// Takes every write a person asks for of the choice of service and of the switch of videos through the functions the pages use. A value
+// Takes every write a user asks for of the choice of service and of the switch of videos through the functions the pages use. A value
 // written as a reference to a variable is judged by what the variable gives and kept as it is written
 func (r *Registry) guard(cfg *config.Config) {
 	for _, kind := range []Kind{Image, Video} {

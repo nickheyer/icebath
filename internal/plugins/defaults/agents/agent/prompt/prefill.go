@@ -27,7 +27,7 @@ var roles = map[string]sessionsv1.Role{
 
 // Example messages of the prefill messages file, sent after the system prompt of every request, and what kept them from being read: a
 // JSON array of messages with a role and content, and tool_calls or tool_call_id. The file the session's client names wins over the
-// setting's; a relative path starts from the profile folder
+// setting's. A relative path starts from the profile folder
 func Prefill(settings *config.Config, client *tools.Client) ([]*sessionsv1.Message, error) {
 	path := strings.TrimSpace(settings.GetString(agentconfig.PrefillMessagesFile))
 	if named, _ := client.Lookup(settings, "ICEBATH_PREFILL_MESSAGES_FILE"); client != nil && strings.TrimSpace(named) != "" {

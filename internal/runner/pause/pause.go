@@ -31,7 +31,7 @@ func (h held) Holds(cfg *config.Config) []pause.Hold {
 		total += n
 	}
 	holds := []pause.Hold{{Title: "Runs nobody types into", Waiting: total,
-		Resume: "Runs of jobs, webhooks, loops, the board and the rest wait for their turn and start once the stop is lifted, and their " +
+		Resume: "Runs from jobs, webhooks, loops, the board and other sources are queued and start when the stop is lifted, and their " +
 			"results wait to be delivered."}}
 	titles := map[string]string{}
 	for _, source := range h.runner.Sources() {

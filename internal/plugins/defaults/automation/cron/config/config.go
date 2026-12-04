@@ -4,20 +4,20 @@ import "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cro
 
 const (
 	Key = "cron"
-	// The agent may schedule jobs with the cronjob tool; and every job it makes starts paused, waiting for a person
+	// The agent may schedule jobs with the cronjob tool. And every job it makes starts paused, waiting for a person
 	AgentScheduling = Key + ".allow_agent_scheduling"
 	AgentPaused     = Key + ".agent_jobs_paused"
 	// Runs missed while icebath was off run once on its return
 	CatchUp = Key + ".catch_up_missed"
 	// How late a run of this icebath's own clock may still start, beyond which it is skipped to the next
 	Grace = Key + ".grace"
-	// How long an outside scheduler may leave a run unfired before this icebath fires it, alpha's misfire grace; zero for never
+	// How long an outside scheduler may leave a run unfired before this icebath fires it, alpha's misfire grace. Zero for never
 	Misfire = Key + ".misfire_grace"
 	// How long a finished one-time job stays listed
 	Retention = Key + ".completed_retention"
 	// Outputs of runs kept for each job
 	Outputs = Key + ".output_retention"
-	// Failures in a row after which the person is told to look at the job, and the least time between two such alerts
+	// Failures in a row after which the user is told to look at the job, and the least time between two such alerts
 	Nudge       = Key + ".failure_nudge_threshold"
 	RepeatAlert = Key + ".failure_repeat_alert"
 	// Results carry a heading naming the job

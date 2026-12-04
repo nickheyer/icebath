@@ -41,7 +41,7 @@ func (d *desk) started(kit *tui.Kit, value string) tea.Cmd {
 	return nil
 }
 
-// Keeps what the summary as the app quits says of the session the window leaves, when the person wrote to it from the window
+// Keeps what the summary as the app quits says of the session the window leaves, when the user wrote to it from the window
 func (d *desk) remembered(c *chat) {
 	v, ok := c.visit(d.home)
 	if !ok {
@@ -52,8 +52,8 @@ func (d *desk) remembered(c *chat) {
 }
 
 // The session the window shows as the summary as the app quits says it: its messages as the transcript holds them, item 79's tally of its
-// tool calls and model calls, how long the window has had it, and its profile where it is not the one the window started on; false unless
-// the person sent it a message from the window since it took the session up
+// tool calls and model calls, how long the window has had it, and its profile where it is not the one the window started on. false unless
+// the user sent it a message from the window since it took the session up
 func (c *chat) visit(home string) (agentsummary.Visit, bool) {
 	if c.id == "" || c.did.said.IsZero() || c.did.said.Before(c.tookUp) {
 		return agentsummary.Visit{}, false
@@ -82,8 +82,8 @@ func (c *chat) visit(home string) (agentsummary.Visit, bool) {
 	return v, true
 }
 
-// What the window says once it is gone, printed below it in the terminal: a block for each session the person wrote to from it, the window in
-// front first, then those its windows hold, then those they left, the newest first; then the sessions still replying or waiting on the person
+// What the window says once it is gone, printed below it in the terminal: a block for each session the user wrote to from it, the window in
+// front first, then those its windows hold, then those they left, the newest first. Then the sessions still replying or waiting on the user
 // that the window leaves behind, each with what becomes of it. Nothing when no message was sent and no session is left at work
 func (d *desk) Parting(ctx context.Context, own bool) []string {
 	chats := slices.Clone(d.chats)
@@ -115,7 +115,7 @@ func (d *desk) Parting(ctx context.Context, own bool) []string {
 		if len(lines) > 0 {
 			lines = append(lines, "")
 		}
-		lines = append(append(lines, "Still at work as you quit:"), left...)
+		lines = append(append(lines, "Still running when you quit:"), left...)
 	}
 	return lines
 }
@@ -126,9 +126,9 @@ const (
 	phaseWaiting = "waiting"
 )
 
-// Sessions of this terminal still replying or waiting on the person as it quits, those its windows show and those that run with no window,
+// Sessions of this terminal still replying or waiting on the user as it quits, those its windows show and those that run with no window,
 // a sentence each naming it and saying what becomes of it, then the subagents at work under them: on the terminal's own server the reply
-// stops with icebath and goes on if the session is opened again within Resume within; on another server it goes on there
+// stops with icebath and goes on if the session is opened again within Resume within. On another server it goes on there
 func (d *desk) atWork(ctx context.Context, own bool) []string {
 	type still struct {
 		id, label, profile, phase string
@@ -174,11 +174,11 @@ func (d *desk) atWork(ctx context.Context, own bool) []string {
 			lines = append(lines, "  "+name+" was waiting for your answer. It stops now and asks again if you open it within "+
 				strs.Span(within)+".")
 		case own && s.phase == phaseWaiting:
-			lines = append(lines, "  "+name+" was waiting for your answer. It stops now. Send it a message to go on.")
+			lines = append(lines, "  "+name+" was waiting for your answer. It stops now. Send it a message to continue.")
 		case own && within > 0:
 			lines = append(lines, "  "+name+" was still replying. The reply stops now and goes on if you open it within "+strs.Span(within)+".")
 		case own:
-			lines = append(lines, "  "+name+" was still replying. The reply stops now. Send it a message to go on.")
+			lines = append(lines, "  "+name+" was still replying. The reply stops now. Send it a message to continue.")
 		case s.phase == phaseWaiting:
 			lines = append(lines, "  "+name+" waits for your answer on the server. Open it from Sessions.")
 		default:
@@ -202,7 +202,7 @@ func (d *desk) atWork(ctx context.Context, own bool) []string {
 			they, keep = "It stops", "keeps"
 		}
 		if own {
-			lines = append(lines, "  "+name+" had "+strs.Count(working, "subagent")+" at work. "+they+" now.")
+			lines = append(lines, "  "+name+" had "+strs.Count(working, "subagent")+" running. "+they+" now.")
 		} else {
 			lines = append(lines, "  "+strs.Count(working, "subagent")+" of "+name+" "+keep+" working on the server.")
 		}

@@ -1,4 +1,4 @@
-// Paths a terminal types at the start of the input when a person drags files onto it or pastes their paths, read as each terminal and
+// Paths a terminal types at the start of the input when a user drags files onto it or pastes their paths, read as each terminal and
 // shell writes them, and the files they name
 package filedrop
 
@@ -21,11 +21,11 @@ var ImageExtensions = map[string]bool{
 	".bmp": true, ".tiff": true, ".tif": true, ".svg": true, ".ico": true,
 }
 
-// Why a path a drop names gives no file to attach, each a sentence a person reads after the path
+// Why a path a drop names gives no file to attach, each a sentence a user reads after the path
 var (
 	ErrMissing = errors.New("There is no file there.")
 	ErrFolder  = errors.New("It is a folder, and only files are attached.")
-	ErrSpecial = errors.New("It is no regular file, such as a device or a socket.")
+	ErrSpecial = errors.New("It is not a regular file. It may be a device or a socket.")
 	ErrDenied  = errors.New("You are not allowed to read it.")
 )
 
@@ -40,7 +40,7 @@ type File struct {
 
 // A path a drop named that gives no file to attach, and why
 type Refusal struct {
-	// Whole path of what is there, such as a folder; the path as written when it is not known
+	// Whole path of what is there, such as a folder. The path as written when it is not known
 	Path string
 	Err  error
 }
@@ -163,7 +163,7 @@ func Split(input string) (string, string) {
 
 // The file a path names, read against base when it is relative, the working folder of the process when base is empty: a file:// address
 // as its path (a share or a drive of Windows as Windows writes it), ~ and ~user as their home folders, a path of Windows off Windows as
-// the path WSL mounts it at and an MSYS path such as /c/Users on Windows as its drive; the path as written first, then with its
+// the path WSL mounts it at and an MSYS path such as /c/Users on Windows as its drive. The path as written first, then with its
 // variables expanded. An error in words when it names no file there, a folder, no regular file or one that can't be read, with the whole
 // path of what is there
 func Resolve(token, base string) (string, error) {
@@ -267,8 +267,8 @@ func home(path string) string {
 }
 
 // The paths a terminal typed at the start of the input for files dropped on it or pasted, a relative one read against base, and the text
-// after them, which is the message; nil when the input starts with no path that names something there. Several files dropped at once,
-// each quoted or escaped as its terminal wrote it and set apart by spaces or lines, are each a file of the drop; a path that names a
+// after them, which is the message. nil when the input starts with no path that names something there. Several files dropped at once,
+// each quoted or escaped as its terminal wrote it and set apart by spaces or lines, are each a file of the drop. A path that names a
 // folder, no regular file or a file that can't be read is refused with why. A path with spaces typed bare is found too: the whole input, or
 // its longest start up to a space that names a file
 func Detect(input, base string) *Drop {

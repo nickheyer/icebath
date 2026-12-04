@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// PortAudio names and paths in the order tried: sonames on ELF systems with the Termux prefix after them; the dyld paths, Homebrew,
+// PortAudio names and paths in the order tried: sonames on ELF systems with the Termux prefix after them. The dyld paths, Homebrew,
 // MacPorts and the executable's folder on macOS
 func candidates() []string {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "ios" {

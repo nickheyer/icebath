@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// A call answered at once is given the wait set, at least Least, and none when none is set; a call long by its nature and a stream are
-// never given up; a stream alone is asked after once quiet for the wait set
+// A call answered at once is given the wait set, at least Least, and none when none is set. A call long by its nature and a stream are
+// never given up. A stream alone is asked after once quiet for the wait set
 func TestEachClassWaitsAsItShould(t *testing.T) {
 	const install = "/icebath.extensions.v1.ExtensionService/Install"
 	const list = "/icebath.extensions.v1.ExtensionService/List"
@@ -69,7 +69,7 @@ func TestTheLongCallsAreWellFormed(t *testing.T) {
 	}
 }
 
-// A call that only reads, by its service's word or by the word its method begins with, may be asked again; one that may have changed
+// A call that only reads, by its service's word or by the word its method begins with, may be asked again. One that may have changed
 // something is said to have perhaps been done already
 func TestOnlyReadsGoAgainUnsaid(t *testing.T) {
 	for procedure, want := range map[string]bool{
@@ -96,7 +96,7 @@ func TestOnlyReadsGoAgainUnsaid(t *testing.T) {
 	}
 }
 
-// What a person reads of a call: the service and what it does in words, and the wait in words
+// What a user reads of a call: the service and what it does in words, and the wait in words
 func TestCallsAreSaidInWords(t *testing.T) {
 	for procedure, want := range map[string]string{
 		"/icebath.sessions.v1.SessionService/List":                 "Session list",

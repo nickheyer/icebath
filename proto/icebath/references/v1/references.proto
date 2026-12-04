@@ -25,7 +25,7 @@ message CompleteRequest {
 
 // One completion of the word
 message Offer {
-  // Text that takes the place of the word, such as @file:src/main.go
+  // Text that replaces the word, such as @file:src/main.go
   string text = 1;
   // What the row shows, the text when empty
   string display = 2;
@@ -47,7 +47,7 @@ message Prefix {
   string name = 1;
   // What a reference with it attaches
   string about = 2;
-  // The prefix as a person types it, such as @git:5
+  // The prefix as a user types it, such as @git:5
   string written = 3;
   // Written alone, with no value after a colon
   bool bare = 4;

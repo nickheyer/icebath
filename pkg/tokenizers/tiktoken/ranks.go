@@ -18,7 +18,7 @@ func ParseRanks(contents []byte) (map[string]int, error) {
 			continue
 		}
 		if len(fields) != 2 {
-			return nil, fmt.Errorf("tiktoken: line %d holds %d fields, where a token and its rank are two", n+1, len(fields))
+			return nil, fmt.Errorf("tiktoken: line %d has %d fields, expected a token and its rank", n+1, len(fields))
 		}
 		token, err := base64.StdEncoding.DecodeString(string(fields[0]))
 		if err != nil {
@@ -76,7 +76,7 @@ func DataGym(vocabBPE, encoderJSON []byte) (map[string]int, error) {
 	}
 	lines := strings.Split(string(vocabBPE), "\n")
 	if len(lines) < 2 {
-		return nil, fmt.Errorf("tiktoken: vocab.bpe holds no merges")
+		return nil, fmt.Errorf("tiktoken: vocab.bpe has no merges")
 	}
 	n := len(ranks)
 	for i, line := range lines[1 : len(lines)-1] {

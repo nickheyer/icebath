@@ -15,7 +15,7 @@ type pending struct {
 	count int
 	// The newest event, which runs once the group is quiet
 	event *arrival
-	// Entries of the events it took the place of
+	// Entries of the events it replaced
 	superseded []string
 	timer      *time.Timer
 }
@@ -31,7 +31,7 @@ func newCoalescer(settled func(event *arrival, count int, superseded []string)) 
 	return &coalescer{groups: map[string]*pending{}, settled: settled}
 }
 
-// Key of the group the event is of: the field or template filled in; false when a field of it is not in the event, so it runs at once
+// Key of the group the event is of: the field or template filled in. false when a field of it is not in the event, so it runs at once
 func groupKey(key string, event *arrival) (string, bool) {
 	template := strings.TrimSpace(key)
 	if !strings.Contains(template, "{") {
@@ -44,7 +44,7 @@ func groupKey(key string, event *arrival) (string, bool) {
 	return event.profile + "|" + event.hook.Name + "|" + filled, true
 }
 
-// Holds the event in its group, its wait begun again; false when it has no group and runs at once
+// Holds the event in its group, its wait begun again. false when it has no group and runs at once
 func (c *coalescer) add(event *arrival) bool {
 	spec := event.hook.Coalesce
 	key, ok := groupKey(spec.Key, event)
@@ -90,7 +90,7 @@ func (c *coalescer) settle(key string, group *pending) {
 }
 
 // Lets go of the groups waiting of the profile, every profile's when empty, each newest event handed to dropped with the entries of those
-// it took the place of: as icebath stops, or as the profile's folder moves or goes
+// it replaced: as icebath stops, or as the profile's folder moves or goes
 func (c *coalescer) stop(profile string, dropped func(event *arrival, superseded []string)) {
 	c.mu.Lock()
 	var groups []*pending
@@ -112,6 +112,6 @@ func coalescedPrompt(prompt string, count int) string {
 	if count <= 1 {
 		return prompt
 	}
-	return prompt + "\n\n" + strs.Count(count, "event") + " of this one thing came close together. This is the newest of them, and it stands " +
-		"for the ones before it."
+	return prompt + "\n\n" + strs.Count(count, "event") + " in the same group arrived close together. This is the newest event, and it represents " +
+		"the earlier events."
 }

@@ -19,7 +19,7 @@ const SeatsKey = "_seats"
 const ClientKey = "_client"
 
 // Settings a session runs with over those of its profile. Values are what was chosen for the session itself, by a person, a chat's rules,
-// a run or the program that launched it; Base is what the session took from its profile for every key it holds of its own when it first
+// a run or the program that launched it. Base is what the session took from its profile for every key it holds of its own when it first
 // ran, under the values, so the profile's later changes reach new sessions alone while a row still tells a value chosen for the session
 // from one it was started with. Bare leaves the profile's config files out, their defaults standing in for them, and Fixed says the base
 // was taken
@@ -58,7 +58,7 @@ func (o *Overrides) Layer() *config.Layer {
 }
 
 // The overrides with the values chosen over their own, a nil value dropping its key, and whether the files are left out as bare says when
-// given; the base stays as it is
+// given. The base stays as it is
 func (o *Overrides) Merge(values map[string]any, bare *bool) *Overrides {
 	merged := o.clone()
 	for key, value := range values {

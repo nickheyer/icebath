@@ -133,7 +133,7 @@ func parseTemplate(chunks []chunk) ([]node, error) {
 	return body, nil
 }
 
-// Statements up to a tag whose first word is one of ends, which it returns with the tag's tokens loaded; empty at the end of the template
+// Statements up to a tag whose first word is one of ends, which it returns with the tag's tokens loaded. Empty at the end of the template
 func (p *parser) block(ends []string) ([]node, string, error) {
 	var out []node
 	for p.at < len(p.chunks) {
@@ -215,7 +215,7 @@ func (p *parser) accept(text string) bool {
 
 func (p *parser) expect(text string) error {
 	if !p.accept(text) {
-		return p.fail("expected %q where %q stands", text, p.peek().text)
+		return p.fail("expected %q, found %q", text, p.peek().text)
 	}
 	return nil
 }
@@ -235,7 +235,7 @@ func (p *parser) done() error {
 func (p *parser) ident() (string, error) {
 	t := p.next()
 	if t.kind != 'n' {
-		return "", p.fail("expected a name where %q stands", t.text)
+		return "", p.fail("expected a name, found %q", t.text)
 	}
 	return t.text, nil
 }
@@ -284,7 +284,7 @@ func (p *parser) statement(word string) (node, error) {
 		body, _, err := p.block([]string{"endraw"})
 		return withNode{body: body}, err
 	}
-	return nil, p.fail("%q is no statement of the template language", word)
+	return nil, p.fail("%q is not a template statement", word)
 }
 
 func (p *parser) ifStatement() (node, error) {

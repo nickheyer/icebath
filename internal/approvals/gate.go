@@ -31,11 +31,11 @@ type Context struct {
 	Source string
 	// The turn's client waits for it alone and leaves once it ends, as a query run of the command line: nobody answers its prompts
 	Finite bool
-	// Helper models of the session, which the smart reviewer runs on; nil where there are none
+	// Helper models of the session, which the smart reviewer runs on. nil where there are none
 	Aux *auxiliary.Client
 	// Says what the session is doing while a prompt waits, nil for nothing
 	Activity func(text string)
-	// Answers the prompts of the session in place of a user, once or deny, for a session nobody is asked in such as a subagent's; nil asks
+	// Answers the prompts of the session in place of a user, once or deny, for a session nobody is asked in such as a subagent's. nil asks
 	// the user
 	Answer func(target, description string) string
 }
@@ -73,7 +73,7 @@ func (c Context) unanswerable() bool {
 	return c.singleQuery() || c.cron() || c.unattendedPlatform()
 }
 
-// Whether someone can be asked: a window shows the session's prompts and it is no one-shot run or scheduled job; on a surface nobody
+// Whether someone can be asked: a window shows the session's prompts and it is no one-shot run or scheduled job. On a surface nobody
 // answers only when ICEBATH_EXEC_ASK says to ask anyway and the surface can show prompts
 func (a *Approvals) present(c Context) bool {
 	if c.Answer != nil {
@@ -156,7 +156,7 @@ func display(text string) string {
 	return tools.Visible(redact.File(text, true))
 }
 
-// Surface a prompt of the session is asked on as the approval hooks name it: cli where the person works on this machine, gateway elsewhere
+// Surface a prompt of the session is asked on as the approval hooks name it: cli where the user works on this machine, gateway elsewhere
 func (c Context) surface() string {
 	if localSurfaces[c.platform()] {
 		return "cli"
@@ -257,11 +257,11 @@ type ask struct {
 	lasting bool
 	// Changes to files the action makes
 	edits []tools.Edit
-	// Context nobody watches whose mode asks the channel of approvals, which alone asks then; nil where a window of the session asks
+	// Context nobody watches whose mode asks the channel of approvals, which alone asks then. nil where a window of the session asks
 	unwatched *unattended
 }
 
-// Sentence of a refusal that gives the reason the person denied it with, empty for none
+// Sentence of a refusal that gives the reason the user denied it with, empty for none
 func givenReason(reason string) string {
 	if reason == "" {
 		return ""
@@ -269,8 +269,8 @@ func givenReason(reason string) string {
 	return fmt.Sprintf(" Reason given by the user: \"%s\".", reason)
 }
 
-// What a decision came to: let through by the user or the reviewer, or refused; and who answered when not the person in a window of the
-// session, such as a transport and the person it says answered
+// What a decision came to: let through by the user or the reviewer, or refused. And who answered when not the user in a window of the
+// session, such as a transport and the user it says answered
 type decided struct {
 	refusal *refusal
 	user    bool
@@ -332,7 +332,7 @@ func (a *Approvals) decide(ctx context.Context, c Context, s spec, q ask) decide
 		through.fallback = false
 		if !through.chosen {
 			return decided{refusal: refused(cfg, u.block(fmt.Sprintf("approval required (%s)", q.description), s.noun+"s that need approval",
-				"No channel of approvals takes it, so find an alternative approach that avoids it."), "blocked", s.noun, "")}
+				"No approval channel accepts it, so find an alternative approach that avoids it."), "blocked", s.noun, "")}
 		}
 		choice, by, failed := a.transported(c, through, s.noun)
 		switch {
@@ -352,7 +352,7 @@ func (a *Approvals) decide(ctx context.Context, c Context, s spec, q ask) decide
 		// transport that is not there leaves it to the windows
 		if chosen, transport, written, _ := a.picked(c, kind); chosen && cfg.GetBool(approvalsconfig.TransportBeside) {
 			if transport == nil {
-				log.Warn().Str("transport", written).Msg("Selected approval transport is unavailable, so the prompt is asked in the session alone")
+				log.Warn().Str("transport", written).Msg("Selected approval transport is unavailable, so the prompt is asked only in the session")
 				a.tellTransported(written, "unavailable")
 				out = a.answered(ctx, c, p)
 			} else {
@@ -389,7 +389,7 @@ func (a *Approvals) decide(ctx context.Context, c Context, s spec, q ask) decide
 	return grant(out.choice, out.by)
 }
 
-// Checks a shell command against every rule before it runs, asking the user when they flag it; on an isolated backend only the
+// Checks a shell command against every rule before it runs, asking the user when they flag it. On an isolated backend only the
 // always-deny patterns apply
 func (a *Approvals) Command(ctx context.Context, c Context, command string, isolated bool) tools.Verdict {
 	cfg := c.Config
@@ -409,7 +409,7 @@ func (a *Approvals) Command(ctx context.Context, c Context, command string, isol
 		return tools.Verdict{}
 	}
 	// Where nobody watches, a context whose mode denies refuses the command, and one whose mode asks the channel of approvals has it asked
-	// there alone; the rest let it run
+	// there alone. The rest let it run
 	var through *unattended
 	if !a.present(c) {
 		for _, u := range c.unattended() {
@@ -453,7 +453,7 @@ func (a *Approvals) Command(ctx context.Context, c Context, command string, isol
 	return tools.Verdict{}
 }
 
-// Asks the user to allow an action a tool flagged, unless yolo, approvals off or an earlier answer let it through; nil when it may go
+// Asks the user to allow an action a tool flagged, unless yolo, approvals off or an earlier answer let it through. nil when it may go
 // ahead. A strict gate asks every time and takes no answer that lasts
 func (a *Approvals) Gate(ctx context.Context, c Context, g tools.Gate) error {
 	cfg := c.Config
@@ -494,7 +494,7 @@ func (a *Approvals) Gate(ctx context.Context, c Context, g tools.Gate) error {
 				return &refusal{Outcome: "blocked", Message: cmp.Or(g.Blocked, u.block(subject, noun, advice))}
 			}
 			if u.name == "single_query" {
-				log.Warn().Msgf("flagged action (pattern: %s): %s. Approved by itself in a single-question run "+
+				log.Warn().Msgf("flagged action (pattern: %s): %s. Approved automatically in a single-question run "+
 					"(approvals.single_query_mode: approve).", key, description)
 				return nil
 			}
@@ -524,7 +524,7 @@ var codeSpec = spec{noun: "code", user: true,
 	smartLog:        "Smart approval: auto-approved {tool} for session {session_key}"}
 
 // Asks before code runs that can reach past the command checks: let through under yolo, approvals off, in a context nobody watches that
-// trusts it and on the user's own window; refused in one that does not trust it; else asked, the smart reviewer first
+// trusts it and on the user's own window. Refused in one that does not trust it. Else asked, the smart reviewer first
 func (a *Approvals) code(ctx context.Context, c Context, g tools.Gate, key, description, noHuman string) error {
 	cfg := c.Config
 	if a.Skips(c.Session) || Mode(cfg) == approvalsconfig.Off {
@@ -576,16 +576,16 @@ func (a *Approvals) Confirm(ctx context.Context, c Context, command, detail stri
 		if err := c.Config.Set(approvalsconfig.DestructiveConfirm, false); err != nil {
 			log.Warn().Str("session", c.Session).Err(err).Msg("Could not persist destructive_slash_confirm=false")
 			return true, "\n\n⚠ That choice could not be saved, so /" + command + " and the other commands that delete or reset things ask again next " +
-				"time. Confirm, an option of Approvals, stops the questions."
+				"time. Turn off Confirm in Approvals to stop the questions."
 		}
 		log.Info().Str("session", c.Session).Msg("User opted out of destructive slash confirm")
 		return true, "\n\n/" + command + " and the other commands that delete or reset things now run without asking. Confirm, " +
-			"an option of Approvals, asks again."
+			"in Approvals, turns the questions back on."
 	}
 	return false, "Cancelled /" + command + ", so nothing changed."
 }
 
-// The answer to a prompt: the one the context gives in place of a user, else the user's own, waited for
+// The answer to a prompt: the one the context gives in place of a user, otherwise the user's own, waited for
 func (a *Approvals) answered(ctx context.Context, c Context, p Prompt) outcome {
 	if c.Answer != nil {
 		asked := approval(ctx, c, p, c.surface())
@@ -681,7 +681,7 @@ func (a *Approvals) Evaluate(cfg *config.Config, session, command, backend strin
 }
 
 // Refusal of a script run inside the server whose text would stop, restart or uninstall the gateway or kill the program hosting it, which
-// would kill the script before it could finish; empty when it may run or this process is no server
+// would kill the script before it could finish. Empty when it may run or this process is no server
 func (a *Approvals) Script(cfg *config.Config, code string) string {
 	if !a.serving.Load() || !containsLifecycle(code, cfg.Profile()) {
 		return ""
@@ -694,7 +694,7 @@ func (a *Approvals) Script(cfg *config.Config, code string) string {
 }
 
 // Refusal of a command run inside the server that would stop, restart or uninstall the gateway or kill the program hosting it, or that runs
-// a script that can't be read to make sure; empty when it may run or this process is no server. read fetches a script through the
+// a script that can't be read to make sure. Empty when it may run or this process is no server. read fetches a script through the
 // session's backend when it is not on this machine
 func (a *Approvals) Lifecycle(cfg *config.Config, command, cwd string, read func(path string) (string, bool)) string {
 	if !a.serving.Load() {
@@ -710,7 +710,7 @@ func (a *Approvals) Lifecycle(cfg *config.Config, command, cwd string, read func
 	switch {
 	case unsafe && why != "":
 		return fmt.Sprintf("Blocked: the lifecycle guard could not scan this command or referenced script: %s. ", why) +
-			"Nothing in the command is known to contain a gateway lifecycle command, but a script the command executes must be scannable (a " +
+			"Nothing in the command is known to contain a gateway lifecycle command, but any script it runs must be scannable (a " +
 			"regular text file under 1 MiB) before it can run inside the gateway process."
 	case unsafe && withinBudget(command) && containsHostKill(command):
 		return hostKillRefusal

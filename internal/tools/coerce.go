@@ -21,7 +21,7 @@ var (
 )
 
 // Repairs arguments a model sent as text where the schema wants a number, a boolean, a list, an object or null, and a lone value where it
-// wants a list, each key it named as the schema was sent, sanitized, read back as the key the tool declares; RawArgs follows the repaired
+// wants a list, each key it named as the schema was sent, sanitized, read back as the key the tool declares. RawArgs follows the repaired
 // arguments, and an argument that does not read as its type is left as it came
 func coerce(call *Call, parameters map[string]any) error {
 	properties, _ := parameters["properties"].(map[string]any)
@@ -55,7 +55,7 @@ func coerce(call *Call, parameters map[string]any) error {
 }
 
 // Puts back each key of the arguments the model named as the schema was sent, renamed by the sanitizer every tool's schema goes through, as
-// the key the schema declares, at every depth the schema has properties at, items of lists among them; whether any was put back. A key
+// the key the schema declares, at every depth the schema has properties at, items of lists among them. Whether any was put back. A key
 // the arguments hold as declared is kept, the one named as sent beside it left as it came
 func restore(args map[string]any, node any, root map[string]any, depth int) bool {
 	resolved, _ := resolveRef(node, root, nil).(map[string]any)
@@ -105,7 +105,7 @@ func coerceArg(tool, key string, value any, schema, root map[string]any) (any, b
 			}
 			if strings.HasPrefix(strings.TrimSpace(text), "[") {
 				log.Warn().Str("tool", tool).Str("argument", key).
-					Msg("tool argument looks like a JSON array string but could not be parsed; taking it as a single item list")
+					Msg("tool argument looks like a JSON array string but could not be parsed, taking it as a single item list")
 			}
 		}
 		return []any{value}, true
@@ -339,7 +339,7 @@ func normalizeNested(value any, schema any, root map[string]any) (any, bool) {
 	return value, changed
 }
 
-// Schema a document local $ref points to, with the referring schema's other keys kept; the schema itself when it holds no such ref or
+// Schema a document local $ref points to, with the referring schema's other keys kept. The schema itself when it holds no such ref or
 // the ref does not resolve
 func resolveRef(schema any, root map[string]any, seen map[string]bool) any {
 	m, ok := schema.(map[string]any)

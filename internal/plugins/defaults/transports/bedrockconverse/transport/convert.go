@@ -32,9 +32,9 @@ type carried struct {
 
 // Families by what Converse takes of them
 var (
-	// Models known to refuse a toolConfig; unknown models are taken to take tools
+	// Models known to refuse a toolConfig. Unknown models are taken to take tools
 	noTools = []string{"deepseek.r1", "deepseek-r1", "stability.", "cohere.embed", "amazon.titan-embed"}
-	// Families that take cachePoint markers; unknown models get none
+	// Families that take cachePoint markers. Unknown models get none
 	cacheFamilies = []string{"anthropic.claude", "amazon.nova"}
 	// Grok on Bedrock refuses temperature and topP
 	grokSampling = regexp.MustCompile(`(?i)^(?:[a-z]+\.)?xai\.grok`)
@@ -48,8 +48,8 @@ func lowered(model string, parts []string) bool {
 	return provider.Contains(strings.ToLower(model), parts...)
 }
 
-// How a model's reasoning is replayed to it: signed for Claude, issuer for GPT-6 which reads only its own, strip for R1 and Kimi K3, else
-// unsigned text
+// How a model's reasoning is replayed to it: signed for Claude, issuer for GPT-6 which reads only its own, strip for R1 and Kimi K3,
+// otherwise unsigned text
 func policy(model string) string {
 	switch m := strings.ToLower(model); {
 	case strings.Contains(m, "claude"):
@@ -66,7 +66,7 @@ func block(kind string, value any) map[string]any { return map[string]any{kind: 
 
 func textBlock(text string) map[string]any { return map[string]any{"text": text} }
 
-// Text when it holds more than space, else the placeholder
+// Text when it holds more than space, otherwise the placeholder
 func safe(text string) string {
 	if strings.TrimSpace(text) == "" {
 		return emptyText
@@ -238,7 +238,7 @@ func reasoningBlocks(m *sessionsv1.Message, claude, own bool) []any {
 	return out
 }
 
-// Blocks of an assistant turn from the first carrier that gives any, else its reasoning, text and calls
+// Blocks of an assistant turn from the first carrier that gives any, otherwise its reasoning, text and calls
 func assistantBlocks(m *sessionsv1.Message, claude, own bool) []any {
 	if blocks := ordered(m, claude); len(blocks) > 0 {
 		return blocks
@@ -380,7 +380,7 @@ var placements = []string{"tools", "system", "messages"}
 
 var markerPath = regexp.MustCompile(`(?i)#/([A-Za-z0-9_./\[\]-]*)`)
 
-// Section whose cachePoint Bedrock refused, tools when its pointer names none; empty for an unrelated refusal
+// Section whose cachePoint Bedrock refused, tools when its pointer names none. Empty for an unrelated refusal
 func refusedPlacement(message string) string {
 	lower := strings.ToLower(message)
 	if !strings.Contains(lower, "cachepoint") || !strings.Contains(lower, "not permitted") && !strings.Contains(lower, "extraneous") {

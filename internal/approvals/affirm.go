@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Something a person asked for that a guard warns of, which they affirm before it takes effect, such as a model they picked that costs
+// Something a user asked for that a guard warns of, which they affirm before it takes effect, such as a model they picked that costs
 // far more than most
 type Affirmation struct {
 	// Heading of the prompt, such as Expensive model
@@ -20,7 +20,7 @@ type Affirmation struct {
 	Lasting string
 }
 
-// Asks the person of the session to affirm what they asked for, where they asked: in the window of the terminal app or the chat the session
+// Asks the user of the session to affirm what they asked for, where they asked: in the window of the terminal app or the chat the session
 // is shown in, the asker waiting for the answer. The answer is Once, Always (offered where the affirmation names a lasting answer) or
 // Deny, a prompt that ran out of time counting as Deny; false, nothing asked, where nobody can be asked: a one-shot run, a scheduled job,
 // a surface nobody answers
@@ -42,7 +42,7 @@ func (a *Approvals) Affirm(ctx context.Context, c Context, q Affirmation) (strin
 	return Deny, true
 }
 
-// Whether a person can be asked in the session of the context: no one-shot run, no scheduled job, no surface nobody answers, nobody
+// Whether a user can be asked in the session of the context: no one-shot run, no scheduled job, no surface nobody answers, nobody
 // answering in their place
 func (a *Approvals) Answerable(c Context) bool {
 	return c.Answer == nil && a.present(c)

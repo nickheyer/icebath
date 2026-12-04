@@ -79,10 +79,10 @@ const (
 )
 
 // Codes the socket closes with that no later try mends: a bot that may not connect, be it for what it sent, its intents or a ban
-var fatalCloses = map[int]string{4001: "the bot sent a frame of a kind QQ does not know", 4002: "the bot sent a frame QQ could not read",
-	4010: "QQ knows no such shard of the bot", 4011: "the bot is in too many guilds for one connection",
-	4012: "the bot speaks a version of QQ's API that QQ no longer takes", 4013: "the bot asks to be told of things it has no leave for",
-	4014: "the bot asks to be told of things it has no leave for", 4914: "the bot is not published and may only be used in the sandbox",
+var fatalCloses = map[int]string{4001: "the bot sent a frame type that QQ does not know", 4002: "the bot sent a frame QQ could not read",
+	4010: "QQ does not know that bot shard", 4011: "the bot is in too many guilds for one connection",
+	4012: "the bot uses a QQ API version that QQ no longer supports", 4013: "the bot requests events without permission for them",
+	4014: "the bot requests events without permission for them", 4914: "the bot is not published and may only be used in the sandbox",
 	4915: "the bot is banned"}
 
 // Whether the socket closed with a code that says QQ no longer knows the bot's session, which a new socket then can't go on from
@@ -91,14 +91,14 @@ func forgotten(code int) bool {
 }
 
 const hint = "You are on QQ. Keep replies short and conversational. Where the bot may write Markdown your formatting is shown, and " +
-	"elsewhere your reply is sent as plain text. To send a file, put MEDIA:/absolute/path on a line of its own: images, videos and " +
+	"elsewhere your reply is sent as plain text. To send a file, put MEDIA:/absolute/path on its own line: images, videos and " +
 	"voice messages show in the chat and other files arrive as documents."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:    qqbotconfig.Name,
 		Title:   "QQ",
-		About:   "A bot of yours on QQ",
+		About:   "Your QQ bot",
 		Limit:   messageLimit,
 		Render:  func(markdown string) string { return markup.Render(markdown, markup.Tableless) },
 		Buttons: true,
@@ -145,7 +145,7 @@ type bot struct {
 	done    chan struct{}
 }
 
-// Takes the bot the settings name or the one that was made here before, else asks for a code to make one and tells the person to scan
+// Takes the bot the settings name or the one that was made here before, otherwise asks for a code to make one and tells the user to scan
 // it, and then opens the socket the bot hears on
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
@@ -223,7 +223,7 @@ type portalAnswer struct {
 		Status int    `json:"status"`
 		App    string `json:"bot_appid"`
 		Secret string `json:"bot_encrypt_secret"`
-		// The person who scanned the code, as the bot that was made knows them
+		// The user who scanned the code, as the bot that was made knows them
 		User string `json:"user_openid"`
 	} `json:"data"`
 }
@@ -242,7 +242,7 @@ func (b *bot) portalCall(ctx context.Context, path string, body any) (portalAnsw
 	return answer, nil
 }
 
-// Asks QQ to make a bot once a code is scanned, tells the person where the code is, and gives the task with the key that the bot's
+// Asks QQ to make a bot once a code is scanned, tells the user where the code is, and gives the task with the key that the bot's
 // secret comes encrypted with
 func (b *bot) bind(ctx context.Context) (string, string, error) {
 	raw := make([]byte, 32)
@@ -253,14 +253,14 @@ func (b *bot) bind(ctx context.Context) (string, string, error) {
 		return "", "", fmt.Errorf("QQ could not be asked for a code to make a bot with: %w", err)
 	}
 	if answer.Data.Task == "" {
-		return "", "", errors.New("QQ gave no code to make a bot with.")
+		return "", "", errors.New("QQ did not return a code for creating a bot.")
 	}
 	b.link.Tell("To make a QQ bot, open this address and scan the code it shows with QQ on your phone: " + b.portal +
 		"/qqbot/openclaw/connect.html?task_id=" + url.QueryEscape(answer.Data.Task) + "&_wv=2&source=icebath")
 	return answer.Data.Task, key, nil
 }
 
-// Waits for the person to scan the code and keeps the bot it makes; false when the connection ended or nobody scanned in time, which
+// Waits for the user to scan the code and keeps the bot it makes. false when the connection ended or nobody scanned in time, which
 // ends the connection so the next try asks for a new code
 func (b *bot) await(ctx context.Context, task, key string) bool {
 	deadline := time.Now().Add(bindLimit)
@@ -291,7 +291,7 @@ func (b *bot) await(ctx context.Context, task, key string) bool {
 			data, _ := json.MarshalIndent(b.credentials, "", "  ")
 			b.mu.Unlock()
 			if err := fsx.Write(b.kept(), data, 0o600); err != nil {
-				b.link.Log().Warn().Err(err).Msg("The QQ bot could not be kept, so one is made anew next time")
+				b.link.Log().Warn().Err(err).Msg("The QQ bot could not be kept, so one is made again next time")
 			}
 			b.link.Tell("")
 			// The id of whoever scanned the code is what the access settings of the app let them in by
@@ -426,7 +426,7 @@ func (b *bot) dial(ctx context.Context) (*websocket.Conn, error) {
 		return nil, fmt.Errorf("QQ could not be asked for the bot's connection: %w", err)
 	}
 	if where.URL == "" {
-		return nil, errors.New("QQ named no address for the bot's connection.")
+		return nil, errors.New("QQ did not return an address for the bot's connection.")
 	}
 	conn, err := wire.Dial(ctx, b.link.Env(), where.URL, nil)
 	if err != nil {
@@ -437,7 +437,7 @@ func (b *bot) dial(ctx context.Context) (*websocket.Conn, error) {
 
 // Hears on the socket until the connection ends, opening a new one after a wait each time it falls. A socket QQ closed for a reason no
 // later try mends ends the connection, as do sockets QQ keeps closing as soon as they open. A socket closed for its token is opened
-// again with a new one, one closed for a session QQ forgot says who the bot is anew, and one closed for connecting too often waits first
+// again with a new one, one closed for a session QQ forgot says who the bot is again, and one closed for connecting too often waits first
 func (b *bot) listen(ctx context.Context, conn *websocket.Conn) {
 	quick := 0
 	for {
@@ -504,7 +504,7 @@ type frame struct {
 	Data     json.RawMessage `json:"d,omitempty"`
 }
 
-// Reads one socket until it fails, nil when QQ asked for it to be opened anew. The bot says who it is once QQ greets it, going on from
+// Reads one socket until it fails, nil when QQ asked for it to be opened again. The bot says who it is once QQ greets it, going on from
 // where the last socket left off when there was one, and then answers QQ's pulse
 func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 	var writing sync.Mutex
@@ -641,7 +641,7 @@ var (
 // Ends of the names of the files QQ carries voice messages in, when it says no kind of its own
 var voiceEnds = []string{".silk", ".amr", ".mp3", ".wav", ".ogg", ".m4a", ".aac", ".speex", ".flac"}
 
-// Hands what QQ told of to the host: a message as what the person wrote and sent, and a tapped choice as a press
+// Hands what QQ told of to the host: a message as what the user wrote and sent, and a tapped choice as a press
 func (b *bot) dispatched(f frame) {
 	switch f.Type {
 	case "READY":
@@ -692,7 +692,7 @@ func (b *bot) dispatched(f frame) {
 	b.mu.Unlock()
 	out := gateway.Message{ID: m.ID, Chat: chat, From: from, Mentioned: mentioned, Text: strings.TrimSpace(m.Content),
 		Time: written(m.Timestamp)}
-	// The name that calls the bot is no part of what the person asks
+	// The name that calls the bot is no part of what the user asks
 	switch chat.Kind {
 	case gateway.Group:
 		out.Text = strings.TrimSpace(leading.ReplaceAllString(named.ReplaceAllString(out.Text, ""), ""))
@@ -732,7 +732,7 @@ func (b *bot) dispatched(f frame) {
 	b.link.Receive(out)
 }
 
-// The files of a message, and what QQ heard in its voice messages. A voice message of a message quoted is no recording of the person
+// The files of a message, and what QQ heard in its voice messages. A voice message of a message quoted is no recording of the user
 // who writes, so it comes as the sound it is, and one QQ heard words in comes as those words alone
 func carried(attachments []attachment, quoted bool) ([]gateway.File, []string) {
 	var files []gateway.File
@@ -811,7 +811,7 @@ func stored(address string) bool {
 	return slices.ContainsFunc(stores, func(domain string) bool { return host == domain || strings.HasSuffix(host, "."+domain) })
 }
 
-// Reads the bytes of a file a person sent: one QQ keeps is asked for with the bot's token, which QQ's stores of files may want, and one
+// Reads the bytes of a file a user sent: one QQ keeps is asked for with the bot's token, which QQ's stores of files may want, and one
 // kept elsewhere is read as anyone reads it
 func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	if !stored(file.ID) {
@@ -906,7 +906,7 @@ func (b *bot) tapped(data json.RawMessage) {
 		ctx, cancel := context.WithTimeout(b.link.Context(), callLimit)
 		defer cancel()
 		if err := b.call(ctx, http.MethodPut, "/interactions/"+url.PathEscape(tap.ID), map[string]int{"code": 0}, nil); err != nil {
-			b.link.Log().Debug().Err(err).Msg("QQ could not be told that a tap arrived")
+			b.link.Log().Debug().Err(err).Msg("A button tap could not be acknowledged to QQ")
 		}
 	}()
 	b.link.Receive(gateway.Message{ID: tap.ID, Chat: chat, From: from,

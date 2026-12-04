@@ -51,10 +51,10 @@ func (g *Gateway) started(ctx context.Context) {
 	}
 }
 
-// What comes of a reaction a person set on a message or took off it, where the profile lets the person in there; the bot's own, such as
+// What comes of a reaction a person set on a message or took off it, where the profile lets the user in there. The bot's own, such as
 // those it set under a prompt, come to nothing. The hooks of the events of chat apps hear of it. One set on an approval prompt that waits
-// for the person answers it in the emoji of an answer the prompt takes, and one set on the question that waits for the person answers it
-// in the keycap of a choice; another emoji there is told it answers nothing
+// for the user answers it in the emoji of an answer the prompt takes, and one set on the question that waits for the user answers it
+// in the keycap of a choice. Another emoji there is told it answers nothing
 func (g *Gateway) reacted(ctx context.Context, link *Link, message Message) {
 	reaction := message.Reaction
 	if link.self(message.From) || !link.Lets(message.Chat, message.From) {
@@ -104,21 +104,21 @@ func (g *Gateway) reacted(ctx context.Context, link *Link, message Message) {
 			g.notice(ctx, link, r, refusal, message.From, true)
 		}
 	case prompt && len(emojis) > 0:
-		g.notice(ctx, link, r, "That reaction answers nothing. React with "+strs.Or(emojis)+", or write the word of an answer.",
+		g.notice(ctx, link, r, "That reaction is not an answer. React with "+strs.Or(emojis)+", or type an answer.",
 			message.From, true)
 	case prompt:
-		g.notice(ctx, link, r, "That reaction answers nothing. Write the word of an answer.", message.From, true)
+		g.notice(ctx, link, r, "That reaction is not an answer. Type an answer instead.", message.From, true)
 	case question && keyed && place < len(asking.Questions[at].Choices) && !asking.Questions[at].Multi:
 		asked := asking.Questions[at]
 		if err := g.answered(ctx, link, r, agent, session, asking, asked, []string{asked.Choices[place]}); err != nil {
 			g.notice(ctx, link, r, strs.Full(err.Error()), message.From, true)
 		}
 	case question:
-		g.notice(ctx, link, r, "That reaction answers nothing. React with the keycap of a choice, or write the number of your choice.",
+		g.notice(ctx, link, r, "That reaction is not an answer. React with a choice's keycap, or type its number.",
 			message.From, true)
 	case replied && link.Config.GetBool(gatewayconfig.ReactionsHeard):
 		// The agent is told of a reaction on one of its replies with its next reply, which the reaction does not start
-		who := strs.Filled(message.From.Name, "The person")
+		who := strs.Filled(message.From.Name, "Someone")
 		note := "[" + who + " reacted with " + reaction.Emoji + " to one of your replies in the chat.]"
 		if err := agent.Send(ctx, session, Said{Text: note, Platform: link.Platform.Name, Note: true}); err != nil {
 			link.Log().Debug().Str("chat", message.Chat.ID).Err(err).Msg("A reaction to a reply was not told to the agent")
@@ -126,7 +126,7 @@ func (g *Gateway) reacted(ctx context.Context, link *Link, message Message) {
 	}
 }
 
-// Whether the person is the account the connection is signed in as, whose own messages and reactions are nothing to answer
+// Whether the user is the account the connection is signed in as, whose own messages and reactions are nothing to answer
 func (l *Link) self(person Person) bool {
 	conn, err := l.connection()
 	if err != nil {
@@ -136,7 +136,7 @@ func (l *Link) self(person Person) bool {
 	return ok && person.ID != "" && identified.Identity().ID == person.ID
 }
 
-// The commands a person may run in the chats of the app, as an app with a menu of commands of its own lists them: those of the server
+// The commands a user may run in the chats of the app, as an app with a menu of commands of its own lists them: those of the server
 // for the profile, but for those turned off on the app, then those the chats answer themselves, each name once, each saying whether it
 // steers the session, their help said in the language
 func (g *Gateway) menu(link *Link, l *lang.Language) []Command {
@@ -149,7 +149,7 @@ func (g *Gateway) menu(link *Link, l *lang.Language) []Command {
 	}
 	if g.commands != nil {
 		for _, command := range g.commands.Commands(link.Config) {
-			// A command of a project is no command of every chat of the app, which a menu offers alike; a chat working in the project still
+			// A command of a project is no command of every chat of the app, which a menu offers alike. A chat working in the project still
 			// runs it typed
 			if !slices.Contains(command.Off, link.Platform.Name) && len(command.Folders) == 0 {
 				add(Command{Name: command.Name, Aliases: command.Aliases, Usage: l.Copy("slash:"+command.Name+":usage", command.Usage),
@@ -165,7 +165,7 @@ func (g *Gateway) menu(link *Link, l *lang.Language) []Command {
 	return out
 }
 
-// Hands a connection with a menu of commands the commands a person may run in its chats, when they changed since it was last handed
+// Hands a connection with a menu of commands the commands a user may run in its chats, when they changed since it was last handed
 // them or it never was
 func (g *Gateway) publish(ctx context.Context, link *Link) {
 	conn, err := link.connection()
@@ -198,7 +198,7 @@ func (g *Gateway) publish(ctx context.Context, link *Link) {
 		return
 	}
 	if err := menu.Menu(ctx, commands); err != nil {
-		link.Log().Warn().Err(err).Msg("The app's menu of commands could not be set")
+		link.Log().Warn().Err(err).Msg("The app's command menu could not be set")
 		return
 	}
 	link.mu.Lock()

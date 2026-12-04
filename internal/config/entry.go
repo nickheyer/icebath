@@ -3,7 +3,7 @@ package config
 import "strings"
 
 // The declared field of one entry of the table that a path inside the table names, the entry's name then the field's key, as a setting of
-// its own keyed by the table's key, the entry's name as the path spells it and the field's key as declared; false for a table whose entries
+// its own keyed by the table's key, the entry's name as the path spells it and the field's key as declared. false for a table whose entries
 // declare no named fields, or a path that names none of them. A field of a group of the entry's fields is named by the group's name then
 // the field's key, such as github.oauth.client_id
 func (s Setting) EntryField(path string) (Setting, bool) {
@@ -23,7 +23,7 @@ func (s Setting) EntryField(path string) (Setting, bool) {
 }
 
 // The declared field a dotted path inside one entry names, through the groups of the entry's fields, with its key as declared, the names of
-// its groups before it; false for a path that names no field
+// its groups before it. false for a path that names no field
 func (e *Entry) fieldAt(path string) (Setting, string, bool) {
 	parts := strings.Split(path, ".")
 	var key []string
@@ -43,7 +43,7 @@ func (e *Entry) fieldAt(path string) (Setting, string, bool) {
 
 // The setting that the table declares for the part of its value a path inside it names, keyed by the table's key and the path, the names of
 // entries as the path spells them and the keys of fields as declared: the value of an entry that is one value, a declared field of an entry
-// of named fields, a field of a group of them, or such a part of a table one of those is; false for a path the table declares nothing for
+// of named fields, a field of a group of them, or such a part of a table one of those is. false for a path the table declares nothing for
 func (s Setting) Part(path string) (Setting, bool) {
 	name, rest, more := strings.Cut(path, ".")
 	if s.Entry == nil || name == "" {

@@ -49,7 +49,7 @@ type records struct {
 	rows    []*logsv1.Record
 	cut     bool
 	offsets []int64
-	// Stops the follow going on, and whether the person paused it
+	// Stops the follow going on, and whether the user paused it
 	stop   context.CancelFunc
 	paused bool
 	// Count of the reads asked, so one a later one replaced is dropped, and the read going on
@@ -102,9 +102,9 @@ func (r *records) open(request *logsv1.ReadRequest) tea.Cmd {
 			case r.err != nil:
 				return tui.Reason(r.err)
 			case r.file.GetWritten() == nil:
-				return "Nothing is written in this log yet. New records show here as they are written."
+				return "This log is empty. New records appear here."
 			}
-			return "No record passes. New records that do show here as they are written."
+			return "No record matches the filter. New matches appear here."
 		},
 		Free: map[string]bool{"logs.level": true, "logs.part": true, "logs.session": true, "logs.since": true, "logs.search": true,
 			"logs.older": true, "logs.follow": true, "logs.clear": true, "logs.copy": true, "hub.refresh": true},
@@ -130,12 +130,12 @@ func (r *records) open(request *logsv1.ReadRequest) tea.Cmd {
 				return r.again(filter)
 			},
 			"logs.part": func(*cards.List, int) tea.Cmd {
-				return r.pick("Part of icebath", "Every part", r.filter.GetComponent(), func(record *logsv1.Record) string {
+				return r.pick("Part of icebath", r.filter.GetComponent(), func(record *logsv1.Record) string {
 					return record.GetComponent()
 				}, func(filter *logsv1.Filter, part string) { filter.Component = part })
 			},
 			"logs.session": func(*cards.List, int) tea.Cmd {
-				return r.pick("Session", "Every session", r.filter.GetSession(), func(record *logsv1.Record) string {
+				return r.pick("Session", r.filter.GetSession(), func(record *logsv1.Record) string {
 					return record.GetSession()
 				}, func(filter *logsv1.Filter, session string) { filter.Session = session })
 			},
@@ -202,7 +202,7 @@ func (r *records) filtered() *logsv1.Filter {
 		Since: r.filter.GetSince(), Search: r.filter.GetSearch()}
 }
 
-// Reads the records the request asks for, the follow going on stopped and started again once they came; the rows of the last read stay
+// Reads the records the request asks for, the follow going on stopped and started again once they came. The rows of the last read stay
 // until these come
 func (r *records) read(request *logsv1.ReadRequest) tea.Cmd {
 	r.halt()
@@ -241,7 +241,7 @@ func (r *records) read(request *logsv1.ReadRequest) tea.Cmd {
 }
 
 // Follows the log from where the last read left it, the records written that pass the filter added as they come, the oldest dropped past
-// what a view keeps. A stream that breaks starts again from where it was after a pause; the follow ends with the view or the next read
+// what a view keeps. A stream that breaks starts again from where it was after a pause. The follow ends with the view or the next read
 func (r *records) follow() {
 	r.halt()
 	ctx, stop := context.WithCancel(r.while())
@@ -385,9 +385,10 @@ func (r *records) whole(record *logsv1.Record) tea.Cmd {
 	return r.hub.Push(page)
 }
 
-// Lets the person pick one of the values the records shown hold, or every one, and reads the log again for it
-func (r *records) pick(title, every, current string, of func(record *logsv1.Record) string, set func(filter *logsv1.Filter, value string)) tea.Cmd {
-	choices := []tui.Choice{{ID: "", Title: every}}
+// Lets the user pick one of the values the records shown hold, and reads the log again for it. While one is picked the empty key takes
+// it off
+func (r *records) pick(title, current string, of func(record *logsv1.Record) string, set func(filter *logsv1.Filter, value string)) tea.Cmd {
+	var choices []tui.Choice
 	var seen []string
 	for _, record := range slices.Backward(r.rows) {
 		if value := of(record); value != "" && !slices.Contains(seen, value) {
@@ -401,11 +402,17 @@ func (r *records) pick(title, every, current string, of func(record *logsv1.Reco
 	for _, value := range seen {
 		choices = append(choices, tui.Choice{ID: value, Title: value})
 	}
-	return r.kit.Pick(r.hub, title, "Show", choices, current, func(choice tui.Choice) tea.Cmd {
+	if len(choices) == 0 {
+		return r.hub.Say("Nothing to filter by.", cards.NoteInfo)
+	}
+	narrow := func(value string) tea.Cmd {
 		filter := r.filtered()
-		set(filter, choice.ID)
+		set(filter, value)
 		return r.again(filter)
-	})
+	}
+	// While the filter holds a value, the empty key takes it off
+	ask := tui.Ask{Empty: func() tea.Cmd { return narrow("") }}
+	return r.kit.PickAsked(r.hub, ask, title, nil, "Show", choices, current, func(choice tui.Choice) tea.Cmd { return narrow(choice.ID) })
 }
 
 // Lines above the rows: which log, where it is, and what of it shows

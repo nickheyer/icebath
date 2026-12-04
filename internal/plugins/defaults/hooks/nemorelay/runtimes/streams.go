@@ -256,7 +256,7 @@ func (f *flight) opened(asked bridge.ModelSend) (any, error) {
 }
 
 // The next piece of the provider's stream for the bridge: what carries none, such as a keepalive or an error frame, goes straight to the
-// client; the end of the stream said as done
+// client. The end of the stream said as done
 func (f *flight) following(ctx context.Context) (any, error) {
 	m := f.model
 	if m == nil || m.stream == nil {
@@ -290,7 +290,7 @@ func (f *flight) following(ctx context.Context) (any, error) {
 }
 
 // Writes a piece of the reply as Relay's plugins leave it: the provider's own bytes when it is one the provider sent, those before it that
-// did not come back dropped, else the piece written anew
+// did not come back dropped, otherwise the piece written again
 func (f *flight) yielded(chunk json.RawMessage) (any, error) {
 	m := f.model
 	if m == nil || m.stream == nil {

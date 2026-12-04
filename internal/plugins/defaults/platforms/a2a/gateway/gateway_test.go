@@ -195,7 +195,7 @@ func TestA2A(t *testing.T) {
 		t.Errorf("the request whose task was called off came back as %v", got)
 	}
 
-	// A request that follows its task hears it start, what the agent writes on the way, and how it ends; and whoever asked to be told
+	// A request that follows its task hears it start, what the agent writes on the way, and how it ends. And whoever asked to be told
 	// at an address of theirs is told, signed
 	notices := make(chan *http.Request, 1)
 	bodies := make(chan []byte, 1)
@@ -276,7 +276,7 @@ func TestA2A(t *testing.T) {
 	if counted["anti_loop_triggers"] != float64(1) || counted["streams_started"] != float64(1) || counted["push_sent"] != float64(1) || ended < 3 {
 		t.Errorf("the agent counted %v", counted)
 	}
-	// A page a person has open can't ask an agent no token guards, nor can a request that names this computer by another name
+	// A page a user has open can't ask an agent no token guards, nor can a request that names this computer by another name
 	request, _ := http.NewRequest(http.MethodPost, address, strings.NewReader(`{"method":"SendMessage"}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Origin", "https://evil.example.com")

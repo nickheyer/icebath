@@ -10,7 +10,7 @@ import (
 )
 
 // Turns a switch on or off by the word typed after its slash word: nothing and toggle turn it over, on and off say which, as alpha's
-// switches take them; false for any other word
+// switches take them. false for any other word
 func Flag(word string, now bool) (bool, bool) {
 	switch strings.ToLower(strings.TrimSpace(word)) {
 	case "", "toggle":
@@ -32,7 +32,7 @@ var mouseWords = map[string]string{"all": wm.MouseAll, "any": wm.MouseAll, "full
 // Words /mouse offers, in the order its usage names them
 var MouseWords = []string{"on", "off", "toggle", "wheel", "buttons", "all"}
 
-// Tracking of the mouse the word asks for: nothing and toggle turn it off, or to every move when it is off; false for a word /mouse does
+// Tracking of the mouse the word asks for: nothing and toggle turn it off, or to every move when it is off. false for a word /mouse does
 // not take
 func Mouse(word, now string) (string, bool) {
 	word = strings.ToLower(strings.TrimSpace(word))
@@ -61,7 +61,7 @@ const (
 var StatusWords = []string{"on", "off", "top", "bottom", "toggle"}
 
 // Place of the status line the word asks for, as alpha's /statusbar takes it: nothing and toggle turn it off, or on at the top when it is
-// off; on is the top; false for a word it does not take
+// off. On is the top. false for a word it does not take
 func StatusBar(word, now string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(word)) {
 	case "", "toggle":
@@ -90,7 +90,7 @@ const (
 var Densities = []string{DensityComfortable, DensityCompact, DensityDense}
 
 // Density the word asks for, as alpha's /density takes it: nothing and toggle go from comfortable to compact and from any other back,
-// on is compact, off comfortable, and a density by its name; false for a word it does not take
+// on is compact, off comfortable, and a density by its name. false for a word it does not take
 func Density(word, now string) (string, bool) {
 	switch word = strings.ToLower(strings.TrimSpace(word)); word {
 	case "", "toggle":
@@ -122,7 +122,7 @@ const (
 var Progresses = []string{ProgressOff, ProgressNew, ProgressAll, ProgressVerbose}
 
 // Tool lines the word asks for: nothing goes on to the next of them, after verbose back to off, as alpha's /verbose does, and one by its
-// name; false for a word it does not take
+// name. false for a word it does not take
 func Progress(word, now string) (string, bool) {
 	word = strings.ToLower(strings.TrimSpace(word))
 	if word == "" {
@@ -135,7 +135,7 @@ func Progress(word, now string) (string, bool) {
 }
 
 // How much of the agent's work a transcript shows, alpha's detail levels: replies alone, each call a folded line, calls and reasoning
-// open, every call with its whole input and output; custom once its parts were set one by one
+// open, every call with its whole input and output. Custom once its parts were set one by one
 const (
 	DetailMinimal    = "minimal"
 	DetailNormal     = "normal"
@@ -190,7 +190,7 @@ func Level(parts Preset) string {
 }
 
 // Level and scope the words after /detail ask for: a level by its name, or none to say the one in force, and --session for this session alone,
-// in either order; false for any other word or a second level
+// in either order. false for any other word or a second level
 func Detail(words string) (level string, session, ok bool) {
 	for _, word := range strings.Fields(strings.ToLower(words)) {
 		switch {
@@ -215,7 +215,7 @@ const (
 // Busy indicators /indicator takes
 var Indicators = []string{IndicatorUnicode, IndicatorEmoji, IndicatorASCII}
 
-// Busy indicator the word asks for: nothing goes on to the next, and one by its name; false for any other word
+// Busy indicator the word asks for: nothing goes on to the next, and one by its name. false for any other word
 func Indicator(word, now string) (string, bool) {
 	word = strings.ToLower(strings.TrimSpace(word))
 	if word == "" {

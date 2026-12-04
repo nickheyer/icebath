@@ -23,7 +23,7 @@ const (
 	Stream
 )
 
-// Least wait a call is given, a shorter wait set counting as this; none set waits as long as it takes
+// Least wait a call is given, a shorter wait set counting as this. None set waits as long as it takes
 const Least = 5 * time.Second
 
 // How long a window offers to ask a call again once its server did not answer it in time, before the call is given up
@@ -40,7 +40,7 @@ func Of(procedure string, stream bool) Class {
 	return Prompt
 }
 
-// The wait set as a call takes it: none for none, else at least Least
+// The wait set as a call takes it: none for none, otherwise at least Least
 func Waited(wait time.Duration) time.Duration {
 	if wait <= 0 {
 		return 0
@@ -48,7 +48,7 @@ func Waited(wait time.Duration) time.Duration {
 	return max(wait, Least)
 }
 
-// How long a call of the class is given before it is given up, under the wait set; none for a call that is not given up
+// How long a call of the class is given before it is given up, under the wait set. None for a call that is not given up
 func Deadline(class Class, wait time.Duration) time.Duration {
 	if class != Prompt {
 		return 0
@@ -56,7 +56,7 @@ func Deadline(class Class, wait time.Duration) time.Duration {
 	return Waited(wait)
 }
 
-// How long a call of the class may send nothing before its server is asked whether it still answers, under the wait set; none for a call
+// How long a call of the class may send nothing before its server is asked whether it still answers, under the wait set. None for a call
 // that is never asked after
 func Quiet(class Class, wait time.Duration) time.Duration {
 	if class != Stream {
@@ -106,7 +106,7 @@ var reads = []string{"List", "Get", "Show", "Status", "Read", "Search", "Overvie
 	"Hatches", "Drawn", "Quote", "Changes", "Sources", "Thumbnail", "Player", "Calls", "Transcript", "Signed", "Pending", "Plan"}
 
 // Whether a call of the procedure may be asked again with no harm: its service says it changes nothing or changes nothing more for being
-// asked twice (the idempotency of its method, given as the level connect carries), else the name of its method begins with a word that
+// asked twice (the idempotency of its method, given as the level connect carries), otherwise the name of its method begins with a word that
 // only reads. Any other call may have changed something before its answer was lost
 func Repeatable(procedure string, idempotent bool) bool {
 	if idempotent {
@@ -132,7 +132,7 @@ type TimedOut struct {
 }
 
 func (t *TimedOut) Error() string {
-	return t.Said() + " Try again, and if it keeps happening, the logs of the server say why."
+	return t.Said() + " Try again. If it keeps happening, check the server logs."
 }
 
 // What went unanswered in a sentence, and that it may have been done already where it changes something

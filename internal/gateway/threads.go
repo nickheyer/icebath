@@ -17,7 +17,7 @@ const threadTitle = 80
 // Where the talk a message begins goes on, and the name of the thread the host started for it, empty when it started none. In a chat of
 // several people that is a thread under the message, where the profile has the app answer in threads, the app starts them and the chat
 // is not one the profile keeps free of them. In a chat of one person it is a thread made for the talk, on an app with threads in such
-// chats whose connection says the profile wants that; a command is answered where it was written
+// chats whose connection says the profile wants that. A command is answered where it was written
 func (g *Gateway) threaded(ctx context.Context, link *Link, message Message) (Chat, string) {
 	chat := message.Chat
 	name := link.Platform.Name
@@ -67,9 +67,9 @@ func (g *Gateway) threaded(ctx context.Context, link *Link, message Message) (Ch
 	return merged(chat, thread), title
 }
 
-// Names the thread a chat is in after its session, once a model or a person gave the session a title: a thread the host started, or a
+// Names the thread a chat is in after its session, once a model or a user gave the session a title: a thread the host started, or a
 // thread of a chat of one person, where each thread is a talk of its own. Each title is given once, and a connection leaves a thread
-// alone that a person named
+// alone that a user named
 func (g *Gateway) retitle(ctx context.Context, link *Link, r *route, session *sessionsv1.Session) {
 	title := strs.Line(session.GetTitle())
 	if title == "" || sessions.TitleRank(cmp.Or(session.GetTitleSource(), sessions.TitleUser)) <= sessions.TitleRank(sessions.TitleDerived) {

@@ -64,10 +64,10 @@ func (p *Path) takes() string {
 	return "a full path starting with / or ~"
 }
 
-// The value a person saved with the path it names written out, or why it names none. One rule for every reader of a path: a leading ~ is
-// the home folder, and a path must start with it or with /, so no reader resolves a relative one in its own way; a program may be the bare
+// The value a user saved with the path it names written out, or why it names none. One rule for every reader of a path: a leading ~ is
+// the home folder, and a path must start with it or with /, so no reader resolves a relative one in its own way. A program may be the bare
 // name of one on PATH, which is looked up. The path is kept whole, ~ written out and a program found kept by its full path, so every
-// reader opens what was checked. Empty text is the default and a setting that names no path keeps its value; a list names one per item,
+// reader opens what was checked. Empty text is the default and a setting that names no path keeps its value. A list names one per item,
 // and text that names several separates them as PATH does
 func (s Setting) Located(value any) (any, error) {
 	if s.Path == nil || value == nil {

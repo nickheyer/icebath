@@ -26,7 +26,7 @@ const (
 	Qualcomm = "qualcomm"
 )
 
-// Maker of a device by its PCI vendor id, as four hex digits with or without 0x; empty for one of another maker
+// Maker of a device by its PCI vendor id, as four hex digits with or without 0x. Empty for one of another maker
 func Vendor(id string) string {
 	id = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(id)), "0x")
 	return map[string]string{"10de": NVIDIA, "1002": AMD, "1022": AMD, "8086": Intel, "106b": Apple, "5143": Qualcomm, "17cb": Qualcomm}[id]
@@ -39,20 +39,20 @@ type GPU struct {
 	Name   string
 	// Its PCI device id as four lower case hex digits, empty when the system does not say
 	Device string
-	// Memory of its own in bytes and how much of it is free now, both zero when the system does not say; for one that shares the computer's
+	// Memory of its own in bytes and how much of it is free now, both zero when the system does not say. For one that shares the computer's
 	// memory, what of that memory it may use
 	Memory, Free int64
 	// It works in the computer's memory rather than memory of its own, as an integrated, an Apple silicon or an NVIDIA N1X processor does
 	Shared bool
 	// Version of its driver, and for an NVIDIA one the newest CUDA its driver runs, such as 13.0; empty when not known
 	Driver, CUDA string
-	// The driver by name: the kernel's module on Linux, such as amdgpu, or the maker of the driver on Windows; empty when not known
+	// The driver by name: the kernel's module on Linux, such as amdgpu, or the maker of the driver on Windows. Empty when not known
 	Module string
 	// Share of the last moment it was busy, in percent, -1 when not known
 	Busy int
 }
 
-// Name of the GPU as a person reads it: its own, else its maker's
+// Name of the GPU as a user reads it: its own, otherwise its maker's
 func (g GPU) Title() string {
 	if g.Name != "" {
 		return g.Name
@@ -72,7 +72,7 @@ func (g GPU) Title() string {
 	return "A graphics processor"
 }
 
-// The driver as a person reads it, its name before its version, such as nvidia 580.65.06; empty when neither is known
+// The driver as a user reads it, its name before its version, such as nvidia 580.65.06; empty when neither is known
 func (g GPU) DriverTitle() string {
 	return strings.TrimSpace(g.Module + " " + g.Driver)
 }
@@ -134,7 +134,7 @@ func ReadGPUs() []GPU {
 	return slices.Clone(found)
 }
 
-// The nvidia-smi of this computer: on PATH, else where the driver puts it on Windows or in WSL; empty when the computer has none
+// The nvidia-smi of this computer: on PATH, otherwise where the driver puts it on Windows or in WSL. Empty when the computer has none
 func nvidiaSMI() string {
 	if found, err := exec.LookPath("nvidia-smi"); err == nil {
 		return found
@@ -189,7 +189,7 @@ func nvidiaGPUs() []GPU {
 // The processors of nvidia-smi's rows, one each, in the order of nvidiaQuery, a name with a comma quoted: the memory and how much is free in
 // MiB, the name, the PCI id with the device above the vendor, the memory used, how busy it is and the driver's version after them where
 // given. One of NVIDIA's N1X range, or whose memory nvidia-smi does not count, works in the computer's memory, of which it gets what the
-// system has; one whose PCI id is not told is judged by the CUDA driver's integrated attribute, asked once at most
+// system has. One whose PCI id is not told is judged by the CUDA driver's integrated attribute, asked once at most
 func nvidiaRows(out []byte, system Memory, integrated func() (bool, bool)) []GPU {
 	reader := csv.NewReader(bytes.NewReader(out))
 	reader.FieldsPerRecord, reader.TrimLeadingSpace = -1, true
@@ -258,7 +258,7 @@ func unanswered(text string) bool {
 	return text == "" || strings.EqualFold(text, "N/A") || strings.EqualFold(text, "Not Supported")
 }
 
-// A PCI id as nvidia-smi writes it, 0x and eight hex digits with the device above the vendor; false for one that is not told or is no id
+// A PCI id as nvidia-smi writes it, 0x and eight hex digits with the device above the vendor. false for one that is not told or is no id
 func pciID(text string) (uint32, bool) {
 	text = strings.ToLower(strings.TrimSpace(text))
 	digits, ok := strings.CutPrefix(text, "0x")
@@ -284,8 +284,8 @@ var cudaRead struct {
 	version string
 }
 
-// Newest CUDA the NVIDIA driver runs, as nvidia-smi's report says it, else as the driver's own cuDriverGetVersion does, read once every
-// few minutes as the driver changes only when it is installed again; empty when neither says
+// Newest CUDA the NVIDIA driver runs, as nvidia-smi's report says it, otherwise as the driver's own cuDriverGetVersion does, read once
+// every few minutes as the driver changes only when it is installed again. Empty when neither says
 func nvidiaCUDA(smi string) string {
 	cudaRead.mu.Lock()
 	defer cudaRead.mu.Unlock()
@@ -313,7 +313,7 @@ var driverVersion = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)+$`)
 
 // Version of NVIDIA's kernel module as /proc/driver/nvidia/version tells it, such as 580.65.06: the first version among the words after
 // "Kernel Module" on its "NVRM version:" line, which NVIDIA's README shows as "NVIDIA UNIX x86_64 Kernel Module  [...]" or, for the open
-// flavor, "NVIDIA UNIX Open Kernel Module for x86_64  [...]", else the first after "NVRM version:"; empty when the line holds none
+// flavor, "NVIDIA UNIX Open Kernel Module for x86_64  [...]", otherwise the first after "NVRM version:". Empty when the line holds none
 func nvidiaModuleVersion(text string) string {
 	for line := range strings.Lines(text) {
 		_, after, ok := strings.Cut(line, "NVRM version:")

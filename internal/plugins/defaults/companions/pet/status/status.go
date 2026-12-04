@@ -25,7 +25,7 @@ func Register(registry *status.Registry, pets *store.Store, hatches *hatchery.Ha
 var ways = map[string]string{"kitty": "kitty graphics", "kitty placed": "kitty graphics placed by position", "iterm2": "iTerm2 images",
 	"sixel": "sixel", petconfig.DrawText: "text blocks", petconfig.DrawOff: "nothing"}
 
-// The pet the profile shows and how the last window drew it at every depth; the installed pets, where they are kept and the index in the
+// The pet the profile shows and how the last window drew it at every depth. The installed pets, where they are kept and the index in the
 // full report
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config

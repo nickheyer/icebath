@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The first of the files that is there, else the last, which the setup makes; with what it holds and why it could not be read
+// The first of the files that is there, otherwise the last, which the setup makes. With what it holds and why it could not be read
 func firstThere(sys System, files ...string) (string, []byte, error) {
 	for _, file := range files {
 		data, err := read(sys, file)
@@ -52,7 +52,7 @@ func alacrittyTables(content string) []string {
 }
 
 // Setup of Alacritty, which reads alacritty.toml since 0.13: shift+enter and ctrl+enter as bindings sending the keyboard protocol's
-// sequences, added at its end; refused where the person bound either, where its bindings are one inline list a table of them can't join,
+// sequences, added at its end. Refused where the user bound either, where its bindings are one inline list a table of them can't join,
 // and for the YAML file of the versions before, which the setup does not change but says what to add to
 func alacrittyPlan(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
@@ -127,7 +127,7 @@ var (
 )
 
 // Setup of WezTerm: its keyboard protocol turned on, which gives the app every key with its modifiers, set on the settings it hands back;
-// a file made where there is none, refused where the person turned it off or where icebath can't tell where its settings are handed back
+// a file made where there is none, refused where the user turned it off or where icebath can't tell where its settings are handed back
 func weztermPlan(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
 	file, before, err := firstThere(sys, weztermFiles(sys)...)
@@ -157,8 +157,8 @@ func weztermPlan(t Terminal, sys System) Plan {
 		last := at[len(at)-1]
 		after = content[:last[1]] + "\n" + strings.Join(marked("  --", "  enable_kitty_keyboard = true,"), "\n") + content[last[1]:]
 	} else {
-		plan.Refused = "icebath can't tell where " + file + " hands back its settings, so it wrote nothing. Set enable_kitty_keyboard = true " +
-			"on them there."
+		plan.Refused = "icebath can't find the returned config table in " + file + ", so it wrote nothing. Set enable_kitty_keyboard = true " +
+			"on it yourself."
 		return plan
 	}
 	plan.Changes = []Change{rewrite(file, before, []byte(after), sys.Now, plan.Missing)}
@@ -166,17 +166,17 @@ func weztermPlan(t Terminal, sys System) Plan {
 	return plan
 }
 
-// Files tmux reads its settings from: the one in the folder of settings when it is there, else the one in the home folder
+// Files tmux reads its settings from: the one in the folder of settings when it is there, otherwise the one in the home folder
 func tmuxFiles(sys System) []string {
 	return []string{filepath.Join(configHome(sys), "tmux", "tmux.conf"), underHome(sys, ".tmux.conf")}
 }
 
-// A setting of tmux the setup turns on, set off by the person
+// A setting of tmux the setup turns on, set off by the user
 var tmuxOff = regexp.MustCompile(`(?m)^\s*set(?:-option)?\s+(?:-[a-zA-Z]+\s+)*(extended-keys|allow-passthrough|focus-events|set-clipboard)\s+off\b`)
 
 // Setup of tmux: its extended keys on and told the terminals outside it speak them, passthrough on so the clipboard and pictures reach the
-// terminal, focus events on so the app knows when it is looked at, the clipboard on; then tmux reads the file again where it runs. Refused
-// where the person set one of them off
+// terminal, focus events on so the app knows when it is looked at, the clipboard on. Then tmux reads the file again where it runs. Refused
+// where the user set one of them off
 func tmuxPlan(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
 	file, before, err := firstThere(sys, tmuxFiles(sys)...)
@@ -185,7 +185,7 @@ func tmuxPlan(t Terminal, sys System) Plan {
 		return plan
 	}
 	if holds(before) {
-		plan.Notes = append(plan.Notes, "tmux hands the app every key, the clipboard and focus changes.")
+		plan.Notes = append(plan.Notes, "tmux passes every key, the clipboard and focus changes to the app.")
 		return plan
 	}
 	if off := tmuxOff.FindAllStringSubmatch(string(before), -1); len(off) > 0 {
@@ -193,8 +193,8 @@ func tmuxPlan(t Terminal, sys System) Plan {
 		for _, found := range off {
 			names = append(names, found[1])
 		}
-		plan.Refused = file + " sets " + strs.And(strs.Unique(names)) + " off, which icebath leaves to you, so it wrote nothing. With them on, " +
-			"tmux hands the app every key, the clipboard and focus changes."
+		plan.Refused = file + " turns " + strs.And(strs.Unique(names)) + " off, and icebath does not override that, so it wrote nothing. With them on, " +
+			"tmux passes every key, the clipboard and focus changes to the app."
 		return plan
 	}
 	plan.Missing = []string{"shift+enter and the other keys with a modifier", "the clipboard and pictures through tmux", "focus changes"}
@@ -203,7 +203,7 @@ func tmuxPlan(t Terminal, sys System) Plan {
 	plan.Changes = []Change{rewrite(file, before, appended(before, block), sys.Now, plan.Missing)}
 	if sys.Env("TMUX") != "" {
 		plan.Changes = append(plan.Changes, Change{Run: []string{"tmux", "source-file", file}})
-		plan.Notes = append(plan.Notes, "tmux reads the file again at once; a window opened before keeps its keys until it is opened again.")
+		plan.Notes = append(plan.Notes, "tmux reloads the file immediately. Existing windows keep their old keys until reopened.")
 	} else {
 		plan.Notes = append(plan.Notes, "tmux reads it as it starts.")
 	}
@@ -228,7 +228,7 @@ var windowsTerminalFolders = [][]string{
 }
 
 // The settings file of Windows Terminal seen from WSL: the local application data of Windows asked of Windows itself and read through
-// the drive WSL mounts; empty when it can't be told
+// the drive WSL mounts. Empty when it can't be told
 func windowsTerminalFile(sys System) string {
 	said, err := sys.Ask("cmd.exe", "/c", "echo %LOCALAPPDATA%")
 	said = strings.TrimSpace(said)
@@ -244,12 +244,12 @@ func windowsTerminalFile(sys System) string {
 	return file
 }
 
-// Setup of Windows Terminal: nothing on Windows itself, whose console hands icebath every key; from WSL its actions send the keyboard
-// protocol's sequences of shift+enter and ctrl+enter, put into its settings.json on Windows; refused where the person bound either
+// Setup of Windows Terminal: nothing on Windows itself, whose console hands icebath every key. From WSL its actions send the keyboard
+// protocol's sequences of shift+enter and ctrl+enter, put into its settings.json on Windows. Refused where the user bound either
 func windowsTerminalPlan(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
 	if sys.GOOS == "windows" {
-		plan.Notes = append(plan.Notes, "Windows Terminal hands icebath every key on Windows itself.")
+		plan.Notes = append(plan.Notes, "Windows Terminal already sends every key to icebath on Windows.")
 		return plan
 	}
 	file := ""
@@ -257,7 +257,7 @@ func windowsTerminalPlan(t Terminal, sys System) Plan {
 		file = windowsTerminalFile(sys)
 	}
 	if file == "" {
-		plan.Refused = "Windows Terminal keeps its settings on Windows, which icebath can't reach from here. Add actions there that send " +
+		plan.Refused = "The settings for Windows Terminal are on Windows, and icebath can't reach them from here. Add actions there that send " +
 			`input "\u001b[13;2u" for shift+enter and "\u001b[13;5u" for ctrl+enter.`
 		return plan
 	}
@@ -270,11 +270,11 @@ func windowsTerminalPlan(t Terminal, sys System) Plan {
 	stripped := strings.TrimSpace(stripComments(content))
 	var settings map[string]json.RawMessage
 	if json.Unmarshal([]byte(stripped), &settings) != nil {
-		plan.Refused = file + " does not read as settings, so icebath left it as it is."
+		plan.Refused = file + " is not a valid settings file, so icebath did not change it."
 		return plan
 	}
 	if holds(before) {
-		plan.Notes = append(plan.Notes, "Windows Terminal sends every key the app needs.")
+		plan.Notes = append(plan.Notes, "Windows Terminal now sends every key that the app needs.")
 		return plan
 	}
 	var clash []string
@@ -314,7 +314,7 @@ func windowsTerminalPlan(t Terminal, sys System) Plan {
 		after += content[open+1:]
 	}
 	plan.Changes = []Change{rewrite(file, before, []byte(after), sys.Now, plan.Missing)}
-	plan.Notes = append(plan.Notes, "Windows Terminal reads its settings again as they change.")
+	plan.Notes = append(plan.Notes, "The new settings apply automatically.")
 	return plan
 }
 
@@ -362,14 +362,14 @@ func keyList(content, name string) int {
 // Undo of Windows Terminal: what the setup put into its settings.json taken out
 func windowsTerminalUndo(t Terminal, sys System) Plan {
 	if sys.GOOS == "windows" {
-		return Plan{Terminal: t, Notes: []string{"/terminal-setup changes nothing of Windows Terminal on Windows itself."}}
+		return Plan{Terminal: t, Notes: []string{"/terminal-setup does not change Windows Terminal on Windows."}}
 	}
 	file := ""
 	if sys.Env("WSL_DISTRO_NAME") != "" {
 		file = windowsTerminalFile(sys)
 	}
 	if file == "" {
-		return Plan{Terminal: t, Refused: "Windows Terminal keeps its settings on Windows, which icebath can't reach from here."}
+		return Plan{Terminal: t, Refused: "The settings for Windows Terminal are on Windows, and icebath can't reach them from here."}
 	}
 	return undoFile(t, sys, file)
 }

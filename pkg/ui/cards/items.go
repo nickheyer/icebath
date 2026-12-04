@@ -38,7 +38,7 @@ type ItemsSpec struct {
 	Adding string
 	// Ordered lets the selected item move up and down.
 	Ordered bool
-	// Choices returns the known set the person ticks items from, typing to filter.
+	// Choices returns the known set the user ticks items from, typing to filter.
 	// Without it, each item is typed or asked for.
 	Choices func() []Choice
 	// Held returns the list's items now.
@@ -50,9 +50,9 @@ type ItemsSpec struct {
 	// Detail returns the lines under an item at place at, among of items.
 	Detail func(item string, at, of int) []string
 	// Ask asks for one item the owner's way, such as with a picker.
-	// Without it, the person types the item into Field.
+	// Without it, the user types the item into Field.
 	Ask func(heading, was string, done func(item string) tea.Cmd) tea.Cmd
-	// Field is the field the person types one item into.
+	// Field is the field the user types one item into.
 	Field Field
 }
 
@@ -85,7 +85,7 @@ func ItemsOf(value string) []string {
 }
 
 // NewItems returns an editor of a list's items, shown over a hub.
-// The person ticks items of a known set, several at once, and typing filters them.
+// The user ticks items of a known set, several at once, and typing filters them.
 // Any other item is typed or asked for, changed, removed, and moved where order matters.
 func NewItems(env *Env, spec ItemsSpec) *List {
 	if spec.Words == nil {

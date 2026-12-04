@@ -45,11 +45,11 @@ type subagent struct {
 // What starts the trace of a turn
 type beginning struct {
 	session, task, turn, request, platform, provider, model, mode string
-	// What the person sent, and who sent it, empty when not known
+	// What the user sent, and who sent it, empty when not known
 	message, user string
 }
 
-// Key a turn is kept by: its id, else the task or the request it is known by
+// Key a turn is kept by: its id, otherwise the task or the request it is known by
 func turnKey(turn, task, request string) string {
 	return cmp.Or(turn, task, request)
 }
@@ -63,7 +63,7 @@ func epoch(seconds float64) time.Time {
 }
 
 // The open turn of the beginning, its trace started when it has none: under the subagent's observation in the trace of the turn that
-// delegated it when the session is a subagent's, else a trace of its own. Under the lock
+// delegated it when the session is a subagent's, otherwise a trace of its own. Under the lock
 func (t *Traces) begin(ctx context.Context, cfg *config.Config, target Target, b beginning) *turn {
 	key := turnKey(b.turn, b.task, b.request)
 	now := time.Now()
@@ -112,7 +112,7 @@ func (t *Traces) begin(ctx context.Context, cfg *config.Config, target Target, b
 }
 
 // Tags of a trace that say what started its turn, and what more names that start: the surface, the source of the run the session is in
-// and what of that source, such as the job of a scheduled run; and the board task a worker's turn works on
+// and what of that source, such as the job of a scheduled run. And the board task a worker's turn works on
 func (t *Traces) tagged(ctx context.Context, profile, session, platform string) ([]string, map[string]string) {
 	tags := []string{"icebath", "langfuse"}
 	attributes := map[string]string{}
@@ -224,7 +224,7 @@ func (t *Traces) finish(key, level, status string) {
 	t.close(root)
 }
 
-// Ends the turns nothing was heard of for long, as ones whose end was lost; under the lock
+// Ends the turns nothing was heard of for long, as ones whose end was lost. Under the lock
 func (t *Traces) sweep() {
 	for key, open := range t.turns {
 		if time.Since(open.updated) > forgotten {
@@ -252,7 +252,7 @@ func (t *Traces) ending() {
 	}
 }
 
-// The person's message starts the trace of the turn, naming who wrote it when the profile marks traces with the sender
+// The user's message starts the trace of the turn, naming who wrote it when the profile marks traces with the sender
 func (t *Traces) Prompted(ctx context.Context, cfg *config.Config, target Target, p hooks.Prompt) {
 	user := ""
 	if target.EndUser && p.Sender != nil {
@@ -264,7 +264,7 @@ func (t *Traces) Prompted(ctx context.Context, cfg *config.Config, target Target
 		user: user})
 }
 
-// A model call starts a generation of the turn's trace, the trace started when the turn had no message of the person's
+// A model call starts a generation of the turn's trace, the trace started when the turn had no message of the user's
 func (t *Traces) Requested(ctx context.Context, cfg *config.Config, target Target, r hooks.APIRequest) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -333,7 +333,7 @@ func (t *Traces) Answered(ctx context.Context, cfg *config.Config, target Target
 	t.close(generation)
 }
 
-// A model call that failed ends its generation as an error, with its status, the tries it took and whether it is tried again; the turn
+// A model call that failed ends its generation as an error, with its status, the tries it took and whether it is tried again. The turn
 // goes on to another try or a fallback, and ends at its own end
 func (t *Traces) Failed(ctx context.Context, cfg *config.Config, target Target, r hooks.APIError) {
 	t.mu.Lock()
@@ -384,7 +384,7 @@ func (t *Traces) ToolStarted(ctx context.Context, cfg *config.Config, target Tar
 	open.updated = time.Now()
 }
 
-// A tool call that finished ends its observation with its result, an error or a refusal said as its level; one whose start was not seen
+// A tool call that finished ends its observation with its result, an error or a refusal said as its level. One whose start was not seen
 // gets an observation that began as long ago as it took
 func (t *Traces) ToolDone(ctx context.Context, cfg *config.Config, target Target, d hooks.ToolDone) {
 	t.mu.Lock()
@@ -488,8 +488,8 @@ func (t *Traces) Finalized(ctx context.Context, cfg *config.Config, target Targe
 	}
 }
 
-// A subagent the agent delegated a task to starts its observation under the tool call that delegated it, else under the turn's root, else
-// as a trace of its own; its own turns go under it
+// A subagent the agent delegated a task to starts its observation under the tool call that delegated it, otherwise under the turn's root,
+// otherwise as a trace of its own. Its own turns go under it
 func (t *Traces) SubagentStarted(ctx context.Context, cfg *config.Config, target Target, s hooks.SubagentStarted) {
 	child := strs.Deref(s.ChildSession)
 	if child == "" {
@@ -522,7 +522,7 @@ func (t *Traces) SubagentStarted(ctx context.Context, cfg *config.Config, target
 	t.subagents[child] = &subagent{obs: o, started: time.Now()}
 }
 
-// A subagent that finished ends its observation with its summary, how it ended, how long it took and the tool calls it made; its turns
+// A subagent that finished ends its observation with its summary, how it ended, how long it took and the tool calls it made. Its turns
 // still open end with it
 func (t *Traces) SubagentStopped(ctx context.Context, cfg *config.Config, target Target, s hooks.SubagentStopped) {
 	child := strs.Deref(s.ChildSession)
@@ -560,7 +560,7 @@ func (t *Traces) SubagentStopped(ctx context.Context, cfg *config.Config, target
 	t.close(o)
 }
 
-// A helper model's call starts a generation: in the turn it runs in, else as a trace of its own
+// A helper model's call starts a generation: in the turn it runs in, otherwise as a trace of its own
 func (t *Traces) HelperAsked(ctx context.Context, cfg *config.Config, target Target, r hooks.AuxRequest) {
 	key := r.ID + ":" + strconv.Itoa(r.Retries)
 	t.mu.Lock()

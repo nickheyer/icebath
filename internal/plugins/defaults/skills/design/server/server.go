@@ -114,7 +114,7 @@ func (s *service) Lint(ctx context.Context, request *designv1.LintRequest) (*des
 	return &designv1.LintResponse{}, nil
 }
 
-// Runs a line of /design or of Hallmark's install commands typed on the screen, by the person at the window, who may run every verb
+// Runs a line of /design or of Hallmark's install commands typed on the screen, by the user at the window, who may run every verb
 func (s *service) Command(ctx context.Context, request *designv1.CommandRequest) (*designv1.CommandResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

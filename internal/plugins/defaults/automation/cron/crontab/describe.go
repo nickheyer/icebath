@@ -129,7 +129,7 @@ func hoursPhrase(hs []int) string {
 	return "during the " + strs.And(words) + agree(len(hs), " hour", " hours")
 }
 
-// The days: of the month, of the week, or either when both are given; every day when neither is
+// The days: of the month, of the week, or either when both are given. Every day when neither is
 func (e *Expr) days() string {
 	dom, dow := e.domPhrase(), e.dowPhrase()
 	switch {
@@ -143,7 +143,7 @@ func (e *Expr) days() string {
 	return "every day"
 }
 
-// The days of the month: the weekday nearest one, the last, one, a run or a list; empty for every day
+// The days of the month: the weekday nearest one, the last, one, a run or a list. Empty for every day
 func (e *Expr) domPhrase() string {
 	f := e.fields[dayField]
 	if len(e.nearest) > 0 {
@@ -164,7 +164,7 @@ func (e *Expr) domPhrase() string {
 	return "on days " + run(ns, strconv.Itoa) + " of the month"
 }
 
-// The days of the week: by which of the month, a run or a list; empty for every day
+// The days of the week: by which of the month, a run or a list. Empty for every day
 func (e *Expr) dowPhrase() string {
 	if len(e.nthOrder) > 0 {
 		var words []string

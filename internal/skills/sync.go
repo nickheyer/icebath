@@ -153,7 +153,7 @@ func treeFiles(tree fs.FS, dir string) []string {
 
 func (s *Scope) manifestPath() string { return filepath.Join(s.Dir(), ".bundled_manifest") }
 
-// The seeded skills the profile's folder tracks, by name, with the digest of each as it was copied; empty for an old entry without one
+// The seeded skills the profile's folder tracks, by name, with the digest of each as it was copied. Empty for an old entry without one
 func (s *Scope) manifest() (map[string]string, error) {
 	out := map[string]string{}
 	entries, err := lines(s.manifestPath())
@@ -202,11 +202,11 @@ type Synced struct {
 	Total int
 	// Whether the profile opted out, so only the essential skills were synced
 	OptedOut bool
-	// What went wrong or is left for the person to do, a sentence each
+	// What went wrong or is left for the user to do, a sentence each
 	Problems []string
 }
 
-// Tells the person of something that went wrong or that is left for them to do
+// Tells the user of something that went wrong or that is left for them to do
 func (st *Synced) problem(format string, args ...any) {
 	st.Problems = append(st.Problems, fmt.Sprintf(format, args...))
 }
@@ -246,7 +246,7 @@ func (s *Scope) Seed(ctx context.Context) error {
 }
 
 // Brings the seeded skills into the profile's skills folder: new ones copied, unchanged copies updated, the user's changes and deletions
-// kept, skills an extra folder provides left to it; only the essential ones when the profile opted out
+// kept, skills an extra folder provides left to it. Only the essential ones when the profile opted out
 func (s *Scope) Sync(ctx context.Context) (*Synced, error) {
 	result := &Synced{OptedOut: fsx.Exists(filepath.Join(s.Home(), optOutMarker))}
 	if len(s.registry.kind(s.Config, Seeded)) == 0 {
@@ -373,7 +373,7 @@ func (s *Scope) follow(result *Synced, manifest map[string]string, index map[str
 			continue
 		}
 		if !pristine(dir, origin) {
-			result.problem("%s moved to %s, but your edited copy in %s stays where it is and takes no updates. Reset it in /skills to move to the new place.", name, destRel, rel)
+			result.problem("%s moved to %s, but your edited copy in %s stays in place and is not updated. Reset it in /skills to move to the new location.", name, destRel, rel)
 			continue
 		}
 		if err := move(dir, dest); err != nil {
@@ -417,7 +417,7 @@ func (s *Scope) install(result *Synced, manifest map[string]string, p packaged, 
 		if dirHash(dest) == digest {
 			manifest[p.name] = digest
 		} else {
-			result.problem("%s is a new built-in skill, but you have a skill of that name already, so yours stays. Reset it in /skills to take the built-in one instead.", p.name)
+			result.problem("%s is a new built-in skill, but you already have a skill with that name, so yours stays. Reset it in /skills to use the built-in skill instead.", p.name)
 		}
 		return
 	}
@@ -670,7 +670,7 @@ func (s *Scope) Repair(name string, restore bool) (*Repaired, error) {
 		}
 		if len(targets) == 0 {
 			if len(all) == 0 {
-				return nil, errors.New("The folder of optional skills is missing. Point Optional in the options of Skills, or ICEBATH_OPTIONAL_SKILLS, at it.")
+				return nil, errors.New("The optional skills folder is missing. Set Optional under Skills, or ICEBATH_OPTIONAL_SKILLS, to its path.")
 			}
 			return nil, errors.New("There is no optional skill named " + name + ".")
 		}
@@ -742,7 +742,7 @@ func (s *Scope) seeded(name string) (packaged, bool) {
 	return packaged{}, false
 }
 
-// Stops tracking a built in skill so it follows its source again from the profile's copy; with restore the copy is replaced by the
+// Stops tracking a built in skill so it follows its source again from the profile's copy. With restore the copy is replaced by the
 // source's first. The sync after it
 func (s *Scope) Reset(ctx context.Context, name string, restore bool) (string, *Synced, error) {
 	manifest, err := s.manifest()
@@ -778,14 +778,14 @@ func (s *Scope) Reset(ctx context.Context, name string, restore bool) (string, *
 	}
 	switch {
 	case !restore:
-		return fmt.Sprintf("%s takes updates again, starting from your copy as it is now.", name), synced, nil
+		return fmt.Sprintf("%s gets updates again, starting from your current copy.", name), synced, nil
 	case deleted:
 		return fmt.Sprintf("Replaced your copy of %s with the built-in version.", name), synced, nil
 	}
 	return fmt.Sprintf("Copied the built-in version of %s, since you had no copy of it.", name), synced, nil
 }
 
-// Built in skill an install identifier names: a bare name, or a path of this project's own bundled skills; none otherwise
+// Built in skill an install identifier names: a bare name, or a path of this project's own bundled skills. None otherwise
 func (s *Scope) BundledFor(identifier string) string {
 	ident := strings.Trim(strings.TrimSpace(identifier), "/")
 	lowered := strings.ToLower(ident)
@@ -808,7 +808,7 @@ type Ensured struct {
 	Message string
 }
 
-// Makes a built in skill active: a copy present, or one an extra folder provides, is left as it is; one the hub shadows is reported;
+// Makes a built in skill active: a copy present, or one an extra folder provides, is left as it is. One the hub shadows is reported;
 // else it is copied in again and taken off the curator's suppressed list
 func (s *Scope) Ensure(ctx context.Context, name string) (Ensured, error) {
 	p, ok := s.seeded(name)
@@ -835,7 +835,7 @@ func (s *Scope) Ensure(ctx context.Context, name string) (Ensured, error) {
 		}
 	}
 	if fsx.Lexists(skillMD) {
-		return refuse("the folder holds the SKILL.md of another skill")
+		return refuse("the folder contains another skill's SKILL.md")
 	}
 	if fsx.Exists(dest) {
 		linked := false
@@ -964,7 +964,7 @@ func (s *Scope) OptOut(on bool) (string, bool, error) {
 	var err error
 	switch {
 	case on && !had:
-		err = fsx.Write(marker, []byte("This profile stopped copying the built-in skills of icebath.\nDelete this file to copy them again.\n"), 0o644)
+		err = fsx.Write(marker, []byte("This profile stopped copying icebath's built-in skills.\nDelete this file to copy them again.\n"), 0o644)
 	case !on && had:
 		err = os.Remove(marker)
 	}
@@ -988,7 +988,7 @@ type Kept struct {
 	Reason string
 }
 
-// Deletes the built in skills still as they were copied, the user's changed ones kept; dry only says which
+// Deletes the built in skills still as they were copied, the user's changed ones kept. Dry only says which
 func (s *Scope) RemovePristine(dry bool) ([]string, []Kept, error) {
 	manifest, err := s.manifest()
 	if err != nil {

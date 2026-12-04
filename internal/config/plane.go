@@ -36,10 +36,10 @@ func (r *remoteLayer) order(key keyPath) []string {
 	return ordered(m, nil)
 }
 
-// Fetches the profile's settings again when the plane changed them; a failure keeps those loaded and is told, as a poll's is
+// Fetches the profile's settings again when the plane changed them. A failure keeps those loaded and is told, as a poll's is
 func (r *remoteLayer) load() error {
 	if err := r.profile.Refresh(context.Background()); err != nil {
-		log.Warn().Err(err).Msg("Remote Config: refresh failed; keeping the loaded config")
+		log.Warn().Err(err).Msg("Remote Config: refresh failed, keeping the loaded config")
 	}
 	return nil
 }
@@ -55,7 +55,7 @@ func (r *remoteLayer) set(key keyPath, value any) error {
 }
 
 // Moves what the profile's level holds under the key to the name to in one change, each part that keeps the spelling held spelled as the
-// plane holds it, so no reader ever finds the entry under both names or under neither; a lock of a level above either refused as any locked
+// plane holds it, so no reader ever finds the entry under both names or under neither. A lock of a level above either refused as any locked
 // key is. The plane keeps no order and no comments, so nothing else is kept but what the entry holds
 func (r *remoteLayer) rename(key keyPath, to string, _ *declared) error {
 	from := resolve(r.profile.Doc(), key).parts

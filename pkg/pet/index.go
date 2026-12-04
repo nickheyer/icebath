@@ -13,11 +13,11 @@ const Index = "https://petdex.dev/api/manifest"
 
 // One pet of the index
 type Entry struct {
-	// Name of the pet's folder once installed, and what a person calls it
+	// Name of the pet's folder once installed, and what a user calls it
 	Name, Title string
 	// Kind of thing it is, pet for most, and who sent it in
 	Kind, By string
-	// Addresses of its sheet, of its pet.json and of a zip of its whole folder; the sheet's is always there
+	// Addresses of its sheet, of its pet.json and of a zip of its whole folder. The sheet's is always there
 	Sheet, Manifest, Zip string
 }
 
@@ -25,7 +25,7 @@ type Entry struct {
 func (e Entry) Curated() bool { return strings.Contains(e.Sheet, "/curated/") }
 
 // Pets of an index: {"pets": [{"slug", "displayName", "kind", "submittedBy", "spritesheetUrl", "petJsonUrl", "zipUrl"}]}, other fields
-// read past, those with no slug or no sheet left out, and stand-ins that show the sheet of another pet; an error for text that holds no
+// read past, those with no slug or no sheet left out, and stand-ins that show the sheet of another pet. An error for text that holds no
 // list of pets
 func ParseIndex(data []byte) ([]Entry, error) {
 	var index struct {
@@ -43,7 +43,7 @@ func ParseIndex(data []byte) ([]Entry, error) {
 		return nil, errors.New("the index of pets is not the JSON it should be")
 	}
 	if index.Pets == nil {
-		return nil, errors.New("the index holds no list of pets")
+		return nil, errors.New("the index has no pet list")
 	}
 	entries := make([]Entry, 0, len(index.Pets))
 	for _, pet := range index.Pets {
@@ -103,7 +103,7 @@ func names(address, name string) bool {
 	return false
 }
 
-// Extension the sheet at the address is kept under: .png for an address whose path ends so, .gif for one that ends so, else .webp
+// Extension the sheet at the address is kept under: .png for an address whose path ends so, .gif for one that ends so, otherwise .webp
 func SheetExt(address string) string {
 	at, err := url.Parse(address)
 	if err != nil {

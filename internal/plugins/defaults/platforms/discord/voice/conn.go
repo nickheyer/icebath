@@ -115,7 +115,7 @@ type conn struct {
 
 	stage   stage
 	changed chan struct{}
-	// The bot is leaving, so Discord saying it left is no surprise; and Discord said it left
+	// The bot is leaving, so Discord saying it left is no surprise. And Discord said it left
 	leaving bool
 	left    chan struct{}
 	gone    bool
@@ -319,7 +319,7 @@ func (c *conn) forget(user string) {
 	}
 }
 
-// Opens the keys of the call for the version it is on, or starts them over, and tells the group of the bot's own; on no version the
+// Opens the keys of the call for the version it is on, or starts them over, and tells the group of the bot's own. On no version the
 // keys are let go and frames pass as they are for a while
 func (c *conn) restart() error {
 	c.mu.Lock()
@@ -372,7 +372,7 @@ func (c *conn) execute(transition int) {
 	version, ok := c.pending[transition]
 	if !ok {
 		c.mu.Unlock()
-		c.log().Warn().Int("transition", transition).Msg("Discord carried out a change of the call's keys that was never readied")
+		c.log().Warn().Int("transition", transition).Msg("Discord executed a key transition for the call that was never prepared")
 		return
 	}
 	delete(c.pending, transition)
@@ -450,7 +450,7 @@ func (c *conn) serverUpdate(ctx context.Context, token, server, endpoint string)
 	c.token, c.server = token, server
 	if token == "" || endpoint == "" {
 		c.mu.Unlock()
-		c.log().Warn().Msg("Discord has no voice server for the call yet, which is waited for")
+		c.log().Warn().Msg("Discord has no voice server for the call yet, so the call waits")
 		return
 	}
 	c.endpoint = strings.TrimPrefix(endpoint, "wss://")
@@ -818,7 +818,7 @@ func (c *conn) leave() {
 	}
 	c.mu.Unlock()
 	if err := c.call.main.Voice(c.call.server, "", false, false); err != nil {
-		c.log().Debug().Err(err).Msg("Discord could not be told the bot leaves the voice channel")
+		c.log().Debug().Err(err).Msg("The bot's voice channel leave could not be sent to Discord")
 		c.mu.Lock()
 		c.leaving = false
 		c.mu.Unlock()
@@ -846,7 +846,7 @@ func (c *conn) move(ctx context.Context, channel string, timeout time.Duration) 
 	// The move counts as asked for before Discord is told, as its answer may come before the telling returns
 	c.set(asked)
 	if err := c.call.main.Voice(c.call.server, channel, mute, deaf); err != nil {
-		c.log().Warn().Err(err).Msg("Discord could not be told the bot moves to another voice channel")
+		c.log().Warn().Err(err).Msg("The bot's voice channel move could not be sent to Discord")
 		back()
 		return
 	}
@@ -914,7 +914,7 @@ func (c *conn) read(ctx context.Context, reconnect bool) {
 				}
 				return
 			case 4015:
-				// The voice server fell and came back, so the session is taken up where it was, and joined anew when that fails
+				// The voice server fell and came back, so the session is taken up where it was, and joined again when that fails
 				if c.resume(ctx) == nil {
 					continue
 				}

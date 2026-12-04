@@ -48,7 +48,7 @@ func (backends) Backends(*config.Config) []web.Backend {
 				Link:   "https://docs.firecrawl.dev/introduction",
 			},
 			{
-				Title:  "Your own server",
+				Title:  "Self-hosted",
 				Badge:  "free · self-hosted",
 				About:  "A Firecrawl server that you run, such as in Docker",
 				Key:    firecrawlconfig.APIURL,
@@ -84,7 +84,7 @@ func keyless(cfg *config.Config) bool {
 	return key(cfg) == "" && address(cfg) == "" && web.Keyless(cfg, name, "")
 }
 
-// Firecrawl the calls for the capability go to: the key or address set, else the keyless cloud when Firecrawl is chosen by name. When
+// Firecrawl the calls for the capability go to: the key or address set, otherwise the keyless cloud when Firecrawl is chosen by name. When
 // neither applies, the error says what to set, naming the backend chosen for the capability when there is one
 func resolve(cfg *config.Config, pin string) (client, error) {
 	if key, address := key(cfg), address(cfg); key != "" || address != "" {

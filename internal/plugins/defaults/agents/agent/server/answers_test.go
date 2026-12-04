@@ -84,7 +84,7 @@ func TestTheAgentAnswersForTheAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	if held := answers.Held(kept()); held != (api.Hold{Provider: "acme", Model: "a3"}) {
-		t.Errorf("the session held anew is held to %+v", held)
+		t.Errorf("the session held again is held to %+v", held)
 	}
 	if err := answers.Hold(ctx, id, api.Hold{Effort: "high"}); err != nil {
 		t.Fatal(err)

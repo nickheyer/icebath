@@ -65,8 +65,8 @@ func TestFilesPeopleSendAreKept(t *testing.T) {
 	// A file whose address leads into a private network, as that of the test's server does, is left out, until the profile lets such
 	// addresses be read
 	if kept, problems := g.take(g.ctx, link, []File{{Kind: Image, Name: "cat.png", URL: server.URL + "/cat.png?key=secret"}}); len(kept) != 0 ||
-		len(problems) != 1 || problems[0] != "cat.png was left out: The address of the file leads into a private network. Turn on Private in "+
-		"/settings web to have such files read." {
+		len(problems) != 1 || problems[0] != "cat.png was left out: The file URL is on a private network. Turn on Private in /settings web "+
+		"to allow that." {
 		t.Fatalf("a file of a private network was kept as %+v, %q", kept, problems)
 	}
 	link.Config = cfg.With(&config.Layer{Values: map[string]any{webconfig.PrivateURLs: true}})
@@ -95,21 +95,21 @@ func TestFilesPeopleSendAreKept(t *testing.T) {
 		t.Errorf("the files are called %q, %q and %q", kept[1].Name, kept[3].Path, kept[4].Path)
 	}
 	if problems[0] != "gone.jpg was left out: What arrived for it is no image." || problems[1] != "lost.ogg was left out: The app has no such file." ||
-		problems[2] != "missing.txt was left out: The address of the file answered 404 Not Found." {
+		problems[2] != "missing.txt was left out: The file URL returned 404 Not Found." {
 		t.Errorf("left out as %q", problems)
 	}
 	// The agent is told where each file is kept, a file by the name its sender gave it, and a small file of text with what it says
 	told := wording(Message{Chat: Chat{Kind: Direct}, Text: "look"}, kept, problems, nil, func(path string) string { return "/box" + path }, true)
-	for _, want := range []string{"look\n\n[The person sent an image, kept at /box" + kept[0].Path + "]",
-		"[The person sent a video, kept at /box" + kept[2].Path + "]",
-		"[The person sent the file notes.md, kept at /box" + kept[3].Path + ", which says what follows] for monday\n# Plan\n- ship",
-		"[The person sent an audio file, kept at /box" + kept[4].Path + "]", "\n\n[gone.jpg was left out: What arrived for it is no image.]"} {
+	for _, want := range []string{"look\n\n[The user sent an image, kept at /box" + kept[0].Path + "]",
+		"[The user sent a video, kept at /box" + kept[2].Path + "]",
+		"[The user sent the file notes.md, kept at /box" + kept[3].Path + ", which says what follows] for monday\n# Plan\n- ship",
+		"[The user sent an audio file, kept at /box" + kept[4].Path + "]", "\n\n[gone.jpg was left out: What arrived for it is no image.]"} {
 		if !strings.Contains(told, want) {
 			t.Errorf("the agent was not told %q in %q", want, told)
 		}
 	}
 	// What is kept beside the message answered, such as what else was said in the chat, names the file and leaves its words out
-	if beside := worth(Message{}, kept[3:4], nil, nil, nil); beside != "[The person sent the file notes.md, kept at "+kept[3].Path+"] for monday" {
+	if beside := worth(Message{}, kept[3:4], nil, nil, nil); beside != "[The user sent the file notes.md, kept at "+kept[3].Path+"] for monday" {
 		t.Errorf("beside the message the file reads %q", beside)
 	}
 	// A file the connection kept in its own folder is moved into the cache, one kept elsewhere is copied where the guards let it be read
@@ -147,9 +147,9 @@ func TestFilesPeopleSendAreKept(t *testing.T) {
 	if len(kept) != 1 || kept[0].Name != "a.png" || len(problems) != 4 {
 		t.Fatalf("kept %+v, left out %q", kept, problems)
 	}
-	for i, want := range []string{"told.png was left out: it is 5 KB, more than the 1 KB a chat app's file may be.",
-		"big.png was left out: it is more than the 1 KB a chat app's file may be.",
-		"b.png was left out: the files of one message may be 1 KB together.", "c.png was left out: the files of one message may be 1 KB together."} {
+	for i, want := range []string{"told.png was left out: it is 5 KB, over the 1 KB limit for chat app files.",
+		"big.png was left out: it is over the 1 KB limit for chat app files.",
+		"b.png was left out: one message's files are limited to 1 KB in total.", "c.png was left out: one message's files are limited to 1 KB in total."} {
 		if problems[i] != want {
 			t.Errorf("problem %d reads %q, want %q", i, problems[i], want)
 		}
@@ -262,8 +262,8 @@ func TestFilesThatAreSlowToArrive(t *testing.T) {
 		}
 	}
 	// What is told of a file that never came names no key its address carried
-	want := []string{"broken.png was left out: The address of the file answered 502 Bad Gateway.",
-		"gone.png was left out: The address of the file answered 410 Gone.", "dead.png was left out: Nothing of it arrived for a while."}
+	want := []string{"broken.png was left out: The file URL returned 502 Bad Gateway.",
+		"gone.png was left out: The file URL returned 410 Gone.", "dead.png was left out: The download stalled."}
 	if !slices.Equal(problems, want) {
 		t.Errorf("left out as %q, want %q", problems, want)
 	}
@@ -478,7 +478,7 @@ func TestFilesOfASandboxAreSentToChats(t *testing.T) {
 	// profile, a path that is not whole, or a file that is not there
 	for named, why := range map[string]string{"/etc/passwd": "files kept there are not sent to chats.", "~/.ssh/id_ed25519": "files kept there are not sent to chats.",
 		"/home/agent/out/users.txt": "files kept there are not sent to chats.", "/root/.icebath/auth.json": "files kept there are not sent to chats.",
-		"out/chart.png": "a file is named for a chat by its whole path.", "/home/agent/out/none.png": "there is no such file.",
+		"out/chart.png": "files sent to a chat need an absolute path.", "/home/agent/out/none.png": "there is no such file.",
 		"/root/.icebath/cache/images/none.png": "there is no such file."} {
 		if got := g.fetched(g.ctx, cfg, session, "MEDIA:"+named); got != named+" was not sent: "+why {
 			t.Errorf("%s gave %q", named, got)

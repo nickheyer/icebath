@@ -38,7 +38,7 @@ var errandWords = map[string]string{ErrandPost: "post messages", ErrandFiles: "p
 	ErrandEdit: "change messages a bot posted", ErrandDelete: "take messages back", ErrandReact: "mark messages with an emoji",
 	ErrandUnreact: "take marks off messages", ErrandTyping: "show that a reply is being written", ErrandPin: "pin messages",
 	ErrandUnpin: "unpin messages", ErrandThread: "start threads", ErrandRename: "rename threads", ErrandTopic: "find threads by name",
-	ErrandDescribe: "tell what it knows of a chat", ErrandHistory: "read the messages written before"}
+	ErrandDescribe: "describe a chat", ErrandHistory: "read earlier messages"}
 
 // One thing a feature does in a chat of the profile's apps: the place, by an aim as Post takes it, what it does, and what that takes
 type Errand struct {
@@ -177,7 +177,7 @@ func (g *Gateway) Carry(ctx context.Context, profile string, errand Errand) (Car
 	}
 	needs := func(what string, given string) error {
 		if strings.TrimSpace(given) == "" {
-			return fmt.Errorf("Name the %s to %s.", what, errandWords[errand.Kind])
+			return fmt.Errorf("Give the %s to %s.", what, errandWords[errand.Kind])
 		}
 		return nil
 	}
@@ -258,10 +258,10 @@ func (g *Gateway) Carry(ctx context.Context, profile string, errand Errand) (Car
 		out.Messages, err = conn.(Historian).History(ctx, chat, min(limit, historyMost), errand.Message)
 		return out, err
 	}
-	return out, fmt.Errorf("%q is no errand icebath does in a chat. Name one of %s.", errand.Kind, strings.Join(Errands, ", "))
+	return out, fmt.Errorf("%q is not a supported chat action. Use one of %s.", errand.Kind, strings.Join(Errands, ", "))
 }
 
-// Puts a message into the session of the chat the aim names as if the person who last wrote there had sent it: what the profile lets
+// Puts a message into the session of the chat the aim names as if the user who last wrote there had sent it: what the profile lets
 // in, its rules and the routing of the chat decide what comes of it, as for any message that arrives. Who put it is logged. Refused where
 // nobody the profile knows wrote in that chat yet
 func (g *Gateway) Inject(ctx context.Context, profile, aim, text, by string) (Place, error) {

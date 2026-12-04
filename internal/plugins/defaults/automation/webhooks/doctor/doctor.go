@@ -24,7 +24,7 @@ func Register(registry *doctor.Registry, hooks *server.Service, host *runner.Run
 func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
 		{Name: "webhooks.listener", Title: "Webhooks", Area: doctor.AreaAutomation, Order: 20, Run: c.listener},
-		{Name: "webhooks.signatures", Title: "Signatures of webhooks", Area: doctor.AreaAutomation, Order: 21, Run: c.signatures},
+		{Name: "webhooks.signatures", Title: "Webhook signatures", Area: doctor.AreaAutomation, Order: 21, Run: c.signatures},
 		{Name: "webhooks.declared", Title: "Routes the settings declare", Area: doctor.AreaAutomation, Order: 22, Run: c.declared},
 	}
 }
@@ -47,12 +47,12 @@ func (c checks) declared(ctx context.Context, cfg *config.Config) ([]doctor.Find
 		if hook.Managed != "" {
 			fix = "Your administrator declares it, so tell them: " + hook.Problem
 		}
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The declared route " + hook.Name + " does not read", Detail: hook.Problem,
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The declared route " + hook.Name + " is invalid", Detail: hook.Problem,
 			Key: "unread:" + hook.Name, Fix: fix})
 	}
 	for _, name := range hidden {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The webhook " + name + " made in /webhooks is hidden by the route of " +
-			"that name the settings declare", Key: "hidden:" + name, Fix: "Give one of them another name; until then events to " + name +
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The webhook " + name + " created in /webhooks is hidden by a declared " +
+			"route with the same name", Key: "hidden:" + name, Fix: "Rename one of them. Until then, events to " + name +
 			" go to the declared route."})
 	}
 	if len(out) == 0 && reads > 0 {
@@ -64,8 +64,8 @@ func (c checks) declared(ctx context.Context, cfg *config.Config) ([]doctor.Find
 // How many of a webhook's latest events the check of signatures reads
 const lookedAt = 20
 
-// Whether every webhook a service posts to proves its events: one that takes events with no signature; one whose latest events came signed
-// with the body alone, which whoever saw them can send again; one whose sender still signs with the secret a rotation replaced, refused
+// Whether every webhook a service posts to proves its events: one that takes events with no signature. One whose latest events came signed
+// with the body alone, which whoever saw them can send again. One whose sender still signs with the secret a rotation replaced, refused
 // once the overlap ends
 func (c checks) signatures(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	hooks, _, err := c.hooks.Hooks(cfg)
@@ -84,8 +84,8 @@ func (c checks) signatures(_ context.Context, cfg *config.Config) ([]doctor.Find
 		}
 		if hook.Unsigned {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The webhook " + hook.Name + " takes events no signature proves",
-				Key: "unsigned:" + hook.Name, Fix: "Have it check signatures in /webhooks and give the service that posts to it its secret. Any " +
-					"program of this computer can post to it meanwhile."})
+				Key: "unsigned:" + hook.Name, Fix: "Turn on signature checks in /webhooks and give its secret to the posting service. Until then, any " +
+					"program on this computer can post to it."})
 			continue
 		}
 		checked++
@@ -98,7 +98,7 @@ func (c checks) signatures(_ context.Context, cfg *config.Config) ([]doctor.Find
 			if seen++; seen > lookedAt {
 				break
 			}
-			// The generic signature of the body alone and icebath's own carry no time; GitLab's token is the security audit's to tell of
+			// The generic signature of the body alone and icebath's own carry no time. GitLab's token is the security audit's to tell of
 			switch r.Scheme {
 			case hooksig.GenericV1:
 				weak++
@@ -110,7 +110,7 @@ func (c checks) signatures(_ context.Context, cfg *config.Config) ([]doctor.Find
 			}
 		}
 		if weak > 0 {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Events of the webhook " + hook.Name + " come signed with the body alone",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Events for the webhook " + hook.Name + " are signed over the body only",
 				Detail: strs.Count(weak, "event") + " of the latest signed with " + header, Key: "replayable:" + hook.Name,
 				Fix: "Whoever saw such an event can send it again. Have its sender add " + hooksig.TimestampHeader + " and sign with " +
 					hooksig.SignatureV2Header + ", as How to sign in /webhooks shows and icebath's shell hooks do, then pick Generic, with a " +
@@ -149,7 +149,7 @@ func (c checks) listener(ctx context.Context, cfg *config.Config) ([]doctor.Find
 		}
 		if hook.Script != "" {
 			if _, err := c.host.Script(cfg, hook.Script, ""); err != nil {
-				out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The script of the webhook " + hook.Name + " can't run",
+				out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The script for the webhook " + hook.Name + " can't run",
 					Detail: doctor.Said(err), Fix: strs.Full(err.Error()), Key: "script:" + hook.Name})
 			}
 		}

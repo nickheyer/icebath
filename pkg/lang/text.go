@@ -10,7 +10,7 @@ import (
 	"golang.org/x/text/feature/plural"
 )
 
-// A text icebath says to a person: the English it is written in at its site and its arguments, said in a person's language where it
+// A text icebath says to a person: the English it is written in at its site and its arguments, said in a user's language where it
 // reaches them. Its English is its name: a catalog of a language holds the language's words under it. The zero Text says nothing
 type Text struct {
 	// The format as written, the other form of a text whose words follow a count
@@ -27,7 +27,7 @@ type Text struct {
 }
 
 // A message: its English as a format of fmt verbs (%s, %d, %[2]s) and its arguments. An argument that is a Text, an Arg or an error is
-// said in the language the message is said in, written with %s or %v; any other is data and is written as fmt writes it
+// said in the language the message is said in, written with %s or %v. Any other is data and is written as fmt writes it
 func T(english string, args ...any) Text {
 	return Text{english: english, args: args}
 }
@@ -44,7 +44,7 @@ func As(context, english string, args ...any) Text {
 	return Text{english: english, context: context, args: args}
 }
 
-// Data that reads the same in every language, such as a path or a name a person gave, where a text is asked for
+// Data that reads the same in every language, such as a path or a name a user gave, where a text is asked for
 func Plain(text string) Text {
 	return Text{english: text, plain: true}
 }
@@ -62,8 +62,8 @@ const (
 // it would read back as another
 func Marked(text string) bool { return strings.ContainsAny(text, "⟨⟩") }
 
-// Key a catalog keeps the text's words under: its English; the English one form, the plural mark and the other form of a text whose
-// words follow a count; the English and its context in the marks of a context for a text said with one. Empty for data. Parts reads it
+// Key a catalog keeps the text's words under: its English. The English one form, the plural mark and the other form of a text whose
+// words follow a count. The English and its context in the marks of a context for a text said with one. Empty for data. Parts reads it
 // back
 func (t Text) Key() string {
 	return Key(t.english, t.one, t.context, t.plural, t.plain)
@@ -82,7 +82,7 @@ func Key(english, one, context string, plural, plain bool) string {
 	return english
 }
 
-// What a key stands for, as Key made it: its English, the other form of a plural; the one form and whether it is a plural; the context of
+// What a key stands for, as Key made it: its English, the other form of a plural. The one form and whether it is a plural. The context of
 // a text said with one. A key with no mark is its English whatever it holds, line breaks among them
 func Parts(key string) (english, one, context string, plural bool) {
 	if one, other, ok := strings.Cut(key, PluralMark); ok {
@@ -100,7 +100,7 @@ func (t Text) Empty() bool { return t.english == "" && t.one == "" }
 // The text in English, as its site writes it, every argument said in English too
 func (t Text) String() string { return English.Say(t) }
 
-// The text said in the language: the language's own words under its key where a layer of the language holds them, else the English;
+// The text said in the language: the language's own words under its key where a layer of the language holds them, otherwise the English;
 // every argument said in the language
 func (t Text) in(l *Language) string {
 	if t.plain {
@@ -166,14 +166,14 @@ func formatted(format string, args []any) string {
 	return fmt.Sprintf(format, args...)
 }
 
-// An error a person reads: a message said in their language where it reaches them, and the errors its %w verbs wrap behind it. Its
+// An error a user reads: a message said in their language where it reaches them, and the errors its %w verbs wrap behind it. Its
 // Error is the English
 type Error struct {
 	text    Text
 	wrapped []error
 }
 
-// An error a person reads, a whole sentence that says what happened and what to do, written as fmt.Errorf writes one: each %w wraps the
+// An error a user reads, a whole sentence that says what happened and what to do, written as fmt.Errorf writes one: each %w wraps the
 // error given for it, which errors.Is and errors.As then find
 func Errorf(english string, args ...any) error {
 	e := &Error{text: T(english, args...)}
@@ -194,7 +194,7 @@ func (e *Error) Error() string { return e.text.String() }
 // The errors the message wraps
 func (e *Error) Unwrap() []error { return e.wrapped }
 
-// The message of the error, which a person's language says
+// The message of the error, which a user's language says
 func (e *Error) Text() Text { return e.text }
 
 // Errors of the chain of err, outermost first

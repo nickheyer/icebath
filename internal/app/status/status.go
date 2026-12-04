@@ -111,7 +111,7 @@ func images(cfg *config.Config) status.Row {
 var notifyWords = map[string]string{tui.NotifyAll: "As replies end and the agent waits", tui.NotifyWaiting: "As the agent waits",
 	tui.NotifyOff: "Off"}
 
-// What sends a notification of the desktop, and the form the terminal of this process takes it in; each window's own where this process
+// What sends a notification of the desktop, and the form the terminal of this process takes it in. Each window's own where this process
 // has no terminal
 func notifications(cfg *config.Config) status.Row {
 	mode := cmp.Or(cfg.GetString(appconfig.Notify), tui.NotifyAll)
@@ -127,7 +127,7 @@ func notifications(cfg *config.Config) status.Row {
 	terminal := tty.NotifierOf(os.Getenv)
 	if terminal.Ignores() {
 		row.Mark = status.Warn
-		row.Notes = []string{strs.Capital(terminal.Name) + " shows none a program asks for, so only the bell tells you."}
+		row.Notes = []string{strs.Capital(terminal.Name) + " does not show program notifications, so only the bell alerts you."}
 		return row
 	}
 	row.Value += ", as " + terminal.FormName() + " to " + terminal.Name
@@ -143,8 +143,8 @@ func processName() status.Row {
 	name, taken := proc.Titled()
 	switch {
 	case taken && runtime.GOOS == "darwin":
-		return status.Row{Label: "Process name", Value: name, Notes: []string{"macOS shows the program file's name in ps and top; the name " +
-			"is the thread's, which samples and crash reports show."}}
+		return status.Row{Label: "Process name", Value: name, Notes: []string{"macOS shows the program file's name in ps and top. This name " +
+			"appears in samples and crash reports."}}
 	case taken:
 		return status.Row{Label: "Process name", Value: name}
 	case name == "":
@@ -155,5 +155,5 @@ func processName() status.Row {
 		program = "icebath"
 	}
 	return status.Row{Label: "Process name", Value: filepath.Base(program),
-		Notes: []string{"This system names a process after its program file, so the name " + name + " shows nowhere."}}
+		Notes: []string{"This system shows the program file's name instead, so " + name + " is not visible."}}
 }

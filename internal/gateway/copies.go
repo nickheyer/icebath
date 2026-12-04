@@ -41,7 +41,7 @@ func (p Profiles) Refuses(making profile.Making) string {
 		return ""
 	}
 	slices.Sort(connected)
-	return fmt.Sprintf("The chat apps %s of the profile %s are connected now, and a copy that holds the same bots would take their "+
+	return fmt.Sprintf("The chat apps %s in the profile %s are connected now, and a copy with the same bots would steal their "+
 		"messages. Turn them off in %s first, or make the copy without its chat apps.", strs.And(connected), making.Source, making.Source)
 }
 

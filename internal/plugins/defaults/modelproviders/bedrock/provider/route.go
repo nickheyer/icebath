@@ -21,7 +21,7 @@ var MantleModels = []string{"openai.gpt-6-astra", "openai.gpt-6.1-sol", "openai.
 var claudeModel = regexp.MustCompile(`(?i)^(?:(?:global|us|eu|apac|ap|au|jp|ca|sa|me|af)\.)?anthropic\.claude`)
 
 // API and address a Bedrock request takes for its model: a bare OpenAI id goes to the Responses API, Claude signed with AWS to the
-// Anthropic Messages API of the runtime, every other model to Converse; the API the provider is set to when it is set
+// Anthropic Messages API of the runtime, every other model to Converse. The API the provider is set to when it is set
 func route(r provider.Route, settings config.View) provider.Route {
 	if configured := settings.GetString(providerconfig.APIMode); provider.KnownMode(configured) {
 		if r.Mode = provider.APIMode(configured); r.Mode == provider.ModeCodexResponses {
@@ -41,8 +41,8 @@ func route(r provider.Route, settings config.View) provider.Route {
 	return r
 }
 
-// Address of the Responses API for the route: Mantle's in the region while the runtime is AWS's ordinary host there; the runtime's own
-// /openai/v1, where Bedrock serves the same API, while the runtime is a FIPS host, which Mantle has none of, or an address the person
+// Address of the Responses API for the route: Mantle's in the region while the runtime is AWS's ordinary host there. The runtime's own
+// /openai/v1, where Bedrock serves the same API, while the runtime is a FIPS host, which Mantle has none of, or an address the user
 // configured, such as a VPC endpoint the requests must not leave
 func responses(r provider.Route) provider.Route {
 	region, variant, published := aws.BedrockRuntime.Owns(r.BaseURL)

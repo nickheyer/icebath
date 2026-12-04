@@ -25,7 +25,7 @@ func Hostname(address string) string {
 }
 
 // Request format an endpoint's address says it takes: its host's own, the Responses API of OpenAI's, Anthropic messages for an anthropic
-// path or Kimi's coding endpoint; empty when the address says nothing
+// path or Kimi's coding endpoint. Empty when the address says nothing
 func ModeForURL(address string) APIMode {
 	host := Hostname(address)
 	if mode, ok := hostModes[host]; ok {
@@ -61,7 +61,7 @@ func NativeGemini(address string) bool {
 var versionSegment = regexp.MustCompile(`(?i)^v\d+(?:alpha|beta)?\d*$`)
 
 // Native base of a Gemini address: the OpenAI suffix taken off, a Vertex OpenAI endpoint as its publishers/google path, an express base
-// completed to it, the API version added when missing; AI Studio's v1beta for none
+// completed to it, the API version added when missing. AI Studio's v1beta for none
 func GeminiBase(base string) string {
 	trimmed := strings.TrimRight(strings.TrimSpace(base), "/")
 	if lower := strings.ToLower(trimmed); strings.Contains(lower, "aiplatform.googleapis.com") {
@@ -108,11 +108,11 @@ var (
 		"auto": "auto", "cold": "cold", "slow": "flex", "flex": "flex"}
 	// Tiers a request asks for by itself, which need no window of their own
 	staticTiers = map[string]bool{"priority": true, "ultrafast": true, "flex": true}
-	// Tiers that ask for the fast one for a while: after each message a person sends, and on a session's first reply alone
+	// Tiers that ask for the fast one for a while: after each message a user sends, and on a session's first reply alone
 	boundedTiers = map[string]bool{"auto": true, "cold": true}
 )
 
-// Tier a word asks for, empty for the normal tier; an error for a word that names none
+// Tier a word asks for, empty for the normal tier. An error for a word that names none
 func Tier(word string) (string, error) {
 	word = strings.ToLower(strings.TrimSpace(word))
 	if normalTiers[word] {
@@ -191,8 +191,8 @@ const (
 	platformVertex  = "vertex"
 )
 
-// Platform of the route whose tiers its own row says, empty for any other: the kind names it, else the host of its address does. Gemini's
-// API is its native one alone, the one its flex and priority guides document; its OpenAI compatible surface takes no tier
+// Platform of the route whose tiers its own row says, empty for any other: the kind names it, otherwise the host of its address does.
+// Gemini's API is its native one alone, the one its flex and priority guides document. Its OpenAI compatible surface takes no tier
 func platformOf(kind, base string) string {
 	host := Hostname(base)
 	switch kind = strings.ToLower(strings.TrimSpace(kind)); {
@@ -213,7 +213,7 @@ func platformOf(kind, base string) string {
 var (
 	// Gemini models the Gemini API serves at the flex and at the priority tier, both guides listing the same ones: "Gemini 4 Carbon", "Gemini 4
 	// Argon", ..., "Gemini 2.5 Flash-Lite" (aistudio.google.com/docs/flex-inference?generate-content=true and
-	// /docs/priority-inference?generate-content=true), by their ids on aistudio.google.com/docs/models; fetched Dec 1, 2026
+	// /docs/priority-inference?generate-content=true), by their ids on aistudio.google.com/docs/models. Fetched Dec 1, 2026
 	geminiTiered = map[string]bool{"gemini-4-carbon": true, "gemini-4-argon": true, "gemini-4-neon": true, "gemini-4-hydrogen": true,
 		"gemini-3.8-flash": true, "gemini-3.6-flash": true, "gemini-3.5-flash-lite": true, "gemini-3.1-flash-lite": true,
 		"gemini-3.1-pro-preview": true, "gemini-3-flash-preview": true, "gemini-3-pro-image": true, "gemini-2.5-flash-image": true,
@@ -229,7 +229,7 @@ var (
 			"gpt-5.6-terra": true},
 	}
 	// Claude models fast on Microsoft Foundry, from deployments of models of their own: "On Microsoft Foundry, fast mode has its own model
-	// IDs, which end in `-fast`. Send requests to a deployment of the fast mode model, and leave out `speed`"; and those fast on Claude
+	// IDs, which end in `-fast`. Send requests to a deployment of the fast mode model, and leave out `speed`". And those fast on Claude
 	// Models on Google Cloud (Google managed), Vertex AI's, with speed fast (platform.claude.com/docs/en/build-with-claude/fast-mode,
 	// fetched Dec 1, 2026)
 	foundryFast = map[string]bool{"claude-fable-5-2": true, "claude-mythos-5-2": true, "claude-opus-5-5": true}
@@ -265,9 +265,9 @@ func platformFields(platform, model, tier string) map[string]any {
 }
 
 // Where the speed a place asks for (its Speed setting, by its word) has no tier on the route its requests take, which then go at the usual
-// tier: the provider and the model the place names, else the main ones of the profile, as Primary names their settings. The model and the
-// provider's title for what is said of it; false for normal speed, a speed that asks for no tier with every request, or a route that can't
-// be told from the settings
+// tier: the provider and the model the place names, otherwise the main ones of the profile, as Primary names their settings. The model and
+// the provider's title for what is said of it. false for normal speed, a speed that asks for no tier with every request, or a route that
+// can't be told from the settings
 func (r *Registry) Untiered(cfg *config.Config, name, model, word string) (string, string, bool) {
 	tier, err := Tier(word)
 	if err != nil || !StaticTier(tier) {
@@ -289,7 +289,7 @@ func (r *Registry) Untiered(cfg *config.Config, name, model, word string) (strin
 	return model, cmp.Or(instance.Spec.DisplayName, instance.ID), true
 }
 
-// Fields of a request that name a tier, in every shape TierFields writes them; model only where it names a fast deployment
+// Fields of a request that name a tier, in every shape TierFields writes them. Model only where it names a fast deployment
 var tierKeys = []string{"service_tier", "speed", "serviceTier"}
 
 // Whether the request fields name a tier themselves, any tier, normal included
@@ -303,7 +303,7 @@ func NamesTier(extra map[string]any) bool {
 }
 
 // Tier the request fields ask for, by its name, in every shape TierFields writes: priority for the faster one (Priority Processing, fast
-// mode, a fast deployment), flex, ultrafast; empty for none
+// mode, a fast deployment), flex, ultrafast. Empty for none
 func AskedTier(extra map[string]any) string {
 	if speed, _ := extra["speed"].(string); speed == "fast" || FastDeployment(extra) {
 		return "priority"

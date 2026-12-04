@@ -13,11 +13,11 @@ import (
 )
 
 // Provider a new session of the profile uses when its settings name none, which the session keeps from then on. icebath looks in this
-// order: a kind taken first whose credential is found, such as an OpenRouter key; the provider of the profile signed in first, in the
-// order the kinds are registered, unless a key of another kind is set in the profile's environment, which wins; the first kind with a key
-// in the profile's environment; a provider of the profile ready with a credential found anywhere; a kind taken last whose credential is
+// order: a kind taken first whose credential is found, such as an OpenRouter key. The provider of the profile signed in first, in the
+// order the kinds are registered, unless a key of another kind is set in the profile's environment, which wins. The first kind with a key
+// in the profile's environment. A provider of the profile ready with a credential found anywhere. A kind taken last whose credential is
 // found outside icebath, such as AWS's. Only providers ready by the test the providers page uses are taken, and none on this computer, which
-// a person adds themselves. A kind the profile has no provider of yet is added to it, with the sentence that says so. Keys count only from
+// a user adds themselves. A kind the profile has no provider of yet is added to it, with the sentence that says so. Keys count only from
 // the profile's own environment, its .env, its secret stores and the files beside them, never the environment of the process that asks,
 // so every terminal on the profile finds the same provider
 func (r *Registry) First(cfg *config.Config, providers *provider.Registry, wires map[provider.APIMode]provider.Factory) (provider.Instance,
@@ -33,8 +33,8 @@ func (r *Registry) First(cfg *config.Config, providers *provider.Registry, wires
 		credential := viewed.Credential
 		return credential, err == nil && (credential.APIKey != "" || credential.Sign != nil) && own(cfg, credential)
 	}
-	// The profile's provider of the kind when it is ready, else the kind added to the profile when its credential is found and icebath can
-	// send its requests
+	// The profile's provider of the kind when it is ready, otherwise the kind added to the profile when its credential is found and icebath
+	// can send its requests
 	take := func(spec provider.Spec) (provider.Instance, string, bool) {
 		for _, instance := range instances {
 			if instance.Spec.Name == spec.Name {
@@ -87,7 +87,7 @@ func (r *Registry) First(cfg *config.Config, providers *provider.Registry, wires
 		}
 		if found && signedIn.Spec.Name != spec.Name {
 			log.Warn().Str("variable", variable).Str("provider", instance.ID).Str("signed_in", signedIn.ID).
-				Msg("A key in the profile's environment picked the provider of a new session over a provider signed in")
+				Msg("A key in the profile's environment selected the new session's provider over a signed-in provider")
 		}
 		return instance, said, nil
 	}
@@ -118,7 +118,7 @@ func (r *Registry) First(cfg *config.Config, providers *provider.Registry, wires
 				continue
 			}
 			if _, err := r.View(instance, "", "", wires); err != nil {
-				return provider.Instance{}, "", fmt.Errorf("No provider of yours is ready. %w", err)
+				return provider.Instance{}, "", fmt.Errorf("None of your providers is ready. %w", err)
 			}
 		}
 	}

@@ -28,7 +28,7 @@ func (l *leftover) Screens(conn *connect.Client) []tui.Screen {
 }
 
 // The background processes still running as the window quits, by their commands, and what becomes of them: on the window's own server
-// they end with icebath, on another they keep running and /processes shows them; nothing when none runs or the list can't be read
+// they end with icebath, on another they keep running and /processes shows them. Nothing when none runs or the list can't be read
 func (l *leftover) Parting(ctx context.Context, own bool) []string {
 	if l.processes == nil {
 		return nil
@@ -55,7 +55,7 @@ func (l *leftover) Parting(ctx context.Context, own bool) []string {
 		lines = append(lines, "  "+command)
 	}
 	if own {
-		return append(lines, "They end as icebath quits, as they ran on its own server.")
+		return append(lines, "They end when icebath quits because they ran on its own server.")
 	}
 	return append(lines, "They keep running on the server. /processes in icebath shows them.")
 }

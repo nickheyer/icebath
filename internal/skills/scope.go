@@ -23,16 +23,16 @@ import (
 type Scope struct {
 	registry *Registry
 	Config   *config.Config
-	// Folder the session works in, where the skills of a trusted project are found; none for no project
+	// Folder the session works in, where the skills of a trusted project are found. None for no project
 	Cwd string
 	// Surface the session is shown on, such as "tui" or "cron", which skills.platform_disabled, a skill's session_platforms and its kanban
-	// environment read; none for no session
+	// environment read. None for no session
 	Platform string
 	// Session the operation is for, which ${ICEBATH_SESSION_ID} becomes and usage records
 	Session string
-	// Names of the tools offered on the turn and of their toolsets, which a skill's conditions read; nil when not known
+	// Names of the tools offered on the turn and of their toolsets, which a skill's conditions read. nil when not known
 	Tools, Toolsets map[string]bool
-	// Asks the user for the value of an environment variable the skill needs, the answer kept for the profile; nil where no one can be
+	// Asks the user for the value of an environment variable the skill needs, the answer kept for the profile. nil where no one can be
 	// asked
 	Ask func(ctx context.Context, skill string, variable Variable) (string, error)
 	// Backend the session's commands run on when it is off this machine, as the settings pick it, where what a skill needs must be too; none
@@ -40,7 +40,7 @@ type Scope struct {
 	Remote string
 	// A view only reads how a skill stands, as the page of a skill does: one turned off is read too, and nothing it needs is installed
 	Peek bool
-	// Asks the user to allow an action, an error when they don't; nil where no one can be asked
+	// Asks the user to allow an action, an error when they don't. nil where no one can be asked
 	Approve func(ctx context.Context, action, reason string) error
 }
 
@@ -129,7 +129,7 @@ func (s *Scope) External() []string {
 	return folders
 }
 
-// The extra skill folders as External finds them, and each as a person is told it: the folder, or the entry of the settings that names it
+// The extra skill folders as External finds them, and each as a user is told it: the folder, or the entry of the settings that names it
 // as the settings write it where that entry holds a reference, ${NAME} and all, so nothing told shows the value of a variable it names
 func (s *Scope) ExternalWritten() (folders, told []string) {
 	local := fsx.Resolved(s.Dir())
@@ -289,7 +289,7 @@ func (s *Scope) ProjectDirs() []string {
 	return s.projectDirs(root)
 }
 
-// Project the session works in, whether it is trusted, and how many skills it keeps in its own folder; none when project skills are off or
+// Project the session works in, whether it is trusted, and how many skills it keeps in its own folder. None when project skills are off or
 // the folder is in no project
 func (s *Scope) Project() (string, bool, int) {
 	if !s.Config.GetBool(skillsconfig.ProjectDiscovery) {
@@ -351,8 +351,8 @@ func namesOf(v any) map[string]bool {
 // Platform a skill names, as the platform of this machine is spelled
 var platformNames = map[string]string{"macos": "darwin", "linux": "linux", "windows": "win32"}
 
-// This machine's platform as skills spell it: linux, darwin, win32, else the name Go knows it by; Android's Termux, a Linux userland, is
-// linux
+// This machine's platform as skills spell it: linux, darwin, win32, otherwise the name Go knows it by. Android's Termux, a Linux userland,
+// is linux
 func platform() string {
 	switch runtime.GOOS {
 	case "windows":
@@ -363,7 +363,7 @@ func platform() string {
 	return runtime.GOOS
 }
 
-// Whether a skill declaring the platforms runs on this machine, none meaning all; a name matches this platform's start
+// Whether a skill declaring the platforms runs on this machine, none meaning all. A name matches this platform's start
 func platformMatches(platforms any) bool {
 	if !config.Truthy(platforms) {
 		return true
@@ -528,7 +528,7 @@ func supportPath(p string) bool {
 }
 
 // Walks a tree following symlinked folders, each real folder once, skipping excluded folders and the support folders of a skill,
-// visiting each folder's files; the record keeps each folder read with its time, taken before it is read, and each link looked through
+// visiting each folder's files. The record keeps each folder read with its time, taken before it is read, and each link looked through
 func walk(dir string, seen map[string]bool, record *folderWalk, visit func(folder string, files []string)) {
 	real := fsx.Resolved(dir)
 	if seen[real] {

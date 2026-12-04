@@ -47,7 +47,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 		{Name: "agent.recovery", Title: "Providers that keep failing", Area: doctor.AreaModels, Order: 32, Run: recovery},
 		{Name: "agent.efforts", Title: "Reasoning by model", Area: doctor.AreaModels, Order: 25, Run: efforts},
 		{Name: "agent.speed", Title: "Speed", Area: doctor.AreaModels, Order: 26, Run: c.speed},
-		{Name: "agent.silent", Title: "Retries of silent replies", Area: doctor.AreaModels, Order: 33, Run: silent},
+		{Name: "agent.silent", Title: "Silent reply retries", Area: doctor.AreaModels, Order: 33, Run: silent},
 	}
 }
 

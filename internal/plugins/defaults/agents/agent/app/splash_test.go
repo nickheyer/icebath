@@ -82,7 +82,7 @@ func TestChatIsDrawnAgainOnlyAsABandOfTheSplashComes(t *testing.T) {
 	look := theme.Taro()
 	cells := tall(24)
 	s.show(0)
-	// What the terminal was last sent of each row, and how often each row was sent anew
+	// What the terminal was last sent of each row, and how often each row was sent again
 	shown := make([]string, len(cells))
 	sent := make([]int, len(cells))
 	draws := 0
@@ -212,7 +212,7 @@ func TestRowsAtRestAreDrawnOnceAndPlacedInTheWindow(t *testing.T) {
 		t.Error("the rows at rest are not kept")
 	}
 	if moved := s.draw(look, cells, 12, 3, false); !strings.HasPrefix(moved[0], "   \x1b[") {
-		t.Errorf("the rows in a window of another width are %q, want them placed anew", moved)
+		t.Errorf("the rows in a window of another width are %q, want them placed again", moved)
 	}
 }
 

@@ -107,7 +107,7 @@ func On(cfg *config.Config) bool {
 	return cfg != nil && cfg.GetBool(nemorelayconfig.Enabled) && !cfg.GetBool(launchconfig.SafeMode)
 }
 
-// Host of the profile of the settings, made when missing; nil while Relay is off for it or icebath is ending
+// Host of the profile of the settings, made when missing. nil while Relay is off for it or icebath is ending
 func (r *Runtimes) Of(cfg *config.Config) *Host {
 	if !On(cfg) {
 		return nil
@@ -115,7 +115,7 @@ func (r *Runtimes) Of(cfg *config.Config) *Host {
 	return r.Host(cfg.Profile())
 }
 
-// Host of the profile, made when missing whether Relay is on for it or not; nil once icebath is ending
+// Host of the profile, made when missing whether Relay is on for it or not. nil once icebath is ending
 func (r *Runtimes) Host(profile string) *Host {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -428,10 +428,10 @@ func (h *Host) launch(ctx context.Context, cfg *config.Config, python string) (*
 }
 
 // Activates the profile's plugins in the runtime as the settings name them, the input they were activated from kept
-// A plugin kept off never reaches the runtime by any road icebath controls: the runtime reads a copy of the person's file without it in
+// A plugin kept off never reaches the runtime by any road icebath controls: the runtime reads a copy of the user's file without it in
 // place of that file and of the user's, and is handed the components the files resolve to with it turned off, which holds whether Relay
 // lays that list over the files or puts it in their place. What the runtime then reports it holds is checked against what is kept off: a
-// runtime that holds one all the same is refused, its plugins closed and the runtime not used, the words of why given back; empty when it
+// runtime that holds one all the same is refused, its plugins closed and the runtime not used, the words of why given back. Empty when it
 // may be used
 func (h *Host) activate(ctx context.Context, cfg *config.Config, child *bridge.Child) string {
 	plugins, input := Plugins(cfg)
@@ -515,7 +515,7 @@ func LogPath(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "logs", nemorelayconfig.LogName)
 }
 
-// Follows the runtime until it ends; one that ended on its own is said, told to Monitoring, and started again on the ladder
+// Follows the runtime until it ends. One that ended on its own is said, told to Monitoring, and started again on the ladder
 func (h *Host) watch(child *bridge.Child) {
 	<-child.Done()
 	h.mu.Lock()

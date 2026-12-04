@@ -99,7 +99,7 @@ func fromFiles(files []*roomsv1.File) []room.File {
 }
 
 // The room with how its work stands: at a glance as a list gives it, or whole with its replies not over, the approvals they wait on, what
-// waits on the person and how its last discussion stands
+// waits on the user and how its last discussion stands
 func toRoom(state State, whole bool) *roomsv1.Room {
 	found := state.Room
 	out := &roomsv1.Room{Id: found.ID, Name: found.Name, Members: make([]*roomsv1.Member, len(found.Members)), Authority: found.Authority,
@@ -117,7 +117,7 @@ func toRoom(state State, whole bool) *roomsv1.Room {
 	return out
 }
 
-// How the work of the room stands: whether some icebath runs it, works on it or is held up, what waits on the person and why its
+// How the work of the room stands: whether some icebath runs it, works on it or is held up, what waits on the user and why its
 // preparation failed, with the replies, approvals, pending things and pause of a room read whole
 func toStatus(state State, whole bool) *roomsv1.Status {
 	status := &roomsv1.Status{Running: state.Standing.Held, Working: state.Working(), Blocked: state.Blocked(), Stalled: state.Stall.Stalled,

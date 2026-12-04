@@ -45,7 +45,7 @@ func (s *Store) TokenEnv(cfg *config.Config) string {
 	return s.Host().TokenEnv(cfg, s.Spec())
 }
 
-// Variable holding the service account token for the profile as its setting is written, every ${NAME} kept: what a person is shown of it
+// Variable holding the service account token for the profile as its setting is written, every ${NAME} kept: what a user is shown of it
 func (s *Store) WrittenTokenEnv(cfg *config.Config) string {
 	return s.Host().WrittenTokenEnv(cfg, s.Spec())
 }
@@ -58,7 +58,7 @@ func Missing(pinned string) string {
 	return "op, the 1Password command line tool, is not installed."
 }
 
-// The op program the profile pins, as it reads and as a person wrote it, empty for none
+// The op program the profile pins, as it reads and as a user wrote it, empty for none
 func Pinned(cfg *config.Config) (read, written string) {
 	read = strings.TrimSpace(cfg.GetString(onepasswordconfig.Binary))
 	return read, strings.TrimSpace(cast.ToString(cfg.Written(onepasswordconfig.Binary)))

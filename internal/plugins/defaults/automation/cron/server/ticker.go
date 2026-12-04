@@ -18,7 +18,7 @@ import (
 func (s *Scheduler) ticking(ctx context.Context) {
 	for _, profile := range s.host.Starting() {
 		if released := s.recover(ctx, s.config.In(profile)); released > 0 {
-			log.Warn().Str("profile", profile).Int("fires", released).Msg("Fires of scheduled jobs a process that ended left were let go of")
+			log.Warn().Str("profile", profile).Int("fires", released).Msg("Scheduled job fires left by an exited process were released")
 		}
 	}
 	// A job another icebath writes into a profile this one runs wakes the sleep through the runner's watch

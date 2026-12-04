@@ -106,10 +106,10 @@ const (
 )
 
 // What becomes of a reply with no call and nothing to show, in alpha's order before a retry is spent: its reasoning stands as the answer
-// where the route's model answers in its reasoning; the text that streamed of it stands; the words of the reply before, whose calls all kept
-// the agent's own bookkeeping, stand; right after tool results the model is told once to go on with them; a reply of reasoning alone goes
-// back to the model twice to go on to its answer; then it is asked again, three times, once alone where one attempt cost Retry cost limit
-// or more, at once no more where the same request gave the same nothing twice; then a fallback model takes over; then the reply ends
+// where the route's model answers in its reasoning. The text that streamed of it stands. The words of the reply before, whose calls all
+// kept the agent's own bookkeeping, stand. Right after tool results the model is told once to go on with them. A reply of reasoning alone
+// goes back to the model twice to go on to its answer. Then it is asked again, three times, once alone where one attempt cost Retry cost
+// limit or more, at once no more where the same request gave the same nothing twice. Then a fallback model takes over. Then the reply ends
 // saying so. A reply with something in it ends the streak
 func (a *Agent) blank(ctx context.Context, store sessions.Store, r *run, settings *config.Config, th *turning, b *blanking,
 	route provider.Route, response *provider.Response, reply *sessionsv1.Message, history []*sessionsv1.Message) (blankStep, error) {
@@ -121,7 +121,7 @@ func (a *Agent) blank(ctx context.Context, store sessions.Store, r *run, setting
 	reasoning := strings.TrimSpace(reply.GetReasoning())
 	if response.FinishReason == "stop" && reasoning != "" && a.answersInReasoning(route) {
 		log.Warn().Str("session", r.sessionID()).Str("model", route.Model).
-			Msgf("Reasoning-only clean stop (%d chars); returning the reasoning as the final response", len(reasoning))
+			Msgf("Reasoning-only clean stop (%d chars), returning the reasoning as the final response", len(reasoning))
 		reply.Text = reasoning
 		a.blanked(r, BlankPromoted)
 		return blankKept, nil
@@ -131,14 +131,14 @@ func (a *Agent) blank(ctx context.Context, store sessions.Store, r *run, setting
 	r.mu.Unlock()
 	if partial != "" {
 		log.Info().Str("session", r.sessionID()).Msgf("Partial stream content delivered (%d chars), used as the final response", len(partial))
-		a.tell(r, "The reply's message came back with nothing, so what streamed of it stands as the answer.")
+		a.tell(r, "The final message was empty, so the streamed text is used as the answer.")
 		reply.Text = partial
 		a.blanked(r, BlankStreamed)
 		return blankKept, nil
 	}
 	if earlier := a.bookkept(history); earlier != "" {
-		log.Info().Str("session", r.sessionID()).Msg("Empty follow-up after tool calls; the prior reply's words are the final response")
-		a.tell(r, "The model answered nothing after its tool calls, so what it wrote with them stands as the answer.")
+		log.Info().Str("session", r.sessionID()).Msg("Empty follow-up after tool calls, using the prior reply's text as the final response")
+		a.tell(r, "The model returned nothing after its tool calls, so its earlier text is used as the answer.")
 		reply.Text = earlier
 		b.streak.Reset()
 		a.blanked(r, BlankEarlier)
@@ -147,8 +147,8 @@ func (a *Agent) blank(ctx context.Context, store sessions.Store, r *run, setting
 	inline := inlineThinking.MatchString(reply.GetText())
 	if !b.nudged && !inline && afterTools(history) {
 		b.nudged = true
-		log.Info().Str("session", r.sessionID()).Msg("Empty response after tool calls; nudging the model to continue")
-		a.tell(r, "The model answered nothing after its tool calls, so it is told to go on with their results.")
+		log.Info().Str("session", r.sessionID()).Msg("Empty response after tool calls, nudging the model to continue")
+		a.tell(r, "The model returned nothing after its tool calls, so it is asked to continue with their results.")
 		reply.Text, reply.Display, reply.FinishReason = emptyKept, "hidden", sentBack
 		if err := a.append(store, r, reply); err != nil {
 			return blankKept, err
@@ -162,8 +162,8 @@ func (a *Agent) blank(ctx context.Context, store sessions.Store, r *run, setting
 	structured := reasoning != "" || len(reply.GetCarriers()) > 0 || inline
 	if structured && b.prefills < empty.Prefills {
 		b.prefills++
-		log.Info().Str("session", r.sessionID()).Msgf("Thinking-only response; prefilling to continue (%d/%d)", b.prefills, empty.Prefills)
-		a.tell(r, fmt.Sprintf("The model gave its reasoning alone, so it goes on from it to its answer, %d of %d.", b.prefills, empty.Prefills))
+		log.Info().Str("session", r.sessionID()).Msgf("Thinking-only response, prefilling to continue (%d/%d)", b.prefills, empty.Prefills)
+		a.tell(r, fmt.Sprintf("The model returned only reasoning, so it is asked to continue to its answer, %d of %d.", b.prefills, empty.Prefills))
 		reply.FinishReason = sentBack
 		if err := a.append(store, r, reply); err != nil {
 			return blankKept, err
@@ -174,8 +174,8 @@ func (a *Agent) blank(ctx context.Context, store sessions.Store, r *run, setting
 	return a.retryBlank(ctx, store, r, settings, th, b, route, response, reply, structured)
 }
 
-// A reply with nothing in it however it was helped: asked again within the streak's budget after a wait, else handed to a fallback model,
-// else ended with what the guard has to say of the streak
+// A reply with nothing in it however it was helped: asked again within the streak's budget after a wait, otherwise handed to a fallback
+// model, else ended with what the guard has to say of the streak
 func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, settings *config.Config, th *turning, b *blanking,
 	route provider.Route, response *provider.Response, reply *sessionsv1.Message, structured bool) (blankStep, error) {
 	on := settings.GetBool(agentconfig.EmptyGuard)
@@ -196,7 +196,7 @@ func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, se
 			costly = " One try costs Retry cost limit or more, so it is asked again once alone."
 		}
 		log.Warn().Str("session", r.sessionID()).Str("model", route.Model).
-			Msgf("Empty response (no content or reasoning); retry %d/%d in %.1fs", n, budget, wait.Seconds())
+			Msgf("Empty response (no content or reasoning), retry %d/%d in %.1fs", n, budget, wait.Seconds())
 		a.tell(r, fmt.Sprintf("The model answered nothing, so it is asked again, %d of %d.%s", n, budget, costly))
 		if _, err := ladder.Wait(ctx, wait, func(left time.Duration) bool {
 			r.waiting(fmt.Sprintf("⏳ The model answered nothing. Asking again in %s, %d of %d.", strs.Span(left.Round(time.Second)), n, budget))
@@ -212,7 +212,7 @@ func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, se
 	}
 	if repeated {
 		log.Warn().Str("session", r.sessionID()).Str("model", route.Model).Str("provider", route.Provider).Str("finish", response.FinishReason).
-			Msg("Repeated empty response detected; skipping the remaining retries")
+			Msg("Repeated empty response detected, skipping the remaining retries")
 		a.tell(r, "⚠ The model keeps answering nothing to the same request, so it is not asked again, to spare paying for more of the same.")
 		a.blanked(r, BlankRepeated)
 	}
@@ -240,7 +240,7 @@ func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, se
 		log.Warn().Str("session", r.sessionID()).Msgf("Empty response after %d retries and the fallback models", b.streak.Retries())
 		a.tell(r, "The model answered nothing after every try and every fallback model.")
 	default:
-		log.Warn().Str("session", r.sessionID()).Msgf("Empty response after %d retries; no fallback models", b.streak.Retries())
+		log.Warn().Str("session", r.sessionID()).Msgf("Empty response after %d retries, no fallback models", b.streak.Retries())
 		a.tell(r, "The model answered nothing after every try, and no fallback model is set to take over.")
 	}
 	a.blanked(r, BlankExhausted)
@@ -251,13 +251,13 @@ func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, se
 
 // Told the model whose reply said it called a tool but carried no call, alpha's words, and how often in one reply at most
 const (
-	droppedNudge = "Your previous turn indicated a tool call but none was included. Do not narrate a plan or restate intent — issue the " +
+	droppedNudge = "Your previous turn indicated a tool call but none was included. Do not narrate a plan or restate intent. Issue the " +
 		"actual tool call now to continue the task."
 	droppedRetries = 3
 )
 
 // A reply whose model said it called a tool but that carries no call is kept as interim and the model asked for the call, three times
-// at most in one reply; true then
+// at most in one reply. true then
 func (a *Agent) dropped(store sessions.Store, r *run, route provider.Route, response *provider.Response, reply *sessionsv1.Message,
 	count *int) (bool, error) {
 	if response.FinishReason != "tool_calls" || len(reply.GetToolCalls()) > 0 || *count >= droppedRetries {
@@ -265,8 +265,8 @@ func (a *Agent) dropped(store sessions.Store, r *run, route provider.Route, resp
 	}
 	*count++
 	log.Warn().Str("session", r.sessionID()).Str("model", route.Model).
-		Msgf("finish_reason=tool_calls with no tool calls; asking for the call (retry %d/%d)", *count, droppedRetries)
-	a.tell(r, fmt.Sprintf("The model said it called a tool but sent no call, so it is asked for it, %d of %d.", *count, droppedRetries))
+		Msgf("finish_reason=tool_calls with no tool calls, asking for the call (retry %d/%d)", *count, droppedRetries)
+	a.tell(r, fmt.Sprintf("The model announced a tool call without sending one. Asking again, %d of %d.", *count, droppedRetries))
 	reply.FinishReason = sentBack
 	if reply.GetText() == "" && reply.GetReasoning() == "" {
 		reply.Text, reply.Display = emptyKept, "hidden"
@@ -278,7 +278,7 @@ func (a *Agent) dropped(store sessions.Store, r *run, route provider.Route, resp
 }
 
 // Words the reply before the one that came back with nothing wrote beside its calls, where every call of it kept the agent's own bookkeeping,
-// such as its notes or its task list; empty for none
+// such as its notes or its task list. Empty for none
 func (a *Agent) bookkept(history []*sessionsv1.Message) string {
 	for i := len(history) - 1; i >= 0; i-- {
 		m := history[i]
@@ -311,7 +311,7 @@ func afterTools(history []*sessionsv1.Message) bool {
 }
 
 // Whether the route's model may give its answer as its reasoning alone on a clean stop: chat completions, not through OpenRouter, the
-// provider saying so of the model, else a model of the kind that does so on a server of this computer
+// provider saying so of the model, otherwise a model of the kind that does so on a server of this computer
 func (a *Agent) answersInReasoning(route provider.Route) bool {
 	if route.Mode != provider.ModeChatCompletions || route.Spec == "openrouter" || provider.Hostname(route.BaseURL) == "openrouter.ai" {
 		return false

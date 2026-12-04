@@ -28,7 +28,7 @@ type serviceRow struct {
 	advanced            bool
 }
 
-// Extension that brings the service, by the section of its settings, which is the extension's own or one under it; empty for a service no
+// Extension that brings the service, by the section of its settings, which is the extension's own or one under it. Empty for a service no
 // extension brings
 func extensionOf(s *generatev1.Service) string {
 	name, under := strings.CutPrefix(s.GetSection(), extensionsconfig.Section(""))
@@ -52,7 +52,7 @@ func (p *page) servicePage(name string) tea.Cmd {
 	// A view opened over the page, whose change the service is read again for once it closes
 	opened := false
 	view = cards.NewList(p.kit.Env, cards.ListSpec{
-		// Back on top once a view over it closed, it reads the services again, which what changed there may have changed; the options are
+		// Back on top once a view over it closed, it reads the services again, which what changed there may have changed. The options are
 		// kept as they were changed, so they are not read again
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !opened || p.hub.Top() != view {
@@ -174,7 +174,7 @@ func (p *page) serviceState(name string) []string {
 		return []string{render.Good("In use. It makes "+noun+" for the agent now.", t)}
 	case s.GetState() == generatev1.State_STATE_NEEDS_SETUP:
 		return []string{render.Warm("Needs values its extension asks for before it can make "+noun+".", t)}
-	// Chosen and ready, yet not making them: the person turned the making of them off, which only videos can be
+	// Chosen and ready, yet not making them: the user turned the making of them off, which only videos can be
 	case s.GetChosen() && ready(s) && p.kind.id == Videos:
 		return []string{"Chosen. It makes " + noun + " once Videos is on."}
 	case s.GetChosen() && ready(s):
@@ -216,7 +216,7 @@ func (p *page) serviceRows(name string) ([]serviceRow, []string) {
 }
 
 // Options of a service: its model, its API key, then the other settings of its own section alone, and the cells of the row of the advanced
-// ones with what it opens; the advanced ones in place, no row, while they are few
+// ones with what it opens. The advanced ones in place, no row, while they are few
 func (p *page) serviceOptions(name string) (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	s := p.find(name)
 	if s == nil {
@@ -286,11 +286,11 @@ func (p *page) serviceDetail(name string, r serviceRow, cut bool) []string {
 		}
 		return []string{"The " + s.GetProviderTitle() + " provider, whose account " + s.GetTitle() + " uses."}
 	case r.setup:
-		return []string{"The page of the extension that brings " + s.GetTitle() + ", where you give it the values it asks for."}
+		return []string{"The extension page for " + s.GetTitle() + ", with the values it needs."}
 	case r.setting != nil:
 		return p.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings of " + s.GetTitle() + " that few people change."}
+	return []string{"Advanced " + s.GetTitle() + " settings."}
 }
 
 // Uses the service. One that lacks its API key asks for it first, in a job of one step that keeps the key and the choice only once the key

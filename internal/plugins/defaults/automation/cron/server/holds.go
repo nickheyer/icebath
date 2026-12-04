@@ -56,5 +56,5 @@ func (s *service) Lift(ctx context.Context, request *cronv1.LiftRequest) (*cronv
 
 // What lifting a hold did, in a sentence
 func liftSaid(h *outages.Hold) string {
-	return "Lifted the hold on " + h.Provider + ". Its jobs run again at the next look, each missed run as its catch-up says."
+	return "Lifted the delay on " + h.Provider + ". Its jobs run again at the next check, and each missed run follows its catch-up setting."
 }

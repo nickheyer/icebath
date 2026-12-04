@@ -125,7 +125,7 @@ func newDaemon(d *Driver, cfg *config.Config, mode, manifest string) (*daemon, e
 	dm := &daemon{driver: d, config: cfg, mode: mode, manifest: manifest, args: []string{"mcp"}, tail: &tail{label: "embedded cua-driver: "}}
 	dm.applies = manifest != "" && (mode == cuconfig.Bounded || modeIndependent(manifest))
 	if manifest != "" && !dm.applies {
-		log.Warn().Msgf("The capability file is of version 1 or 2, which cua-driver only follows with bounded access, so it does not "+
+		log.Warn().Msgf("The capability file uses version 1 or 2, which cua-driver only follows with bounded access, so it does not "+
 			"bound this %s session. Move it to version 3 to keep a ceiling on runs with approvals bypassed.", mode)
 	}
 	if token := strs.Random(6); windows {
@@ -224,7 +224,7 @@ func (dm *daemon) start(ctx context.Context) error {
 	return dm.failure("The embedded cua-driver was not ready within 15 seconds.", "It printed nothing.")
 }
 
-// Why the daemon did not start, with the last lines it printed, else the fallback
+// Why the daemon did not start, with the last lines it printed, otherwise the fallback
 func (dm *daemon) failure(what, fallback string) error {
 	said := fallback
 	if lines := dm.tail.last(20); len(lines) > 0 {

@@ -14,7 +14,7 @@ import (
 const MostWait = 10 * time.Minute
 
 // The delivery of a message the author writes to the bot: under a new id, sent to the bot of this icebath, or to the bot of the peer, which
-// words it on its side; a message of a bot of this icebath or of a peer put under its name and handle, one of a person of another icebath
+// words it on its side. A message of a bot of this icebath or of a peer put under its name and handle, one of a person of another icebath
 // under where it came from, and one of a person of this icebath as it is written, as though typed in the Bot Session
 func Compose(from mail.Author, to roster.Bot, message string) mail.Mail {
 	m := mail.Mail{ID: mail.NewID(), Author: from, Category: mail.Message, Message: message, Text: message}
@@ -34,7 +34,7 @@ func Compose(from mail.Author, to roster.Bot, message string) mail.Mail {
 	return m
 }
 
-// Handle of a bot, or of the profile a person wrote on, of another icebath as the bot a message of it goes to reads it: the peer and the
+// Handle of a bot, or of the profile a user wrote on, of another icebath as the bot a message of it goes to reads it: the peer and the
 // handle there, or the handle on an icebath the profile does not know, which can't be messaged back
 func Sender(from mail.Author) string {
 	if from.Origin != "" {
@@ -60,7 +60,7 @@ func (r *Relay) Send(ctx context.Context, m mail.Mail) (mail.Delivery, bool, err
 }
 
 // Stops the delivery, saying why: one that waits and was never given to its bot is cancelled at once, with what goes back to the bot that
-// sent it; any other is stopped by the icebath that follows it, its run here or in another icebath stopped at once
+// sent it. Any other is stopped by the icebath that follows it, its run here or in another icebath stopped at once
 func (r *Relay) Cancel(ctx context.Context, id, why string) (mail.Delivery, error) {
 	found, err := r.store.Delivery(ctx, id)
 	if err != nil || mail.Ended(found.Status) {
@@ -100,7 +100,7 @@ func (r *Relay) Resend(ctx context.Context, id string) (mail.Delivery, error) {
 	case found.Category == mail.Answer || found.Category == mail.Note:
 		return mail.Delivery{}, errors.New("An answer goes back once, so it is not sent again.")
 	case found.Author.Kind == mail.FromPeer:
-		return mail.Delivery{}, errors.New("A message of a bot of another icebath is sent again by that icebath alone.")
+		return mail.Delivery{}, errors.New("A message from a bot on another icebath can only be resent by that icebath.")
 	}
 	again := found.Mail
 	again.ID, again.Wait = mail.NewID(), 0
@@ -108,7 +108,7 @@ func (r *Relay) Resend(ctx context.Context, id string) (mail.Delivery, error) {
 	return d, err
 }
 
-// The delivery once it ended or the wait passed, whichever came first, as it stands then; ten minutes at most
+// The delivery once it ended or the wait passed, whichever came first, as it stands then. Ten minutes at most
 func (r *Relay) Wait(ctx context.Context, id string, wait time.Duration) (mail.Delivery, error) {
 	deadline := time.Now().Add(min(max(wait, 0), MostWait))
 	for {

@@ -44,7 +44,7 @@ type egress struct {
 	enforce bool
 }
 
-// What the proxy puts into the profile's containers; nothing when it is off or, not enforced, not ready
+// What the proxy puts into the profile's containers. Nothing when it is off or, not enforced, not ready
 func egressOf(proxy terminal.Proxy) (egress, error) {
 	if !proxy.Enabled {
 		return egress{enforce: true}, nil

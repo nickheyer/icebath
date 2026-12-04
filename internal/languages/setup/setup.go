@@ -21,16 +21,16 @@ func Register(host *setup.Setup, lh *languages.Languages) {
 
 func (s steps) Steps(*config.Config) []setup.Step {
 	return []setup.Step{{Step: firstrun.Step{ID: "language", Title: "Language", Order: 10, First: true, Setting: languagesconfig.Use,
-		About: "The language of every screen, message and answer of icebath, and the one the agent writes to you in."}, Look: s.look}}
+		About: "The language for icebath's screens and messages, and for the agent's replies."}, Look: s.look}}
 }
 
-// Whether the profile chose a language; one that did not is spoken to in this computer's
+// Whether the profile chose a language. One that did not is spoken to in this computer's
 func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	if id := s.languages.Chosen(cfg); id != "" {
 		spoken := s.languages.Language(cfg, id)
 		return firstrun.Found{Done: true, Said: "icebath speaks " + spoken.EnglishName() + "."}
 	}
 	spoken := s.languages.For(cfg)
-	return firstrun.Found{Said: "icebath speaks " + spoken.EnglishName() + ", as this computer does, until you choose one.",
+	return firstrun.Found{Said: "icebath speaks " + spoken.EnglishName() + ", following this computer, until you choose a language.",
 		Offers: []string{spoken.Endonym()}}
 }

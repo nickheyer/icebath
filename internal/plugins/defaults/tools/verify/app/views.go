@@ -22,7 +22,7 @@ var (
 )
 
 // How the window shows the tool that verifies a project: the folder and the steps asked for beside its title, the recipe as a table of its
-// steps for a call that only reads it, else how each step went with the last lines of each that failed
+// steps for a call that only reads it, otherwise how each step went with the last lines of each that failed
 type results struct{}
 
 func (results) Views() []toolsapp.View {
@@ -96,7 +96,7 @@ type verified struct {
 	} `json:"result"`
 }
 
-// The recipe read, or how each step of the run went, under what the recipe is of; a run the approvals stopped as what the person was told
+// The recipe read, or how each step of the run went, under what the recipe is of. A run the approvals stopped as what the user was told
 // of it, any other failure as its sentence
 func verifyResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	if call.Failed {

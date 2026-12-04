@@ -29,9 +29,9 @@ func Register(host *migrate.Migrate, providers *provider.Registry, creds *creden
 	host.Register(migrate.Landers{{Kind: migrate.Provider{}.Kind(), Plan: l.plan, Land: l.land, Undo: l.undo}})
 }
 
-// Tells which kind a provider of the setup is: the one whose hosts its address is on, else for one with no address the kind of its name,
-// else the one that reads its key from the variable it names, else the one of its name; for an address no kind is on, the kind of an
-// endpoint of one's own. Why for none
+// Tells which kind a provider of the setup is: the one whose hosts its address is on, otherwise for one with no address the kind of its
+// name, otherwise the one that reads its key from the variable it names, otherwise the one of its name. For an address no kind is on, the
+// kind of an endpoint of one's own. Why for none
 func (l landers) kind(v migrate.Provider) (provider.Spec, string) {
 	host := provider.Hostname(v.Address)
 	specs := slices.DeleteFunc(l.providers.Specs(), func(s provider.Spec) bool { return s.Hidden })
@@ -59,14 +59,14 @@ func (l landers) kind(v migrate.Provider) (provider.Spec, string) {
 		return spec, ""
 	}
 	if host == "" {
-		return provider.Spec{}, "icebath can't tell which provider it is: it names no address and no kind icebath knows."
+		return provider.Spec{}, "icebath can't identify the provider: it has neither an address nor a known kind."
 	}
 	for _, spec := range specs {
 		if spec.BaseURL == "" && spec.ProcessCommand == "" && spec.Mode != provider.ModeACP {
 			return spec, ""
 		}
 	}
-	return provider.Spec{}, "No kind of provider of this build takes an address of its own."
+	return provider.Spec{}, "This build has no provider kind with a custom address."
 }
 
 // The provider of the profile it is: one of its kind at the same address, the first of a kind with an address of its own being none
@@ -82,7 +82,7 @@ func (l landers) held(cfg *config.Config, spec provider.Spec, v migrate.Provider
 	return provider.Instance{}, false
 }
 
-// Variable the key of the provider is kept in: the one its kind reads, else the one the source named, else one made of its name
+// Variable the key of the provider is kept in: the one its kind reads, otherwise the one the source named, otherwise one made of its name
 func keyVariable(spec provider.Spec, v migrate.Provider, id string) string {
 	if names := spec.KeyEnvNames(); len(names) > 0 && !spec.Own() {
 		return names[0]
@@ -178,7 +178,7 @@ func mode(api string) provider.APIMode {
 	return ""
 }
 
-// Takes back what landing did before it failed: the provider it added, else the account it added
+// Takes back what landing did before it failed: the provider it added, otherwise the account it added
 func (l landers) rollback(ctx context.Context, cfg *config.Config, landed migrate.Landed) {
 	if landed.Did == migrate.Added {
 		l.providers.Remove(ctx, cfg, landed.Name)
@@ -268,7 +268,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	switch {
 	case held && len(landed.Parts) == 0:
 		// Another thing of the same import added it a moment ago, or it was there with nothing to sign in with
-		landed.Said = instance.Label() + " is there already, and nothing of it changed."
+		landed.Said = instance.Label() + " already exists and was not changed."
 	case landed.Did == migrate.Added:
 		landed.Said = fmt.Sprintf("Added the provider %s, signing in with %s.", instance.Label(), signs(v))
 	default:
@@ -280,14 +280,14 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 // Removes a provider the import added, or the account and the key it added to one, unless it changed since
 func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	if landed.Did != migrate.Added && len(landed.Parts) == 0 {
-		return "The import changed nothing of the provider " + landed.Name + ".", nil
+		return "The import did not change the provider " + landed.Name + ".", nil
 	}
 	instance, ok := l.providers.Instance(cfg, landed.Name)
 	if !ok {
 		return "The provider " + landed.Name + " was gone already.", nil
 	}
 	if migrate.Digest(instance.Accounts) != landed.Digest {
-		return "The accounts of " + instance.Label() + " changed since, so it stays as it is.", nil
+		return "The " + instance.Label() + " accounts changed after the import, so it was left alone.", nil
 	}
 	if landed.Did == migrate.Added {
 		if _, err := l.providers.Remove(ctx, cfg, landed.Name); err != nil {

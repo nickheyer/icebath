@@ -28,7 +28,7 @@ type Place struct {
 	State string
 	// This computer lacks what the place needs, such as its program, so nothing on its page makes it run
 	Missing bool
-	// What keeps it from running, a sentence; empty while it is ready
+	// What keeps it from running, a sentence. Empty while it is ready
 	Why    string
 	Checks []Check
 }
@@ -47,8 +47,8 @@ func (t *Terminal) Places(cfg *config.Config, dir string) []Place {
 }
 
 // How the place stands for the profile: Can't run while this computer lacks what it needs, Needs setup while a setting or a check keeps it
-// from running, else Ready; why, and what was checked, such as the project the folder a window works in links, empty for none. Recent
-// lets a slow probe take an answer a few seconds old, as the page's own reads do; a person's own act asks for real
+// from running, otherwise Ready; why, and what was checked, such as the project the folder a window works in links, empty for none. Recent
+// lets a slow probe take an answer a few seconds old, as the page's own reads do. A user's own act asks for real
 func (t *Terminal) Place(cfg *config.Config, backend Backend, dir string, recent bool) Place {
 	place := Place{Backend: backend, Selected: backend.Name == t.Chosen(cfg), State: Ready}
 	// A setting that holds a value it can't take keeps the place from being ready, and its refusal says why
@@ -91,7 +91,7 @@ func (t *Terminal) Place(cfg *config.Config, backend Backend, dir string, recent
 	return place
 }
 
-// Name of the place the profile's commands run on: what an environment variable names over the settings, else the settings
+// Name of the place the profile's commands run on: what an environment variable names over the settings, otherwise the settings
 func (t *Terminal) Chosen(cfg *config.Config) string {
 	return strings.ToLower(strings.TrimSpace(cfg.GetString(terminalconfig.Backend)))
 }
@@ -108,7 +108,7 @@ func (t *Terminal) Holder(cfg *config.Config) string {
 	return ""
 }
 
-// Runs the profile's commands on the place of the name from the next one on, answering what changed; held when an environment variable
+// Runs the profile's commands on the place of the name from the next one on, answering what changed. Held when an environment variable
 // names another place, which the commands still run on
 func (t *Terminal) Use(cfg *config.Config, name, dir string) (string, bool, error) {
 	backend, ok := t.Named(cfg, name)
@@ -131,7 +131,7 @@ func (t *Terminal) Use(cfg *config.Config, name, dir string) (string, bool, erro
 	return backend.Title + " now runs the agent's commands.", false, nil
 }
 
-// Readies the backend of the name for the profile ahead of its first command, saying how it goes line by line; dir is the folder the
+// Readies the backend of the name for the profile ahead of its first command, saying how it goes line by line. Dir is the folder the
 // window or command that asked works in
 func (t *Terminal) Prepare(ctx context.Context, cfg *config.Config, name, dir string, say func(line string)) error {
 	backend, ok := t.Named(cfg, name)

@@ -16,7 +16,7 @@ const chatLength = 3800
 // The answer as a session or a chat app shows it: at most chatLength characters, its start and its end kept and the cut said between them
 func clipped(text string) string {
 	return strs.Middle(text, chatLength*3/4, chatLength/4, func(omitted, _ int) string {
-		return fmt.Sprintf("\n… (%d characters left out here; the Rooms screen of the terminal app shows the whole answer)\n", omitted)
+		return fmt.Sprintf("\n... (%d characters omitted. The Rooms screen in the terminal app shows the full answer)\n", omitted)
 	})
 }
 
@@ -30,12 +30,12 @@ func clause(text string) string {
 	return strings.TrimSuffix(strs.Line(text), ".")
 }
 
-// What a person reads for the member: its name, else its handle
+// What a user reads for the member: its name, otherwise its handle
 func named(member room.Member) string {
 	return cmp.Or(member.Name, member.Handle, member.ID)
 }
 
-// What a person reads for the member of the id, the id itself for one the room does not seat
+// What a user reads for the member of the id, the id itself for one the room does not seat
 func memberOf(found room.Room, id string) string {
 	if member, ok := found.Member(id); ok {
 		return named(member)
@@ -51,7 +51,7 @@ func handleOf(found room.Room, id string) string {
 	return id
 }
 
-// What the approval is about, to go inside a sentence: what would run, else the heading of the prompt; empty for neither
+// What the approval is about, to go inside a sentence: what would run, otherwise the heading of the prompt. Empty for neither
 func asked(ask room.Ask) string {
 	return cmp.Or(clause(ask.Command), clause(ask.Title))
 }
@@ -65,7 +65,7 @@ func stops(n int, with string) string {
 }
 
 // How the work of a room stands, in the words of the Rooms screen: disbanded, hosted elsewhere, stalled, working, blocked, and how many
-// things wait on the person; empty when nothing goes on
+// things wait on the user. Empty when nothing goes on
 func glance(state State) string {
 	var parts []string
 	if !state.Room.Live() {
@@ -110,9 +110,9 @@ func roster(states []State, more, all bool) string {
 		lines = append(lines, line)
 	}
 	if more {
-		lines = append(lines, "There are more rooms than one answer lists. The Rooms screen of the terminal app lists every one.")
+		lines = append(lines, "Not all rooms fit in one answer. The Rooms screen in the terminal app lists all rooms.")
 	}
-	return strings.Join(append(lines, "/rooms show <room> tells how a room stands."), "\n")
+	return strings.Join(append(lines, "/rooms show <room> shows a room's status."), "\n")
 }
 
 // What /rooms new answers: the room made, or the one that was there already, its id, who it seats, and how to write to it
@@ -130,7 +130,7 @@ func welcomed(made room.Room, fresh bool) string {
 }
 
 // What /rooms show answers: the room's name and id, its members, when it was made and changed, then each reply going on and each thing
-// that waits on the person with the words that answer it, the stall of its preparation, and the discussion that paused
+// that waits on the user with the words that answer it, the stall of its preparation, and the discussion that paused
 func described(state State) string {
 	found := state.Room
 	lines := []string{found.Name + "  " + found.ID, "Members:"}
@@ -158,18 +158,18 @@ func described(state State) string {
 		if !copied.Synced.IsZero() {
 			synced = "It last synced " + when(copied.Synced) + "."
 		}
-		lines = append(lines, fmt.Sprintf("A copy of a room of %s, shared through the profile %s. %s", copied.Label, copied.Profile, synced))
+		lines = append(lines, fmt.Sprintf("A copy from %s, shared through the profile %s. %s", copied.Label, copied.Profile, synced))
 		if state.Queued > 0 {
 			lines = append(lines, fmt.Sprintf("%s queued for %s, made there at the next sync.", strs.Agreeing(state.Queued, "change", "is",
 				"are"), copied.Label))
 		}
 	}
 	for _, share := range state.Shares {
-		line := fmt.Sprintf("Shared with %s of the profile %s, which keeps %s.", share.Peer, share.Profile, strs.Count(int(share.Pushed),
+		line := fmt.Sprintf("Shared with %s through the profile %s, which has %s.", share.Peer, share.Profile, strs.Count(int(share.Pushed),
 			"event"))
 		switch {
 		case share.Removing:
-			line = fmt.Sprintf("Being unshared from %s of the profile %s, which drops its copy at the next sync.", share.Peer, share.Profile)
+			line = fmt.Sprintf("Being unshared from %s through the profile %s, which drops its copy at the next sync.", share.Peer, share.Profile)
 		case share.Error != "":
 			line += " Its last sync failed: " + clause(share.Error) + "."
 		}
@@ -196,12 +196,12 @@ func described(state State) string {
 		lines = append(lines, "• "+paused(found, state.Pause))
 	}
 	if len(lines) == before {
-		lines = append(lines, "Nothing is going on.")
+		lines = append(lines, "Nothing is running.")
 	}
 	return strings.Join(lines, "\n")
 }
 
-// How a reply not over stands, in the words of the Rooms screen, with the words that answer a reply that waits on the person
+// How a reply not over stands, in the words of the Rooms screen, with the words that answer a reply that waits on the user
 func progress(found room.Room, task room.Task) string {
 	who, handle := memberOf(found, task.Work.Member), handleOf(found, task.Work.Member)
 	switch task.Status {
@@ -212,13 +212,13 @@ func progress(found room.Room, task room.Task) string {
 	case room.Stopping:
 		return who + " is being stopped."
 	case room.Indeterminate:
-		return fmt.Sprintf("It is not known whether %s answered. /rooms discard %s %s lets the reply go.", who, found.ID, handle)
+		return fmt.Sprintf("It is unknown whether %s answered. /rooms discard %s %s discards the reply.", who, found.ID, handle)
 	case room.Deferred:
 		why := ""
 		if task.Result != nil && task.Result.Reason != "" {
 			why = " (" + clause(task.Result.Reason) + ")"
 		}
-		return fmt.Sprintf("%s will answer later%s. /rooms retry %s %s tries again, /rooms discard %s %s lets it go.", who, why, found.ID,
+		return fmt.Sprintf("%s will answer later%s. /rooms retry %s %s tries again, /rooms discard %s %s discards it.", who, why, found.ID,
 			handle, found.ID, handle)
 	}
 	return fmt.Sprintf("The reply of %s is %s.", who, task.Status)
@@ -247,16 +247,16 @@ func awaited(found room.Room, ask room.Ask) string {
 func paused(found room.Room, pause room.Pause) string {
 	left := room.MaxContinues - pause.Grants
 	if left <= 0 {
-		return "The discussion paused, and it went on as many times as a discussion may."
+		return "The discussion paused and has reached its continue limit."
 	}
-	return fmt.Sprintf("The discussion paused. Continue lets it go on, and %s left of %d: /rooms continue %s.",
+	return fmt.Sprintf("The discussion paused. Continue resumes it, and %s left out of %d: /rooms continue %s.",
 		strs.Agreeing(left, "time", "is", "are"), room.MaxContinues, found.ID)
 }
 
 // What /rooms log answers: the events read, oldest first, each on a line of its own with its seq and time
 func chronicle(found room.Room, page room.Page) string {
 	if len(page.Events) == 0 {
-		return "The log of " + found.Name + " holds no events."
+		return "The log for " + found.Name + " has no events."
 	}
 	last := page.Events[len(page.Events)-1].Seq
 	lines := []string{fmt.Sprintf("%s, events %d to %d of %d:", found.Name, page.Events[0].Seq, last, page.Latest)}
@@ -297,7 +297,7 @@ func spoken(found room.Room, text string, files []room.File, to []string) string
 	return said + " [" + carried + "]"
 }
 
-// One event of the log of the room as a line tells it, in the words of the Rooms screen; false for a discussion that came to rest with
+// One event of the log of the room as a line tells it, in the words of the Rooms screen. false for a discussion that came to rest with
 // every member having had its say, which is shown as nothing
 func happened(found room.Room, event room.Event) (string, bool) {
 	switch said := event.Payload.(type) {
@@ -337,9 +337,9 @@ func happened(found room.Room, event room.Event) (string, bool) {
 		if said.Status != room.ActivityBounded {
 			return "", false
 		}
-		return "The discussion paused. Continue lets it go on.", true
+		return "The discussion paused. Use Continue to resume it.", true
 	case room.Continuation:
-		return fmt.Sprintf("The discussion was let go on, the %s time of %d.", strs.Place(said.Grant), room.MaxContinues), true
+		return fmt.Sprintf("The discussion was continued for the %s time out of %d.", strs.Place(said.Grant), room.MaxContinues), true
 	case room.Outage:
 		return "The members could not be given their replies: " + clause(said.Error) + ".", true
 	case room.Claim:
@@ -350,7 +350,7 @@ func happened(found room.Room, event room.Event) (string, bool) {
 			}
 			return text + ".", true
 		}
-		return fmt.Sprintf("%s hosts the room from here on, at epoch %d, taken over from %s.", said.Authority, said.Epoch, said.Previous), true
+		return fmt.Sprintf("%s hosts the room from this point, at epoch %d, taken over from %s.", said.Authority, said.Epoch, said.Previous), true
 	case room.Loss:
 		return fmt.Sprintf("%s took the room over from %s, which hosts it no more.", said.Authority, said.Previous), true
 	}

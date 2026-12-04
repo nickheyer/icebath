@@ -53,7 +53,7 @@ type Map struct {
 	parked map[string][]string
 	// Count of the changes to the actions and their keys, which legends painted from the map are kept by
 	version uint64
-	// Legend of each action as last spelled, kept until an action or a key changes; read from any goroutine through lang
+	// Legend of each action as last spelled, kept until an action or a key changes. Read from any goroutine through lang
 	shown struct {
 		sync.Mutex
 		display map[string]string
@@ -194,7 +194,7 @@ func (m *Map) First(id string) string {
 	return ""
 }
 
-// First chord of the action the terminal can send, formatted for a legend, empty when there is none; spelled once until the keys change.
+// First chord of the action the terminal can send, formatted for a legend, empty when there is none. Spelled once until the keys change.
 // Spelled under the lock the chords are put in place under, so a legend asked for from another goroutine reads them whole and is never
 // kept from before a change
 func (m *Map) Display(id string) string {
@@ -268,7 +268,7 @@ func (m *Map) Sendable(id string) []string {
 }
 
 // Changes the keys the action starts with, keeping the keys a person bound in its place and taking the new ones only while it holds the old
-// default; a chord another action of the same context holds is left out
+// default. A chord another action of the same context holds is left out
 func (m *Map) SetDefault(id string, chords []string) error {
 	a, ok := m.Action(id)
 	if !ok {
@@ -545,7 +545,7 @@ func parse(s string) (parts, error) {
 	}
 	if key == "" {
 		if len(fields) == 0 {
-			return parts{}, fmt.Errorf("keys: %q names no key", raw)
+			return parts{}, fmt.Errorf("keys: %q is not a key", raw)
 		}
 		key = fields[len(fields)-1]
 		fields = fields[:len(fields)-1]
@@ -563,7 +563,7 @@ func parse(s string) (parts, error) {
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
-		return parts{}, fmt.Errorf("keys: %q names no key", raw)
+		return parts{}, fmt.Errorf("keys: %q is not a key", raw)
 	}
 	if a, ok := keyAliases[strings.ToLower(key)]; ok {
 		key = a

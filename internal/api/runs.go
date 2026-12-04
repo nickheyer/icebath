@@ -261,7 +261,7 @@ func (a *API) track(cfg *config.Config, t *turn, model, session string, recorded
 	return run
 }
 
-// The run of the profile a request names: one this icebath follows, else one the profile's records keep of a run that ended
+// The run of the profile a request names: one this icebath follows, otherwise one the profile's records keep of a run that ended
 func (a *API) run(cfg *config.Config, id string) (*tracked, error) {
 	a.mu.Lock()
 	run := a.live[id]
@@ -270,7 +270,7 @@ func (a *API) run(cfg *config.Config, id string) (*tracked, error) {
 		return run, nil
 	}
 	// A run another icebath of this computer answers goes on there. One whose icebath ended before the run did is never taken up again,
-	// as TakeUp answers, so it is told as cut off at the asking and is then found among the runs that ended; one the keeper of the runs
+	// as TakeUp answers, so it is told as cut off at the asking and is then found among the runs that ended. One the keeper of the runs
 	// came to first goes on until the keeper told it
 	for _, record := range a.runner.Live(cfg.Profile()) {
 		if "run_"+record.ID != id || record.Source != Source {
@@ -319,7 +319,7 @@ type runRequest struct {
 	History      json.RawMessage `json:"conversation_history"`
 }
 
-// Whether an idempotency key is one a run takes: up to 255 characters a person can see, none of them a space
+// Whether an idempotency key is one a run takes: up to 255 characters a user can see, none of them a space
 func validKey(key string) bool {
 	if len(key) > 255 {
 		return false
@@ -345,7 +345,7 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if !validKey(key) {
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_idempotency_key",
-			Message: "The Idempotency-Key is no key a run takes. Send 1 to 255 letters, digits or marks with no space among them."}
+			Message: "The Idempotency-Key is invalid. Send 1 to 255 letters, digits or symbols without spaces."}
 	}
 	if input := bytes.TrimSpace(body.Input); len(input) == 0 || bytes.Equal(input, []byte("null")) {
 		return invalid("The request has no input. Send what the agent answers as input.")
@@ -388,7 +388,7 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 		if done {
 			if before.Fingerprint != fingerprint {
 				return &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "idempotency_key_conflict",
-					Message: "The Idempotency-Key started another run with another request. Send this request under a key of its own."}
+					Message: "The Idempotency-Key was already used for a different request. Use a new key for this request."}
 			}
 			var started struct {
 				Run string `json:"run_id"`
@@ -435,7 +435,7 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	case previous != "":
 		before, ok := a.kept(cfg).Responses[previous]
 		if !ok || before.Session == "" {
-			return missing("response_not_found", "There is no response %s to go on from.", previous)
+			return missing("response_not_found", "The previous response %s was not found.", previous)
 		}
 		found, err := a.resolve(ctx, cfg, store, before.Session)
 		if err != nil {
@@ -587,7 +587,7 @@ func (a *API) going(cfg *config.Config, id string) (*tracked, error) {
 		return nil, inactive(id)
 	case run.turn == nil:
 		return nil, &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "run_elsewhere",
-			Message: "The run " + id + " goes on in another icebath of this computer. Ask the server of that icebath."}
+			Message: "The run " + id + " is running in another icebath on this computer. Ask that icebath's server."}
 	}
 	return run, nil
 }
@@ -603,7 +603,7 @@ func (a *API) agent() (Agent, error) {
 	agent, ok := capability[Agent](&a.Registry)
 	if !ok {
 		return nil, &failure{Status: http.StatusServiceUnavailable, Kind: serverError, Code: "agent_unavailable",
-			Message: "Nothing answers the prompts of runs in this icebath, so the answer was not given."}
+			Message: "Runs cannot be answered in this icebath, so the answer was dropped."}
 	}
 	return agent, nil
 }
@@ -631,7 +631,7 @@ func (a *API) runApproval(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	wanted, named := body.Request.(string)
 	if wanted = strings.TrimSpace(wanted); body.Request != nil && (!named || wanted == "" || len([]rune(wanted)) > 256) {
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_approval_request",
-			Message: "The request_id is no id of an approval. Send the id an approval.request event gave."}
+			Message: "request_id is not an approval id. Send the id from an approval.request event."}
 	}
 	run.mu.Lock()
 	waiting, session := slices.Clone(run.approvals), run.session
@@ -734,7 +734,7 @@ func (a *API) runSteer(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	run.mu.Unlock()
 	if err := agent.Steer(r.Context(), session, text); err != nil {
 		return &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "steer_not_accepted",
-			Message: "The run " + run.id + " took no guidance. " + strs.Full(err.Error())}
+			Message: "The run " + run.id + " did not accept the guidance. " + strs.Full(err.Error())}
 	}
 	run.event("run.steered", map[string]any{"accepted": true})
 	Write(w, http.StatusOK, map[string]any{"object": "icebath.run.steer", "run_id": run.id, "accepted": true})
@@ -779,7 +779,7 @@ func (a *API) runResolve(w http.ResponseWriter, r *http.Request, cfg *config.Con
 	run.mu.Unlock()
 	if !ended {
 		return &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "run_not_unknown",
-			Message: "The run " + run.id + " still goes on, so its fate is known. Ask how it stands at /v1/runs/" + run.id + "."}
+			Message: "The run " + run.id + " is still running. Check its status at /v1/runs/" + run.id + "."}
 	}
 	told := run.told()
 	told["resolved"] = true

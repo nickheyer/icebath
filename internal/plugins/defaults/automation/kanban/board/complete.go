@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A completion: the run it closes, zero for a person; and the handoff
+// A completion: the run it closes, zero for a person. And the handoff
 type Completion struct {
 	Run             int64
 	Force           bool
@@ -218,7 +218,7 @@ func (s *Store) Complete(ctx context.Context, id string, done Completion) (Lande
 }
 
 // Checks a completion before anything of it is kept: no parent open, the cards the worker says it made its own, words of what was done
-// outside review, and a verifier's pass of the gate, each refusal recording its event; the cards that are the worker's
+// outside review, and a verifier's pass of the gate, each refusal recording its event. The cards that are the worker's
 func (s *Store) gate(ctx context.Context, task Task, cards []string, summary, result string, metadata map[string]any) ([]string, error) {
 	var verified []string
 	var refused error
@@ -252,8 +252,8 @@ func (s *Store) gate(ctx context.Context, task Task, cards []string, summary, re
 				"summary_preview": strs.Nullable(headline(summary, 200))})
 		}
 		if task.Role == RoleVerifier && metadata["gate"] != "pass" {
-			refused = &Refusal{Kind: RefusedGate, Message: `a verifier passes the gate with metadata {"gate": "pass"}; block with what is ` +
-				`missing otherwise`}
+			refused = &Refusal{Kind: RefusedGate, Message: `a verifier passes the gate with metadata {"gate": "pass"}. Otherwise block and list the ` +
+				`missing work`}
 			return t.event(task.ID, 0, EventGateRefused, map[string]any{"gate": metadata["gate"], "summary_preview": preview})
 		}
 		return nil
@@ -377,12 +377,12 @@ func (s *Store) discard(ctx context.Context, kept []Attachment) {
 	for _, attachment := range kept {
 		if _, err := s.Detach(ctx, attachment.ID); err != nil {
 			log.Debug().Str("task", attachment.Task).Int64("attachment", attachment.ID).Err(err).
-				Msg("A kept artifact of a refused hand-off was not removed")
+				Msg("A stored artifact from a refused handoff was not removed")
 		}
 	}
 }
 
-// Copy of the metadata with the secrets in its words masked, nested ones too; never nil
+// Copy of the metadata with the secrets in its words masked, nested ones too. Never nil
 func scrubbed(metadata map[string]any) map[string]any {
 	out := make(map[string]any, len(metadata))
 	for key, value := range metadata {

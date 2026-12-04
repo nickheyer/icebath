@@ -15,7 +15,7 @@ const (
 )
 
 // Search on the free plan with the query as both the objective and the one query, its results cut to the limit unless it is zero. An
-// answer that is not JSON or holds no list of results is unexpected; one that is no object, or whose results are not, fails the call
+// answer that is not JSON or holds no list of results is unexpected. One that is no object, or whose results are not, fails the call
 func (b backends) freeSearch(ctx context.Context, cfg *config.Config, query string, limit int) (*web.Results, error) {
 	text, err := web.FreeMCP(ctx, cfg, mcp, "web_search", map[string]any{"objective": query, "search_queries": []string{query}, "session_id": b.session})
 	if err != nil {
@@ -49,8 +49,8 @@ func (b backends) freeSearch(ctx context.Context, cfg *config.Config, query stri
 	return web.Found(hits), nil
 }
 
-// Pages read on the free plan: those it read, with their full content, else their content, else their excerpts, then those it could not,
-// then a failure for each URL it said nothing of. An answer that is not an object of such lists fails the call
+// Pages read on the free plan: those it read, with their full content, otherwise their content, otherwise their excerpts, then those it
+// could not, then a failure for each URL it said nothing of. An answer that is not an object of such lists fails the call
 func (b backends) freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web.Page, error) {
 	text, err := web.FreeMCP(ctx, cfg, mcp, "web_fetch", map[string]any{"urls": urls, "objective": "Full page content", "session_id": b.session})
 	data := []byte(text)

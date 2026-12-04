@@ -8,8 +8,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the summary printed as the app quits says of a session the person wrote to from the window: its id and title, the profile it runs
-// on where it is not the one icebath was started on, how long the window had it open, its messages in all, those of the person and the
+// What the summary printed as the app quits says of a session the user wrote to from the window: its id and title, the profile it runs
+// on where it is not the one icebath was started on, how long the window had it open, its messages in all, those of the user and the
 // calls of tools, what its model calls took and the tally of its tool calls
 type Visit struct {
 	ID, Title, Profile string
@@ -39,7 +39,7 @@ func Lasted(d time.Duration) string {
 }
 
 // What the edits counted did, as the line closing a reply says it: edited 3 files +120 -14, the lines where the results of the edits told
-// them; empty for none
+// them. Empty for none
 func (t *Tally) Edited() string {
 	if t == nil {
 		return ""
@@ -56,7 +56,7 @@ func (t *Tally) Edited() string {
 }
 
 // The lines of a session as the app quits, alpha's and more: how to come back to it, in the app and by the command lines icebath has, its
-// profile named where it is another; then its id, title, how long it was open here, its messages, the tokens and the cost of its model
+// profile named where it is another. Then its id, title, how long it was open here, its messages, the tokens and the cost of its model
 // calls, and the files its edits changed, each line only where there is something to say
 func (v Visit) Lines() []string {
 	flag := ""

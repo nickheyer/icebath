@@ -376,7 +376,7 @@ func named(path string) (string, bool) {
 // Sends a message, with files when the call names some, to one member of a group alone: the one found by name among the group's
 // members, or the one whose id the call gives
 func (r registrant) direct(ctx context.Context, call *tools.Call) (map[string]any, error) {
-	// The group is the one the call names, else the group of the session's chat
+	// The group is the one the call names, otherwise the group of the session's chat
 	code := text(call, "group_code")
 	if here, grouped := strings.CutPrefix(r.here(call), groupPrefix); code == "" && grouped {
 		code = here

@@ -76,7 +76,7 @@ func (q *inquiry) question() *agentv1.Question {
 	return q.set.GetQuestions()[q.active]
 }
 
-// Rows of the open question: its choices, then the one to type an answer; a secret only the one
+// Rows of the open question: its choices, then the one to type an answer. A secret only the one
 func (q *inquiry) rows() int {
 	if q.question().GetSecret() {
 		return 1
@@ -183,7 +183,7 @@ func (q *inquiry) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return q, nil
 }
 
-// Locks the choice under the cursor, or every choice ticked, or goes to the prompt to type an answer; a secret is locked as typed, none
+// Locks the choice under the cursor, or every choice ticked, or goes to the prompt to type an answer. A secret is locked as typed, none
 // skipping it
 func (q *inquiry) pick() tea.Cmd {
 	if q.question().GetSecret() {

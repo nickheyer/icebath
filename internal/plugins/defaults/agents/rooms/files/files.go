@@ -73,9 +73,9 @@ func place(cfg *config.Config, name string, task room.Task) string {
 }
 
 // What the member is handed of task.Work.Files: images as media the model sees, every other file written under the member profile's
-// folder with one line of text each ("[Shared attachment] file: <path>"); the lines to put after the prompt. An image is written too,
+// folder with one line of text each ("[Shared attachment] file: <path>"). The lines to put after the prompt. An image is written too,
 // named by a line of its own, so the member can work on it and share it on. Each file is read as the member, from the message it came
-// with, checked against the digest it was kept with; one the room no longer gives, or past the largest file the member's profile takes
+// with, checked against the digest it was kept with. One the room no longer gives, or past the largest file the member's profile takes
 // from a message (gateway.max_inbound_media_bytes, which the files of one message may take together too), is left out with a line that
 // says why. A file is named where the member's commands see it: in the sandbox they run in, where its profile has one, at the place the
 // sandbox is handed the profile's documents. What earlier tries of the task wrote is replaced, and what replies of the profile that no
@@ -91,7 +91,7 @@ func Hand(ctx context.Context, store *room.Store, shells *terminal.Terminal, cfg
 	}
 	member, ok := found.Member(task.Work.Member)
 	if !ok {
-		return nil, "", fmt.Errorf("The room %s seats no member %s any more, so its reply was handed no files.", found.Name,
+		return nil, "", fmt.Errorf("The room %s no longer seats the member %s, so its reply did not get any files.", found.Name,
 			task.Work.Member)
 	}
 	settings := cfg
@@ -119,14 +119,14 @@ func Hand(ctx context.Context, store *room.Store, shells *terminal.Terminal, cfg
 		case err != nil:
 			return nil, "", err
 		case kept != bound.File || event != bound.Event:
-			left("The room keeps another file under its id than the one the message listed.")
+			left("The room's file with this id does not match the file listed in the message.")
 			continue
 		case limit > 0 && kept.Size > limit:
-			left(fmt.Sprintf("It takes %s, over the %s the profile of the member takes of one file.", strs.Size(float64(kept.Size)),
+			left(fmt.Sprintf("It is %s, over the member profile's %s limit per file.", strs.Size(float64(kept.Size)),
 				strs.Size(float64(limit))))
 			continue
 		case limit > 0 && total+kept.Size > limit:
-			left(fmt.Sprintf("The files handed with the reply take %s at most together, as the profile of the member takes them.",
+			left(fmt.Sprintf("The reply's files are limited to %s in total by the member's profile.",
 				strs.Size(float64(limit))))
 			continue
 		}
@@ -174,7 +174,7 @@ func given(cfg *config.Config, seat, reply string) string {
 // What a reply of the profile for a room of another icebath is handed of the files the room gives, as Hand hands the files of a room of
 // this computer: images as media the model sees and named by a line, every other file written under the profile's folder with a line,
 // each named where the profile's commands see it. A file past what the profile takes from a message is left out with a line saying why.
-// What earlier tries of the reply wrote is replaced; seat and reply name the folder, which Forget removes
+// What earlier tries of the reply wrote is replaced. Seat and reply name the folder, which Forget removes
 func Give(shells *terminal.Terminal, cfg *config.Config, seat, reply string, files []Given) ([]*sessionsv1.Media, string, error) {
 	if len(files) == 0 {
 		return nil, "", nil
@@ -192,11 +192,11 @@ func Give(shells *terminal.Terminal, cfg *config.Config, seat, reply string, fil
 		size := int64(len(file.Data))
 		switch {
 		case limit > 0 && size > limit:
-			told.WriteString(fmt.Sprintf("\n[Shared attachment] %s was left out. It takes %s, over the %s this profile takes of one file.\n",
+			told.WriteString(fmt.Sprintf("\n[Shared attachment] %s was left out. It is %s, over this profile's %s limit per file.\n",
 				file.Name, strs.Size(float64(size)), strs.Size(float64(limit))))
 			continue
 		case limit > 0 && total+size > limit:
-			told.WriteString(fmt.Sprintf("\n[Shared attachment] %s was left out. The files handed with the reply take %s at most together.\n",
+			told.WriteString(fmt.Sprintf("\n[Shared attachment] %s was left out. The reply's files are limited to %s in total.\n",
 				file.Name, strs.Size(float64(limit))))
 			continue
 		}
@@ -222,7 +222,7 @@ func Give(shells *terminal.Terminal, cfg *config.Config, seat, reply string, fil
 func Forget(cfg *config.Config, seat, reply string) error {
 	dir := given(cfg, seat, reply)
 	if err := os.RemoveAll(dir); err != nil {
-		return fmt.Errorf("The files handed to a reply could not be removed from %s: %s", dir, strs.Sentence(err.Error()))
+		return fmt.Errorf("A reply's files could not be removed from %s: %s", dir, strs.Sentence(err.Error()))
 	}
 	os.Remove(filepath.Dir(dir))
 	return nil
@@ -232,14 +232,14 @@ func Forget(cfg *config.Config, seat, reply string) error {
 func Clear(cfg *config.Config, task room.Task) error {
 	names, err := profile.Names(cfg)
 	if err != nil {
-		return fmt.Errorf("The profiles can't be listed, so the files handed to a reply of a room were not removed: %s",
+		return fmt.Errorf("The profiles can't be listed, so a room reply's files were not removed: %s",
 			strs.Sentence(err.Error()))
 	}
 	var errs []error
 	for _, name := range names {
 		dir := place(cfg, name, task)
 		if err := os.RemoveAll(dir); err != nil {
-			errs = append(errs, fmt.Errorf("The files handed to a reply could not be removed from %s: %s", dir, strs.Sentence(err.Error())))
+			errs = append(errs, fmt.Errorf("A reply's files could not be removed from %s: %s", dir, strs.Sentence(err.Error())))
 			continue
 		}
 		// The folder of the room goes once no reply of it has files there
@@ -266,13 +266,13 @@ func tidy(ctx context.Context, store *room.Store, root string, current room.Task
 			continue
 		} else if err != nil {
 			log.Debug().Str("room", id).Err(err).
-				Msg("The files handed to the replies of a room were left in place, as the room could not be read")
+				Msg("A room's reply files were left in place because the room could not be read")
 			continue
 		}
 		running, err := store.Tasks(ctx, id, room.Running, room.Stopping, room.Indeterminate)
 		if err != nil {
 			log.Debug().Str("room", id).Err(err).
-				Msg("The files handed to the replies of a room were left in place, as its replies could not be read")
+				Msg("A room's reply files were left in place because its replies could not be read")
 			continue
 		}
 		live := map[string]bool{}
@@ -298,12 +298,12 @@ func tidy(ctx context.Context, store *room.Store, root string, current room.Task
 // Removes a folder of files handed to replies, what can't be removed told in the log
 func gone(dir string) {
 	if err := os.RemoveAll(dir); err != nil {
-		log.Debug().Str("path", dir).Err(err).Msg("Files handed to a reply of a room that no longer runs could not be removed")
+		log.Debug().Str("path", dir).Err(err).Msg("Reply files for a stopped room could not be removed")
 	}
 }
 
 // Writes the bytes as a file of the folder, owner only, under the name the room keeps for it as far as a file system takes it, numbered
-// where a file handed before took it; the path written. Names are told apart whatever their case, as some file systems tell none
+// where a file handed before took it. The path written. Names are told apart whatever their case, as some file systems tell none
 func write(dir, name string, data []byte, taken map[string]bool) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -346,7 +346,7 @@ func write(dir, name string, data []byte, taken map[string]bool) (string, error)
 }
 
 // The name of a file as every file system takes it: what Windows keeps out of a name and what is no part of a line of text underscores, no
-// dot or space at its end, no name Windows keeps for a device, at most the bytes a name takes with its ending kept; file when nothing is
+// dot or space at its end, no name Windows keeps for a device, at most the bytes a name takes with its ending kept. File when nothing is
 // left
 func diskName(name string) string {
 	safe := strings.Map(func(r rune) rune {
@@ -376,8 +376,8 @@ func diskName(name string) string {
 	return safe
 }
 
-// Failure to write the files handed to a reply, said so a person can act on it
+// Failure to write the files handed to a reply, said so a user can act on it
 func unwritten(dir string, err error) error {
-	return fmt.Errorf("The files handed to a reply of a room can't be written in %s: %s Check that the disk has space and that your user "+
+	return fmt.Errorf("A room reply's files can't be written in %s: %s Check that the disk has space and that your user "+
 		"may write there.", dir, strs.Sentence(err.Error()))
 }

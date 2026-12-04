@@ -35,7 +35,7 @@ const logGone = "That room was disbanded and its log is gone."
 // Lines between the log and the message box at most, the last saying how many more there are when they run past it
 const bandRows = 8
 
-// Window of one room: its log as read so far drawn above what the members do now and what waits on the person, and a message box that
+// Window of one room: its log as read so far drawn above what the members do now and what waits on the user, and a message box that
 // sends to the room with the files attached to it. It reads the room again every second while its space is shown
 type room struct {
 	d  *desk
@@ -92,7 +92,7 @@ type room struct {
 }
 
 // The log as last drawn and what it was drawn for: the width, the look, the day its times are told from, the events and the members; its
-// lines, the event each line is part of, the first line of each event, the lines that start a message of the person, and the lines of each
+// lines, the event each line is part of, the first line of each event, the lines that start a message of the user, and the lines of each
 // event as drawn at that width
 type painting struct {
 	ok          bool
@@ -153,12 +153,12 @@ func (r *room) shut() string {
 	return "This room was disbanded, so it takes no more messages."
 }
 
-// How many things wait on the person in the room: approvals, and replies or the preparation of the room to try again or let go
+// How many things wait on the user in the room: approvals, and replies or the preparation of the room to try again or let go
 func (r *room) waiting() int {
 	return int(r.found.GetStatus().GetWaiting())
 }
 
-// What the bar shows of the window: the room waits on the person, it stalled, it holds a reply the person has not read, or it works
+// What the bar shows of the window: the room waits on the user, it stalled, it holds a reply the user has not read, or it works
 func (r *room) signal() wm.Signal {
 	status := r.found.GetStatus()
 	switch {
@@ -176,7 +176,7 @@ func (r *room) signal() wm.Signal {
 	return wm.Idle
 }
 
-// What the first thing that waits on the person in the room says
+// What the first thing that waits on the user in the room says
 func (r *room) asking() string {
 	status := r.found.GetStatus()
 	if asks := status.GetApprovals(); len(asks) > 0 {
@@ -231,7 +231,7 @@ func (r *room) load() tea.Cmd {
 }
 
 // Takes in what a read of the room found: the room as it stands, the events after those read so far, or why it could not be read. The
-// page of the room shows it as it is now; a reply that came while the window was not in hand is marked unread
+// page of the room shows it as it is now. A reply that came while the window was not in hand is marked unread
 func (r *room) took(found *roomsv1.Room, fresh []*roomsv1.Event, err error) tea.Cmd {
 	was, first := r.found, !r.loaded
 	changed := first || (err == nil) != (r.err == nil)
@@ -259,7 +259,7 @@ func (r *room) took(found *roomsv1.Room, fresh []*roomsv1.Event, err error) tea.
 	if !first && !focused && slices.ContainsFunc(added, func(e *roomsv1.Event) bool { return e.GetKind() == kindReply }) {
 		r.unseen = true
 	}
-	// The window glows while the room stalled or waits on the person and the window is not in hand, which the field of the bar goes to
+	// The window glows while the room stalled or waits on the user and the window is not in hand, which the field of the bar goes to
 	status := r.found.GetStatus()
 	urgency := r.d.kit.WM.UrgencyOf(r)
 	switch {
@@ -308,7 +308,7 @@ func (r *room) keep(fresh []*roomsv1.Event) []*roomsv1.Event {
 }
 
 // Reads the events before the oldest read so far, a page of them, kept above them with the view held on the line it showed. Events that
-// came short of the oldest read are dropped, so the log never shows a gap; a read that failed is said
+// came short of the oldest read are dropped, so the log never shows a gap. A read that failed is said
 func (r *room) earlier() tea.Cmd {
 	if r.older || r.closed || len(r.events) == 0 || r.events[0].GetSeq() <= 1 {
 		return nil
@@ -514,7 +514,7 @@ func (r *room) Grabs(x, y int) bool {
 	return y >= 0 && y < r.rows && r.barX > 0 && x >= r.barX && r.bar.OnTrack(y)
 }
 
-// Buttons of the window: send and attach while the room takes messages, its page, named for answering while something waits on the person,
+// Buttons of the window: send and attach while the room takes messages, its page, named for answering while something waits on the user,
 // the files of the log while it holds some, and Continue and Stop while they apply
 func (r *room) Hints() []wm.Hint {
 	page := wm.Hint{Action: "rooms.room.page", Label: "room"}
@@ -573,7 +573,7 @@ func (r *room) Animate(float64) bool {
 // Keeps the frames coming while a spinner turns
 func (r *room) Awake() bool { return r.spinning() }
 
-// A spinner turns in the window: the room is read the first time, a file is being attached, or a member answers; never in a look without
+// A spinner turns in the window: the room is read the first time, a file is being attached, or a member answers. Never in a look without
 // spinner frames
 func (r *room) spinning() bool {
 	if render.Spinner(0, r.d.kit.Env.Theme) == "" {
@@ -781,13 +781,13 @@ func (r *room) resume(hub *cards.Hub) tea.Cmd {
 	case !pause.GetPaused():
 		return say(hub, "No discussion of "+r.Title()+" paused.", wm.Info)
 	case pause.GetGrants() >= pause.GetMost():
-		return say(hub, "The discussion went on "+strs.Count(int(pause.GetGrants()), "time")+" already, as often as it may. "+
+		return say(hub, "The discussion went on "+strs.Count(int(pause.GetGrants()), "time")+" already, which is its limit. "+
 			"A new message starts another.", wm.Warn)
 	}
 	return r.d.resume(hub, r.id, pause.GetDiscussion(), r.load)
 }
 
-// Row of the page the cursor lands on: what waits on the person first, else the first row
+// Row of the page the cursor lands on: what waits on the user first, otherwise the first row
 func (r *room) landing() string {
 	if r.waiting() > 0 || r.resumable() {
 		return "wait:"
@@ -799,7 +799,7 @@ func (r *room) scroll(rows int) tea.Cmd {
 	return r.scrollTo(r.top + rows)
 }
 
-// Shows the log from the line, following its end once that is the last line it can start at; the first line reads the events before
+// Shows the log from the line, following its end once that is the last line it can start at. The first line reads the events before
 // those read so far, when there are some
 func (r *room) scrollTo(top int) tea.Cmd {
 	last := max(len(r.drawn.lines)-r.rows, 0)
@@ -939,9 +939,9 @@ func (r *room) paint(w int) []string {
 	return lines
 }
 
-// Lines between the log and the message box: why the room is not read, what waits on the person, the discussion that paused, what the
+// Lines between the log and the message box: why the room is not read, what waits on the user, the discussion that paused, what the
 // members do now, then the files attached to the next message. Past bandRows the lines before the files end in one that says how many
-// more there are and the key of the page that shows them all; the files are always said
+// more there are and the key of the page that shows them all. The files are always said
 func (r *room) band(w int) []string {
 	t := r.d.kit.Env.Theme
 	km := r.d.kit.Env.Keys
@@ -1005,10 +1005,10 @@ func (r *room) band(w int) []string {
 	if pause := status.GetPause(); pause.GetPaused() && r.live() {
 		if left := int(pause.GetMost() - pause.GetGrants()); left > 0 {
 			counted := render.Dim(" "+strconv.Itoa(left)+" of "+strconv.Itoa(int(pause.GetMost()))+" left", t)
-			lines = append(lines, keyed(render.Warm("The discussion paused. Continue lets it go on.", t)+counted, "rooms.room.continue",
+			lines = append(lines, keyed(render.Warm("The discussion paused. Use Continue to resume it.", t)+counted, "rooms.room.continue",
 				"continues"))
 		} else {
-			lines = append(lines, render.Warm("The discussion paused, and it went on as often as it may. A new message starts another.", t))
+			lines = append(lines, render.Warm("The discussion paused and has reached its continue limit. A new message starts another.", t))
 		}
 	}
 	spinner := render.Spinner(cards.SpinFrame(r.since), t)
@@ -1026,7 +1026,7 @@ func (r *room) band(w int) []string {
 		case stopping:
 			words = render.Warm(words, t)
 		default:
-			// A reply put off or whose outcome is not known is said above, with what it waits on the person for
+			// A reply put off or whose outcome is not known is said above, with what it waits on the user for
 			continue
 		}
 		lines = append(lines, words)

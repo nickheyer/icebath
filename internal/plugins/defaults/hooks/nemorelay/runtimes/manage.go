@@ -22,7 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Where the steps of an install are said: each line a person reads
+// Where the steps of an install are said: each line a user reads
 type saying struct {
 	say func(line string)
 }
@@ -92,7 +92,7 @@ func (r *Runtimes) Reinstall(ctx context.Context, cfg *config.Config, say func(l
 	return nil
 }
 
-// Turns Relay on for the profile, its runtime installed first with each step said and started with the profile's plugins; or off, its
+// Turns Relay on for the profile, its runtime installed first with each step said and started with the profile's plugins. Or off, its
 // runtime stopped. Refused with words where the runtime can't be installed. The switch is written as it is, past the guard of its key,
 // which runs this
 func (r *Runtimes) Switch(ctx context.Context, cfg *config.Config, on bool, say func(line string)) error {
@@ -137,7 +137,7 @@ func (r *Runtimes) Switch(ctx context.Context, cfg *config.Config, on bool, say 
 	return nil
 }
 
-// What a person reads of the plugins' activation
+// What a user reads of the plugins' activation
 func Plugged(activated bridge.Activated) string {
 	switch activated.State {
 	case bridge.Active:
@@ -206,7 +206,7 @@ func (r *Runtimes) Validate(ctx context.Context, cfg *config.Config, text *strin
 	return validated, nil
 }
 
-// What the runtime of the profile saw since it started: the events its plugins saw by kind and the latest of them; false while none runs
+// What the runtime of the profile saw since it started: the events its plugins saw by kind and the latest of them. false while none runs
 func (r *Runtimes) Seen(ctx context.Context, cfg *config.Config) (bridge.Standing, bool) {
 	h := r.Host(cfg.Profile())
 	if h == nil {
@@ -315,7 +315,7 @@ func (r *Runtimes) Apply(ctx context.Context, cfg *config.Config) {
 }
 
 // Files of the installed runtime whose contents are not what its install recorded, each with why, by the hashes of the record the wheel
-// carries; an error when the runtime is not installed or its record can't be read
+// carries. An error when the runtime is not installed or its record can't be read
 func (r *Runtimes) Verify() ([]string, error) {
 	python, ok := r.Python()
 	if !ok {

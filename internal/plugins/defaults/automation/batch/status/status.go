@@ -34,7 +34,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	row := status.Row{Label: "Batches", Value: strs.Count(len(records), "batch"), Mark: status.Good}
 	if going > 0 {
-		row.Value += fmt.Sprintf(", %d going on", going)
+		row.Value += fmt.Sprintf(", %d running", going)
 	}
 	if ask.Depth == status.Brief {
 		return []status.Section{{Name: status.Automation, Rows: []status.Row{row}}}

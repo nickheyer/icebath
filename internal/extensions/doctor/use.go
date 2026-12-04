@@ -19,7 +19,7 @@ import (
 const idleAfter = time.Hour
 
 // Kinds whose registrations are the profile's own memory, context engine or model provider, by the word that grants them, which a call
-// that ran out of time leaves the person without
+// that ran out of time leaves the user without
 var roles = []string{"memory", "context", "provider"}
 
 type uses struct {
@@ -28,17 +28,17 @@ type uses struct {
 
 func (u uses) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
-		{Name: "extensions.pins", Title: "Pins of extensions", Area: doctor.AreaExtensions, Order: 33, Reach: doctor.Online, Run: u.pins},
-		{Name: "extensions.updates", Title: "Updates of extensions", Area: doctor.AreaExtensions, Order: 35, Reach: doctor.Online,
+		{Name: "extensions.pins", Title: "Extension pins", Area: doctor.AreaExtensions, Order: 33, Reach: doctor.Online, Run: u.pins},
+		{Name: "extensions.updates", Title: "Extension updates", Area: doctor.AreaExtensions, Order: 35, Reach: doctor.Online,
 			Run: u.updates},
 		{Name: "extensions.unused", Title: "Grants extensions do not use", Area: doctor.AreaExtensions, Order: 36, Run: u.unused},
 		{Name: "extensions.answers", Title: "Extensions that do not answer", Area: doctor.AreaExtensions, Order: 37, Run: u.answers},
-		{Name: "extensions.settings", Title: "Settings of extensions", Area: doctor.AreaExtensions, Order: 38, Run: u.settings},
+		{Name: "extensions.settings", Title: "Extension settings", Area: doctor.AreaExtensions, Order: 38, Run: u.settings},
 		{Name: "extensions.declared", Title: "What extensions declare", Area: doctor.AreaExtensions, Order: 39, Run: u.declared},
 	}
 }
 
-// Turns the extension off, its files kept for the person to look at
+// Turns the extension off, its files kept for the user to look at
 func off(cfg *config.Config, host *extensions.Extensions, name, title string) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) {
 		if err := host.Turn(cfg, name, false); err != nil {
@@ -48,14 +48,14 @@ func off(cfg *config.Config, host *extensions.Extensions, name, title string) fu
 	}
 }
 
-// Each extension's pin against the catalog read now: one the catalog pulled, by name or repository; one it no longer lists, which gets no
-// update; one that can't run here any more; one whose tier changed since it was installed; one installed at a commit the catalog did not
+// Each extension's pin against the catalog read now: one the catalog pulled, by name or repository. One it no longer lists, which gets no
+// update. One that can't run here any more. One whose tier changed since it was installed. One installed at a commit the catalog did not
 // review
 func (u uses) pins(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	host := u.extensions
 	entries, removed, err := host.Offered(ctx, cfg, true)
 	if err != nil && len(entries) == 0 && len(removed) == 0 {
-		return []doctor.Finding{{Status: doctor.Note, Text: "The catalog could not be read, so the pins of the extensions were not checked",
+		return []doctor.Finding{{Status: doctor.Note, Text: "The catalog could not be read, so extension pins were not checked",
 			Detail: doctor.Said(err), Key: "catalog"}}, nil
 	}
 	var out []doctor.Finding
@@ -76,7 +76,7 @@ func (u uses) pins(ctx context.Context, cfg *config.Config) ([]doctor.Finding, e
 		at := slices.IndexFunc(entries, func(entry extensions.Entry) bool { return entry.Name == e.Record.Entry })
 		if at < 0 {
 			if len(entries) > 0 {
-				out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The catalog no longer lists " + title + ", so it gets no update",
+				out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The catalog no longer lists " + title + ", so it will not receive updates",
 					Fix: "Remove it, or install it again from its repository in /extensions.", Key: "unlisted:" + name})
 			}
 			continue
@@ -93,7 +93,7 @@ func (u uses) pins(ctx context.Context, cfg *config.Config) ([]doctor.Finding, e
 				text += ", so what only official or verified extensions may bring goes as it updates"
 			}
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: text, Key: "tier:" + name,
-				Fix: "Update it in /extensions to install the catalog's entry as it stands now, or remove it."})
+				Fix: "Update it in /extensions to install the catalog's current entry, or remove it."})
 		case e.Record.Tier == "" && e.Record.Commit != entry.Commit:
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: title + " is installed at a commit the catalog did not review",
 				Detail: extensions.Short(e.Record.Commit) + ", reviewed " + extensions.Short(entry.Commit), Key: "commit:" + name,
@@ -104,7 +104,7 @@ func (u uses) pins(ctx context.Context, cfg *config.Config) ([]doctor.Finding, e
 }
 
 // What each update a check finds now would change: fetched and reviewed as an update is, an update that lets an extension reach more or
-// asks the person's word says what it adds; one that asks nothing new is put in by the repair
+// asks the user's word says what it adds. One that asks nothing new is put in by the repair
 func (u uses) updates(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	host := u.extensions
 	found, err := host.CheckUpdates(ctx, cfg)
@@ -220,8 +220,8 @@ func (u uses) unused(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 		}
 		out = append(out, doctor.Finding{Status: doctor.Note, Text: e.Title() + " has not used all it is granted since it started",
 			Detail: strs.Line(strs.Span(time.Since(since).Round(time.Minute)) + " without " + strs.And(idle)), Key: "idle:" + e.Name,
-			Fix: "Ask its author to drop what it does not use from its manifest, or remove it in /extensions: a grant no code uses is room " +
-				"for code that misuses it."})
+			Fix: "Ask its author to remove unused grants from its manifest, or remove it in /extensions. An unused grant is an opening " +
+				"for misuse."})
 	}
 	return out, nil
 }
@@ -266,9 +266,9 @@ func (u uses) answers(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 				status = doctor.Warn
 			}
 			title := e.Title()
-			finding := doctor.Finding{Status: status, Text: "Calls of the " + noun + " of " + title + " ran out of time in the last hour",
+			finding := doctor.Finding{Status: status, Text: title + " " + noun + " calls timed out in the last hour",
 				Detail: strs.Count(silent[name], "call"), Key: "slow:" + e.Name + ":" + name,
-				Fix: "Read its log in /extensions. Starting it again often helps; the doctor does that."}
+				Fix: "Read its log in /extensions. A restart often helps, and the doctor can do that."}
 			if e.Place == "" {
 				finding.Repair = func(context.Context) (string, error) {
 					return "Started " + title + " again", host.Restart(cfg, e.Name)
@@ -320,9 +320,9 @@ func (u uses) settings(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 					}
 				}
 				if _, err := setting.Check(value); err != nil {
-					out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The setting " + setting.Title + " of " + e.Title() + " holds a value " +
-						"it no longer takes, so its default stands in", Detail: doctor.Said(err), Key: "value:" + full,
-						Fix: "Set it again in the settings of the extension in /extensions, or let the doctor put back its default.",
+					out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The setting " + setting.Title + " in " + e.Title() + " has an invalid " +
+						"value, so its default is used", Detail: doctor.Said(err), Key: "value:" + full,
+						Fix: "Set it again in the extension's settings in /extensions, or let the doctor restore its default.",
 						Repair: func(context.Context) (string, error) {
 							return "Put back the default of " + setting.Title + " of " + e.Title(), cfg.Set(full, nil)
 						}})
@@ -332,7 +332,7 @@ func (u uses) settings(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 		if len(orphans) > 0 {
 			name, title := e.Name, e.Title()
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: title + " keeps settings its manifest no longer declares",
-				Detail: strings.Join(orphans, ", "), Key: "left:" + name, Fix: "Let the doctor remove them; nothing reads them.",
+				Detail: strings.Join(orphans, ", "), Key: "left:" + name, Fix: "Let the doctor remove them. They are unused.",
 				Repair: func(context.Context) (string, error) {
 					for _, key := range orphans {
 						if err := cfg.Set(extensionsconfig.Of(name, key), nil); err != nil {
@@ -351,8 +351,8 @@ func (u uses) settings(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 		}
 	}
 	if len(gone) > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Settings of " + strs.Count(len(gone), "extension") + " no longer installed " +
-			"are kept", Detail: strings.Join(gone, ", "), Key: "removed",
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Settings remain for " + strs.Count(len(gone), "extension") + " that " +
+			"are no longer installed", Detail: strings.Join(gone, ", "), Key: "removed",
 			Fix: "They wait for those extensions to be installed again. Let the doctor remove them if you will not.",
 			Repair: func(context.Context) (string, error) {
 				for _, name := range gone {

@@ -183,11 +183,11 @@ func (p *page) intro() []string {
 	if p.plan.GetHere() {
 		return []string{"Removes from " + computer + ", the computer this window runs on. Nothing goes until you type its name."}
 	}
-	return []string{"Removes from " + computer + ", the computer of the server this window reaches, not from the computer this window runs " +
-		"on. Nothing goes until you type its name."}
+	return []string{"Removes from " + computer + ", the server's computer, not from this window's " +
+		"computer. Nothing is removed until you type its name."}
 }
 
-// Reads the plan of the scope again. A read that answers after one asked later is dropped; one refused keeps the rows read before and
+// Reads the plan of the scope again. A read that answers after one asked later is dropped. One refused keeps the rows read before and
 // says why along the bottom
 func (p *page) load() tea.Cmd {
 	p.asked++
@@ -272,7 +272,7 @@ func (p *page) detail(i int) []string {
 	case every:
 		return []string{"Deletes all profile data, shared data and the settings folder."}
 	case named:
-		return []string{"The folder of " + r.name + " and what icebath keeps of it elsewhere go; the other profiles stay."}
+		return []string{"Removes the " + r.name + " folder and its data stored elsewhere. Other profiles stay."}
 	}
 	it := p.rows[i].item
 	lines := []string{it.GetWhere()}
@@ -284,10 +284,10 @@ func (p *page) detail(i int) []string {
 		if it.GetProfile() != "" {
 			of = append(of, "the data of "+it.GetProfile())
 		} else {
-			of = append(of, "the data of every profile")
+			of = append(of, "data for every profile")
 		}
 	}
-	lines = append(lines, render.Dim("Of "+strs.Or(of)+".", t))
+	lines = append(lines, render.Dim("Part: "+strs.Or(of)+".", t))
 	if !it.GetGoes() {
 		lines = append(lines, strs.Full(it.GetKept()))
 	}
@@ -342,7 +342,7 @@ func (p *page) what() string {
 	return "remove icebath from " + computer + ", keeping your data"
 }
 
-// Asks the person to type the name of the computer, then runs the uninstall
+// Asks the user to type the name of the computer, then runs the uninstall
 func (p *page) confirm() tea.Cmd {
 	if p.plan == nil || p.ran {
 		return nil

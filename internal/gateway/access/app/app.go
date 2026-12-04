@@ -237,8 +237,8 @@ func (p *page) take(listed *accessv1.ListResponse, err error) bool {
 	return true
 }
 
-// Cells of the rows: made again only once what the reads found changed, the style changed or the clock moved on what a row says, else the
-// very cells made before, which the list takes as rows that did not change
+// Cells of the rows: made again only once what the reads found changed, the style changed or the clock moved on what a row says, otherwise
+// the very cells made before, which the list takes as rows that did not change
 func (p *page) table() [][]string {
 	look, clock := p.kit.Env.Theme.ID(), p.clock()
 	d := &p.drawn
@@ -318,7 +318,7 @@ func heading(r row) string {
 	return "More"
 }
 
-// What a person calls the app of the name, looked up in the names of the apps as last read
+// What a user calls the app of the name, looked up in the names of the apps as last read
 func (p *page) title(name string) string {
 	if p.titles == nil || p.titled != p.listed {
 		p.titles, p.titled = map[string]string{}, p.listed
@@ -454,7 +454,7 @@ func (p *page) use(r row) tea.Cmd {
 	case r.pairing != nil:
 		return p.kit.PickFrom(p.hub, cmp.Or(r.pairing.GetName(), r.pairing.GetUser()), p.detail(r)[:1], "Open", []tui.Choice{
 			{ID: "approve", Title: "Approve", Detail: "Let them in on " + p.title(r.pairing.GetPlatform())},
-			{ID: "deny", Title: "Deny", Detail: "Dismiss the request; they can ask again"},
+			{ID: "deny", Title: "Deny", Detail: "Dismiss the request. They can ask again"},
 			{ID: "block", Title: "Block", Detail: "Reject the request and block the sender", Group: "Danger"},
 		}, "", func(choice tui.Choice) tea.Cmd {
 			switch choice.ID {
@@ -562,7 +562,7 @@ func (p *page) add() tea.Cmd {
 		Fields: []cards.Field{
 			{ID: "platform", Label: "App", Kind: cards.FieldChoice, Value: cmp.Or(first, apps[0].Value), Choices: apps,
 				Help: "The chat app they write on."},
-			{ID: "user", Label: "Id", Required: true, Help: "The id the app knows them by, as the app shows it."},
+			{ID: "user", Label: "Id", Required: true, Help: "Their user id in the app."},
 			{ID: "name", Label: "Name", Help: "What to call them in this list."},
 		},
 		Submit: "Add",
@@ -617,7 +617,7 @@ func (p *page) remove(r row) tea.Cmd {
 	return p.hub.PopTo(p.list)
 }
 
-// Shuts the person of the row out for good after the question: a stranger with their request, or someone let in
+// Shuts the user of the row out for good after the question: a stranger with their request, or someone let in
 func (p *page) block(r row) tea.Cmd {
 	switch {
 	case r.pairing != nil:

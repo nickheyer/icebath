@@ -21,7 +21,7 @@ type Turn struct {
 	Request  string
 	Platform string
 	Cwd      string
-	// Task of the helper model the model request is for, such as title_generation; empty for a request of the agent's own
+	// Task of the helper model the model request is for, such as title_generation. Empty for a request of the agent's own
 	Helper string
 }
 
@@ -93,7 +93,7 @@ type Outcome struct {
 	Duration int64 `json:"duration_ms"`
 	// ok, error or blocked
 	Status string `json:"status"`
-	// tool_error or plugin_block, and what went wrong; nil for a call that went well
+	// tool_error or plugin_block, and what went wrong. nil for a call that went well
 	ErrorType    *string `json:"error_type"`
 	ErrorMessage *string `json:"error_message"`
 }
@@ -453,7 +453,7 @@ type AuxResponse struct {
 	Auxiliary
 	Finished float64 `json:"ended_at"`
 	Duration float64 `json:"api_duration"`
-	// What failed, kind and message, and its kind; nil for an answer
+	// What failed, kind and message, and its kind. nil for an answer
 	Error     *string `json:"error"`
 	ErrorType *string `json:"error_type"`
 	Finish    *string `json:"finish_reason"`
@@ -547,12 +547,12 @@ type Reset struct {
 
 func (Reset) Point() string { return SessionReset }
 
-// A session that moved to work in another folder: by a person's /cd, into a project or a worktree, or at an extension's request
+// A session that moved to work in another folder: by a user's /cd, into a project or a worktree, or at an extension's request
 type SessionMoved struct {
 	Session string `json:"session_id"`
 	From    string `json:"from"`
 	To      string `json:"cwd"`
-	// Git branch and repository root of the folder it works in now, and the project the folder lies in, by its id and name; empty for none
+	// Git branch and repository root of the folder it works in now, and the project the folder lies in, by its id and name. Empty for none
 	Branch  string `json:"git_branch,omitempty"`
 	Root    string `json:"git_root,omitempty"`
 	Project string `json:"project_id,omitempty"`
@@ -672,7 +672,7 @@ type Approved struct {
 	Cancelled string `json:"cancelled,omitempty"`
 	// Who decided it when the user did not, aux_llm for the smart reviewer and transport:<name> for a transport in place of the session
 	DecidedBy string `json:"decided_by,omitempty"`
-	// Who answered through a transport, the transport and the person it says answered; empty for the person in the session or the app
+	// Who answered through a transport, the transport and the user it says answered. Empty for the user in the session or the app
 	By string `json:"answered_by,omitempty"`
 }
 
@@ -765,7 +765,7 @@ type Compacted struct {
 	After  *int   `json:"after_tokens"`
 	// Messages it folded away
 	Removed *int `json:"messages_removed"`
-	// Summaries the session's context took so far, this one counted; nil for a compaction that is no summary
+	// Summaries the session's context took so far, this one counted. nil for a compaction that is no summary
 	Count *int `json:"compression_count"`
 }
 
@@ -791,7 +791,7 @@ type Account struct {
 
 func (Benched) Point() string { return AccountExhausted }
 
-// An incident of a scheduled job that keeps failing as it opens, is told, closes as a run went well, or a person acknowledges it
+// An incident of a scheduled job that keeps failing as it opens, is told, closes as a run went well, or a user acknowledges it
 type JobIncident struct {
 	Profile string `json:"profile_name"`
 	Job     string `json:"job_id"`

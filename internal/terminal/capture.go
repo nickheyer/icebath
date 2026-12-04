@@ -24,7 +24,7 @@ type Captured struct {
 var ErrTimedOut = errors.New("The command did not finish in time.")
 
 // Runs a program of this machine with its output captured and no stdin, its whole process group killed once it runs past the timeout or
-// ctx ends; env nil gives it the variables of this machine alone, so a program that works for a profile is handed that profile's
+// ctx ends. env nil gives it the variables of this machine alone, so a program that works for a profile is handed that profile's
 func Capture(ctx context.Context, argv []string, timeout time.Duration, env []string) (*Captured, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

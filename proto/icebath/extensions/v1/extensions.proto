@@ -18,7 +18,7 @@ service ExtensionService {
   rpc Update(UpdateRequest) returns (Review);
   // Installs what a review fetched
   rpc Install(InstallRequest) returns (InstallResponse);
-  // Lets go of a review the person turned down
+  // Lets go of a review the user turned down
   rpc Cancel(CancelRequest) returns (CancelResponse);
   // Turns an extension on or off for the profile
   rpc Turn(TurnRequest) returns (TurnResponse);
@@ -48,9 +48,9 @@ service ExtensionService {
   // Reads a pack from a file of the server's computer or an https address and fetches what it names at its pins, saying what installing it
   // does part by part before anything is installed
   rpc ShowPack(ShowPackRequest) returns (PackReview);
-  // Installs a pack the person agreed to, each part by the rules of its own install
+  // Installs a pack the user agreed to, each part by the rules of its own install
   rpc InstallPack(InstallPackRequest) returns (InstallPackResponse);
-  // Lets go of a pack the person turned down, with what its parts fetched
+  // Lets go of a pack the user turned down, with what its parts fetched
   rpc CancelPack(CancelPackRequest) returns (CancelPackResponse);
   // A pack of the profile's extensions at their pins, the settings of each that differ from their defaults and the skills of the hub
   rpc ExportPack(ExportPackRequest) returns (ExportPackResponse);
@@ -59,17 +59,17 @@ service ExtensionService {
   // Forgets a pack the profile installed, and removes what only it brought when asked
   rpc RemovePack(RemovePackRequest) returns (RemovePackResponse);
   // Checks an extension's folder or a pack's file of the server's computer against everything an install refuses or warns of, a trial run
-  // of an extension's code among it, for the person writing it
+  // of an extension's code among it, for the user writing it
   rpc Validate(ValidateRequest) returns (ValidateResponse);
-  // The extensions of the project a folder is in, as a session working there finds them, and what the person said of those of every project
+  // The extensions of the project a folder is in, as a session working there finds them, and what the user said of those of every project
   rpc Projects(ProjectsRequest) returns (ProjectsResponse);
-  // Allows an extension of a project, or keeps it off, for its files as they are now, after the person read what it may do
+  // Allows an extension of a project, or keeps it off, for its files as they are now, after the user read what it may do
   rpc AllowProject(ProjectExtensionRequest) returns (ProjectExtensionResponse);
-  // Turns an extension of a project the person allowed on or off
+  // Turns an extension of a project the user allowed on or off
   rpc TurnProject(TurnProjectRequest) returns (ProjectExtensionResponse);
-  // Forgets what the person said of an extension of a project, so a session working there asks again
+  // Forgets what the user said of an extension of a project, so a session working there asks again
   rpc ForgetProject(ProjectExtensionRequest) returns (ProjectExtensionResponse);
-  // Sets a setting of an extension of a project, which is kept with what the person said of it
+  // Sets a setting of an extension of a project, which is kept with what the user said of it
   rpc SetProjectSetting(SetProjectSettingRequest) returns (ProjectExtensionResponse);
 }
 
@@ -113,7 +113,7 @@ message Extension {
   // Its code runs now, and why it stopped when it did
   bool running = 16;
   string failed = 17;
-  // What it adds, by kind: what its code registered while it runs, else what its manifest says, with what it ships
+  // What it adds, by kind: what its code registered while it runs, otherwise what its manifest says, with what it ships
   repeated Adds adds = 18;
   // Key of its settings section, empty when it declares no settings
   string settings = 19;
@@ -133,7 +133,7 @@ message Extension {
 
 // What an extension adds of one kind
 message Adds {
-  // What a person calls one, such as tool
+  // What a user calls one, such as tool
   string noun = 1;
   repeated string names = 2;
   // Each is a slash command
@@ -213,7 +213,7 @@ message Review {
   string commit = 9;
   repeated string grants = 10;
   // It reaches past what was agreed to for the extension it replaces: more files, hosts, variables or abilities, code that reaches further,
-  // or MCP servers started or found anew
+  // or MCP servers started or found again
   bool widened = 11;
   // It replaces an installed extension, at this version
   bool replaces = 12;
@@ -400,7 +400,7 @@ message ShowPackRequest {
   string source = 2;
 }
 
-// A pack read and fetched, waiting for the person's word: what installing it does, part by part
+// A pack read and fetched, waiting for the user's word: what installing it does, part by part
 message PackReview {
   // What installing it names
   string token = 1;
@@ -408,7 +408,7 @@ message PackReview {
   string description = 3;
   string author = 4;
   string version = 5;
-  // Where it was read from, as the person named it
+  // Where it was read from, as the user named it
   string source = 6;
   repeated PackPart parts = 7;
   repeated PackSetting settings = 8;
@@ -429,7 +429,7 @@ message PackPart {
   Review review = 6;
   // Why it can't be installed, empty when it can
   string problem = 7;
-  // Why it needs the person's own word beside the one they give the pack, a sentence each
+  // Why it needs the user's own word beside the one they give the pack, a sentence each
   repeated string asks = 8;
 }
 
@@ -439,10 +439,10 @@ message PackSetting {
   string extension = 1;
   string key = 2;
   string title = 3;
-  // What it holds now and what the pack sets it to, as a person reads them
+  // What it holds now and what the pack sets it to, as a user reads them
   string from = 4;
   string to = 5;
-  // The person set it already, so the pack leaves it as it is
+  // The user set it already, so the pack leaves it as it is
   bool kept = 6;
   // Why the pack can't set it, empty when it can
   string problem = 7;
@@ -466,7 +466,7 @@ message InstallPackRequest {
   string token = 2;
   // Values each extension needs, by its name, kept in the profile's keys file
   map<string, PackValues> values = 3;
-  // Extensions the person gives their own word to, beside the one they give the pack, by name
+  // Extensions the user gives their own word to, beside the one they give the pack, by name
   repeated string agreed = 4;
   // Extensions installed although the scan found something dangerous in them, by name
   repeated string anyway = 5;
@@ -483,7 +483,7 @@ message InstallPackResponse {
 
 // What became of one part of a pack
 message PackStep {
-  // The extension, setting or skill, as a person reads it
+  // The extension, setting or skill, as a user reads it
   string part = 1;
   // It went in, or the profile had it already
   bool done = 2;
@@ -504,7 +504,7 @@ message ExportPackRequest {
   string name = 2;
   // Only the extensions turned on
   bool on = 3;
-  // Whole path of a file of the server's computer to write it to, under ~ too; nothing is written when empty
+  // Whole path of a file of the server's computer to write it to, under ~ too. Nothing is written when empty
   string path = 4;
 }
 
@@ -580,7 +580,7 @@ message ValidateResponse {
 
 // What the code of an extension registered of one kind
 message Registered {
-  // What a person calls one, such as tool
+  // What a user calls one, such as tool
   string noun = 1;
   repeated string names = 2;
 }
@@ -606,7 +606,7 @@ message Finding {
 
 message ProjectsRequest {
   string profile = 1;
-  // Folder a session works in, whose project's extensions are read; none for what the person said alone
+  // Folder a session works in, whose project's extensions are read. None for what the user said alone
   string folder = 2;
 }
 
@@ -618,7 +618,7 @@ message ProjectsResponse {
   repeated ProjectExtension extensions = 3;
   // Folders of extensions of the project left out, with why
   repeated ProjectRefused refused = 4;
-  // What the person said of the extensions of other projects
+  // What the user said of the extensions of other projects
   repeated ProjectExtension agreed = 5;
 }
 
@@ -634,9 +634,9 @@ message ProjectExtension {
   // on, off, waiting, changed or broken, and why it stands so
   string state = 7;
   string why = 8;
-  // It takes the place of an extension of its name the profile installed, in the sessions of the project
+  // It replaces an extension of its name the profile installed, in the sessions of the project
   bool replaces = 9;
-  // What a person reads before they allow it, as an install shows it
+  // What a user reads before they allow it, as an install shows it
   repeated string review = 10;
   bool running = 11;
   repeated ProjectSetting settings = 12;
@@ -647,10 +647,10 @@ message ProjectSetting {
   string key = 1;
   string title = 2;
   string about = 3;
-  // What it holds, as a person reads it, and whether the person set it
+  // What it holds, as a user reads it, and whether the user set it
   string value = 4;
   bool kept = 5;
-  // What it holds as text a person types back to keep it as it is, such as on, 5m or a, b
+  // What it holds as text a user types back to keep it as it is, such as on, 5m or a, b
   string typed = 6;
 }
 
@@ -665,7 +665,7 @@ message ProjectExtensionRequest {
   // Folder a session works in, and the folder of the extension
   string folder = 2;
   string dir = 3;
-  // The person allows it to run; false keeps it off for its files as they are, which asks nothing again until they change
+  // The user allows it to run. false keeps it off for its files as they are, which asks nothing again until they change
   bool on = 4;
 }
 
@@ -680,7 +680,7 @@ message SetProjectSettingRequest {
   string folder = 2;
   string dir = 3;
   string key = 4;
-  // The value as typed, read as the setting takes it; empty puts back the default
+  // The value as typed, read as the setting takes it. Empty puts back the default
   string value = 5;
 }
 

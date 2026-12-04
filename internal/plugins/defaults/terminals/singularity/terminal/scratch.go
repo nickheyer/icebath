@@ -21,8 +21,8 @@ import (
 // How long a verdict on the scratch folder's size holds
 const usageTTL = 5 * time.Minute
 
-// Folder of overlays and the image cache: the setting's, else a writable /scratch of the user the profile's USER names, else the sandboxes
-// folder's singularity
+// Folder of overlays and the image cache: the setting's, otherwise a writable /scratch of the user the profile's USER names, otherwise the
+// sandboxes folder's singularity
 func scratchDir(cfg *config.Config) (string, error) {
 	scratch := cfg.GetPath(singularityconfig.ScratchDir)
 	if scratch == "" {
@@ -46,7 +46,7 @@ func scratchDir(cfg *config.Config) (string, error) {
 	return scratch, os.MkdirAll(scratch, 0o755)
 }
 
-// Folder the .sif images are kept in: the setting's, else .apptainer in the scratch folder
+// Folder the .sif images are kept in: the setting's, otherwise .apptainer in the scratch folder
 func cacheDir(cfg *config.Config) (string, error) {
 	cache := cfg.GetPath(singularityconfig.CacheDir)
 	if cache == "" {
@@ -61,7 +61,7 @@ func cacheDir(cfg *config.Config) (string, error) {
 
 // What the sandboxes of the profile keep on this computer, read without making anything, those that are there: the overlays and other
 // icebath entries of its scratch folders, and what icebath built for them. The cache of a scratch folder of icebath's is icebath's whole,
-// the images built from every source and what Apptainer downloaded for them; of a cache the settings name, only the images icebath built
+// the images built from every source and what Apptainer downloaded for them. Of a cache the settings name, only the images icebath built
 func Made(cfg *config.Config) (overlays, images []string) {
 	scratches := []string{cfg.GetPath(singularityconfig.ScratchDir)}
 	if scratches[0] == "" {

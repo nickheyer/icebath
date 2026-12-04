@@ -51,7 +51,7 @@ type Relay struct {
 	kept sync.Mutex
 	// Requests each client sent in the last minute, by profile and name
 	windows sync.Map
-	// Told of each request served, for the measures of the install; nil until they are wired
+	// Told of each request served, for the measures of the install. nil until they are wired
 	tell func(Served)
 }
 
@@ -123,7 +123,7 @@ func (r *Relay) Start(ctx context.Context, _ *runner.Runner) error {
 	})
 }
 
-// Why the relay does not serve a profile that turns it on, as a sentence; empty while it serves every one
+// Why the relay does not serve a profile that turns it on, as a sentence. Empty while it serves every one
 func (r *Relay) Unready() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -277,7 +277,7 @@ func (r *Relay) closeAll() {
 	}
 }
 
-// Stops the listener of the profile before its folder moves or goes; it opens again once this icebath runs the profile again
+// Stops the listener of the profile before its folder moves or goes. It opens again once this icebath runs the profile again
 func (r *Relay) Stop(profile string) error {
 	r.mu.Lock()
 	held := r.listening[profile]

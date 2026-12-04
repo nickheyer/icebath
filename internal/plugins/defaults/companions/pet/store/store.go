@@ -25,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/pet"
 )
 
-// Folders and files of the pets below the settings folder: the person's own pets, the downloaded ones, where each downloaded one came
+// Folders and files of the pets below the settings folder: the user's own pets, the downloaded ones, where each downloaded one came
 // from, and the hatches under way
 const (
 	Folder     = "pets"
@@ -54,7 +54,7 @@ var ErrNoPet = errors.New("No pet of that name is installed.")
 // One installed pet, where it came from and whether it can be had again
 type Installed struct {
 	pet.Pet
-	// Downloaded from an index or an address, so a backup leaves it out and it is fetched again; false for the person's own, hatched or
+	// Downloaded from an index or an address, so a backup leaves it out and it is fetched again. false for the user's own, hatched or
 	// taken from a file they gave
 	Downloaded bool
 	// Address it was downloaded from, its sheet, zip or pet.json, and for a pet of an index its name there and the address of the index
@@ -67,7 +67,7 @@ type Source struct {
 	Entry string    `json:"entry,omitempty"`
 	Index string    `json:"index,omitempty"`
 	At    time.Time `json:"at"`
-	// Title the person gave it since it came, which a download again puts back; empty for the one it came with
+	// Title the user gave it since it came, which a download again puts back. Empty for the one it came with
 	Title string `json:"title,omitempty"`
 }
 
@@ -96,7 +96,7 @@ func (s *Store) downloaded() pet.Folder { return pet.Folder(filepath.Join(s.dir,
 // Folder of the hatches under way
 func (s *Store) Hatching() string { return filepath.Join(s.dir, Hatching) }
 
-// Every installed pet by name, the person's own first where a name is in both, and the pet folders that hold no pet that can be used
+// Every installed pet by name, the user's own first where a name is in both, and the pet folders that hold no pet that can be used
 func (s *Store) List() ([]Installed, []pet.Broken, error) {
 	mine, brokenMine, err := s.mine().List()
 	if err != nil {
@@ -140,7 +140,7 @@ func (s *Store) Find(name string) (Installed, error) {
 	return Installed{Pet: p, Downloaded: true, From: source.From, Entry: source.Entry, Index: source.Index}, nil
 }
 
-// The pet the settings show: the one they choose when it is installed, else the first installed; false for none
+// The pet the settings show: the one they choose when it is installed, otherwise the first installed. false for none
 func (s *Store) Chosen(cfg *config.Config) (Installed, bool) {
 	if name := strings.TrimSpace(cfg.GetString(petconfig.Chosen)); name != "" {
 		if found, err := s.Find(name); err == nil {
@@ -251,7 +251,7 @@ func (s *Store) Export(name string) ([]byte, error) {
 	return s.mine().Export(name)
 }
 
-// Puts a pet that is the person's own into the store under a name no pet has, the title's when it is free: a hatched one, or one of a
+// Puts a pet that is the user's own into the store under a name no pet has, the title's when it is free: a hatched one, or one of a
 // file they gave
 func (s *Store) Keep(manifest pet.Manifest, sheet []byte, ext, title string) (Installed, error) {
 	decoded, err := pet.Decode(sheet)
@@ -270,7 +270,7 @@ func (s *Store) Keep(manifest pet.Manifest, sheet []byte, ext, title string) (In
 	return Installed{Pet: p}, nil
 }
 
-// Takes a pet from a file the person gave, by its bytes and its name: a zip of a pet's folder, or a sheet of frames
+// Takes a pet from a file the user gave, by its bytes and its name: a zip of a pet's folder, or a sheet of frames
 func (s *Store) Take(data []byte, file string) (Installed, error) {
 	if pet.Zipped(data) {
 		manifest, sheet, ext, err := pet.Unpack(data)
@@ -354,7 +354,7 @@ func (s *Store) download(ctx context.Context, cfg *config.Config, entry pet.Entr
 	return s.put(name, manifest, sheet, pet.SheetExt(entry.Sheet), Source{From: entry.Sheet, Entry: entry.Name, Index: index, At: time.Now()})
 }
 
-// Downloads a pet from an address a person gave: a zip of a pet's folder, a pet.json whose sheet sits beside it, or a sheet of frames
+// Downloads a pet from an address a user gave: a zip of a pet's folder, a pet.json whose sheet sits beside it, or a sheet of frames
 func (s *Store) Fetch(ctx context.Context, cfg *config.Config, address string) (Installed, error) {
 	return s.fetched(ctx, cfg, address, "")
 }
@@ -441,7 +441,7 @@ func (s *Store) Missing() map[string]Source {
 }
 
 // Downloads again a pet the record names, under that name, a pet renamed since it came among them: from its index when it came from one,
-// else from the address it came from. Where a pet of the person's own took the name meanwhile it comes back under another, which the
+// otherwise from the address it came from. Where a pet of the user's own took the name meanwhile it comes back under another, which the
 // record keeps in its place, so the record names no folder that is not there
 func (s *Store) Refetch(ctx context.Context, cfg *config.Config, name string) (Installed, error) {
 	source, ok := s.sources()[name]
@@ -474,7 +474,7 @@ func (s *Store) Refetch(ctx context.Context, cfg *config.Config, name string) (I
 	if source.Title == "" {
 		return installed, nil
 	}
-	// The title the person gave it, which the download brought as the one it came with
+	// The title the user gave it, which the download brought as the one it came with
 	if err := s.downloaded().Retitle(installed.Name, source.Title); err != nil {
 		return installed, err
 	}
@@ -488,7 +488,7 @@ func (s *Store) Refetch(ctx context.Context, cfg *config.Config, name string) (I
 	return installed, s.keepSources(sources)
 }
 
-// The record of where each downloaded pet came from, by name; empty when there is none or it does not read
+// The record of where each downloaded pet came from, by name. Empty when there is none or it does not read
 func (s *Store) sources() map[string]Source {
 	record := struct {
 		Pets map[string]Source `json:"pets"`
@@ -525,7 +525,7 @@ func (s *Store) forget(name string) error {
 }
 
 // Reads the address through the checked client of the profile's settings: an address that is http or https of a public host, every
-// redirect checked the same way, at most limit bytes, within the time; the body and the type the server gave it
+// redirect checked the same way, at most limit bytes, within the time. The body and the type the server gave it
 func fetch(ctx context.Context, cfg *config.Config, address string, timeout time.Duration, limit int64) ([]byte, string, error) {
 	if !web.SafeURL(cfg, address) {
 		return nil, "", fmt.Errorf("%s is no public web address, so icebath does not fetch it.", address)

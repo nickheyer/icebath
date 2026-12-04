@@ -11,21 +11,21 @@ import (
 )
 
 // Why a process that is not elevated could not repair what the administrators of Windows hold
-var ErrNotElevated = errors.New("This needs icebath run as administrator, as the administrators hold what is to be given back.")
+var ErrNotElevated = errors.New("This needs icebath run as administrator because administrators own the files.")
 
 // What the repair of a folder an elevated process left to the administrators sees of one entry of the folder's tree
 type Seen struct {
 	Path string
-	// It is a folder; it is a link, a junction or another reparse point, which the repair never grants through
+	// It is a folder. It is a link, a junction or another reparse point, which the repair never grants through
 	Dir, Reparse bool
 	// Names a file has, more than one for a file linked under other names that may be outside the tree
 	Names int
-	// Where the system says the entry is once every link on its way is followed, empty when not told; one placed elsewhere than its own
+	// Where the system says the entry is once every link on its way is followed, empty when not told. One placed elsewhere than its own
 	// place below the root is no part of the tree
 	Final string
 	// The user of this process may already do anything with it, and for a folder so may with what comes to be in it
 	Granted bool
-	// Why it could not be looked at, empty when it could; such an entry is granted, its look made again as the grant opens it
+	// Why it could not be looked at, empty when it could. Such an entry is granted, its look made again as the grant opens it
 	Problem string
 }
 
@@ -68,7 +68,7 @@ func beneath(path, folder string) bool {
 }
 
 // Plans the repair of the tree at the root, whose own place the system names real, from what was seen of its entries: each entry the user
-// lacks full control of is granted it, a folder's grant inherited by what comes to be in it; nothing is granted to or through a link, a
+// lacks full control of is granted it, a folder's grant inherited by what comes to be in it. Nothing is granted to or through a link, a
 // junction or another reparse point, to anything below one, to a file with other names, or to an entry the system places elsewhere than
 // the tree. A folder holding any of those below it is granted on its own alone. Folders come before what is in them
 func Plan(root, real string, seen []Seen) Repair {
@@ -131,7 +131,7 @@ func Plan(root, real string, seen []Seen) Repair {
 	return out
 }
 
-// What a person runs to have a folder this process may not use back: on Windows the inherited access list put back from an administrator's
+// What a user runs to have a folder this process may not use back: on Windows the inherited access list put back from an administrator's
 // prompt, elsewhere the folder given to them
 func Remedy(path string) string {
 	if runtime.GOOS == "windows" {

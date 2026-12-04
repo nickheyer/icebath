@@ -26,7 +26,7 @@ func journalPath(id string) string {
 	return filepath.Join(shared(id), "swap.json")
 }
 
-// Puts the staged program in place of the program under the journal; where the old one went on Windows, empty elsewhere. A program left
+// Puts the staged program in place of the program under the journal. Where the old one went on Windows, empty elsewhere. A program left
 // missing by a failure is put back at once
 func swap(id, update, staged, program string) (string, error) {
 	digest, err := fsx.Digest(staged)
@@ -52,8 +52,8 @@ func swap(id, update, staged, program string) (string, error) {
 	return aside, nil
 }
 
-// Finishes or puts back a swap the journal says was under way: a missing program is the staged one when that is still there, else the
-// one moved aside; a program in place is kept, whichever it is, and what is left of the staged one removed. What it did in a sentence,
+// Finishes or puts back a swap the journal says was under way: a missing program is the staged one when that is still there, otherwise the
+// one moved aside. A program in place is kept, whichever it is, and what is left of the staged one removed. What it did in a sentence,
 // empty when there was no journal
 func settleSwap(id string) (string, error) {
 	data, err := os.ReadFile(journalPath(id))
@@ -71,7 +71,7 @@ func settleSwap(id string) (string, error) {
 		if digest, err := fsx.Digest(j.Program); err == nil && digest == j.Digest {
 			said = "The update " + j.Update + " had put its new program in place before it ended."
 		} else {
-			said = "The update " + j.Update + " ended before it put its new program in place, so the program was left as it was."
+			said = "The update " + j.Update + " ended before it installed its new program, so the program was not changed."
 		}
 		os.Remove(j.Staged)
 	case fsx.Lexists(j.Staged):

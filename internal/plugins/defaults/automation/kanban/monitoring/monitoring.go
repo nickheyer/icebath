@@ -24,7 +24,7 @@ func Register(registry *monitoring.Registry, boards *board.Boards, dispatcher *d
 
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.kanban.tasks", About: "Tasks of each board by status", Unit: "{task}", Kind: monitoring.Gauge,
+		{Name: "icebath.kanban.tasks", About: "Tasks per board, by status", Unit: "{task}", Kind: monitoring.Gauge,
 			Labels: []monitoring.Label{{Name: "board", Opaque: true}, {Name: "status", Values: statuses}},
 			Read: func(ctx context.Context) []monitoring.Point {
 				listed, err := m.boards.List(false)

@@ -34,13 +34,13 @@ func (a authorized) RoundTrip(request *http.Request) (*http.Response, error) {
 type Window struct {
 	profile atomic.Pointer[string]
 	id      string
-	// Language the window speaks, which its requests are answered in; none named until it knows it
+	// Language the window speaks, which its requests are answered in. None named until it knows it
 	language atomic.Pointer[string]
 	// Sessions it starts run without asking
 	yolo atomic.Bool
-	// How long its calls wait and who is asked about one its server did not answer in time; nil until the window says (bound.go)
+	// How long its calls wait and who is asked about one its server did not answer in time. nil until the window says (bound.go)
 	waiting atomic.Pointer[waiting]
-	// What asks after the server of a stream gone quiet; nil for none, which watches no stream (bound.go)
+	// What asks after the server of a stream gone quiet. nil for none, which watches no stream (bound.go)
 	pinger atomic.Pointer[Pinger]
 }
 
@@ -60,7 +60,7 @@ func (w *Window) Language() string {
 	return ""
 }
 
-// New window on the profile; an empty name means the server's start profile
+// New window on the profile. An empty name means the server's start profile
 func NewWindow(profile string) *Window {
 	w := &Window{id: strs.Random(16)}
 	w.Use(profile)
@@ -109,7 +109,7 @@ func (w *Window) Profile() string {
 	return ""
 }
 
-// Has a window of a server on another computer be on the profile of its name there, else on the profile that server started on, so the
+// Has a window of a server on another computer be on the profile of its name there, otherwise on the profile that server started on, so the
 // window never names a profile its server does not keep
 func (w *Window) Settle(ctx context.Context, conn *connect.Client) error {
 	wanted := w.Profile()
@@ -162,7 +162,7 @@ func Remote(address string, window *Window, env httpx.Env) *connect.Client {
 	return connected(connecthttp.NewTransport(&http.Client{Transport: authorized{user: user, next: transport}}, parsed.String()), window)
 }
 
-// Connection of a window to this process's own services; the services are fetched on the first call, so it can be made before every
+// Connection of a window to this process's own services. The services are fetched on the first call, so it can be made before every
 // feature has registered
 func InProcess(services func() *connect.Server, window *Window) *connect.Client {
 	return connected(&inProcess{services: services}, window)

@@ -32,7 +32,7 @@ type Limits struct {
 	Tokens int
 	// When the run the request is part of must end, zero for none
 	Deadline time.Time
-	// Model id a slow reasoning model's floor is looked up by, such as a Bedrock id without its region and vendor; Model when empty
+	// Model id a slow reasoning model's floor is looked up by, such as a Bedrock id without its region and vendor. Model when empty
 	Family string
 }
 
@@ -80,7 +80,8 @@ const (
 	streamRead  = 2 * time.Minute
 )
 
-// The provider's own limit: the model's row of its limits by model, whose fields count seconds, else its own; false when neither sets one
+// The provider's own limit: the model's row of its limits by model, whose fields count seconds, otherwise its own. false when neither sets
+// one
 func (l Limits) provider(modelKey, providerKey string) (time.Duration, bool) {
 	if l.Model != "" {
 		if row, ok := l.Settings.Get(providerconfig.ModelTimeouts).(map[string]any); ok {
@@ -110,8 +111,8 @@ func (l Limits) request() (time.Duration, bool) {
 	return l.Settings.GetDuration(providerconfig.RequestTimeout), false
 }
 
-// Stale limit of a stream: the provider's own; a local server's own when the silence limit isn't set; else the silence limit, raised for a
-// large context and to the floor of a slow reasoning model, and capped at half what is left of the run
+// Stale limit of a stream: the provider's own. A local server's own when the silence limit isn't set. Otherwise the silence limit, raised
+// for a large context and to the floor of a slow reasoning model, and capped at half what is left of the run
 func (l Limits) stale(ctx context.Context) time.Duration {
 	if length, ok := l.provider(providerconfig.ModelStaleTimeout, providerconfig.StaleTimeout); ok {
 		return length
@@ -207,9 +208,9 @@ func EffortFloor(effort string) time.Duration {
 	return 0
 }
 
-// Stale limit of a request that isn't streamed: the provider's own, transports.api_call_stale_timeout, a slow reasoning model's floor, else
-// 90 seconds (none for a server on this network); an implicit one raised for a large context and a high effort, scaled by the hops of a
-// long decode, and capped at half what is left of the run
+// Stale limit of a request that isn't streamed: the provider's own, transports.api_call_stale_timeout, a slow reasoning model's floor,
+// otherwise 90 seconds (none for a server on this network). An implicit one raised for a large context and a high effort, scaled by the
+// hops of a long decode, and capped at half what is left of the run
 func (l Limits) Call(ctx context.Context, effort string, hops int) time.Duration {
 	base, implicit := 90*time.Second, true
 	// An empty Silent request limit picks the limit from the model and the request, and a 0 sets no limit

@@ -53,6 +53,6 @@ func platform(context.Context, *config.Config) ([]Finding, error) {
 	}
 	return []Finding{{Status: Warn, Text: "Windows refuses paths longer than 260 characters", Key: "long-paths",
 		Fix: "In a PowerShell run as administrator: New-ItemProperty -Path HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem -Name " +
-			"LongPathsEnabled -Value 1 -PropertyType DWORD -Force, then sign out and in again. Deep folders of programs and skills fail " +
+			"LongPathsEnabled -Value 1 -PropertyType DWORD -Force, then sign out and in again. Deeply nested program and skill folders fail " +
 			"until then."}}, nil
 }

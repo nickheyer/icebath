@@ -20,7 +20,7 @@ func refusesGrammar(failure *provider.APIError) bool {
 }
 
 // The body with the regular expressions and formats of its tools' schemas left out, as the tools host's schema.Plain leaves them out, the
-// body given left as it was; false when they held none
+// body given left as it was. false when they held none
 func grammarless(body map[string]any) (map[string]any, bool) {
 	tools, ok := body["tools"].([]map[string]any)
 	if !ok {

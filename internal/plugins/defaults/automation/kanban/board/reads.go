@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Which tasks a list takes; empty fields take every task
+// Which tasks a list takes. Empty fields take every task
 type Filter struct {
 	Assignee, Status, Tenant, Session string
 	// Project the tasks are linked to, by its id
@@ -23,13 +23,13 @@ type Filter struct {
 	Unlinked bool
 	// Archived tasks too
 	Archived bool
-	// assignee, completed-desc, created, created-desc, priority, priority-desc, status, title or updated; priority-desc then created
+	// assignee, completed-desc, created, created-desc, priority, priority-desc, status, title or updated. Priority-desc then created
 	// for none
 	Sort  string
 	Limit int
 }
 
-// Orders a list may be sorted in, by the word that names each; a word ending -desc puts the highest or newest first
+// Orders a list may be sorted in, by the word that names each. A word ending -desc puts the highest or newest first
 var sorts = map[string]string{
 	"assignee":       "assignee ASC, created_at ASC, id ASC",
 	"completed-desc": "completed_at DESC NULLS LAST, id DESC",
@@ -169,7 +169,7 @@ func (s *Store) Listed(ctx context.Context, filter Filter) ([]Counted, error) {
 	return listed(ctx, s, scanCounted, query, args...)
 }
 
-// Query of the columns of the tasks the filter takes, read from tasks in the order it names, and its arguments; an error the person reads
+// Query of the columns of the tasks the filter takes, read from tasks in the order it names, and its arguments. An error the user reads
 // for a status or an order that is none
 func (filter Filter) query(columns string) (string, []any, error) {
 	status := strings.ToLower(strings.TrimSpace(filter.Status))
@@ -228,7 +228,7 @@ func (s *Store) Children(ctx context.Context, id string) ([]Task, error) {
 }
 
 // What the page of a task shows around it: the tasks it waits on and those that wait on it, oldest first, each with its links counted as
-// Parents and Children list them; its comments, runs and attachments, oldest first; its warnings, most urgent first; and whether an
+// Parents and Children list them. Its comments, runs and attachments, oldest first. Its warnings, most urgent first. And whether an
 // attempt holds it now
 type Around struct {
 	Parents, Children []Counted
@@ -313,7 +313,8 @@ type EventQuery struct {
 	Limit                  int
 }
 
-// Events oldest first: the newest page for no cursor, else those after it up to the newest at the start of the read; and the next cursor
+// Events oldest first: the newest page for no cursor, otherwise those after it up to the newest at the start of the read. And the next
+// cursor
 func (s *Store) Events(ctx context.Context, query EventQuery) ([]Event, int64, error) {
 	limit := query.Limit
 	if limit <= 0 {

@@ -30,9 +30,9 @@ const extensionsContext = "extensions"
 
 var actions = []keys.Action{
 	{ID: "extensions.toggle", Context: extensionsContext, Label: "toggle", Doc: "Turn the highlighted extension on or off", Default: []string{"t"}},
-	{ID: "extensions.update", Context: extensionsContext, Label: "update", Doc: "Update the highlighted extension, or check every one for updates",
+	{ID: "extensions.update", Context: extensionsContext, Label: "update", Doc: "Update the highlighted extension, or check all extensions for updates",
 		Default: []string{"u"}},
-	{ID: "extensions.verify", Context: extensionsContext, Label: "verify", Doc: "Check the extension's files against those it was installed with",
+	{ID: "extensions.verify", Context: extensionsContext, Label: "verify", Doc: "Check the extension's files against the installed version",
 		Default: []string{"v"}},
 	{ID: "extensions.restart", Context: extensionsContext, Label: "restart", Doc: "Start the extension's code again", Default: []string{"r"}},
 }

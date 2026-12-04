@@ -19,7 +19,7 @@ import (
 )
 
 // What a pool of lent servers is of: the servers by name, each as a server of the profile's settings is set up, with the secrets the
-// program handed them, which are held here alone and never kept; the folder of the sessions they were lent, and the key the pool is kept
+// program handed them, which are held here alone and never kept. The folder of the sessions they were lent, and the key the pool is kept
 // under, which those sessions keep among their own settings
 type loan struct {
 	servers  map[string]any
@@ -31,7 +31,7 @@ type loan struct {
 }
 
 // Key a session of the profile that works in the folder keeps among its own settings under tools.mcp.lent to reach the servers a program
-// lent it, which are held apart and never kept; empty for no servers
+// lent it, which are held apart and never kept. Empty for no servers
 func LentKey(profile, cwd string, servers map[string]any) string {
 	if len(servers) == 0 {
 		return ""
@@ -50,7 +50,7 @@ func (p *pool) lends(cfg *config.Config, cwd string) bool {
 	return cfg.GetString(mcpconfig.Lent) == p.loan.key && cwd == p.loan.cwd
 }
 
-// Pool of the servers lent to the session of the settings, which works in the folder; nil for a session lent none, or whose servers
+// Pool of the servers lent to the session of the settings, which works in the folder. nil for a session lent none, or whose servers
 // every program that lent them let go of
 func (m *Manager) lentTo(cfg *config.Config, cwd string) *pool {
 	m.mu.Lock()
@@ -87,7 +87,7 @@ func (p *pool) lentSpecs() map[string]*spec {
 			continue
 		}
 		if _, taken := own[name]; taken {
-			p.refuse(name, "The profile sets up a server of its own under this name, so this one is left out.")
+			p.refuse(name, "The profile already has its own server with this name, so this server is skipped.")
 			continue
 		}
 		if issues := validate(name, entry); len(issues) > 0 {
@@ -198,7 +198,7 @@ func (l *Loan) Problems(wait time.Duration) []string {
 	if l.p.loan.gone {
 		failures = map[string]string{}
 		for name := range l.p.loan.servers {
-			failures[name] = "It was let go of as its profile stopped. Take the session up again in the editor to hand it again."
+			failures[name] = "It was released when its profile stopped. Resume the session in the editor to share it again."
 		}
 	}
 	l.p.mu.Unlock()

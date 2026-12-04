@@ -25,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The boards as the screens reach them: their tasks, what a person does to them, and the words of /kanban
+// The boards as the screens reach them: their tasks, what a user does to them, and the words of /kanban
 type service struct {
 	config     *config.Config
 	boards     *board.Boards
@@ -103,14 +103,14 @@ func (s *service) listed(ctx context.Context, archived bool, message string) (*k
 }
 
 // Projects not archived a board can be bound to and a new task linked to, as the screens offer them, of the projects as the request read
-// them; none where no projects are kept, or while they can't be read
+// them. None where no projects are kept, or while they can't be read
 func (s *service) offered(names *board.Names) []*kanbanv1.Project {
 	kept, keeps, err := names.Open()
 	if !keeps {
 		return nil
 	}
 	if err != nil {
-		log.Warn().Err(err).Msg("The projects could not be read for the Kanban screen, so it offers none")
+		log.Warn().Err(err).Msg("The projects could not be read for the Kanban screen, so its project list is empty")
 		return nil
 	}
 	out := make([]*kanbanv1.Project, len(kept))
@@ -151,8 +151,8 @@ func (s *service) SaveBoard(ctx context.Context, request *kanbanv1.SaveBoardRequ
 	var said []string
 	// A board brought back lets go of the project it was bound to when that was archived or deleted while the board was archived
 	if before.Archived && before.Project != "" && saved.Project == "" && request.Project == nil {
-		said = append(said, fmt.Sprintf("The project %s it was bound to was archived or deleted while the board was archived, so it is bound "+
-			"to none now.", s.boards.ProjectName(before.Project)))
+		said = append(said, fmt.Sprintf("Its project %s was archived or deleted while the board was archived, so the board now has "+
+			"no project.", s.boards.ProjectName(before.Project)))
 	}
 	if request.GetUse() {
 		if err := s.boards.Use(saved.Slug); err != nil {
@@ -365,7 +365,7 @@ func (s *service) Save(ctx context.Context, request *kanbanv1.SaveRequest) (*kan
 	if err != nil {
 		return nil, invalid(err)
 	}
-	// The screen says the task was added; what follows it and why it would wait are told after that
+	// The screen says the task was added. What follows it and why it would wait are told after that
 	said := s.verbs.after(ctx, From{Profile: cfg.Profile(), Session: request.GetSession()}, store, created.Task)
 	return s.whole(ctx, store, created.Task.ID, strings.Join(said, "\n"))
 }
@@ -394,7 +394,7 @@ func (s *service) Move(ctx context.Context, request *kanbanv1.MoveRequest) (*kan
 	until := time.Time{}
 	if request.GetUntil() != nil {
 		if until = request.GetUntil().AsTime(); !until.After(time.Now()) {
-			return nil, invalid(errors.New("The wake time is past. Name a time to come."))
+			return nil, invalid(errors.New("The wake time is in the past. Give a future time."))
 		}
 	}
 	said, err := s.verbs.move(ctx, From{Profile: cfg.Profile()}, store, task, request.GetVerb(), strings.TrimSpace(request.GetReason()),

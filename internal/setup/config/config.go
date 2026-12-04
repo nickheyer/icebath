@@ -4,7 +4,7 @@ const (
 	Key = "setup"
 	// The steps of setting icebath up open by themselves as the app starts while something icebath needs is not set up
 	Open = Key + ".open"
-	// Whether the agent offers to learn about the person at the very first message of the install: ProfileAsk or ProfileOff
+	// Whether the agent offers to learn about the user at the very first message of the install: ProfileAsk or ProfileOff
 	ProfileOffer = Key + ".profile_offer"
 	// Tips of the first days already told, each by its name, so none is told twice
 	Seen = Key + ".seen"

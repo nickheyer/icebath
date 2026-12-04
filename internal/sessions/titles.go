@@ -87,8 +87,8 @@ func (Titles) Tasks() []auxiliary.Task {
 			{Key: TitleUpgrade, Title: "Model titles", About: "Replace the first title with one the model writes, in a call that costs a little.",
 				Default: false},
 			{Key: TitleRetitle, Title: "Retitle", About: "Title the session again from its second and third messages.", Default: false},
-			{Key: TitleLanguage, Title: "Language", About: "The language that session titles are written in.", Default: "", Empty: true},
-			{Key: TitlePreferFast, Title: "Fast model", About: "Use a quicker model of the session's provider when there is one.", Default: false,
+			{Key: TitleLanguage, Title: "Language", About: "The language for session titles.", Default: "", Empty: true},
+			{Key: TitlePreferFast, Title: "Fast model", About: "Use a faster model from the session's provider when one is available.", Default: false,
 				Advanced: true},
 		},
 	}}
@@ -120,7 +120,7 @@ func NumberedTitle(title string) (string, int, bool) {
 	return match[1], n, err == nil
 }
 
-// Whether a person wrote the message, rather than icebath or an attachment alone
+// Whether a user wrote the message, rather than icebath or an attachment alone
 func Titleable(message string) bool {
 	trimmed := strings.TrimLeftFunc(message, unicode.IsSpace)
 	if trimmed == "" {
@@ -251,11 +251,11 @@ func titlePrompt(language string) string {
 	b.WriteString("You name sessions. Given the user's opening message, write a title that lets them find this session again in a list.\n\n" +
 		"Rules:\n" +
 		"- 3 to 7 words, sentence case (capitalize only the first word and proper nouns).\n" +
-		"- Name what the user wants DONE, not that they asked a question.\n" +
+		"- Describe what the user wants DONE, not that they asked a question.\n" +
 		"- Keep technical terms, filenames, numbers, and error codes exact.\n" +
 		"- Drop filler words: the, this, my, a, an.\n" +
 		"- No trailing punctuation, no quotes, no tool names, no 'Title:' prefix.\n" +
-		"- Never answer the message. Name it.\n" +
+		"- Never answer the message. Title it.\n" +
 		"- Always produce something, even for a bare greeting.\n" +
 		rule + "\n")
 	for _, title := range goodExamples {

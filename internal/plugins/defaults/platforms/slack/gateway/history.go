@@ -42,18 +42,18 @@ func fileTeam(address *url.URL) string {
 // Why Slack handed a file out to no token: it turned the token away, which a token of another workspace of the app may yet read the file
 // with, or the file is gone
 var (
-	errUnread  = errors.New("Slack would not hand the file out to the app. Give the app the files read scope and install it again.")
+	errUnread  = errors.New("Slack refused the app's file download. Give the app the files read scope and install it again.")
 	errSignIn  = errors.New("Slack answered with its sign-in page in place of the file. Give the app the files read scope and install it again.")
 	errMissing = errors.New("Slack has the file no more.")
 )
 
-// Reads the bytes of a file a person sent, which Slack hands out to a token of the app alone: the token of the workspace the file is of,
+// Reads the bytes of a file a user sent, which Slack hands out to a token of the app alone: the token of the workspace the file is of,
 // then those of the app's other workspaces where that one is turned away. A token goes to Slack's own addresses alone, those a download
 // is sent on to among them, and a few times at most
 func (a *app) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	address, err := url.Parse(file.ID)
 	if err != nil || address.Scheme != "https" {
-		return nil, gateway.Refuse(fmt.Errorf("%q is no address of a file of Slack.", file.ID))
+		return nil, gateway.Refuse(fmt.Errorf("%q is not a Slack file address.", file.ID))
 	}
 	first := a.in(fileTeam(address))
 	tried := []workspace{first}
@@ -188,13 +188,13 @@ func (a *app) Chats(ctx context.Context) ([]gateway.Chat, error) {
 		if len(out) == 0 {
 			return nil, settled(errors.Join(failed...))
 		}
-		a.link.Log().Warn().Err(errors.Join(failed...)).Msg("Slack told only some of the chats of the app")
+		a.link.Log().Warn().Err(errors.Join(failed...)).Msg("Slack only returned some of the app's chats")
 	}
 	return out, nil
 }
 
 // The messages written in the chat before, or in its thread, oldest first, as the agent is shown them: Slack's marks written as what
-// they stand for, what their blocks, previews and files hold, and the marks people set on them; what Slack writes into a chat itself
+// they stand for, what their blocks, previews and files hold, and the marks people set on them. What Slack writes into a chat itself
 // left out. The message a thread hangs under is always among those of the thread, as it says what the thread is about
 func (a *app) History(ctx context.Context, place gateway.Chat, limit int, before string) ([]gateway.Message, error) {
 	w := a.at(place)

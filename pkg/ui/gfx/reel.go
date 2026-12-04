@@ -41,8 +41,8 @@ type Reel struct {
 }
 
 // Reel of frames of four bytes a pixel, each w by h, shown over cols by rows cells through the protocol, which must be one the terminal
-// draws or may; nil without a protocol, frames or whole pixels. Its kitty frames are handed over under the image ids given where they are
-// as many as the frames, else under new ones. Encodes every frame, so it is made off the UI loop; the picture element makes every reel
+// draws or may. nil without a protocol, frames or whole pixels. Its kitty frames are handed over under the image ids given where they are
+// as many as the frames, otherwise under new ones. Encodes every frame, so it is made off the UI loop. The picture element makes every reel
 func (t *Terminal) reel(p Protocol, frames [][]byte, w, h, cols, rows int, ids []uint32) *Reel {
 	if p == None || len(frames) == 0 || w <= 0 || h <= 0 || cols <= 0 || rows <= 0 {
 		return nil
@@ -94,7 +94,7 @@ func (t *Terminal) reel(p Protocol, frames [][]byte, w, h, cols, rows int, ids [
 	return r
 }
 
-// What hands one frame to kitty: the image of the id, and for cells a placement of it the cells over it name; errors answered, so a
+// What hands one frame to kitty: the image of the id, and for cells a placement of it the cells over it name. Errors answered, so a
 // refusal marks the protocol broken, and nothing answered for what goes well
 func (r *Reel) transmit(id uint32, z []byte, w, h int) string {
 	keys := make([]byte, 0, 96)
@@ -174,7 +174,7 @@ func placeholders(id uint32, cols, rows int) []string {
 }
 
 // Escape text that shows the frame with the top left cell of the box at screen cell x, y. Kitty cells hand every frame over the first
-// time and draw nothing more, their cells showing the frame; kitty placed moves the placement onto the frame; sixel and iTerm2 write the
+// time and draw nothing more, their cells showing the frame. Kitty placed moves the placement onto the frame. Sixel and iTerm2 write the
 // frame at its cell, again each time, so a frame drawn over since shows again
 func (r *Reel) Show(frame, x, y int) string {
 	frame = mod(frame, r.Frames())
@@ -251,7 +251,7 @@ func (r *Reel) TakeDown() string {
 	return b.String()
 }
 
-// Escape text that removes every image of the reel from the terminal and the frame drawn by position from the screen; the reel shows
+// Escape text that removes every image of the reel from the terminal and the frame drawn by position from the screen. The reel shows
 // nothing more after it
 func (r *Reel) Release() string {
 	down := r.TakeDown()
@@ -323,9 +323,9 @@ func (t *Terminal) refused(r *Reel) bool {
 }
 
 // Sixel images of pixels of four bytes, w by h, on one palette of their own colors, at most as many as the registers hold (256 when
-// unknown): every color when they are no more, else the colors median cut into that many. Past the largest image the terminal takes, the
-// pixels are tiled by whole cells of cw by ch pixels, each tile placed at its cell of the box. A pixel whose alpha is under half is left
-// unpainted, the image drawn with the background kept, so the cells under it show through
+// unknown): every color when they are no more, otherwise the colors median cut into that many. Past the largest image the terminal takes,
+// the pixels are tiled by whole cells of cw by ch pixels, each tile placed at its cell of the box. A pixel whose alpha is under half is
+// left unpainted, the image drawn with the background kept, so the cells under it show through
 func sixelTiles(rgba []byte, w, h, cw, ch, registers, most, tallest int) []tile {
 	if registers <= 0 || registers > 256 {
 		registers = 256
@@ -439,7 +439,7 @@ func (b colorBox) span(shift uint) int {
 }
 
 // Palette of at most n colors for the colors counted, and the place in it of each color: the colors themselves when they are no more than
-// n, else the mean of each box a median cut leaves, the box of the widest spread split at the pixel that halves it
+// n, otherwise the mean of each box a median cut leaves, the box of the widest spread split at the pixel that halves it
 func quantize(counts map[uint32]int, n int) ([]uint32, map[uint32]int) {
 	colors := make([]uint32, 0, len(counts))
 	for c := range counts {

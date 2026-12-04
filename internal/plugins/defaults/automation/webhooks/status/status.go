@@ -19,7 +19,7 @@ func Register(registry *status.Registry, hooks *server.Service) {
 	registry.Register(report{hooks: hooks})
 }
 
-// The webhooks of the profile: how many and whether the listener takes their events at every depth; where the listener is, whether the
+// The webhooks of the profile: how many and whether the listener takes their events at every depth. Where the listener is, whether the
 // events of the profile are taken, and each webhook with its address and what it does in the full one
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
@@ -53,7 +53,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		return []status.Section{{Name: status.Automation, Rows: []status.Row{row}}}
 	}
 	if listener.GetListening() && !listener.GetHere() {
-		row.Notes = append(row.Notes, "Another icebath of this computer holds the listener and hands this one the events of its profiles.")
+		row.Notes = append(row.Notes, "Another icebath on this computer runs the listener and forwards events for this icebath's profiles.")
 	}
 	for i, hook := range hooks {
 		item := status.Row{Label: hook.Name, Value: addresses[i], Mark: status.Good}
@@ -68,7 +68,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			}
 			if hook.Problem != "" {
 				item.Mark, declared.Mark = status.Bad, status.Bad
-				declared.Notes = append(declared.Notes, "It takes no event until it reads. "+hook.Problem)
+				declared.Notes = append(declared.Notes, "It does not accept events until it is valid. "+hook.Problem)
 			}
 			item.Rows = append(item.Rows, declared)
 		}
@@ -77,7 +77,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		case hook.CronJob != "":
 			does = "Runs the scheduled job " + hook.CronJob
 		case hook.DeliverOnly:
-			does = "Delivers the event as it is"
+			does = "Delivers the event unchanged"
 		}
 		if hook.Deliver != "" {
 			does += ", delivered to " + hook.Deliver
@@ -93,7 +93,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			signature := status.Row{Label: "Signature", Value: scheme.Title}
 			if scheme.Replayable {
 				signature.Mark = status.Warn
-				signature.Notes = append(signature.Notes, "It carries no time, so whoever saw an event can send it again.")
+				signature.Notes = append(signature.Notes, "It has no timestamp, so anyone who saw an event can replay it.")
 			}
 			if hook.Previous != "" && time.Now().Before(hook.PreviousUntil) {
 				signature.Notes = append(signature.Notes, "The secret before its last rotation is taken too until "+

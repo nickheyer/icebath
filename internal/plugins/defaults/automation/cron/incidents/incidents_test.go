@@ -55,7 +55,7 @@ func TestIncidentsCloseOnARunThatWentWellOrAnAck(t *testing.T) {
 	if i.Due(start.Add(2*time.Hour), 0) || acked.Due(start.Add(2*time.Hour), 0) {
 		t.Fatal("a closed or resolved incident is told")
 	}
-	// The same failure again opens the resolved incident anew and tells it; the acknowledged one stays closed and silent
+	// The same failure again opens the resolved incident again and tells it. The acknowledged one stays closed and silent
 	reopened, fresh := b.Failed("nightly", "timed out waiting for the model", "", start.Add(3*time.Hour), nil)
 	if !fresh || reopened != i || reopened.State != Detected || !reopened.Alerted.IsZero() || !reopened.Due(start.Add(3*time.Hour), time.Hour) {
 		t.Fatalf("reopened %+v new %v", reopened, fresh)
@@ -94,7 +94,7 @@ func TestKindsOfFailure(t *testing.T) {
 
 func TestErrorKeptMaskedAndBounded(t *testing.T) {
 	b := &Book{}
-	mask := func(text string) string { return strings.ReplaceAll(text, "sk-secret", "sk-…") }
+	mask := func(text string) string { return strings.ReplaceAll(text, "sk-secret", "sk-...") }
 	i, _ := b.Failed("j", "key sk-secret refused "+strings.Repeat("x", 600), "", start, mask)
 	if strings.Contains(i.Error, "sk-secret") || len([]rune(i.Error)) != MaxError {
 		t.Fatalf("error kept %d characters: %.40q", len([]rune(i.Error)), i.Error)

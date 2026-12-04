@@ -5,22 +5,22 @@ package icebath.packages.v1;
 import "google/protobuf/timestamp.proto";
 
 // The programs icebath keeps for its features on the machine its server runs on. Every profile of that machine runs the one copy of each,
-// at the version pinned for all of them; what each profile removed and uses, its past runs and their logs are its own
+// at the version pinned for all of them. What each profile removed and uses, its past runs and their logs are its own
 service PackageService {
   // Every program and Python set with how it stands on this machine and what the profile chose of it, under the feature that needs it
   rpc List(ListRequest) returns (ListResponse);
-  // Installs programs and Python sets by name, which the profile uses from then on, else the programs icebath needs and the defaults the
+  // Installs programs and Python sets by name, which the profile uses from then on, otherwise the programs icebath needs and the defaults the
   // profile did not remove
   rpc Install(InstallRequest) returns (stream Event);
-  // Removes programs and Python sets from the profile, its installs skipping a default it removed; what no other profile uses is deleted from
+  // Removes programs and Python sets from the profile, its installs skipping a default it removed. What no other profile uses is deleted from
   // this machine
   rpc Remove(RemoveRequest) returns (stream Event);
-  // Checks the programs and Python sets named, else every installed one with the Python environments of the profile's features, installing
+  // Checks the programs and Python sets named, otherwise every installed one with the Python environments of the profile's features, installing
   // again what no longer works
   rpc Check(CheckRequest) returns (stream Event);
   // What an update would change, looked up without changing anything
   rpc Updates(UpdatesRequest) returns (UpdatesResponse);
-  // Moves programs to the newest versions upstream offers and installs them, and Python sets to the newest packages they allow; with no names
+  // Moves programs to the newest versions upstream offers and installs them, and Python sets to the newest packages they allow. With no names
   // every program, then the Python sets built with older versions and the packages the profile's features installed
   rpc Update(UpdateRequest) returns (stream Event);
   // Pins a program to a version and installs it, or puts back the version this build of icebath pins, or for a Python set the packages it
@@ -101,7 +101,7 @@ enum State {
 
 // A program icebath downloads for a feature, or a set of Python packages a feature runs in
 message Program {
-  // Name it installs by, and what a person calls it
+  // Name it installs by, and what a user calls it
   string name = 1;
   string title = 2;
   // What it does, and the feature that needs it, the heading it is listed under
@@ -116,14 +116,14 @@ message Program {
   string version = 8;
   // Version pinned, the one an install brings, empty when none is
   string pinned = 9;
-  // Version this build of icebath pins, which a pin of the person's own replaces
+  // Version this build of icebath pins, which a pin of the user's own replaces
   string build = 10;
   // Installed only when asked for, and installed with the others though optional
   bool optional = 11;
   bool default = 12;
   // A default the profile removed, which its installs skip
   bool removed = 13;
-  // What is installed that needs it, as a person calls each, which keeps it from being removed
+  // What is installed that needs it, as a user calls each, which keeps it from being removed
   repeated string needed_by = 14;
   // The profile uses it: icebath needs it, it is a default the profile kept, or the profile installed it or a feature of it ran it
   bool used = 15;
@@ -141,7 +141,7 @@ message InstallRequest {
   // Profile the programs are installed for, whose settings the downloads go out with, the one in use when empty
   string profile = 1;
   Terminal terminal = 2;
-  // Programs and Python sets, by name; none for the programs icebath needs and the defaults the profile did not remove
+  // Programs and Python sets, by name. None for the programs icebath needs and the defaults the profile did not remove
   repeated string names = 3;
 }
 
@@ -154,13 +154,13 @@ message RemoveRequest {
 message CheckRequest {
   string profile = 1;
   Terminal terminal = 2;
-  // Programs and Python sets to check, by name; none for every installed one and the Python environments of the profile's features
+  // Programs and Python sets to check, by name. None for every installed one and the Python environments of the profile's features
   repeated string names = 3;
 }
 
 message UpdatesRequest {
   string profile = 1;
-  // Programs and Python sets to look up, every program a person can update when empty
+  // Programs and Python sets to look up, every program a user can update when empty
   repeated string names = 2;
 }
 
@@ -179,7 +179,7 @@ message Newer {
 message UpdatesResponse {
   // Programs that would move, and those whose newest version could not be found
   repeated Newer programs = 1;
-  // Python sets an update installs again, as a person calls them: those named, worked out again for the newest packages they allow, else
+  // Python sets an update installs again, as a user calls them: those named, worked out again for the newest packages they allow, otherwise
   // those built with older versions than icebath pins now
   repeated string sets = 2;
   // Python packages the profile's features installed in environments of their own, moved to the newest their requirements allow
@@ -191,7 +191,7 @@ message UpdatesResponse {
 message UpdateRequest {
   string profile = 1;
   Terminal terminal = 2;
-  // Programs and Python sets to update; when empty every program, the Python sets built with older versions and the packages the profile's
+  // Programs and Python sets to update. When empty every program, the Python sets built with older versions and the packages the profile's
   // features installed
   repeated string names = 3;
 }
@@ -235,7 +235,7 @@ enum Kind {
 
 // One thing a run did to one program
 message Step {
-  // What a person calls what it was about
+  // What a user calls what it was about
   string name = 1;
   bool ok = 2;
   // What happened, such as the version it moved to, or why it failed

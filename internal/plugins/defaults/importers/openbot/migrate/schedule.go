@@ -17,7 +17,7 @@ var bareStep = regexp.MustCompile(`^\d+/\d+$`)
 // Days of a working week, as cron names them
 const weekdays = "1-5"
 
-// Reads a value as a whole number: an integer, true or false as 1 or 0, a number cut toward zero or text of a whole number; false for
+// Reads a value as a whole number: an integer, true or false as 1 or 0, a number cut toward zero or text of a whole number. false for
 // anything else
 func whole(value any) (int64, bool) {
 	switch v := value.(type) {
@@ -64,9 +64,9 @@ func mod(a, b int64) int64 {
 }
 
 // The schedule of a scheduled job firing when an OpenBot schedule fires, in the zone given, and whether one fits. Hourly, daily, weekdays,
-// weekly and monthly as cron; an interval on the phase of its anchor when its step divides the hour or the day, else every that span from
-// the import; custom as its expression unless a bare step would fire more often than in OpenBot; once at its time in the zone; advanced
-// as months, a rule of days and a rule of times. The zone of an interval is UTC, as its anchor is
+// weekly and monthly as cron. An interval on the phase of its anchor when its step divides the hour or the day, otherwise every that span
+// from the import. Custom as its expression unless a bare step would fire more often than in OpenBot. Once at its time in the zone;
+// advanced as months, a rule of days and a rule of times. The zone of an interval is UTC, as its anchor is
 func cron(schedule map[string]any, zone string) (string, bool) {
 	location, err := time.LoadLocation(zone)
 	if err != nil || zone == "" {
@@ -131,7 +131,7 @@ func cron(schedule map[string]any, zone string) (string, bool) {
 	return "", false
 }
 
-// Turns an interval of OpenBot into cron on the phase of its anchor, else into every that span
+// Turns an interval of OpenBot into cron on the phase of its anchor, otherwise into every that span
 func interval(schedule map[string]any) (string, bool) {
 	amount, ok := whole(schedule["amount"])
 	unit := migrate.Text(schedule["unit"])

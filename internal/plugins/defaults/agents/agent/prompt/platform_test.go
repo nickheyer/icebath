@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
-// A session of a chat app is told what the app says of writing there, as the profile has the app set up, with the person's own
+// A session of a chat app is told what the app says of writing there, as the profile has the app set up, with the user's own
 // changes to it as to the advice of any other app
 func TestChatAppsSayHowToWriteThere(t *testing.T) {
 	cfg := config.New(t.TempDir())

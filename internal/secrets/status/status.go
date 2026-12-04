@@ -16,7 +16,7 @@ func Register(host *status.Status, sc *secrets.Secrets) {
 	host.Register(report{secrets: sc})
 }
 
-// The secret stores keys and variables come from, in the full report: each store turned on; in the deep one what each last fetched, its
+// The secret stores keys and variables come from, in the full report: each store turned on. In the deep one what each last fetched, its
 // failures and the variables two stores both supplied
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
@@ -62,8 +62,8 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 				"another store"})
 		}
 		if len(source.Invalid) > 0 {
-			store.Rows = append(store.Rows, status.Row{Label: "Not names", Value: strs.Count(len(source.Invalid), "secret") + " whose names no " +
-				"variable can have", Mark: status.Warn})
+			store.Rows = append(store.Rows, status.Row{Label: "Invalid names", Value: strs.Count(len(source.Invalid), "secret") + " with names that " +
+				"are not valid variable names", Mark: status.Warn})
 		}
 		row.Rows = append(row.Rows, store)
 	}

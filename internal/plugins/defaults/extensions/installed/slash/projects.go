@@ -19,7 +19,7 @@ type placedCommand struct {
 }
 
 // Commands of the extensions of projects of the profile in effect, the prompts their manifests ship whether or not their code runs yet and
-// those their code registered once it runs, each of the sessions working in its project alone; and the same as one command of each name,
+// those their code registered once it runs, each of the sessions working in its project alone. And the same as one command of each name,
 // which runs the one of the project the session works in, the nearest where projects nest, so projects whose extensions name a command
 // alike each have theirs
 func (c commands) placed(cfg *config.Config) (all []placedCommand, merged []slash.Command) {
@@ -57,7 +57,7 @@ func (c commands) placed(cfg *config.Config) (all []placedCommand, merged []slas
 	return all, merged
 }
 
-// The command of the name among those of projects the session at the folder works in, the nearest project's where they nest; nil for
+// The command of the name among those of projects the session at the folder works in, the nearest project's where they nest. nil for
 // none
 func nearest(name, folder string, all []placedCommand) *placedCommand {
 	if folder == "" {
@@ -99,7 +99,7 @@ func (c commands) standIns(cfg *config.Config) map[string][]string {
 
 // A command of an extension of the profile as the sessions of projects have it: in one of a project whose extension of the same name stands
 // in place of the profile's, that extension's command of the name runs, the nearest project's where projects nest, and a name it lacks is
-// told absent; elsewhere the command runs as it is
+// told absent. Elsewhere the command runs as it is
 func standing(command slash.Command, extension string, places []string, all []placedCommand) slash.Command {
 	if len(places) == 0 {
 		return command

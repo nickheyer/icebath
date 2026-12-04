@@ -17,7 +17,7 @@ type checks struct {
 }
 
 // Who may change what NeMo Relay runs: its plugins see every prompt, reply and tool call of the profile and can change them, so the files
-// that say which plugins run, and the runtime and bridge that run them, must be the person's alone
+// that say which plugins run, and the runtime and bridge that run them, must be the user's alone
 func Register(registry *security.Registry, rt *runtimes.Runtimes) {
 	registry.Register(checks{runtimes: rt})
 }
@@ -65,7 +65,7 @@ func (c checks) plugins(_ context.Context, cfg *config.Config) ([]security.Findi
 	return out, nil
 }
 
-// The runtime others may change: the interpreter of its environment and the bridge icebath writes into it, each run as the person with
+// The runtime others may change: the interpreter of its environment and the bridge icebath writes into it, each run as the user with
 // every prompt, reply and tool call of the profiles with Relay on
 func (c checks) folder(_ context.Context, _ *config.Config) ([]security.Finding, error) {
 	python, ok := c.runtimes.Python()

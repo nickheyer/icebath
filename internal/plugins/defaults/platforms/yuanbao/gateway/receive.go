@@ -31,7 +31,7 @@ const (
 	facePart   = "TIMFaceElem"
 )
 
-// Kinds of thing a custom part holds: a person named, a chat record passed on, a page shared, and a link Yuanbao read
+// Kinds of thing a custom part holds: a user named, a chat record passed on, a page shared, and a link Yuanbao read
 const (
 	mention = 1002
 	record  = 1009
@@ -57,8 +57,8 @@ func decoded(data []byte) (push, bool) {
 	return decodePush(data)
 }
 
-// Keeps what Yuanbao told of until no more of the same person's comes: Yuanbao tells of a message with a picture and words in parts,
-// one after another, which are one message to the person who wrote it
+// Keeps what Yuanbao told of until no more of the same user's comes: Yuanbao tells of a message with a picture and words in parts,
+// one after another, which are one message to the user who wrote it
 func (b *bot) gather(data []byte) {
 	told, ok := decoded(data)
 	if !ok {
@@ -255,7 +255,7 @@ func (b *bot) custom(c content, self string) (said string, named bool, files []g
 	}
 	switch held.Type {
 	case mention:
-		// The name that calls the bot is no part of what the person asks
+		// The name that calls the bot is no part of what the user asks
 		if self != "" && held.User == self {
 			return "", true, nil
 		}
@@ -265,7 +265,7 @@ func (b *bot) custom(c content, self string) (said string, named bool, files []g
 		if len(lines) == 0 {
 			return strs.Filled(held.Text, "[chat record]"), false, nil
 		}
-		return "[The person passed on these messages of another chat]\n" + strings.Join(lines, "\n"), false, files
+		return "[The user passed on these messages of another chat]\n" + strings.Join(lines, "\n"), false, files
 	case shared:
 		lines := []string{"[share_card: " + held.Title + "]"}
 		if held.Link != "" {
@@ -289,7 +289,7 @@ func (b *bot) custom(c content, self string) (said string, named bool, files []g
 	return "[unsupported message type]", false, nil
 }
 
-// The messages of a chat record a person passed on, one to a line with who wrote each, and the files among them
+// The messages of a chat record a user passed on, one to a line with who wrote each, and the files among them
 func passedOn(more map[string]string) (lines []string, files []gateway.File) {
 	for _, key := range slices.Sorted(maps.Keys(more)) {
 		value := more[key]
@@ -374,7 +374,7 @@ func resource(address string) string {
 	return strings.TrimSpace(strs.Filled(query.Get("resourceId"), query.Get("resourceid")))
 }
 
-// Reads the bytes of a file a person sent. Yuanbao names such a file by an address only the bot may ask the real one of, or by the id
+// Reads the bytes of a file a user sent. Yuanbao names such a file by an address only the bot may ask the real one of, or by the id
 // it keeps the file under, and the real address is then read like any other
 func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	address := strs.Filled(file.ID, file.URL)

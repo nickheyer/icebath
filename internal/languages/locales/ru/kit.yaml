@@ -123,7 +123,7 @@
   few: "%s строки"
   many: "%s строк"
   other: "%s строки"
-"%s message put aside ⟨plural⟩ %s messages put aside":
+"%s stashed message ⟨plural⟩ %s stashed messages":
   one: "%s сообщение отложено"
   few: "%s сообщения отложены"
   many: "%s сообщений отложено"
@@ -137,15 +137,15 @@
   few: "%s дня назад"
   many: "%s дней назад"
   other: "%s дня назад"
-"Deleted the message put aside: %s": "Отложенное сообщение удалено: %s"
-"No message is put aside.": "Отложенных сообщений нет."
-"Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
+"Deleted the stashed message: %s": "Отложенное сообщение удалено: %s"
+"No stashed messages.": "Отложенных сообщений нет."
+"Deleted %s stashed message. ⟨plural⟩ Deleted %s stashed messages.":
   one: "Удалено %s отложенное сообщение."
   few: "Удалено %s отложенных сообщения."
   many: "Удалено %s отложенных сообщений."
   other: "Удалено %s отложенного сообщения."
 "%s brings back: %s": "%s возвращает: %s"
-"%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
+"%[1]s browses %[2]s stashed message ⟨plural⟩ %[1]s browses %[2]s stashed messages":
   one: "%[1]s листает %[2]s отложенное сообщение"
   few: "%[1]s листает %[2]s отложенных сообщения"
   many: "%[1]s листает %[2]s отложенных сообщений"
@@ -191,7 +191,7 @@
 "%s is done.": "%s: готово."
 "Press %s again to quit.": "Нажмите %s ещё раз, чтобы выйти."
 "icebath has been suspended. Run `fg` to bring icebath back.": "icebath приостановлен. Выполните `fg`, чтобы вернуть icebath."
-"Replies under way wait until then.": "Ответы, которые уже пишутся, до тех пор ждут."
+"Replies in progress wait until then.": "Ответы, которые уже пишутся, до тех пор ждут."
 "Suspending to the shell is not supported on Windows.": "Приостановка с выходом в оболочку не поддерживается в Windows."
 "%s session ⟨plural⟩ %s sessions":
   one: "%s сеанс"
@@ -199,7 +199,7 @@
   many: "%s сеансов"
   other: "%s сеанса"
 "The desktop clipboard is unavailable.": "Из этого терминала недоступен ни один буфер обмена рабочего стола."
-"The image is %s; the limit is %s.": "Его размер %s, больше допустимых для изображения %s."
+"The image is %s, and the limit is %s.": "Его размер %s, больше допустимых для изображения %s."
 "Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "Это не изображение, которое может прочитать модель, например PNG, JPEG, GIF, WebP, BMP или TIFF."
 "The image is %s by %s pixels and exceeds the pixel limit.": "Его размер %s × %s пикселей, больше допустимого для изображения."
 "Could not read the image.": "Его не удалось прочитать как изображение."

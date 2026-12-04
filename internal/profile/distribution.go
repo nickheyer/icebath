@@ -37,7 +37,7 @@ const requiresKey = "icebath_requires"
 // What a distribution owns when its manifest names nothing, config.yaml kept on update unless forced
 var distOwned = []string{"SOUL.md", "config.yaml", "mcp.json", "skills", "cron", ManifestFile}
 
-// Top entries a distribution never writes: what is the person's own, what this machine keeps of its runs and installs, and what no export
+// Top entries a distribution never writes: what is the user's own, what this machine keeps of its runs and installs, and what no export
 // carries
 var userOwned = func() map[string]bool {
 	out := map[string]bool{}
@@ -115,7 +115,7 @@ func field(data map[string]any, key, fallback string) string {
 func parseManifest(doc any) (*Manifest, error) {
 	data, ok := doc.(map[string]any)
 	if !ok {
-		return nil, distError("%s must hold a set of named values, and it holds %s.", ManifestFile, described(doc))
+		return nil, distError("%s must be a mapping, but it is %s.", ManifestFile, described(doc))
 	}
 	name := strings.TrimSpace(field(data, "name", ""))
 	if name == "" {
@@ -293,7 +293,7 @@ type Plan struct {
 	Existing bool
 	// The profile already being a distribution, rather than another profile installed over
 	Distribution bool
-	// The profile's config.yaml is left as it is, as an update leaves it unless told otherwise; an install writes the distribution's
+	// The profile's config.yaml is left as it is, as an update leaves it unless told otherwise. An install writes the distribution's
 	PreservesConfig bool
 	HasCron         bool
 	// Of each variable the manifest needs, whether the environment or the profile's .env sets it
@@ -337,10 +337,10 @@ func (p *Profiles) stage(ctx context.Context, source, workdir string) (string, s
 		}
 		staged = fsx.Resolved(abs)
 		provenance = staged
-		missingText = fmt.Sprintf("The folder %q has no %s at its top. A folder you install from must hold one.",
+		missingText = fmt.Sprintf("The folder %q has no %s at its top. An install source folder needs one.",
 			filepath.Clean(fsx.ExpandHome(src)), ManifestFile)
 	default:
-		return "", "", distError("%q is neither a git address nor a folder. Give a git address such as github.com/user/repo, or the path of a folder.", source)
+		return "", "", distError("%q is neither a git address nor a folder. Give a git address such as github.com/user/repo, or a folder path.", source)
 	}
 	if !fsx.IsFile(filepath.Join(staged, ManifestFile)) {
 		return "", "", &DistributionError{Msg: missingText}
@@ -430,7 +430,7 @@ type owned struct {
 	parts []string
 }
 
-// Staged paths the distribution owns: those its manifest names, or the whole payload but what is the person's own
+// Staged paths the distribution owns: those its manifest names, or the whole payload but what is the user's own
 func ownedEntries(staged string, m *Manifest) ([]owned, error) {
 	var out []owned
 	if len(m.Owned) == 0 {
@@ -747,7 +747,7 @@ func (p *Profiles) fileTooling(what string) error {
 	if err != nil || backend == "file" {
 		return err
 	}
-	return &ValueError{fmt.Sprintf("%s copies the settings file config.yaml, and settings kept in the %q store have none. It does not work with that "+
+	return &ValueError{fmt.Sprintf("%s copies the settings file config.yaml, which does not exist when settings use the %q store. It does not work with that "+
 		"store.", what, backend)}
 }
 
@@ -771,7 +771,7 @@ func (p *Profiles) Install(ctx context.Context, source, name string, force bool)
 	}
 	target := filepath.Base(plan.Target)
 	if plan.Existing {
-		// Written over while every process stopped its work on the profile, which reads it afresh after
+		// Written over while every process stopped its work on the profile, which reads it again after
 		_, err = p.act(actReplace, []string{target}, "", Asking{Others: true}, nil, func() (bool, error) {
 			p.config.Forget(target)
 			return true, copyPayload(plan.Staged, plan.Target, plan.Manifest, false)
@@ -831,7 +831,7 @@ func (p *Profiles) distProfile(name string) (string, string, error) {
 	return canon, p.Dir(canon), nil
 }
 
-// Pulls an installed distribution again from where it came from: what is the person's own kept, config.yaml too unless forced
+// Pulls an installed distribution again from where it came from: what is the user's own kept, config.yaml too unless forced
 func (p *Profiles) Update(ctx context.Context, name string, forceConfig bool) (*Plan, error) {
 	canon, target, err := p.distProfile(name)
 	if err != nil {
@@ -846,7 +846,7 @@ func (p *Profiles) Update(ctx context.Context, name string, forceConfig bool) (*
 			"a source can be updated.", canon, ManifestFile)
 	}
 	if current.Source == "" {
-		return nil, distError("icebath does not know where %s was installed from. Install it again from its source in /profiles.", canon)
+		return nil, distError("icebath has no install source on record for %s. Install it again from its source in /profiles.", canon)
 	}
 	if err := p.fileTooling("Updating a profile distribution"); err != nil {
 		return nil, err
@@ -861,7 +861,7 @@ func (p *Profiles) Update(ctx context.Context, name string, forceConfig bool) (*
 		return nil, err
 	}
 	plan.PreservesConfig = !forceConfig
-	// Written over while every process stopped its work on the profile, which reads it afresh after
+	// Written over while every process stopped its work on the profile, which reads it again after
 	_, err = p.act(actReplace, []string{canon}, "", Asking{Others: true}, nil, func() (bool, error) {
 		p.config.Forget(canon)
 		return true, copyPayload(plan.Staged, plan.Target, plan.Manifest, plan.PreservesConfig)

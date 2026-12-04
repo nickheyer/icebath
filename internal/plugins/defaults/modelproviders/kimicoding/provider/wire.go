@@ -17,7 +17,7 @@ var (
 // Host of Kimi's coding endpoint, which takes requests from coding agents
 const codingHost = "api.kimi.com"
 
-// Effort when one is asked, else the thinking toggle; K2 thinking keeps the replayed reasoning
+// Effort when one is asked, otherwise the thinking toggle. K2 thinking keeps the replayed reasoning
 func shape(call *provider.Call) (map[string]any, map[string]any) {
 	extra, top := provider.ThinkingToggle(call.Ask, k3Efforts, k3Overrides, false)
 	if thinking, ok := extra["thinking"].(map[string]any); ok && thinking["type"] == "enabled" && strings.Contains(strings.ToLower(call.Model), "k2") {

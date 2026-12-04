@@ -35,7 +35,7 @@ var devices = []string{"con", "prn", "aux", "nul", "com1", "com2", "com3", "com4
 // Why the text is no channel name, nil when it is one
 func validChannel(name string) error {
 	if !channelName.MatchString(name) || len(name) > 32 || slices.Contains(devices, name) {
-		return fmt.Errorf("%q is no channel name: a channel is named with lower case letters and digits joined by dashes, 32 at most, "+
+		return fmt.Errorf("%q is not a channel name. A channel name uses lower case letters and digits joined by dashes, 32 characters at most, "+
 			"such as stable, main or canary.", name)
 	}
 	return nil
@@ -44,7 +44,7 @@ func validChannel(name string) error {
 // The channel an install follows, and why
 type following struct {
 	Channel string
-	// The person chose it: kept for the install, given by its installer, or named for this update. A channel nobody chose never moves back
+	// The user chose it: kept for the install, given by its installer, or named for this update. A channel nobody chose never moves back
 	Chosen bool
 	// Where it was chosen: the install's record, the installer's stamp, the words of this update, or the default
 	From string
@@ -69,8 +69,8 @@ func records(cfg *config.Config) map[string]map[string]any {
 	return out
 }
 
-// Channel the install follows: the one named for this update, else the one kept for it, else the one its installer was given, else the
-// default; an error a person reads for a name that is no channel
+// Channel the install follows: the one named for this update, otherwise the one kept for it, otherwise the one its installer was given,
+// otherwise the default. An error a user reads for a name that is no channel
 func (u *Updater) following(in install.Install, asked string) (following, error) {
 	if asked = strings.TrimSpace(asked); asked != "" {
 		return following{Channel: asked, Chosen: true, From: fromAsked}, validChannel(asked)
@@ -100,7 +100,7 @@ func (u *Updater) repository(in install.Install) string {
 	return cmp.Or(strings.TrimSpace(u.config.GetString(updatesconfig.Repository)), in.Stamp.Repository, install.Repository)
 }
 
-// Keeps the channel this install follows from now on, refusing an install whose updates are not icebath's; what to know of the change
+// Keeps the channel this install follows from now on, refusing an install whose updates are not icebath's. What to know of the change
 func (u *Updater) SetChannel(name string) (string, error) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if err := validChannel(name); err != nil {
@@ -111,7 +111,7 @@ func (u *Updater) SetChannel(name string) (string, error) {
 		return "", errors.New("Channels don't apply to this icebath. " + refusal.Words)
 	}
 	if in.Program == "" {
-		return "", errors.New("The program of this icebath can't be found, so no channel can be kept for it.")
+		return "", errors.New("This icebath's program file can't be found, so its channel can't be saved.")
 	}
 	record := map[string]any{updatesconfig.InstallPath: filepath.Dir(in.Program), updatesconfig.InstallChannel: name}
 	if err := u.config.Set(updatesconfig.Installs+"."+install.ID(), record); err != nil {
@@ -122,15 +122,15 @@ func (u *Updater) SetChannel(name string) (string, error) {
 	case Main:
 		said += " Builds of main may keep things in a way an older release can't read: a backup before each update keeps a way back."
 	case Stable:
-		said += " A stable release older than this build can't always read what this build wrote, so an update holds at this build " +
-			"until a newer release can."
+		said += " A stable release older than this build may not be able to read this build's data, so updates stay on this build " +
+			"until a newer release is out."
 	default:
 		said += " Builds of " + name + " may keep things in a way a stable release can't read: back up before you switch back."
 	}
 	return said, nil
 }
 
-// Keeps the channel a retired one sends its followers to as the install's, unless the person chose another meanwhile; whether it was kept
+// Keeps the channel a retired one sends its followers to as the install's, unless the user chose another meanwhile. Whether it was kept
 func (u *Updater) adopt(id, program, retired, destination string) (bool, error) {
 	if record, ok := records(u.config)[id]; ok {
 		if current := cast.ToString(record[updatesconfig.InstallChannel]); current != "" && current != retired {
@@ -158,14 +158,14 @@ func StaleRecords(cfg *config.Config) []Stale {
 		stale := Stale{ID: id, Path: path, Channel: cast.ToString(record[updatesconfig.InstallChannel])}
 		switch program := filepath.Join(path, install.ProgramName(runtime.GOOS)); {
 		case path == "":
-			stale.Why = "It names no folder."
+			stale.Why = "It has no folder."
 		case !exists(path):
 			stale.Why = "Its folder " + path + " is gone."
 		case !exists(program):
-			stale.Why = "Its folder " + path + " holds no icebath program any more."
+			stale.Why = "Its folder " + path + " no longer has an icebath program."
 		default:
 			if _, err := install.Read(program); err != nil {
-				stale.Why = "The program in " + path + " is no icebath."
+				stale.Why = "The program in " + path + " is not icebath."
 			}
 		}
 		if stale.Why != "" {

@@ -11,7 +11,7 @@ import (
 )
 
 // Whether the path lies on a lasting mount rather than in the container's own files: the mount closest above it is no overlay, tmpfs or
-// aufs; true when the mounts can't be read
+// aufs. true when the mounts can't be read
 func mounted(path string) bool {
 	target := fsx.Resolved(path)
 	data, err := os.ReadFile("/proc/self/mounts")

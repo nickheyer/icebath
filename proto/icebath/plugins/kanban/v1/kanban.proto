@@ -27,7 +27,7 @@ service KanbanService {
   rpc Assign(AssignRequest) returns (TaskResponse);
   // Archives the task, or deletes an archived one for good
   rpc Remove(RemoveRequest) returns (RemoveResponse);
-  // Events of a board or of one task after a cursor, oldest first; the newest page for no cursor
+  // Events of a board or of one task after a cursor, oldest first. The newest page for no cursor
   rpc Events(EventsRequest) returns (EventsResponse);
   // Runs words of /kanban and gives what they answered
   rpc Command(CommandRequest) returns (CommandResponse);
@@ -67,7 +67,7 @@ message Board {
 message Project {
   string id = 1;
   string slug = 2;
-  // Name as a person reads it, its mark before it
+  // Name as a user reads it, its mark before it
   string title = 3;
 }
 
@@ -75,7 +75,7 @@ message BoardsResponse {
   repeated Board boards = 1;
   // Slug of the board in use where none is named
   string current = 2;
-  // What a change did, for the person
+  // What a change did, for the user
   string message = 3;
   // Projects not archived a board can be bound to
   repeated Project projects = 4;
@@ -93,9 +93,9 @@ message SaveBoardRequest {
   optional string workdir = 8;
   // Makes it the board in use as well
   bool use = 9;
-  // Project by its id, slug or name; empty or none for none
+  // Project by its id, slug or name. Empty or none for none
   optional string project = 10;
-  // The board's default Writable folders; unset keeps them
+  // The board's default Writable folders. Unset keeps them
   Folders writable = 11;
 }
 
@@ -112,7 +112,7 @@ message RemoveBoardRequest {
 }
 
 message Column {
-  // Status of the tasks under it, and what a person calls it
+  // Status of the tasks under it, and what a user calls it
   string key = 1;
   string label = 2;
   // Tasks it holds
@@ -273,7 +273,7 @@ message TaskResponse {
   repeated Attachment attachments = 7;
   repeated Warning warnings = 8;
   repeated Move moves = 9;
-  // What a change did, for the person
+  // What a change did, for the user
   string message = 10;
 }
 
@@ -295,7 +295,7 @@ message SaveRequest {
   string session = 12;
   // For a new task: the project to link it to by its id, none for none, the board's own when empty
   string project = 13;
-  // Folders its worker changes without asking; unset keeps them
+  // Folders its worker changes without asking. Unset keeps them
   Folders writable = 14;
 }
 
@@ -305,7 +305,7 @@ message MoveRequest {
   string id = 3;
   // One of the moves the task offers
   string verb = 4;
-  // Why, kept as a comment on the task; the summary of a completion or of a review asked
+  // Why, kept as a comment on the task. The summary of a completion or of a review asked
   string reason = 5;
   // When a scheduled task wakes and goes back to work, unset for one that waits for an unblock
   google.protobuf.Timestamp until = 6;
@@ -339,7 +339,7 @@ message RemoveRequest {
 }
 
 message RemoveResponse {
-  // What a change did, for the person
+  // What a change did, for the user
   string message = 1;
 }
 

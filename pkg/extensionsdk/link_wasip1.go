@@ -110,7 +110,7 @@ func (l *wasmLink) call(ctx context.Context, request *protocolv1.Frame, result p
 		return err
 	}
 	request.Id = l.next.Add(1)
-	// A request asked as the module serves one of icebath names that one, which icebath may be waiting on; asked with no context of one,
+	// A request asked as the module serves one of icebath names that one, which icebath may be waiting on. Asked with no context of one,
 	// it names the one request of icebath served now while there is one alone
 	if request.Cause = wire.CauseOf(ctx); request.Cause == 0 {
 		request.Cause = sole()
@@ -125,7 +125,7 @@ func (l *wasmLink) call(ctx context.Context, request *protocolv1.Frame, result p
 	packed := hostCall(unsafe.Pointer(unsafe.SliceData(frame)), uint32(len(frame)))
 	token, size := uint32(packed>>32), uint32(packed)
 	if size == 0 {
-		return errors.New("icebath gave no reply")
+		return errors.New("icebath did not reply")
 	}
 	buf := make([]byte, size)
 	hostRead(token, unsafe.Pointer(unsafe.SliceData(buf)))
@@ -134,7 +134,7 @@ func (l *wasmLink) call(ctx context.Context, request *protocolv1.Frame, result p
 		return err
 	}
 	if reply.GetId() != request.Id || reply.GetReply() == nil {
-		return errors.New("icebath answered with a frame that is no reply of the request")
+		return errors.New("icebath answered with a frame that is not a reply to the request")
 	}
 	return wire.Answer(reply.GetReply(), result)
 }

@@ -26,7 +26,7 @@ func (s *service) Mount(services *connect.Server) {
 	vaultv1connect.RegisterVaultServiceHandler(services, s)
 }
 
-// A failure of the vault the person reads as it is, others as they come
+// A failure of the vault the user reads as it is, others as they come
 func refusal(err error) error {
 	var shown *vault.Error
 	var locked *vault.Locked

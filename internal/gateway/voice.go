@@ -26,13 +26,13 @@ import (
 // How a chat has its replies read aloud
 const (
 	voiceOff = "off"
-	// The reply to what a person said aloud
+	// The reply to what a user said aloud
 	voiceSpoken = "voice"
 	// Every reply
 	voiceAll = "all"
 )
 
-// How long what a person said in a room is remembered so the same words heard twice are answered once, and how many of each person
+// How long what a user said in a room is remembered so the same words heard twice are answered once, and how many of each person
 const (
 	repeatWindow = 12 * time.Second
 	repeatKept   = 5
@@ -42,7 +42,7 @@ const (
 type Reading interface {
 	// Takes what the reply grew by, and reads each sentence once it is whole
 	Feed(delta string)
-	// Drops what was taken of a message and not read yet, the message being written anew
+	// Drops what was taken of a message and not read yet, the message being written again
 	Restart()
 	// Reads what is left of a message that is whole now
 	Flush()
@@ -141,8 +141,8 @@ func (g *Gateway) voices(ctx context.Context, link *Link) map[string]string {
 	return kept
 }
 
-// How the chat has its replies read aloud: never on an app nobody hears a recording on, else its own choice once /voice was used
-// there, else every reply where the profile has replies spoken, else none
+// How the chat has its replies read aloud: never on an app nobody hears a recording on, otherwise its own choice once /voice was used
+// there, otherwise every reply where the profile has replies spoken, otherwise none
 func (g *Gateway) voiceMode(ctx context.Context, link *Link, chat Chat) string {
 	if link.Platform.Soundless {
 		return voiceOff
@@ -181,8 +181,8 @@ var voiceLabels = map[string]string{voiceOff: "off, so replies come as text alon
 	voiceAll: "on for every reply"}
 
 // Answers /voice typed in the chat a session of the profile talks to, in that chat: on has a voice message answered with one, tts has
-// every reply read aloud, off none, status says how the chat stands, join has the bot come into the room the person talks in and leave
-// has it go; with nothing after it, the choice flips between on and off
+// every reply read aloud, off none, status says how the chat stands, join has the bot come into the room the user talks in and leave
+// has it go. With nothing after it, the choice flips between on and off
 func (g *Gateway) Voice(ctx context.Context, cfg *config.Config, session, argument string) error {
 	link, r, ok := g.chatting(cfg.Profile(), session)
 	if !ok {
@@ -194,7 +194,7 @@ func (g *Gateway) Voice(ctx context.Context, cfg *config.Config, session, argume
 	return g.voice(ctx, link, r, from, argument)
 }
 
-// How the chat has its replies read aloud from now on, or the room the bot talks in, as the person who wrote asked
+// How the chat has its replies read aloud from now on, or the room the bot talks in, as the user who wrote asked
 func (g *Gateway) voice(ctx context.Context, link *Link, r *route, from Person, argument string) error {
 	chat := r.chat()
 	conn, err := link.connection()
@@ -233,7 +233,7 @@ func (g *Gateway) voice(ctx context.Context, link *Link, r *route, from Person, 
 				said += line
 			}
 			if room.Chat.ID != "" && room.Chat.ID != chat.ID {
-				said += "\n\nWhat is said there is written in " + strs.Filled(room.Chat.Title, "another chat") + "."
+				said += "\n\nSpeech from the room is transcribed in " + strs.Filled(room.Chat.Title, "another chat") + "."
 			}
 		}
 	case "join", "channel":
@@ -248,8 +248,8 @@ func (g *Gateway) voice(ctx context.Context, link *Link, r *route, from Person, 
 		}
 		// What is said in the room is answered aloud there, and in this chat as text
 		g.setVoiceMode(ctx, link, chat, voiceAll)
-		said, on = "Joined the room **"+room.Name+"**. What is said there is answered aloud, and written here. Send /voice leave to have "+
-			"the bot go.", true
+		said, on = "Joined the room **"+room.Name+"**. Speech there is answered aloud and transcribed here. Send /voice leave to make "+
+			"the bot leave.", true
 	case "leave":
 		if !calls {
 			said = link.Platform.Title + " has no rooms the bot can talk in."
@@ -273,8 +273,8 @@ func (g *Gateway) voice(ctx context.Context, link *Link, r *route, from Person, 
 			g.setVoiceMode(ctx, link, chat, voiceOff)
 			said = "Voice replies are off."
 		}
-		said += "\n\n- `/voice on` answers a voice message with one\n- `/voice tts` reads every reply aloud\n- `/voice off` goes back to " +
-			"text alone\n- `/voice status` says how this chat stands"
+		said += "\n\n- `/voice on` answers voice messages with voice\n- `/voice tts` reads every reply aloud\n- `/voice off` goes back to " +
+			"text only\n- `/voice status` shows this chat's voice mode"
 		if calls {
 			said += "\n- `/voice join` has the bot come into the room you talk in, listen and answer aloud\n- `/voice leave` has it go"
 		}
@@ -286,7 +286,7 @@ func (g *Gateway) voice(ctx context.Context, link *Link, r *route, from Person, 
 	}
 	// Replies asked to be read aloud come as text alone while the voice of the profile can't read, which the chat is told
 	if speech, able := g.speech(); on && (!able || !speech.Speaks(link.Config)) {
-		said += "\n\nThe voice of this profile can't read aloud now, so replies come as text alone until it can. Set it up in /settings " +
+		said += "\n\nText to speech is not working for this profile, so replies are text only for now. Set it up in /settings " +
 			"text to speech."
 	}
 	g.tell(ctx, link, r, said)
@@ -341,7 +341,7 @@ func (g *Gateway) roomed(ctx context.Context, link *Link, r *route) string {
 		return ""
 	}
 	if err := g.save(ctx, link.Config, r); err != nil {
-		link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("What a chat was told of a room could not be kept")
+		link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("A chat's room notice record could not be saved")
 	}
 	if now == "" {
 		return "[You are in no voice room any more, so your replies are read as text.]"
@@ -356,7 +356,7 @@ func (l *Link) Hung(chat Chat) {
 	}
 }
 
-// What was made of one voice message a person sent
+// What was made of one voice message a user sent
 type hearing struct {
 	// What was said, empty when no words were heard or nothing could be made of it
 	text string
@@ -402,7 +402,7 @@ func (g *Gateway) listen(ctx context.Context, link *Link, message Message, files
 		out[file.Path] = made
 		if made.text != "" && link.Config.GetBool(speechconfig.EchoTranscripts) {
 			if _, err := g.post(ctx, link, message.Chat, "🎙️ \""+made.text+"\"", message.ID, true); err != nil {
-				link.Log().Debug().Str("chat", message.Chat.ID).Err(err).Msg("The words of a voice message could not be posted back")
+				link.Log().Debug().Str("chat", message.Chat.ID).Err(err).Msg("A voice message transcript could not be posted")
 			}
 		}
 	}
@@ -427,7 +427,7 @@ func (h hearing) line(who, path string) string {
 	return "[" + sent + "]"
 }
 
-// What a person said aloud in a room, as the text of their message: the words of the recording the connection handed on, with the
+// What a user said aloud in a room, as the text of their message: the words of the recording the connection handed on, with the
 // recording itself let go. Nothing comes of silence, of what could not be heard, or of the same words heard twice in a row
 func (g *Gateway) overheard(ctx context.Context, link *Link, message Message) (Message, bool) {
 	defer func() {
@@ -495,8 +495,8 @@ func waitingSince(kept []parkedVoice, now time.Time) []parkedVoice {
 }
 
 // Keeps a voice message someone let in sent in a chat without calling the bot, its files as they were taken, until that person calls the
-// bot by name alone: a few of each person's at most, the oldest giving way, each for as long as it may be taken up. What waited too long
-// for anyone goes as one more is kept, so nothing stays for a person who never calls the bot
+// bot by name alone: a few of each user's at most, the oldest giving way, each for as long as it may be taken up. What waited too long
+// for anyone goes as one more is kept, so nothing stays for a user who never calls the bot
 func (g *Gateway) park(link *Link, message Message, files []File) {
 	message.Files = files
 	key, now := parkedKey(link, message.Chat, message.From), time.Now()
@@ -517,7 +517,7 @@ func (g *Gateway) park(link *Link, message Message, files []File) {
 	g.parked[key] = kept
 }
 
-// The voice message the person left in the chat without calling the bot, taken up as what they said once their next message calls the
+// The voice message the user left in the chat without calling the bot, taken up as what they said once their next message calls the
 // bot by name and says nothing else: the newest of theirs that still waits, the older ones going with it. False for any other message
 func (g *Gateway) claimed(link *Link, message Message) (Message, bool) {
 	if !message.Mentioned || message.Press != nil || message.Reaction != nil || message.Stop || message.Spoken || len(message.Files) > 0 ||
@@ -554,13 +554,13 @@ func nameOnly(link *Link, text string) bool {
 	return !strings.ContainsFunc(text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
 }
 
-// What a person said lately in a room, for telling the same words heard twice
+// What a user said lately in a room, for telling the same words heard twice
 type utterance struct {
 	at   time.Time
 	text string
 }
 
-// Whether the person said the same in the room moments ago, as a recognizer that hears one sentence in two recordings gives it twice:
+// Whether the user said the same in the room moments ago, as a recognizer that hears one sentence in two recordings gives it twice:
 // the words alone are compared, and long ones may differ by a little
 func (g *Gateway) repeated(link *Link, message Message, text string) bool {
 	plain := strings.Map(func(r rune) rune {
@@ -751,7 +751,7 @@ func (g *Gateway) voiceNotes(ctx context.Context, link *Link, files []File, all 
 	}
 }
 
-// The bytes of a file kept at an address in a passing file of the profile, whose path it gives; empty when they could not be read
+// The bytes of a file kept at an address in a passing file of the profile, whose path it gives. Empty when they could not be read
 func (g *Gateway) borrowed(ctx context.Context, link *Link, file File) string {
 	if file.URL == "" {
 		return ""
@@ -813,7 +813,7 @@ func (g *Gateway) read(ctx context.Context, f *follow, event Event) {
 	}
 }
 
-// Whether the chat has the reply under way read aloud: every reply, or the reply to what a person said aloud
+// Whether the chat has the reply under way read aloud: every reply, or the reply to what a user said aloud
 func (g *Gateway) heardAloud(ctx context.Context, link *Link, r *route) bool {
 	r.mu.Lock()
 	spoke := r.Spoke

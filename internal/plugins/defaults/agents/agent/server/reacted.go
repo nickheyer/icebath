@@ -23,7 +23,7 @@ func (a *Agent) noteNext(session, text string) {
 	a.nextNotes[session] = notes
 }
 
-// The notes kept for the next reply of the session, each told once, as one text; empty for none
+// The notes kept for the next reply of the session, each told once, as one text. Empty for none
 func (a *Agent) takeNotes(session string) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()

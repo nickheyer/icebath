@@ -5,7 +5,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// The meetings are run by a service of the icebath, which looks after the subscriptions too; it is the source the deliveries of the
+// The meetings are run by a service of the icebath, which looks after the subscriptions too. It is the source the deliveries of the
 // summaries name
 func Register(registry *runner.Registry, teams *pipeline.Pipeline) {
 	registry.Register(teams)

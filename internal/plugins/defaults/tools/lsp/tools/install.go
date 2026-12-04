@@ -152,7 +152,7 @@ func (m *Manager) fresh(cfg *config.Config) *look {
 }
 
 // Look at where the profile's programs are that the status of its servers shares: the last one while it is younger than lookFresh, nothing
-// here installed a server or changed the servers since and this process's PATH is the same, else a new one
+// here installed a server or changed the servers since and this process's PATH is the same, otherwise a new one
 func (m *Manager) recent(cfg *config.Config) *look {
 	profile, process := cfg.Profile(), os.Getenv("PATH")
 	m.looksMu.Lock()
@@ -275,15 +275,15 @@ func pipBinary(name string) bool {
 	return false
 }
 
-// Installs done by key, each tried once a process unless a person asks again
+// Installs done by key, each tried once a process unless a user asks again
 type installs struct {
 	mu      sync.Mutex
 	locks   map[string]*sync.Mutex
 	results map[string]string
 }
 
-// Binary of a recipe: installed when auto says so, else only looked for; explicit when a person asked, which tries again what failed before
-// and installs the package manager's npm whatever lazy installs allow
+// Binary of a recipe: installed when auto says so, otherwise only looked for. Explicit when a user asked, which tries again what failed
+// before and installs the package manager's npm whatever lazy installs allow
 func (m *Manager) install(ctx context.Context, cfg *config.Config, key string, auto, explicit bool) (string, error) {
 	if !auto {
 		return m.existing(cfg, binOf(key))
@@ -353,7 +353,7 @@ func (m *Manager) installRecipe(ctx context.Context, cfg *config.Config, key str
 
 // What stopped servers from being installed, as an install found it
 type lack struct {
-	// What the servers need, in a few words such as yarn; empty when the install failed for another reason
+	// What the servers need, in a few words such as yarn. Empty when the install failed for another reason
 	what string
 	// What to do about it, or what happened when nothing is to be done here
 	say string
@@ -378,14 +378,14 @@ func (l lack) text(servers []string) string {
 	return names + " need " + l.what + ". " + l.say
 }
 
-// Asks the context of an install to hand what stops it to the person who asked for it, rather than the log
+// Asks the context of an install to hand what stops it to the user who asked for it, rather than the log
 func withLack(ctx context.Context, tell func(lack)) context.Context {
 	return context.WithValue(ctx, lackKey{}, tell)
 }
 
 type lackKey struct{}
 
-// What stopped the install of a package, handed to the person who asked for the install, else logged
+// What stopped the install of a package, handed to the user who asked for the install, otherwise logged
 func (m *Manager) lacking(ctx context.Context, pkg string, l lack) {
 	if tell, ok := ctx.Value(lackKey{}).(func(lack)); ok {
 		tell(l)
@@ -404,14 +404,14 @@ func describe(r recipe) string {
 	return string(data)
 }
 
-// Asks the context of an install to tell its lines to the person who asked for it, rather than the log
+// Asks the context of an install to tell its lines to the user who asked for it, rather than the log
 func withSay(ctx context.Context, say func(text string)) context.Context {
 	return context.WithValue(ctx, sayKey{}, say)
 }
 
 type sayKey struct{}
 
-// Line of an install, told to the person who asked for it unless it is a detail, else logged
+// Line of an install, told to the user who asked for it unless it is a detail, otherwise logged
 func (m *Manager) installf(ctx context.Context, level zerolog.Level, format string, args ...any) {
 	if say, ok := ctx.Value(sayKey{}).(func(text string)); ok && level >= zerolog.InfoLevel {
 		say(fmt.Sprintf(format, args...))
@@ -420,7 +420,7 @@ func (m *Manager) installf(ctx context.Context, level zerolog.Level, format stri
 	m.logf(level, "[install] "+format, args...)
 }
 
-// Runs one installer child with the runner's environment, its output captured and no input; false once what stopped it is told
+// Runs one installer child with the runner's environment, its output captured and no input. false once what stopped it is told
 func (m *Manager) run(ctx context.Context, cfg *config.Config, runner *packages.Runner, pkg string, timeout time.Duration, name string,
 	args ...string) bool {
 	limited, cancel := context.WithTimeout(ctx, timeout)
@@ -497,7 +497,7 @@ func (m *Manager) nodeManager(ctx context.Context, cfg *config.Config, pkg strin
 	return pm
 }
 
-// Node, npm or npx of the package manager, or another tool found on the search path of the profile's servers; empty when it is not there
+// Node, npm or npx of the package manager, or another tool found on the search path of the profile's servers. Empty when it is not there
 func (m *Manager) nodeTool(cfg *config.Config, command string) (string, error) {
 	if strings.ContainsAny(command, `/\`) {
 		if runtime.GOOS == "windows" {
@@ -636,7 +636,7 @@ func (l *look) warnings() ([]string, error) {
 		return nil, err
 	}
 	if bash != "" && l.which("shellcheck") == "" {
-		return []string{"Shell scripts get no checks, because shellcheck is missing. Install shellcheck."}, nil
+		return []string{"Shell scripts are not checked because shellcheck is missing. Install shellcheck."}, nil
 	}
 	return nil, nil
 }

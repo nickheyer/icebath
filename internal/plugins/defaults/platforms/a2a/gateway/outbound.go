@@ -159,7 +159,7 @@ func Conversation(cfg *config.Config, talk string, limit int) []Line {
 type Peer struct {
 	Name, URL, Token, Tenant string
 	// URL as the settings write it, every ${NAME} kept: what a person or the agent is told of the peer, never the value of a variable it
-	// names; empty for the URL itself
+	// names. Empty for the URL itself
 	Written      string
 	Timeout      time.Duration
 	Capabilities []string
@@ -205,7 +205,7 @@ func Peers(cfg *config.Config) []Peer {
 	return out
 }
 
-// The agent a name or an address stands for: one the profile names, or the one at an address of the web; false for a name the profile
+// The agent a name or an address stands for: one the profile names, or the one at an address of the web. false for a name the profile
 // does not know, or one it gives no address
 func PeerOf(cfg *config.Config, agent string) (Peer, bool) {
 	if strings.HasPrefix(agent, "http://") || strings.HasPrefix(agent, "https://") {
@@ -267,7 +267,7 @@ func (p Peer) fetch(ctx context.Context, cfg *config.Config, method, address str
 	}
 	parsed, err := url.Parse(address)
 	if err == nil && (parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Host == "") {
-		err = errors.New("it is no address of the web")
+		err = errors.New("it is not a web address")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("invalid peer URL %q: %w", p.said(address), httpx.Unaddressed(err))
@@ -323,7 +323,7 @@ func (p Peer) Card(ctx context.Context, cfg *config.Config, limit time.Duration)
 	}
 	card, ok := found.(map[string]any)
 	if !ok {
-		return nil, errors.New("the agent card is no object")
+		return nil, errors.New("the agent card is not an object")
 	}
 	return card, nil
 }
@@ -339,7 +339,7 @@ func rpcInterface(card map[string]any) map[string]any {
 	return nil
 }
 
-// Where requests for an agent go: where its card says, else the address it is known at
+// Where requests for an agent go: where its card says, otherwise the address it is known at
 func Endpoint(address string, card map[string]any) string {
 	if way := rpcInterface(card); way != nil {
 		return text(way["url"])
@@ -355,7 +355,7 @@ type Reply struct {
 	Text, Context, State string
 }
 
-// What an answer says: what the task made when it made something, else what the agent said of how it stands
+// What an answer says: what the task made when it made something, otherwise what the agent said of how it stands
 func replied(payload any) string {
 	answer, ok := payload.(map[string]any)
 	if !ok {
@@ -410,7 +410,7 @@ func (s *Agents) Ask(ctx context.Context, cfg *config.Config, p Peer, message, t
 	}
 	envelope, ok := answer.(map[string]any)
 	if !ok {
-		return Reply{}, errors.New("peer response is no object")
+		return Reply{}, errors.New("peer response is not an object")
 	}
 	if problem, refused := envelope["error"]; refused && problem != nil {
 		why := fmt.Sprint(problem)

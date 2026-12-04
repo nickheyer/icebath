@@ -44,7 +44,7 @@ func offering(env *prompt.Env) bool {
 	return slices.ContainsFunc(Tools, env.Offers)
 }
 
-// The skills index of a turn's system prompt, the profile's built in skills synced first; none when no tool of skills is offered
+// The skills index of a turn's system prompt, the profile's built in skills synced first. None when no tool of skills is offered
 func (r *Registry) Index(ctx context.Context, env *prompt.Env) (string, error) {
 	if !offering(env) {
 		return "", nil
@@ -71,7 +71,7 @@ func (r *Registry) Listed(ctx context.Context, env *prompt.Env, name string) (bo
 }
 
 // A note for the turn about to run when the skills differ from those the session's system prompt lists by something the model was not
-// told yet in the user messages of the history; none when there is nothing to tell
+// told yet in the user messages of the history. None when there is nothing to tell
 func (r *Registry) Changes(ctx context.Context, env *prompt.Env, system string, history []string) string {
 	if !offering(env) {
 		return ""

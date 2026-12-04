@@ -36,9 +36,9 @@ const (
 	SearchShare         = Search + ".threshold_pct"
 )
 
-// Toolsets: the composites a person makes, and what the sessions of each place get of the tools
+// Toolsets: the composites a user makes, and what the sessions of each place get of the tools
 const (
-	// A person's own toolsets by name, each made of toolsets, composites and single tools
+	// A user's own toolsets by name, each made of toolsets, composites and single tools
 	Toolsets = Key + ".toolsets"
 	// What each place changes of the tools its bundle gives it, by the place's name: the toolset it starts from, and toolsets turned on
 	// and off there
@@ -48,7 +48,7 @@ const (
 	Only = Key + ".only"
 )
 
-// Fields of a person's own toolset, and of a place's change of its tools
+// Fields of a user's own toolset, and of a place's change of its tools
 const (
 	SetAbout   = "about"
 	SetMembers = "members"

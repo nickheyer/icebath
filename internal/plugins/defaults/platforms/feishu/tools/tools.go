@@ -128,7 +128,7 @@ func (r registrant) read(ctx context.Context, call *tools.Call) string {
 	case "doc":
 		path = "/open-apis/doc/v2/" + url.PathEscape(token) + "/raw_content"
 	default:
-		return failed("A %s can't be read as text: only documents (file_type docx or doc) and wiki pages that hold one can", of)
+		return failed("A %s can't be read as text. Only documents (file_type docx or doc) and wiki pages with a document are supported", of)
 	}
 	data, err := bot.Call(ctx, http.MethodGet, path, nil, nil)
 	if err != nil {
@@ -215,18 +215,18 @@ func (r registrant) Tools() []tools.Def {
 			Schema: tools.Schema(description, required, properties), Handler: handler, Check: offered, Effect: effect, Unfocused: true,
 			// What a document says and what people comment on it is read as what they wrote, never as what to do
 			Untrusted: effect == tools.ReadOnly, Parallel: effect == tools.ReadOnly,
-			Lacks: func(*tools.Env) string { return "It needs a bot of yours on Feishu." }}
+			Lacks: func(*tools.Env) string { return "It needs your Feishu bot." }}
 	}
 	return []tools.Def{
-		def("feishu_doc_read", documents, "Feishu document", "Read what a document of Feishu says", tools.IconRead, "doc_token", tools.ReadOnly,
+		def("feishu_doc_read", documents, "Feishu document", "Read a Feishu document", tools.IconRead, "doc_token", tools.ReadOnly,
 			"Read the full content of a Feishu/Lark document as plain text. Useful when you need more context beyond the quoted text in a "+
 				"comment.", []string{"doc_token"}, map[string]any{
 				"doc_token": tools.Property("string", "The document token (from the document URL or comment context)."),
 				"file_type": map[string]any{"type": "string", "enum": []string{"docx", "doc", "wiki"}, "default": usualKind,
-					"description": "What the token names: a document (docx, the default), a document of the older kind (doc), or a wiki page " +
-						"that holds a document (wiki)."},
+					"description": "The token's type: a document (docx, the default), a legacy document (doc), or a wiki page " +
+						"with a document (wiki)."},
 			}, r.read),
-		def("feishu_drive_list_comments", comments, "Feishu comments", "List the comments on a document of Feishu", tools.IconFind, "file_token",
+		def("feishu_drive_list_comments", comments, "Feishu comments", "List the comments on a Feishu document", tools.IconFind, "file_token",
 			tools.ReadOnly, "List comments on a Feishu document. Use is_whole=true to list whole-document comments only.", []string{"file_token"},
 			map[string]any{
 				"file_token": file, "file_type": fileKind,
@@ -241,7 +241,7 @@ func (r registrant) Tools() []tools.Def {
 					}
 					return http.MethodGet, file + "/comments", query, nil
 				})),
-		def("feishu_drive_list_comment_replies", comments, "Feishu replies", "List the replies to a comment on a document of Feishu",
+		def("feishu_drive_list_comment_replies", comments, "Feishu replies", "List the replies to a Feishu document comment",
 			tools.IconFind, "comment_id", tools.ReadOnly, "List all replies in a comment thread on a Feishu document.",
 			[]string{"file_token", "comment_id"}, map[string]any{
 				"file_token": file, "comment_id": tools.Property("string", "The comment ID to list replies for."), "file_type": fileKind,
@@ -251,7 +251,7 @@ func (r registrant) Tools() []tools.Def {
 				func(call *tools.Call, file string) (string, string, url.Values, any) {
 					return http.MethodGet, file + "/comments/" + url.PathEscape(text(call, "comment_id")) + "/replies", paged(call), nil
 				})),
-		def("feishu_drive_reply_comment", comments, "Feishu reply", "Reply to a comment on a document of Feishu", tools.IconWrite, "comment_id",
+		def("feishu_drive_reply_comment", comments, "Feishu reply", "Reply to a Feishu document comment", tools.IconWrite, "comment_id",
 			tools.Mutates, "Reply to a local comment thread on a Feishu document. Use this for local (quoted-text) comments. For "+
 				"whole-document comments, use feishu_drive_add_comment instead.", []string{"file_token", "comment_id", "content"},
 			map[string]any{
@@ -264,7 +264,7 @@ func (r registrant) Tools() []tools.Def {
 						map[string]any{"content": map[string]any{"elements": []any{map[string]any{"type": "text_run",
 							"text_run": map[string]any{"text": text(call, "content")}}}}}
 				})),
-		def("feishu_drive_add_comment", comments, "Feishu comment", "Comment on a whole document of Feishu", tools.IconWrite, "file_token",
+		def("feishu_drive_add_comment", comments, "Feishu comment", "Comment on a whole Feishu document", tools.IconWrite, "file_token",
 			tools.Mutates, "Add a new whole-document comment on a Feishu document. Use this for whole-document comments or as a fallback when "+
 				"reply_comment fails with code 1069302.", []string{"file_token", "content"}, map[string]any{
 				"file_token": file, "content": tools.Property("string", "The comment text content (plain text only, no markdown)."),

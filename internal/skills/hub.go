@@ -21,7 +21,7 @@ type Scheduler interface {
 	Suggest(ctx context.Context, cfg *config.Config, blueprint *Blueprint) (bool, error)
 }
 
-var ErrNoScheduler = errors.New("Nothing schedules jobs here, so the blueprint was not offered.")
+var ErrNoScheduler = errors.New("Job scheduling is unavailable here, so the blueprint was not offered.")
 
 // Offers the blueprint of an installed skill as a job to schedule, false when it was not added
 func (r *Registry) Suggest(ctx context.Context, cfg *config.Config, blueprint *Blueprint) (bool, error) {
@@ -101,13 +101,13 @@ func Categories(dir string) []string {
 type Trust struct {
 	// Project folder, resolved
 	Root string
-	// Whether the trusted folders changed; when not, the project was already trusted, or was not trusted
+	// Whether the trusted folders changed. When not, the project was already trusted, or was not trusted
 	Changed bool
 	// Skills the project holds, which load in sessions working in it while it is trusted
 	Skills int
 }
 
-// Folder of this computer a trusted project names, resolved: a relative one taken from the scope's folder; an error when it is no folder
+// Folder of this computer a trusted project names, resolved: a relative one taken from the scope's folder. An error when it is no folder
 func (s *Scope) folder(entry string) (string, error) {
 	path := fsx.ExpandHome(s.expandVars(s.expanded(strings.TrimSpace(entry))))
 	if path == "" {
@@ -132,7 +132,7 @@ func (s *Scope) TrustedDirs() []string {
 	return list(s.Config.Get(skillsconfig.TrustedProjectDirs))
 }
 
-// Trusted projects as the settings write them, every ${NAME} kept: what a person is shown of them, and what a change of them starts from
+// Trusted projects as the settings write them, every ${NAME} kept: what a user is shown of them, and what a change of them starts from
 func (s *Scope) TrustedWritten() []string {
 	return list(s.Config.Written(skillsconfig.TrustedProjectDirs))
 }
@@ -168,7 +168,7 @@ func (s *Scope) trustable(entries []string) ([]string, error) {
 }
 
 // Keeps the trusted projects, each a folder kept once by its whole path, a new one only when it is there: what trusting a project, no
-// longer trusting it and every write of the setting a person asks for end in
+// longer trusting it and every write of the setting a user asks for end in
 func (s *Scope) KeepTrusted(entries []string) error {
 	kept, err := s.trustable(entries)
 	if err != nil {
@@ -185,18 +185,18 @@ func (s *Scope) KeepTrusted(entries []string) error {
 	return nil
 }
 
-// Trusts a project with its own skills, or stops trusting it: the folder given, a relative one taken from the scope's folder, else the
+// Trusts a project with its own skills, or stops trusting it: the folder given, a relative one taken from the scope's folder, otherwise the
 // git checkout the scope's folder is in
 func (s *Scope) SetTrusted(path string, trusted bool) (Trust, error) {
 	var root string
 	if strings.TrimSpace(path) != "" {
 		var err error
-		// A project that is gone since it was trusted is still one a person stops trusting
+		// A project that is gone since it was trusted is still one a user stops trusting
 		if root, err = s.folder(path); err != nil && (trusted || root == "" || !s.Trusted(root)) {
 			return Trust{Root: root}, err
 		}
 	} else if root = s.projectRoot(); root == "" {
-		return Trust{}, errors.New("This folder is not inside a git repository. Run the command inside a project, or give the folder of the project.")
+		return Trust{}, errors.New("This folder is not inside a git repository. Run the command inside a project, or give the project folder.")
 	}
 	// The projects are changed as the settings write them, so an entry that names a variable keeps its reference
 	entries := s.TrustedWritten()

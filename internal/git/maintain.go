@@ -39,7 +39,7 @@ const (
 var graphWrite = []string{"commit-graph", "write", "--reachable", "--split", "--no-changed-paths", "--no-progress"}
 
 // Claims a maintenance job of the clone for this process: exactly one process per clone gets it per interval, the slot stamped with the
-// process id; false while another holds the slot or ran the job within the interval
+// process id. false while another holds the slot or ran the job within the interval
 func claim(gitDir, slot string, interval time.Duration) (bool, error) {
 	f, ok, err := fsx.OpenLocked(filepath.Join(gitDir, slot), false)
 	if err != nil || !ok {
@@ -126,7 +126,7 @@ func bounded(ctx context.Context, repo string, args []string, timeout time.Durat
 }
 
 // Keeps a clone many processes share fast, with git run in the environment base, such as the profile's: a background repack once its
-// packs sprawl, and a fresh commit graph, each claimed by one process per interval; every failure logged, none returned
+// packs sprawl, and a fresh commit graph, each claimed by one process per interval. Every failure logged, none returned
 func Maintain(ctx context.Context, repo string, base map[string]string) {
 	if err := maintain(ctx, repo, environ(base)); err != nil {
 		log.Debug().Str("repo", repo).Err(err).Msg("pack maintenance skipped")
@@ -154,7 +154,7 @@ func maintain(ctx context.Context, repo string, base map[string]string) error {
 		if claimed {
 			SweepTemp(gitDir, StaleAge)
 			log.Info().Int("packs", len(found)).Str("repo", repo).
-				Msg("The packs of a git clone sprawl, so it is repacked in the background")
+				Msg("A git clone has too many packs, so it is repacked in the background")
 			if _, _, err := bounded(ctx, repo, []string{"repack", "-d", "--geometric=2", "--write-midx", "--quiet"}, repackTimeout, base); err != nil {
 				return err
 			}
@@ -225,12 +225,12 @@ func graphOff(ctx context.Context, repo string, base map[string]string) bool {
 // partial clone lacks
 func graph(ctx context.Context, repo, gitDir string, base map[string]string) error {
 	if graphOff(ctx, repo, base) {
-		log.Info().Str("repo", repo).Msg("core.commitGraph=false; not writing a commit-graph")
+		log.Info().Str("repo", repo).Msg("core.commitGraph=false, not writing a commit-graph")
 		return nil
 	}
 	SweepObjectLocks(gitDir)
 	SweepTemp(gitDir, StaleAge)
-	log.Info().Str("repo", repo).Msg("The commit graph of a git clone is missing or stale, so it is written in the background")
+	log.Info().Str("repo", repo).Msg("A git clone's commit graph is missing or stale, so it is written in the background")
 	env := Env(ctx, base)
 	env["GIT_NO_LAZY_FETCH"] = "1"
 	code, killed, err := bounded(ctx, repo, graphWrite, graphTimeout, env)
@@ -238,7 +238,7 @@ func graph(ctx context.Context, repo, gitDir string, base map[string]string) err
 		return err
 	}
 	if !written(gitDir) {
-		log.Info().Str("repo", repo).Msg("git commit-graph write exited 0 but left no graph (no commits yet?)")
+		log.Info().Str("repo", repo).Msg("git commit-graph write exited 0 without writing a graph (no commits yet?)")
 		return nil
 	}
 	fresh := filepath.Join(gitDir, graphFresh)

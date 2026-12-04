@@ -31,8 +31,8 @@ var (
 )
 
 // Tools in the OpenAI shape with the parameters of each function in a form every provider takes, as Fit makes them, and a description of
-// null left out: the list itself when every tool already was, else a copy holding each tool that was as the very map it is; and whether
-// any needed it
+// null left out: the list itself when every tool already was, otherwise a copy holding each tool that was as the very map it is. And
+// whether any needed it
 func FitTools(tools []map[string]any) ([]map[string]any, bool) {
 	var out []map[string]any
 	for i, tool := range tools {
@@ -102,13 +102,13 @@ func fitParameters(parameters any) (any, bool) {
 	return fitted, true
 }
 
-// JSON schema in a form every provider takes: the schema itself when it already was, else a copy, the schema given left as it was, so one
-// shared between requests is never written to. No keyword whose value must be a list or an object holds null or a value of another kind
-// at any depth. A required of null requires nothing, an enum of null or of nothing constrains nothing and goes, an entry of a union that
-// is no schema goes, and a union of none goes. A schema of null where one must be is the empty schema, which takes anything, for a
-// property, a definition, a place in a list or the items of a list, and goes elsewhere; properties of null are none. A word, number or
-// flag of null goes. What a schema holds as data, such as a default, a const or the values of an enum, and keywords it does not know are
-// left as they are
+// JSON schema in a form every provider takes: the schema itself when it already was, otherwise a copy, the schema given left as it was, so
+// one shared between requests is never written to. No keyword whose value must be a list or an object holds null or a value of another kind
+// at any depth. A required of null requires nothing, an enum of null or of nothing constrains nothing and goes, an entry of a union that is
+// no schema goes, and a union of none goes. A schema of null where one must be is the empty schema, which takes anything, for a property, a
+// definition, a place in a list or the items of a list, and goes elsewhere. Properties of null are none. A word, number or flag of null
+// goes. What a schema holds as data, such as a default, a const or the values of an enum, and keywords it does not know are left as they
+// are
 func Fit(schema map[string]any) map[string]any {
 	fitted, _ := fitNode(schema, 0)
 	return fitted
@@ -275,7 +275,7 @@ func draftRequired(schema any) (required, said bool) {
 }
 
 // Schema a value stands for where one must be, whether it stands for one, and whether it needed repair: an object fitted, a flag as it
-// is, and the name of a type as the schema of that type; null and any other value stand for none
+// is, and the name of a type as the schema of that type. null and any other value stand for none
 func subschema(value any, depth int) (any, bool, bool) {
 	switch v := value.(type) {
 	case bool:
@@ -320,7 +320,7 @@ func fitItems(value any, depth int) (any, bool) {
 }
 
 // Schemas by their place in a list fitted, and whether they needed to be: a place whose schema is null or no schema keeps the empty
-// schema, so each place after it keeps its own, a lone schema is a list of it, and a list of none goes; nil when it goes
+// schema, so each place after it keeps its own, a lone schema is a list of it, and a list of none goes. nil when it goes
 func fitPlaces(value any, depth int) (any, bool) {
 	list, ok := listOf(value)
 	if !ok {
@@ -347,7 +347,7 @@ func fitPlaces(value any, depth int) (any, bool) {
 }
 
 // Schemas of a union fitted, and whether they needed to be: an entry that is no schema goes, a lone schema is a list of it, and a union
-// of none goes; nil when it goes
+// of none goes. nil when it goes
 func fitUnion(value any, depth int) (any, bool) {
 	list, ok := listOf(value)
 	if !ok {
@@ -374,7 +374,7 @@ func fitUnion(value any, depth int) (any, bool) {
 }
 
 // Type a schema names fitted, and whether it needed to be: a word as it is, a list as the words in it once each, and null, a list of
-// none or anything else that names no type goes; nil when it goes
+// none or anything else that names no type goes. nil when it goes
 func fitType(value any) (any, bool) {
 	switch value.(type) {
 	case string:
@@ -400,7 +400,7 @@ func fitType(value any) (any, bool) {
 }
 
 // Names a schema requires fitted, and whether they needed to be: null or a value that names none requires nothing, a lone name is a list
-// of it, entries that are no text and repeats go, and the names its properties said with a flag were required join them; nil for a flag
+// of it, entries that are no text and repeats go, and the names its properties said with a flag were required join them. nil for a flag
 // with none to join, which names the schema itself required, as its parent now holds
 func fitRequired(value any, has bool, lifted []any) (any, bool) {
 	list, isList := listOf(value)
@@ -421,7 +421,7 @@ func fitRequired(value any, has bool, lifted []any) (any, bool) {
 }
 
 // Names mapped to what each depends on fitted, and whether they needed to be: the names its property requires, or, where schemas may stand
-// too as the dependencies of the older drafts allow, a schema; a lone name is a list of it, and an entry of null or of neither goes; nil
+// too as the dependencies of the older drafts allow, a schema. A lone name is a list of it, and an entry of null or of neither goes; nil
 // when the value is no such object, so it goes
 func fitDependencies(value any, schemas bool, depth int) (any, bool) {
 	entries, native := value.(map[string]any)
@@ -509,7 +509,7 @@ func isNull(value any) bool {
 }
 
 // Value as JSON reads it back, for a value of a Go type the fitting does not read as it is, such as a struct, a typed map or a list of
-// numbers; the value itself when it does not encode
+// numbers. The value itself when it does not encode
 func plain(value any) any {
 	raw, err := json.Marshal(value)
 	if err != nil {

@@ -194,11 +194,11 @@ var bridgeTools = []*mcpv1.ServeTool{
 		"the\nchannels_list tool. You can also use human-friendly channel names\nthat will be resolved automatically.\n\nExamples:\n    " +
 		"target=\"telegram:6308981865\"\n    target=\"discord:#general\"\n    target=\"slack:#engineering\"\n\nArgs:\n    target: Platform target in " +
 		"\"platform:identifier\" format\n    message: The message text to send\n", Schema: schema(str("target"), str("message"))},
-	{Name: "channels_list", Description: "List available messaging channels and targets across platforms.\n\nReturns channels that you can send messages " +
-		"to. The target strings\nreturned here can be used directly with the messages_send tool.\n\nArgs:\n    platform: Filter by platform name " +
+	{Name: "channels_list", Description: "List available messaging channels and targets across platforms.\n\nReturns channels that can receive your " +
+		"messages. The target strings\nreturned here can be used directly with the messages_send tool.\n\nArgs:\n    platform: Filter by platform name " +
 		"(telegram, discord, slack, etc.)\n", Schema: schema(optional("platform"))},
 	{Name: "permissions_list_open", Description: "List pending approval requests observed during this bridge session.\n\nReturns exec and plugin " +
-		"approval requests that the bridge has seen\nsince it started. Approvals are of the live session only, so older approvals\nfrom before the bridge " +
+		"approval requests that the bridge has seen\nsince it started. Approvals cover the live session only, so older approvals\nfrom before the bridge " +
 		"connected are not included.\n", Schema: schema()},
 	{Name: "permissions_respond", Description: "Respond to a pending approval request.\n\nArgs:\n    id: The approval ID from permissions_list_open\n    " +
 		"decision: One of \"allow-once\", \"allow-always\", or \"deny\"\n", Schema: schema(str("id"), str("decision"))},
@@ -316,7 +316,7 @@ type bridge struct {
 	// Prompts of the profile's sessions waiting on the user, by id, and what answers them
 	approvals *approvals.Approvals
 	pending   map[string]seenApproval
-	// Chat apps, whose host sends what a client asks to send and lists where it can; nil where none are handed over
+	// Chat apps, whose host sends what a client asks to send and lists where it can. nil where none are handed over
 	chats *gateway.Registry
 }
 
@@ -518,7 +518,7 @@ func roleOf(message *sessionsv1.Message) string {
 	return ""
 }
 
-// Text of a message the person or the agent wrote, empty for one hidden from them
+// Text of a message the user or the agent wrote, empty for one hidden from them
 func content(message *sessionsv1.Message) string {
 	if message.GetRemoved() || message.GetModelOnly() || message.GetDisplay() == "hidden" {
 		return ""
@@ -556,7 +556,7 @@ func text(v any) string {
 	return s
 }
 
-// Chat app the conversation's chat is on, as the chat app wrote it with the chat, else the surface that has the session now
+// Chat app the conversation's chat is on, as the chat app wrote it with the chat, otherwise the surface that has the session now
 func chatApp(session *sessionsv1.Session) string {
 	return cmp.Or(text(origin(session, "platform")), sessions.Surface(session))
 }
@@ -729,7 +729,7 @@ func (b *bridge) run(ctx context.Context, name string, args map[string]any) (str
 		out := []map[string]any{}
 		seen := map[string]bool{}
 		// The places the chat apps this icebath runs for the profile can send to come first, each app's home chat leading, as the tool the
-		// agent sends messages with lists them; then the chats its conversations were held in that those do not name
+		// agent sends messages with lists them. Then the chats its conversations were held in that those do not name
 		for _, place := range b.places(ctx) {
 			if place.Target == "" || !platformMatches(platform, place.App) || seen[place.Target] {
 				continue

@@ -27,7 +27,7 @@ type phase int
 const (
 	// Goes on to the model call
 	onward phase = iota
-	// The messages changed, so the step starts anew from the stored ones without counting
+	// The messages changed, so the step starts again from the stored ones without counting
 	anew
 	// The turn ends with the reply given
 	finish
@@ -41,7 +41,7 @@ func (r *run) begin() {
 	r.cx.shrink, r.cx.stripTools, r.cx.outputCap = 0, false, 0
 }
 
-// Whether a compaction asked for the prompt of the turn to be built anew, which this call takes
+// Whether a compaction asked for the prompt of the turn to be built again, which this call takes
 func (r *run) rebuilt() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -74,8 +74,9 @@ func (r *run) outputCap(own int) int {
 	return own
 }
 
-// Size of the next request in tokens: the provider's count of the newest request with what came since estimated, else an estimate of the
-// whole; whether it rests on the provider's count. The history is the session's messages as stored, which the count's anchor fingerprints
+// Size of the next request in tokens: the provider's count of the newest request with what came since estimated, otherwise an estimate of
+// the whole. Whether it rests on the provider's count. The history is the session's messages as stored, which the count's anchor
+// fingerprints
 func (r *run) pressure(history, system, messages []*sessionsv1.Message, definitions []map[string]any) (int, bool) {
 	r.mu.Lock()
 	anchor, counter := r.cx.usage, r.cx.counter
@@ -143,7 +144,7 @@ func (a *Agent) restoreAnchor(ctx context.Context, r *run, history []*sessionsv1
 	}
 }
 
-// Size of the session's context for the views of it: the provider's count with what came since estimated, else an estimate; whether
+// Size of the session's context for the views of it: the provider's count with what came since estimated, otherwise an estimate; whether
 // any of it is estimated
 func (a *Agent) occupancy(ctx context.Context, r *run, history []*sessionsv1.Message) (int, bool) {
 	a.restoreAnchor(ctx, r, history)
@@ -165,8 +166,8 @@ func keepsAnchor(session *sessionsv1.Session) bool {
 }
 
 // Size of the session's context the messages make on the count the run holds, as occupancy gives it: the last size worked out when the
-// count is the same and the messages say the same, which gives the same size again, else worked out anew and kept for the next time. The
-// mark is where the transcript stood as the store told it before the messages were read, kept with the size when it is known
+// count is the same and the messages say the same, which gives the same size again, otherwise worked out again and kept for the next time.
+// The mark is where the transcript stood as the store told it before the messages were read, kept with the size when it is known
 func (r *run) measured(history []*sessionsv1.Message, at transcriptMark) (int, bool) {
 	r.mu.Lock()
 	anchor, last, counter := r.cx.usage, r.sized, r.cx.counter
@@ -219,7 +220,7 @@ type transcriptMark struct {
 	known                 bool
 }
 
-// Where the transcript of the session stands now, unknown when the store could not tell; the database is named before the mark is read,
+// Where the transcript of the session stands now, unknown when the store could not tell. The database is named before the mark is read,
 // so a file the store opens in place of another after the name is read leaves a mark that the next look, which reads the new name, finds
 // moved
 func markOf(ctx context.Context, store sessions.Store, id string) transcriptMark {
@@ -231,8 +232,8 @@ func markOf(ctx context.Context, store sessions.Store, id string) transcriptMark
 	return transcriptMark{database: database, session: id, count: count, last: last, revision: revision, known: true}
 }
 
-// Size of the context the messages make: the provider's count with what came since counted when the count still holds for them, else the
-// whole counted, each count made with the model's own tokenizer where the counter has it and estimated otherwise; whether any of it is
+// Size of the context the messages make: the provider's count with what came since counted when the count still holds for them, otherwise
+// the whole counted, each count made with the model's own tokenizer where the counter has it and estimated otherwise. Whether any of it is
 // estimated
 func contextSize(anchor *contexts.Anchor, history []*sessionsv1.Message, counter contexts.Counter) (int, bool) {
 	if tokens, held, estimated := anchor.Counted(history, counter); held {
@@ -304,7 +305,7 @@ func (k sizedMessage) is(m *sessionsv1.Message) bool {
 }
 
 // Compaction as a turn starts: a session resumed after the idle limit compacted when it is over the floor the last compaction raised, then
-// passes while the request is over the trigger, up to max_attempts; an engine that keeps its own budget asked for one below it
+// passes while the request is over the trigger, up to max_attempts. An engine that keeps its own budget asked for one below it
 func (a *Agent) turnStart(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, idle time.Duration,
 	messages []*sessionsv1.Message, tokens int, anchored bool, measure func() int) (phase, error) {
 	enabled := settings.GetBool(contextsconfig.Enabled)
@@ -349,7 +350,7 @@ func (a *Agent) turnStart(ctx context.Context, r *run, settings *config.Config, 
 	switch {
 	case deferred:
 		log.Info().Msgf("Skipping preflight compression: rough estimate ~%s >= %s is not anchored on real usage (last real provider "+
-			"prompt %s); deferring to the next response", strs.Thousands(tokens), strs.Thousands(status.Threshold),
+			"prompt %s), deferring to the next response", strs.Thousands(tokens), strs.Thousands(status.Threshold),
 			strs.Thousands(status.Prompt))
 	case cooldown:
 		log.Info().Msgf("Skipping preflight compression: same-session cooldown active (%s, session %s)", status.Blocked, env.Session)
@@ -388,7 +389,7 @@ func contextsOr(n int) string {
 	return strs.Thousands(n)
 }
 
-// Passes at the start of a turn while the request is over the trigger, up to max_attempts; a turn whose request can't be brought under
+// Passes at the start of a turn while the request is over the trigger, up to max_attempts. A turn whose request can't be brought under
 // the window fails before its model call
 func (a *Agent) preflight(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, tokens int,
 	measure func() int) (phase, error) {
@@ -431,7 +432,7 @@ func (a *Agent) preflight(ctx context.Context, r *run, settings *config.Config, 
 			r.mu.Lock()
 			r.cx.blocked = true
 			r.mu.Unlock()
-			log.Warn().Msgf("Preflight compression made insufficient progress: ~%s -> ~%s request tokens; skipping additional passes",
+			log.Warn().Msgf("Preflight compression made insufficient progress: ~%s -> ~%s request tokens, skipping additional passes",
 				strs.Thousands(before), strs.Thousands(tokens))
 			if err := a.failClosed(r, env, tokens); err != nil {
 				return anew, err
@@ -453,7 +454,7 @@ func (a *Agent) failClosed(r *run, env *contexts.Env, tokens int) error {
 		timedOut := r.cx.timedOut
 		r.mu.Unlock()
 		if timedOut && env.Window > 0 {
-			log.Warn().Msgf("Preflight compression timed out but the request (~%s tokens) fits the model window (%s); sending it "+
+			log.Warn().Msgf("Preflight compression timed out but the request (~%s tokens) fits the model window (%s), sending it "+
 				"uncompressed this turn", strs.Thousands(tokens), strs.Thousands(env.Window))
 		}
 		return nil
@@ -473,7 +474,7 @@ func (a *Agent) failClosed(r *run, env *contexts.Env, tokens int) error {
 }
 
 // Compaction before a model call later in the turn, when the request grew over the trigger or a provider refused the last one for its
-// size; the reply the turn ends with when it can't go on
+// size. The reply the turn ends with when it can't go on
 func (a *Agent) preAPI(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, messages []*sessionsv1.Message,
 	tokens int, anchored bool) (phase, string, error) {
 	status := engine.Status()
@@ -489,7 +490,7 @@ func (a *Agent) preAPI(ctx context.Context, r *run, settings *config.Config, env
 	}
 	if last > 0 && tokens >= threshold && !another(last, tokens, threshold) {
 		r.cx.blocked = true
-		log.Warn().Msgf("Pre-API compression made insufficient progress: ~%s -> ~%s request tokens; skipping additional preflight passes",
+		log.Warn().Msgf("Pre-API compression made insufficient progress: ~%s -> ~%s request tokens, skipping additional preflight passes",
 			strs.Thousands(last), strs.Thousands(tokens))
 	}
 	blocked, attempts := r.cx.blocked, r.cx.attempts
@@ -498,7 +499,7 @@ func (a *Agent) preAPI(ctx context.Context, r *run, settings *config.Config, env
 	cooldown := strings.HasPrefix(status.Blocked, "cooldown")
 	eligible := enabled && len(messages) > 1 && attempts < limit
 	exhausted := func() (phase, string, error) {
-		log.Error().Msgf("Context compression failed after %d attempts; rebuilt request remains over threshold at ~%s tokens.", limit,
+		log.Error().Msgf("Context compression failed after %d attempts. Rebuilt request remains over threshold at ~%s tokens.", limit,
 			strs.Thousands(tokens))
 		return finish, fmt.Sprintf(overflowCopy, env.Route.Model), nil
 	}
@@ -560,8 +561,8 @@ func (a *Agent) preAPI(ctx context.Context, r *run, settings *config.Config, env
 	return onward, "", nil
 }
 
-// Compaction after a round of tool results pushed the request over the trigger, else the warning that it is held off and the early trim
-// of old tool output; the reply the turn ends with when the compaction leaves nothing to answer
+// Compaction after a round of tool results pushed the request over the trigger, otherwise the warning that it is held off and the early
+// trim of old tool output. The reply the turn ends with when the compaction leaves nothing to answer
 func (a *Agent) postTool(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, tokens int) (string, error) {
 	status := engine.Status()
 	if status.Awaiting || !settings.GetBool(contextsconfig.Enabled) {
@@ -633,7 +634,7 @@ func (a *Agent) prune(ctx context.Context, r *run, settings *config.Config, env 
 	return nil
 }
 
-// Stores messages an engine rewrote without summarising in place of the session's, its originals kept for the person; refused with
+// Stores messages an engine rewrote without summarising in place of the session's, its originals kept for the user. Refused with
 // sessions.ErrStale when the transcript was changed in place since the revision the messages were read at
 func (a *Agent) rewrite(ctx context.Context, r *run, store sessions.Store, env *contexts.Env, history, rewritten []*sessionsv1.Message,
 	revision int64) error {
@@ -671,7 +672,7 @@ func (a *Agent) finished(ctx context.Context, r *run, settings *config.Config, e
 		} else {
 			engine.Settled(contexts.Outcome{Stored: true, Tokens: contexts.Estimate(result.Messages)})
 			a.anchor(r, nil)
-			// The messages the rewrite took the place of are memory no longer used, which goes back to the system
+			// The messages the rewrite replaced are memory no longer used, which goes back to the system
 			if a.contexts != nil {
 				a.contexts.Trim(settings, contexts.Trimming{Reason: contexts.TrimSummary})
 			}
@@ -685,7 +686,7 @@ func (a *Agent) finished(ctx context.Context, r *run, settings *config.Config, e
 	return nil
 }
 
-// Whether the newest message the model is sent is a summary carrying no request of the person, which the model would answer as one
+// Whether the newest message the model is sent is a summary carrying no request of the user, which the model would answer as one
 func (a *Agent) handoffOnly(ctx context.Context, r *run) bool {
 	store, err := a.store()
 	if err != nil {
@@ -723,7 +724,7 @@ func (a *Agent) ending(r *run, reply string) error {
 	return errors.New(reply)
 }
 
-// Messages the request carries as the engine picks them from the session's messages for the person's newest message; those given when it
+// Messages the request carries as the engine picks them from the session's messages for the user's newest message. Those given when it
 // picks none or what it picks is no list of messages
 func selected(r *run, engine contexts.Engine, request, conversation []*sessionsv1.Message, window int) []*sessionsv1.Message {
 	var incoming *sessionsv1.Message
@@ -738,7 +739,7 @@ func selected(r *run, engine contexts.Engine, request, conversation []*sessionsv
 		return request
 	}
 	if len(picked) == 0 || slices.Contains(picked, nil) {
-		log.Warn().Msgf("Context engine select_context returned an invalid value (not a non-empty list of dicts); ignoring (session=%s)",
+		log.Warn().Msgf("Context engine select_context returned an invalid value (not a non-empty list of dicts), ignoring (session=%s)",
 			r.sessionID())
 		return request
 	}

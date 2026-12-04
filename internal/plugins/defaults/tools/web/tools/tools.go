@@ -289,7 +289,7 @@ func rows(pages []*web.Page) []any {
 	return out
 }
 
-// Per page character budget: the argument within the setting's bounds when it is a whole number, else the setting, which holds itself
+// Per page character budget: the argument within the setting's bounds when it is a whole number, otherwise the setting, which holds itself
 // within them
 func (r *registrant) charLimit(cfg *config.Config, value any) int {
 	if n, ok := whole(value); ok {
@@ -300,7 +300,7 @@ func (r *registrant) charLimit(cfg *config.Config, value any) int {
 
 var wholeText = regexp.MustCompile(`^[+-]?\d+$`)
 
-// Whole number of an argument: an integer, a number cut to one, a boolean as 0 or 1, or decimal text; false for anything else
+// Whole number of an argument: an integer, a number cut to one, a boolean as 0 or 1, or decimal text. false for anything else
 func whole(value any) (int, bool) {
 	switch v := value.(type) {
 	case float64:

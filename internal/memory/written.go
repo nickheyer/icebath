@@ -20,7 +20,7 @@ func (s *Store) writtenPath() string {
 	return filepath.Join(s.Dir, "written.json")
 }
 
-// When each entry of the notes was written, by its file and fingerprint as target:fingerprint; none for a record that can't be read
+// When each entry of the notes was written, by its file and fingerprint as target:fingerprint. None for a record that can't be read
 func (s *Store) Written() map[string]time.Time {
 	out := map[string]time.Time{}
 	data, err := os.ReadFile(s.writtenPath())
@@ -43,7 +43,7 @@ func (s *Store) WrittenAt(target, entry string) (time.Time, bool) {
 }
 
 // Keeps when each entry the target holds after a change was written: those the change wrote now, any other the record lacks at the time
-// its file last changed before, as the journey dated it then; entries the target no longer holds are dropped. It holds the record's own
+// its file last changed before, as the journey dated it then. Entries the target no longer holds are dropped. It holds the record's own
 // lock, as the files of both targets write it, and never fails the change, which stands whatever becomes of the record
 func (s *Store) stamp(ctx context.Context, target string, entries, fresh []string, before time.Time) {
 	release, err := fsx.Lock(ctx, s.writtenPath()+".lock", lockWait)

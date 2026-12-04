@@ -71,7 +71,7 @@ func Under(prefix string) []string {
 	return out
 }
 
-// Sixteen hex digits naming the archive and the layout, the folder a tree is written in; summed once, the archive being megabytes
+// Sixteen hex digits naming the archive and the layout, the folder a tree is written in. Summed once, the archive being megabytes
 var Digest = sync.OnceValue(func() string {
 	sum := sha256.New()
 	fmt.Fprintf(sum, "%s\x00", layout)
@@ -85,7 +85,7 @@ type file struct {
 	mode fs.FileMode
 }
 
-// Ending of the lock files a process keeps locked for as long as it serves a tree, one each, named for the tree's digest; and the age
+// Ending of the lock files a process keeps locked for as long as it serves a tree, one each, named for the tree's digest. And the age
 // past which the folder of a write of this digest that never finished goes, a write taking seconds
 const (
 	serving = ".serving"
@@ -129,7 +129,7 @@ func Materialize(cfg *config.Config) (*Tree, error) {
 }
 
 // Keeps a lock file of the digest locked in the folder for as long as this process runs, taken before its tree is written, so no other
-// process takes out the tree or the write. One another process's sweep took out just as this one locked it is made again; when none can be
+// process takes out the tree or the write. One another process's sweep took out just as this one locked it is made again. When none can be
 // held the tree is served all the same, and the next call tries again
 func hold(root, digest string) {
 	if held[root] != nil || os.MkdirAll(root, 0o700) != nil {
@@ -191,7 +191,7 @@ func sweep(root, digest string) {
 }
 
 // Takes out a lock file no process holds, while holding it where the system allows, so a process locking it meanwhile finds it gone and
-// makes another; false while a process holds it, or when it can't be told
+// makes another. false while a process holds it, or when it can't be told
 func release(path string) bool {
 	f, free, err := fsx.OpenLocked(path, false)
 	if err != nil || !free {

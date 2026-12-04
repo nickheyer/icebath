@@ -61,7 +61,7 @@ func (r registrant) Backends() []terminal.Backend {
 	}}
 }
 
-// Modal config file of the profile: the one its MODAL_CONFIG_PATH names, else ~/.modal.toml
+// Modal config file of the profile: the one its MODAL_CONFIG_PATH names, otherwise ~/.modal.toml
 func configFile(cfg *config.Config) string {
 	if path := strings.TrimSpace(cfg.Getenv("MODAL_CONFIG_PATH")); path != "" {
 		return fsx.ExpandHome(path)
@@ -88,7 +88,7 @@ type entry struct {
 	Active            bool   `toml:"active"`
 }
 
-// Entry of the profile's Modal config file it signs in with: the one its MODAL_PROFILE names, else the active one; empty when the file
+// Entry of the profile's Modal config file it signs in with: the one its MODAL_PROFILE names, otherwise the active one. Empty when the file
 // is missing or holds none
 func fileEntry(cfg *config.Config) entry {
 	path := configFile(cfg)
@@ -119,7 +119,7 @@ func fileEntry(cfg *config.Config) entry {
 // Account a profile reaches Modal with and the settings of its client, each from the profile's own environment and Modal config file,
 // never from this process's
 type account struct {
-	// Token pair the settings hold, else the config file's
+	// Token pair the settings hold, otherwise the config file's
 	id, secret string
 	// OAuth client the environment or the config file sets, nil when the token pair signs in
 	oauth *modal.OAuthCredentialsParams
@@ -232,7 +232,7 @@ func image(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(modalconfig.Image))
 }
 
-// Image setting as a person is told it, as the settings write it, every ${NAME} kept
+// Image setting as a user is told it, as the settings write it, every ${NAME} kept
 func imageShown(cfg *config.Config) string {
 	return terminal.Written(cfg, modalconfig.Image)
 }
@@ -240,7 +240,7 @@ func imageShown(cfg *config.Config) string {
 // Why a sandbox can't be made, as the agent is told it
 const unavailable = "Modal backend selected but no direct Modal credentials/config was found."
 
-// Path of the profile's Modal config file as a person reads it, with ~ for the home folder
+// Path of the profile's Modal config file as a user reads it, with ~ for the home folder
 func shownFile(cfg *config.Config) string {
 	if path := configFile(cfg); path != "" {
 		return fsx.Tilde(path)
@@ -262,7 +262,7 @@ func unready(cfg *config.Config, signed bool) error {
 	return err
 }
 
-// The token Modal is reached with, and whether sandbox files are kept; and why Modal can't run as check says it, from the same read of
+// The token Modal is reached with, and whether sandbox files are kept. And why Modal can't run as check says it, from the same read of
 // the Modal config file
 func doctor(cfg *config.Config, _ string, _ bool) ([]terminal.Check, error) {
 	signed := credentialed(cfg)
@@ -295,7 +295,7 @@ func prepare(ctx context.Context, cfg *config.Config, _ string, say func(string)
 		return fmt.Errorf("Could not set up the Modal client: %w", err)
 	}
 	defer client.Close()
-	say("Finding the " + app + " app on Modal…")
+	say("Finding the " + app + " app on Modal...")
 	application, err := client.Apps.FromName(ctx, app, &modal.AppFromNameParams{CreateIfMissing: true})
 	if err != nil {
 		return fmt.Errorf("Modal did not open the %s app: %w", app, err)
@@ -305,7 +305,7 @@ func prepare(ctx context.Context, cfg *config.Config, _ string, say func(string)
 	if err != nil {
 		return fmt.Errorf("Modal could not find the image %s: %w", shown, err)
 	}
-	say("Building the sandbox image " + shown + " on Modal. The first build takes a while…")
+	say("Building the sandbox image " + shown + " on Modal. The first build takes a while...")
 	built, err := resolved.Build(ctx, application, nil)
 	if err != nil {
 		return fmt.Errorf("Modal could not build the image %s: %w", shown, err)

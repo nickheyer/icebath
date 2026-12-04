@@ -32,7 +32,7 @@ type entry struct {
 	row   *jsonx.Object
 }
 
-// Rows of the dataset: each line that is an object with a prompt, in order; a blank line skipped, and a line that is not one skipped with a
+// Rows of the dataset: each line that is an object with a prompt, in order. A blank line skipped, and a line that is not one skipped with a
 // warning
 func loadDataset(path string, warn func(text string)) ([]entry, error) {
 	data, err := os.ReadFile(path)
@@ -55,7 +55,7 @@ func loadDataset(path string, warn func(text string)) ([]entry, error) {
 		}
 		decoded, err := jsonx.Decode([]byte(line))
 		if err != nil {
-			warn(fmt.Sprintf("Line %d of the dataset is no valid JSON, so it is skipped: %v.", n+1, err))
+			warn(fmt.Sprintf("Dataset line %d is not valid JSON, so it is skipped: %v.", n+1, err))
 			continue
 		}
 		row, ok := decoded.(*jsonx.Object)
@@ -82,8 +82,8 @@ func stripped(value any) string {
 	return strings.TrimSpace(jsonx.Text(value))
 }
 
-// Prompt a row of the dataset or of a batch file holds, trimmed: its prompt, else the first message of the person among its conversations
-// or messages; empty for none
+// Prompt a row of the dataset or of a batch file holds, trimmed: its prompt, otherwise the first message of the user among its
+// conversations or messages. Empty for none
 func promptText(object *jsonx.Object) string {
 	if text := stripped(object.Value("prompt")); text != "" {
 		return text
@@ -123,7 +123,7 @@ func (e entry) done(completed map[string]bool) bool {
 	return completed[stripped(export.Mask(prompt, export.FileMask))]
 }
 
-// Prompt of the row as the agent is sent it: its text, and the images of a prompt of parts, read from data addresses or fetched; an error a
+// Prompt of the row as the agent is sent it: its text, and the images of a prompt of parts, read from data addresses or fetched. An error a
 // person reads for a prompt that is neither text nor parts
 func (e entry) prompt(ctx context.Context, cfg *config.Config) (string, []*sessionsv1.Media, error) {
 	switch prompt := e.row.Value("prompt").(type) {
@@ -161,7 +161,7 @@ func (e entry) prompt(ctx context.Context, cfg *config.Config) (string, []*sessi
 		}
 		return strings.TrimSpace(text), media, nil
 	}
-	return "", nil, fmt.Errorf("The prompt of the row is %s, but it must be text or a list of parts.", kindOf(e.row.Value("prompt")))
+	return "", nil, fmt.Errorf("The row's prompt is %s, but it must be text or a list of parts.", kindOf(e.row.Value("prompt")))
 }
 
 // Words of what kind of JSON value a value is
@@ -182,7 +182,7 @@ func kindOf(value any) string {
 }
 
 // Image a part of a prompt names: a data address, an address of the web fetched through the profile's guard of the web, or base64 data
-// with its type; nil for a part that names none
+// with its type. nil for a part that names none
 func picture(ctx context.Context, cfg *config.Config, part *jsonx.Object) (*sessionsv1.Media, error) {
 	address := ""
 	for _, key := range []string{"image_url", "url", "image"} {
@@ -206,7 +206,7 @@ func picture(ctx context.Context, cfg *config.Config, part *jsonx.Object) (*sess
 		} else if data != "" {
 			decoded, err := base64.StdEncoding.DecodeString(data)
 			if err != nil {
-				return nil, errors.New("An image of the prompt is no base64 data.")
+				return nil, errors.New("An image in the prompt is not base64 data.")
 			}
 			return &sessionsv1.Media{MimeType: mime, Data: decoded}, nil
 		}
@@ -235,7 +235,7 @@ func picture(ctx context.Context, cfg *config.Config, part *jsonx.Object) (*sess
 func fetch(ctx context.Context, cfg *config.Config, address string) (*sessionsv1.Media, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return nil, fmt.Errorf("The image address %s does not read: %v.", address, err)
+		return nil, fmt.Errorf("The image address %s is unreadable: %v.", address, err)
 	}
 	response, err := web.Client(cfg, 0, true).Do(request)
 	if err != nil {
@@ -273,7 +273,7 @@ func (e entry) image() string {
 	return e.text("docker_image")
 }
 
-// Folder the row works in, a relative one below the folder of the dataset; empty for none
+// Folder the row works in, a relative one below the folder of the dataset. Empty for none
 func (e entry) folder(dataset string) string {
 	dir := e.text("cwd")
 	if dir == "" {
@@ -285,7 +285,7 @@ func (e entry) folder(dataset string) string {
 	return filepath.Clean(dir)
 }
 
-// Toolsets the row names for itself, a list or a comma list; nil when it names none, an empty list when it names none in a list
+// Toolsets the row names for itself, a list or a comma list. nil when it names none, an empty list when it names none in a list
 func (e entry) toolsets() []string {
 	var names []any
 	switch value := e.row.Value("toolsets").(type) {

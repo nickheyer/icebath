@@ -91,7 +91,7 @@ func receiver(id string) string {
 	return "chat_id"
 }
 
-// A message of the thread, which a reply into the thread answers: the last one heard there, else the last one the platform lists
+// A message of the thread, which a reply into the thread answers: the last one heard there, otherwise the last one the platform lists
 func (b *bot) inThread(ctx context.Context, thread string) string {
 	b.mu.Lock()
 	known := b.threads[thread]
@@ -113,7 +113,7 @@ func (b *bot) inThread(ctx context.Context, thread string) string {
 }
 
 // Posts one message of the kind into the chat: as an answer to the message named, into the thread of the chat where it has one, and
-// else as a message of its own
+// otherwise as a message of its own
 func (b *bot) say(ctx context.Context, chat gateway.Chat, kind, content, reply string) (string, error) {
 	var sent struct {
 		ID string `json:"message_id"`
@@ -129,7 +129,7 @@ func (b *bot) say(ctx context.Context, chat gateway.Chat, kind, content, reply s
 			b.remember(sent.ID, chat, kind == "interactive")
 			return sent.ID, nil
 		}
-		// A message that is gone can't be answered, which is no reason to lose the reply; in a thread there is nowhere else for it
+		// A message that is gone can't be answered, which is no reason to lose the reply. In a thread there is nowhere else for it
 		if failed, ok := errors.AsType[*apiError](err); !ok || chat.Thread != "" || (failed.Code != 230011 && failed.Code != 231003) {
 			return "", settled(err)
 		}
@@ -209,7 +209,7 @@ func (b *bot) file(ctx context.Context, chat gateway.Chat, file gateway.File) (s
 		return "", gateway.Refuse(fmt.Errorf("The file is %s, more than the %s Feishu takes.", strs.Size(float64(size)), strs.Size(fileLimit)))
 	}
 	if size == 0 {
-		return "", gateway.Refuse(errors.New("The file holds nothing, and Feishu takes no such file."))
+		return "", gateway.Refuse(errors.New("The file is empty, and Feishu does not accept empty files."))
 	}
 	kind, shown := "stream", "file"
 	fields := map[string]string{"file_name": name}
@@ -273,7 +273,7 @@ func (b *bot) Edit(ctx context.Context, chat gateway.Chat, target string, out ga
 		return settled(b.call(ctx, http.MethodPatch, path, nil, map[string]any{"content": card(out.Text, out.Buttons)}, nil))
 	}
 	if len(out.Buttons) > 0 {
-		return gateway.Refuse(errors.New("Feishu puts choices under cards alone, and that message is none."))
+		return gateway.Refuse(errors.New("Feishu only supports choices on cards, and that message is not a card."))
 	}
 	if edits >= mostEdits {
 		return gateway.Refuse(fmt.Errorf("Feishu lets the text of a message be changed %d times, which that message was.", mostEdits))

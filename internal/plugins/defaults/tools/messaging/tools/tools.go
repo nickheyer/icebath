@@ -88,8 +88,8 @@ func (r registrant) run(ctx context.Context, call *tools.Call) string {
 		for i, place := range places {
 			targets[i] = shown(place)
 		}
-		out := map[string]any{"targets": targets, "count": len(targets), "note": "Name a place by its target. A platform alone, such as " +
-			"telegram, names its home chat. A chat that is not listed can still be named by its id, as platform:chat_id, with a thread " +
+		out := map[string]any{"targets": targets, "count": len(targets), "note": "Use a target to address a destination. A bare platform, such as " +
+			"telegram, means its home chat. An unlisted chat can still be addressed by id, as platform:chat_id, with a thread " +
 			"after another colon."}
 		if len(targets) == 0 {
 			out["note"] = "No chat app is connected for this profile, so there is nowhere to send a message."
@@ -127,7 +127,7 @@ func (r registrant) run(ctx context.Context, call *tools.Call) string {
 		place := posted.Place
 		if posted.Promised {
 			return tools.JSON(map[string]any{"success": true, "skipped": true, "reason": "auto_delivery_duplicate_target", "target": place.Target,
-				"note": fmt.Sprintf("Skipped send_message to %s. The final response of this run is already delivered to that same target. Put "+
+				"note": fmt.Sprintf("Skipped send_message to %s. This run's final response is already delivered to that same target. Put "+
 					"the intended user-facing content in your final response instead, or use a different target if you want an additional "+
 					"message.", place.Target)})
 		}
@@ -151,7 +151,7 @@ func (r registrant) offered(env *tools.Env) bool {
 
 func (r registrant) Tools() []tools.Def {
 	return []tools.Def{{
-		Name: Name, Toolset: "messaging", Title: "Send message", About: "Write to a chat of one of your chat apps", Group: "Messaging",
+		Name: Name, Toolset: "messaging", Title: "Send message", About: "Send a message to a chat in your chat apps", Group: "Messaging",
 		Icon: tools.IconWrite, Subject: "target",
 		Schema: tools.Schema(description, []string{}, map[string]any{
 			"action": map[string]any{"type": "string", "enum": []string{"send", "list", "react", "unreact"},
@@ -161,12 +161,12 @@ func (r registrant) Tools() []tools.Def {
 				"'platform:chat_id', or 'platform:chat_id:thread_id' for Telegram topics and Discord threads. Examples: 'telegram', "+
 				"'telegram:-1001234567890:17585', 'discord:999888777:555444333', 'discord:#bot-home', 'slack:#engineering', "+
 				"'signal:+15551234567', 'matrix:!roomid:server.org'."),
-			"message": tools.Property("string", "The message text to send, in Markdown. To send a file, put MEDIA:/absolute/path on a line "+
-				"of its own."),
+			"message": tools.Property("string", "The message text to send, in Markdown. To send a file, put MEDIA:/absolute/path on its own "+
+				"line."),
 			"emoji": tools.Property("string", "The emoji to react with, for action='react' and 'unreact'. Slack and Mattermost take the "+
 				"name of an emoji, such as thumbsup."),
 			"message_id": tools.Property("string", "The message to react to, for action='react' and 'unreact'. Defaults to the last "+
-				"message a person wrote in that chat."),
+				"message a user wrote in that chat."),
 		}),
 		Handler: r.run, Check: r.offered, Effect: tools.Mutates, Unfocused: true,
 		Lacks: func(*tools.Env) string { return "It needs a chat app that is turned on and set up." },

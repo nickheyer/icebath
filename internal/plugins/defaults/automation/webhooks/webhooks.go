@@ -17,7 +17,7 @@ import (
 
 // Webhooks: addresses other services post events to, each event a run of the agent, a message delivered as it is or a scheduled job run
 // through the runner host, the one listener of this computer that takes them, the kinds of webhook (the signed events services post, and
-// the change notifications of Microsoft Graph, kept subscribed through the one keeper of Graph), and the screen a person manages them on
+// the change notifications of Microsoft Graph, kept subscribed through the one keeper of Graph), and the screen a user manages them on
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	hooks := server.Register(registries.Server, registries.Config, registries.Runner.Host())

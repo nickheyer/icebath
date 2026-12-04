@@ -95,7 +95,7 @@ func (u *Uninstall) Remaining(ctx context.Context) (Record, []Left, bool) {
 }
 
 // Removes again what the last uninstall left behind: the files and folders it names, and what a registrant still finds of the rest. What
-// it did in a sentence; the record keeps what is still left, and goes once nothing is
+// it did in a sentence. The record keeps what is still left, and goes once nothing is
 func (u *Uninstall) Repair(ctx context.Context) (string, error) {
 	record, remaining, ok := u.Remaining(ctx)
 	if !ok {
@@ -120,7 +120,7 @@ func (u *Uninstall) Repair(ctx context.Context) (string, error) {
 	if len(left) == 0 {
 		return fmt.Sprintf("Removed the %s the last uninstall left behind.", strs.Count(removed, "thing")), nil
 	}
-	return fmt.Sprintf("Removed %s of what the last uninstall left behind. %s: %s", strs.Count(removed, "thing"),
+	return fmt.Sprintf("Removed %s left behind by the last uninstall. %s: %s", strs.Count(removed, "thing"),
 		strs.Agreeing(len(left), "thing", "stays", "stay"), left[0].Why), nil
 }
 

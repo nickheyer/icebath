@@ -116,19 +116,19 @@ func TestWeixin(t *testing.T) {
 	}
 	t.Cleanup(func() { conn.Close() })
 	a := conn.(*account)
-	// An account that is not linked yet asks for a code and tells the person where to scan it; once they did, what it is known by is kept
+	// An account that is not linked yet asks for a code and tells the user where to scan it. Once they did, what it is known by is kept
 	select {
 	case told := <-heard.Told:
 		if !strings.Contains(told, "https://example.com/scan/CODE") {
-			t.Errorf("the person was told %q", told)
+			t.Errorf("the user was told %q", told)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("the person was never told where to scan the code")
+		t.Fatal("the user was never told where to scan the code")
 	}
 	select {
 	case told := <-heard.Told:
 		if told != "" {
-			t.Errorf("after the link the person is still told %q", told)
+			t.Errorf("after the link the user is still told %q", told)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the link was never finished")
@@ -141,7 +141,7 @@ func TestWeixin(t *testing.T) {
 		t.Errorf("the account says it is %+v", who)
 	}
 
-	// A picture a person sends is kept encrypted, with its key in the message
+	// A picture a user sends is kept encrypted, with its key in the message
 	key := bytes.Repeat([]byte{3}, 16)
 	api.mu.Lock()
 	api.stored = seal(key, []byte("jpeg bytes"))
@@ -174,7 +174,7 @@ func TestWeixin(t *testing.T) {
 		t.Errorf("the group's voice message came as %+v", voice)
 	}
 
-	// An answer goes out with what the person's last message carried, and again without it when the service says that ran out
+	// An answer goes out with what the user's last message carried, and again without it when the service says that ran out
 	ctx := context.Background()
 	if sent, err := a.Send(ctx, got.Chat, gateway.Outgoing{Text: "nice"}); err != nil || sent.ID() == "" {
 		t.Fatalf("Send = %v, %v", sent, err)
@@ -235,7 +235,7 @@ func TestWeixin(t *testing.T) {
 		t.Errorf("writing was shown as %v", api.typed)
 	}
 	if contexts, _ := os.ReadFile(filepath.Join(link.Folder(), "contexts.json")); strings.Contains(string(contexts), "CTX") == false {
-		t.Errorf("what the person's message carried is kept as %s", contexts)
+		t.Errorf("what the user's message carried is kept as %s", contexts)
 	}
 }
 

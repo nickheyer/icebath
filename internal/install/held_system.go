@@ -21,7 +21,7 @@ var (
 )
 
 // What the system's package database keeps of the package holding the program: the version it records, the file of its record, and the
-// command that installs it again; Termux's database is under its own folder and Termux is the app of one user
+// command that installs it again. Termux's database is under its own folder and Termux is the app of one user
 func (i Install) system() Held {
 	name := i.Package
 	termux := proc.Termux()

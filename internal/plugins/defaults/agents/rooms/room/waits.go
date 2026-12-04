@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// Failures of the preparation of a room in a row after which the room is left alone until the person has it tried again
+	// Failures of the preparation of a room in a row after which the room is left alone until the user has it tried again
 	StallAfter = 3
 	// Most characters kept of why the preparation of a room failed, and of what an approval would run
 	maxWhy = 300
@@ -76,13 +76,13 @@ func (t *tx) unask(ctx context.Context, room string) error {
 // Notes that the reply of the member waits on the approval, in place of what it waited on before. The same prompt noted again keeps the
 // answer it was given. ErrStaleTask when the task no longer runs as the try that asks, ErrNoRoom for a room that is gone or disbanded
 func (s *Store) Wait(ctx context.Context, ask Ask) error {
-	for _, field := range [][2]string{{ask.Room, "id of a room"}, {ask.Member, "id of a member"}, {ask.Task, "id of a task"}} {
+	for _, field := range [][2]string{{ask.Room, "room id"}, {ask.Member, "member id"}, {ask.Task, "task id"}} {
 		if err := exact(field[0], field[1]); err != nil {
 			return err
 		}
 	}
 	if ask.Generation < 1 || strings.TrimSpace(ask.Session) == "" || strings.TrimSpace(ask.Request) == "" || len(ask.Choices) == 0 {
-		return refuse(causeInvalid, "An approval that waits names the try that asked, its session, its prompt and the answers it takes.")
+		return refuse(causeInvalid, "A pending approval needs a try, a session, a prompt and allowed answers.")
 	}
 	choices, err := json.Marshal(ask.Choices)
 	if err != nil {
@@ -129,7 +129,7 @@ func (s *Store) Unwait(ctx context.Context, ask Ask) error {
 
 // Approvals the replies of the room wait on, the one asked first first, those answered and not yet given to their session too
 func (s *Store) Waiting(ctx context.Context, room string) ([]Ask, error) {
-	room, err := ident(room, "id of a room")
+	room, err := ident(room, "room id")
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +153,7 @@ func (s *Store) Waiting(ctx context.Context, room string) ([]Ask, error) {
 	return out, err
 }
 
-// Answers the approval the reply of the member waits on, as long as it is still the prompt of that try; the approval as answered,
+// Answers the approval the reply of the member waits on, as long as it is still the prompt of that try. The approval as answered,
 // which the icebath that runs the reply gives to its session. Answering it the same way again changes nothing. ErrNoAsk when the reply
 // waits on nothing, on another prompt, or was answered another way
 func (s *Store) Answer(ctx context.Context, room, member, task string, generation int64, request, choice string) (Ask, error) {
@@ -195,7 +195,7 @@ func (s *Store) Answer(ctx context.Context, room, member, task string, generatio
 type Stall struct {
 	// Failures in a row
 	Failures int
-	// The room is left alone until the person sends a message, lets a discussion go on or has the preparation tried again
+	// The room is left alone until the user sends a message, lets a discussion go on or has the preparation tried again
 	Stalled bool
 	// Why it failed last
 	Error string
@@ -243,7 +243,7 @@ func (s *Store) Failed(ctx context.Context, room, why string, counts bool) (bool
 	return stalls, err
 }
 
-// Stalls the room at once, as a try the person asked for failed
+// Stalls the room at once, as a try the user asked for failed
 func (s *Store) Stall(ctx context.Context, room, why string) error {
 	return s.write(ctx, func(t *tx) error {
 		if _, err := wanted(ctx, t, room, false); err != nil {
@@ -261,7 +261,7 @@ func (t *tx) stall(ctx context.Context, room string, failures int, stalled bool,
 	return err
 }
 
-// Forgets the failures of the preparation of the room, as it went well or the person asked for it to be tried again
+// Forgets the failures of the preparation of the room, as it went well or the user asked for it to be tried again
 func (s *Store) Unstall(ctx context.Context, room string) error {
 	return s.write(ctx, func(t *tx) error {
 		_, err := t.ExecContext(ctx, `DELETE FROM stalls WHERE room_id = ?`, room)

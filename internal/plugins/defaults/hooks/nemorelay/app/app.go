@@ -34,7 +34,7 @@ const (
 	logged  = 200
 )
 
-// What a person reads before turning NeMo Relay on
+// What a user reads before turning NeMo Relay on
 const warning = "NeMo Relay plugins can read and modify this profile's prompts, replies, and tool calls."
 
 var pageKeys = []keys.Action{
@@ -354,7 +354,7 @@ func (p *page) changed(on bool) tea.Cmd {
 	return p.kit.Changed(nemorelayconfig.Enabled, value)
 }
 
-// Opens the plugins file in the person's editor, then saves what they leave once NeMo Relay reads it without an error
+// Opens the plugins file in the user's editor, then saves what they leave once NeMo Relay reads it without an error
 func (p *page) edit() tea.Cmd {
 	p.hub.Busy("Reading the plugins file...")
 	return tui.Call(p.hub, func() (*nemorelayv1.PluginsResponse, error) {

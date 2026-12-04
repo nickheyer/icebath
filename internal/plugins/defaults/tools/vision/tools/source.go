@@ -98,7 +98,7 @@ func dataURL(source string) ([]byte, error) {
 	return data, nil
 }
 
-// Path and bytes of a file on this machine, ~ expanded and relative to the working directory; a file the tools guard against reads, such
+// Path and bytes of a file on this machine, ~ expanded and relative to the working directory. A file the tools guard against reads, such
 // as a credential store, refused
 func (r *registrant) file(call *tools.Call, source string) (string, []byte, error) {
 	if len(source) >= 7 && strings.EqualFold(source[:7], "file://") {
@@ -180,7 +180,7 @@ func (e *status) Error() string {
 }
 
 // Media at an address, tried up to three times. An image tries again only after a failure that may pass: the network, a rate limit or the
-// server; a video after any
+// server. A video after any
 func download(ctx context.Context, call *tools.Call, address string, media kind) ([]byte, error) {
 	limit := 60 * time.Second
 	if media == images {

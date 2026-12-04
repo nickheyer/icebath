@@ -29,8 +29,8 @@ const oneshotSource = "oneshot"
 const lingerRounds = 8
 
 // Told the session when its client's toolchain and host paths can't apply, the client being on another machine
-const remoteClientNote = "⚠ This session uses the PATH, programs and example messages file of the computer icebath runs on, not those of " +
-	"your shell. Your shell's are used only when you connect from that computer."
+const remoteClientNote = "⚠ This session uses the PATH, programs and example messages file on icebath's computer, not the ones in " +
+	"your shell. Your shell's environment is only used when you connect from that computer."
 
 // Shell of the session's client as it was stored, nil when it has none
 func storedClient(session *sessionsv1.Session) *tools.Client {
@@ -51,7 +51,7 @@ func (r *run) shell() *tools.Client {
 }
 
 // Freezes the shell of the client with the session as the first message it is sent comes with it: its variables kept by the rules of a
-// client on this machine when the connection and the machine's name prove it is one, else by those of a remote one. A session that
+// client on this machine when the connection and the machine's name prove it is one, otherwise by those of a remote one. A session that
 // already holds messages or a client keeps what it has, but a clone, which holds its source's messages and none of its client, takes the
 // shell of the client that sends it its first message
 func (a *Agent) freeze(ctx context.Context, id string, variables map[string]string, host string) error {
@@ -140,7 +140,7 @@ func (w *lingering) due(r *run) bool {
 	return r.oneshot && !w.done
 }
 
-// Waits for the background work of the one-shot session that tells it when it ends, within what is left of its budget; whether a notice of
+// Waits for the background work of the one-shot session that tells it when it ends, within what is left of its budget. Whether a notice of
 // it arrived for the session to answer. The wait is over once some work outlived the budget, nothing arrived, or the rounds ran out
 func (a *Agent) linger(r *run, w *lingering) bool {
 	settings := a.settings(r)

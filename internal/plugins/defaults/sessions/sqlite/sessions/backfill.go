@@ -94,7 +94,7 @@ func progressOf(ctx context.Context, q querier, prefix string) (int64, int64, bo
 	return min(max(indexed, 0), total), total, true, nil
 }
 
-// Starts a backfill of the index over every message stored, which its triggers then leave to it; none when there are no messages
+// Starts a backfill of the index over every message stored, which its triggers then leave to it. None when there are no messages
 func seed(ctx context.Context, q querier, prefix string) error {
 	var high int64
 	if err := q.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM messages`).Scan(&high); err != nil {
@@ -159,7 +159,7 @@ func (s *store) reindex(ctx context.Context) error {
 	return err
 }
 
-// Indexes the next chunk of a backfill's messages, finishing it once it reaches the highest; whether it is done and how far it got
+// Indexes the next chunk of a backfill's messages, finishing it once it reaches the highest. Whether it is done and how far it got
 func (s *store) chunk(ctx context.Context, i index, rows int) (bool, int64, int64, error) {
 	var done bool
 	var indexed, total int64

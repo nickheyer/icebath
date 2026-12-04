@@ -1,7 +1,7 @@
 // Middlewares the code of the extensions of a profile registers, standing in the path of every request its sessions send the model and of
 // every tool call they run: in the order each asks for, each reads what goes out and may change it, refuse it or answer it in its place,
 // and reads what comes back and may change it. Made of the transport host's exchangers for every wire and of the tools host's wrappers. A
-// middleware whose code stopped is started again as it is asked; one that fails, runs out of time or whose code cannot start is passed
+// middleware whose code stopped is started again as it is asked. One that fails, runs out of time or whose code cannot start is passed
 // over, or fails the request in words when it holds requests closed. It never sees a credential, never sets one and never changes where a
 // request goes
 package middleware
@@ -115,7 +115,7 @@ func (l link) title() string {
 	return cmp.Or(strings.TrimSpace(l.spec.GetTitle()), l.name)
 }
 
-// The middleware as a person reads it in words
+// The middleware as a user reads it in words
 func (l link) said() string {
 	return "the request middleware " + l.title() + " of the extension " + l.extension.Title()
 }
@@ -164,7 +164,7 @@ func (c *chain) ask(ctx context.Context, l link, request, result proto.Message) 
 	return l.guest.Call(ctx, kind, l.key, request, result, l.limit())
 }
 
-// Notes how the middleware's part in a phase ended for monitoring, and a failure of it for the doctor and the log; a failure of one that
+// Notes how the middleware's part in a phase ended for monitoring, and a failure of it for the doctor and the log. A failure of one that
 // holds requests closed is what fails the request, in words
 func (c *chain) ended(profile string, l link, phase, end string, err error) error {
 	if host := c.metrics.Host(); host != nil {
@@ -338,7 +338,7 @@ func (c *chain) Exchange(ctx context.Context, ex *transport.Exchange,
 	return transport.Replaced(response, data), nil
 }
 
-// The answer a middleware gave in the place of the provider's, its status 200 when it named none; a streamed request's as a stream of the
+// The answer a middleware gave in the place of the provider's, its status 200 when it named none. A streamed request's as a stream of the
 // type its wire reads
 func answered(ex *transport.Exchange, change *protocolv1.MiddlewareChange) *http.Response {
 	header := http.Header{}
@@ -379,7 +379,7 @@ func (c *chain) streamed(ctx context.Context, profile string, links []link, requ
 }
 
 // Hands each piece of the stream through the middlewares in turn and writes what they leave, then asks each for what it held back as the
-// stream ended; the stream fails as the provider's failed, or in words where a middleware that holds requests closed failed
+// stream ended. The stream fails as the provider's failed, or in words where a middleware that holds requests closed failed
 func (c *chain) pump(ctx context.Context, profile string, links []link, request *protocolv1.MiddlewareRequest, pieces *transport.Pieces,
 	body io.Closer, out *io.PipeWriter) {
 	defer body.Close()

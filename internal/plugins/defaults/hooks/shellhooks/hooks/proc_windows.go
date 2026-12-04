@@ -35,7 +35,7 @@ func searchPath(env map[string]string) string {
 }
 
 // Interpreter a script the command names needs before it, found on the PATH of the hook's environment: bash for a shell script, Python for
-// a Python one; none for anything else. Shown is the script as a person is shown it
+// a Python one. None for anything else. Shown is the script as a user is shown it
 func (r *Registrant) interpreter(_ context.Context, argv []string, shown string, env map[string]string) ([]string, error) {
 	kind, ok := interpreters[strings.ToLower(filepath.Ext(argv[0]))]
 	if !ok || !fsx.IsFile(argv[0]) {

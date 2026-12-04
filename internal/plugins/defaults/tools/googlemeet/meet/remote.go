@@ -55,14 +55,14 @@ type Asked struct {
 // What a peer answers a join, a leave or a status with
 type Answer struct {
 	Status Status `json:"status"`
-	// Words for the person, such as that nothing there runs the bot now
+	// Words for the user, such as that nothing there runs the bot now
 	Said string `json:"said,omitempty"`
 	// Summary of the call, once it was made, and the calls kept there
 	Summary string   `json:"summary,omitempty"`
 	Calls   []Status `json:"calls,omitempty"`
 }
 
-// The peer the words name: none for this computer, the one peer that sits in calls for auto, else the peer by its name
+// The peer the words name: none for this computer, the one peer that sits in calls for auto, otherwise the peer by its name
 func (m *Meet) Target(ctx context.Context, cfg *config.Config, node string) (*peers.Target, error) {
 	node = strings.TrimSpace(node)
 	switch strings.ToLower(node) {
@@ -72,7 +72,7 @@ func (m *Meet) Target(ctx context.Context, cfg *config.Config, node string) (*pe
 		return m.pick(ctx, cfg)
 	}
 	if m.peers == nil {
-		return nil, errors.New("This icebath reaches no peers.")
+		return nil, errors.New("This icebath has no peer support.")
 	}
 	target, err := m.peers.Target(cfg, node)
 	if err != nil {
@@ -84,7 +84,7 @@ func (m *Meet) Target(ctx context.Context, cfg *config.Config, node string) (*pe
 // The one peer of the profile that sits in calls, as each tells what it serves
 func (m *Meet) pick(ctx context.Context, cfg *config.Config) (*peers.Target, error) {
 	if m.peers == nil {
-		return nil, errors.New("This icebath reaches no peers.")
+		return nil, errors.New("This icebath has no peer support.")
 	}
 	list, err := m.peers.List(cfg)
 	if err != nil {
@@ -115,7 +115,7 @@ func (m *Meet) pick(ctx context.Context, cfg *config.Config) (*peers.Target, err
 	wait.Wait()
 	switch len(found) {
 	case 0:
-		return nil, errors.New("No peer of this profile that answers now sits in Google Meet calls. Add one in /peers, or name it.")
+		return nil, errors.New("None of this profile's reachable peers can join Google Meet calls. Add one in /peers, or give a peer.")
 	case 1:
 		return &found[0], nil
 	}
@@ -124,7 +124,7 @@ func (m *Meet) pick(ctx context.Context, cfg *config.Config) (*peers.Target, err
 		names[i] = target.String()
 	}
 	slices.Sort(names)
-	return nil, fmt.Errorf("Several peers sit in Google Meet calls: %s. Name the one to use.", strs.And(names))
+	return nil, fmt.Errorf("Several peers can join Google Meet calls: %s. Give the peer to use.", strs.And(names))
 }
 
 // Asks the peer for a call, followed here until its summary was fetched and delivered where this profile wants it
@@ -137,7 +137,7 @@ func (m *Meet) JoinThere(ctx context.Context, cfg *config.Config, target *peers.
 		asked.Seconds = max(int(joining.Duration/time.Second), 1)
 	}
 	if !Allowed(asked.URL) {
-		return Answer{}, errors.New("Only an address of Google Meet can be joined, such as https://meet.google.com/abc-defg-hij.")
+		return Answer{}, errors.New("Only a Google Meet address can be joined, such as https://meet.google.com/abc-defg-hij.")
 	}
 	if joining.Deliver != "" {
 		if err := m.host.Check(cfg, joining.Deliver); err != nil {
@@ -246,7 +246,7 @@ func (m *Meet) Following(cfg *config.Config) []Followed {
 }
 
 // Looks at each call asked of a peer that is due: once it ended and its summary was made, the summary is fetched and delivered here and
-// the call no longer followed; one the peer lost or that went past a week is dropped
+// the call no longer followed. One the peer lost or that went past a week is dropped
 func (m *Meet) follow(ctx context.Context, cfg *config.Config) {
 	for _, followed := range m.Following(cfg) {
 		path := followPath(cfg, followed.Peer, followed.ID)

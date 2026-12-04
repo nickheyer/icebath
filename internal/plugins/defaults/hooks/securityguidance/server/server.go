@@ -82,7 +82,7 @@ func (s *service) Scan(ctx context.Context, request *securityguidancev1.ScanRequ
 	return response, nil
 }
 
-// Runs words of /security-guidance typed on the screen, by the person at the window, who may run every verb
+// Runs words of /security-guidance typed on the screen, by the user at the window, who may run every verb
 func (s *service) Command(ctx context.Context, request *securityguidancev1.CommandRequest) (*securityguidancev1.CommandResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

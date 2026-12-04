@@ -62,7 +62,7 @@ func Ordinal(n int) string {
 	return strconv.Itoa(n) + suffix
 }
 
-// Place in a list as a person says it inside a sentence: first, second and third, then as Ordinal writes it, such as 4th or 21st
+// Place in a list as a user says it inside a sentence: first, second and third, then as Ordinal writes it, such as 4th or 21st
 func Place(n int) string {
 	switch n {
 	case 1:
@@ -168,7 +168,7 @@ func Rounded(length time.Duration) string {
 	return Span(length.Truncate(time.Second))
 }
 
-// Length of time in words rounded to the nearest of the unit a person reads it in, such as how long a wait lasts or is left: seconds under
+// Length of time in words rounded to the nearest of the unit a user reads it in, such as how long a wait lasts or is left: seconds under
 // two minutes, minutes under two hours, hours under two days and days past that, at least a second
 func About(length time.Duration) string {
 	for _, unit := range []time.Duration{24 * time.Hour, time.Hour, time.Minute} {

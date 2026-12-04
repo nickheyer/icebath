@@ -24,7 +24,7 @@ const chatRows = 50
 // Lines of a batch's log its page in a session or a chat app shows
 const chatLines = 12
 
-// The words of /batch as the chat apps and the HTTP API run them: each verb on the batches of the profile, answered in text a person reads
+// The words of /batch as the chat apps and the HTTP API run them: each verb on the batches of the profile, answered in text a user reads
 type Verbs struct {
 	batches *Batches
 }
@@ -87,7 +87,7 @@ func (v *Verbs) verbs() []verb {
 	}
 }
 
-// Runs the line as words of /batch: what they answered, or an error the person reads
+// Runs the line as words of /batch: what they answered, or an error the user reads
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -125,7 +125,7 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	return verb.run(&call{ctx: ctx, from: from, Given: given})
 }
 
-// What a person calls the state of a batch
+// What a user calls the state of a batch
 func stateWords(record *Record) string {
 	switch record.State {
 	case Running:
@@ -170,7 +170,7 @@ func (v *Verbs) list(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// Whole number of an option, the fallback when it was not given; a usage error for one that is no whole number
+// Whole number of an option, the fallback when it was not given. A usage error for one that is no whole number
 func (c *call) number(name string, fallback int) (int, error) {
 	if !c.Has(name) {
 		return fallback, nil
@@ -182,7 +182,7 @@ func (c *call) number(name string, fallback int) (int, error) {
 	return n, nil
 }
 
-// Whether an option says on, the fallback when it was not given; a usage error for one that says neither on nor off
+// Whether an option says on, the fallback when it was not given. A usage error for one that says neither on nor off
 func (c *call) switched(name string, fallback bool) (bool, error) {
 	if !c.Has(name) {
 		return fallback, nil
@@ -199,7 +199,7 @@ func (c *call) switched(name string, fallback bool) (bool, error) {
 func (v *Verbs) start(c *call) (string, error) {
 	cfg := c.from.Config
 	if len(c.Words) == 0 || len(c.Words) > 2 {
-		return "", c.Wrong("Name the dataset, and the batch when you want a name of your own.")
+		return "", c.Wrong("Give the dataset, and optionally a batch name.")
 	}
 	o := Defaults(cfg)
 	o.Dataset = c.Words[0]
@@ -256,7 +256,7 @@ func (v *Verbs) start(c *call) (string, error) {
 }
 
 func (v *Verbs) show(c *call) (string, error) {
-	name, err := c.One("Name the batch.")
+	name, err := c.One("Give the batch.")
 	if err != nil {
 		return "", err
 	}
@@ -310,7 +310,7 @@ func (v *Verbs) show(c *call) (string, error) {
 
 func (v *Verbs) rows(c *call) (string, error) {
 	if len(c.Words) == 0 || len(c.Words) > 2 {
-		return "", c.Wrong("Name the batch, and the state of its rows when you want only those.")
+		return "", c.Wrong("Give the batch, and optionally a row state to filter by.")
 	}
 	state := ""
 	if len(c.Words) == 2 {
@@ -324,7 +324,7 @@ func (v *Verbs) rows(c *call) (string, error) {
 		return "", err
 	}
 	if total == 0 {
-		return "No row of the batch is there yet.", nil
+		return "The batch has no rows yet.", nil
 	}
 	lines := make([]string, 0, len(rows)+1)
 	for _, row := range rows {
@@ -341,7 +341,7 @@ func (v *Verbs) rows(c *call) (string, error) {
 }
 
 func (v *Verbs) stop(c *call) (string, error) {
-	name, err := c.One("Name the batch.")
+	name, err := c.One("Give the batch.")
 	if err != nil {
 		return "", err
 	}
@@ -349,7 +349,7 @@ func (v *Verbs) stop(c *call) (string, error) {
 }
 
 func (v *Verbs) resume(c *call) (string, error) {
-	name, err := c.One("Name the batch.")
+	name, err := c.One("Give the batch.")
 	if err != nil {
 		return "", err
 	}
@@ -361,7 +361,7 @@ func (v *Verbs) resume(c *call) (string, error) {
 }
 
 func (v *Verbs) remove(c *call) (string, error) {
-	name, err := c.One("Name the batch.")
+	name, err := c.One("Give the batch.")
 	if err != nil {
 		return "", err
 	}

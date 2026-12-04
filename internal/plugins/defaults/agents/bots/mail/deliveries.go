@@ -41,7 +41,7 @@ func scan(row scanner) (Delivery, error) {
 	return d, nil
 }
 
-// The delivery of the id as the query sees it; ErrNoDelivery when there is none
+// The delivery of the id as the query sees it. ErrNoDelivery when there is none
 func fetch(ctx context.Context, q sqlitex.Querier, id string) (Delivery, error) {
 	d, err := scan(q.QueryRowContext(ctx, `SELECT `+columns+` FROM deliveries WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -71,24 +71,24 @@ func gather(rows *sql.Rows, err error) ([]Delivery, error) {
 func (m Mail) check() error {
 	switch {
 	case !Shaped(m.ID):
-		return refuse(causeInvalid, "The id of a message is 32 to 64 lower case hex digits.")
+		return refuse(causeInvalid, "A message id is 32 to 64 lower case hex digits.")
 	case m.Target == "" && (m.Peer == "" || m.Bot == ""):
-		return refuse(causeInvalid, "A message goes to a bot of this icebath, or to a bot of a peer.")
+		return refuse(causeInvalid, "A message needs a target: a local bot or a peer bot.")
 	case m.Target != "" && m.Peer != "":
-		return refuse(causeInvalid, "A message goes to a bot of this icebath or to one of a peer, never both.")
+		return refuse(causeInvalid, "A message goes to either a local bot or a peer bot, never both.")
 	case strings.TrimSpace(m.Message) == "" || strings.TrimSpace(m.Text) == "":
 		return refuse(causeInvalid, "A message has something to say.")
 	case len(m.Text) > MaxText || len(m.Message) > MaxText:
-		return refuse(causeInvalid, "A message holds 1 MiB at most. Share what is larger as a file and name its path.")
+		return refuse(causeInvalid, "A message is 1 MiB at most. Share larger content as a file and send its path.")
 	case (m.Author.Kind == FromBot || m.Author.Kind == FromPeer) && m.Category == Message &&
 		utf8.RuneCountInString(m.Message) > MaxMessage:
-		return refuse(causeInvalid, "A message of a bot holds %d characters at most. Send the essentials, and share what is larger as a "+
-			"file and name its path.", MaxMessage)
+		return refuse(causeInvalid, "A bot message has %d characters at most. Send the essentials, and share larger content as a "+
+			"file with its path.", MaxMessage)
 	}
 	switch m.Author.Kind {
 	case FromBot, FromPerson, FromJob, FromPeer:
 	default:
-		return refuse(causeInvalid, "A message says who sent it: a bot, a person, a job or a bot of a peer.")
+		return refuse(causeInvalid, "A message needs a sender: a bot, a user, a job or a peer bot.")
 	}
 	switch m.Category {
 	case Message, Result, Failure, Answer, Note:
@@ -169,7 +169,7 @@ func (t *tx) guard(ctx context.Context, target string, guard Guard) (string, err
 	err := t.QueryRowContext(ctx, `SELECT until FROM pauses WHERE target = ?`, target).Scan(&until)
 	switch {
 	case err == nil && until > t.stamp():
-		return "Bots kept messaging this bot back and forth, so its loop guard refuses the messages of bots until " +
+		return "Bots kept messaging this bot back and forth, so its loop guard is refusing messages from bots until " +
 			time.UnixMilli(until).Format("15:04") + ". Send it again after that.", nil
 	case err != nil && !errors.Is(err, sql.ErrNoRows):
 		return "", err
@@ -189,11 +189,11 @@ func (t *tx) guard(ctx context.Context, target string, guard Guard) (string, err
 		ON CONFLICT (target) DO UPDATE SET until = excluded.until, at = excluded.at`, target, resume.UnixMilli(), t.stamp()); err != nil {
 		return "", err
 	}
-	return "Bots sent this bot more messages than its loop guard lets in, so it refuses the messages of bots until " + resume.Format("15:04") +
+	return "Bots sent this bot more messages than its loop guard allows, so it is refusing messages from bots until " + resume.Format("15:04") +
 		". Send it again after that, or say what the bots should do in its Bot Session.", nil
 }
 
-// The delivery of the id as it stands; ErrNoDelivery when there is none
+// The delivery of the id as it stands. ErrNoDelivery when there is none
 func (s *Store) Delivery(ctx context.Context, id string) (Delivery, error) {
 	var found Delivery
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -295,7 +295,7 @@ func (s *Store) Standing(ctx context.Context, profile string) (Standing, error) 
 	return out, err
 }
 
-// Lifts the pause of the loop guard of the Bot Session of the profile, so the messages of bots are let in again; whether one held
+// Lifts the pause of the loop guard of the Bot Session of the profile, so the messages of bots are let in again. Whether one held
 func (s *Store) Unpause(ctx context.Context, profile string) (bool, error) {
 	var lifted bool
 	err := s.write(ctx, func(t *tx) error {
@@ -308,7 +308,7 @@ func (s *Store) Unpause(ctx context.Context, profile string) (bool, error) {
 
 // Settles an id under which nothing was admitted as never sent, so the same id admitted later is refused rather than delivered: what a
 // sender does that could not tell whether its message got through and gave up on it. The delivery as it stands when one was admitted
-// under the id already; ErrTaken when it carries something else
+// under the id already. ErrTaken when it carries something else
 func (s *Store) Unsent(ctx context.Context, mail Mail) (Delivery, error) {
 	if err := mail.check(); err != nil {
 		return Delivery{}, err

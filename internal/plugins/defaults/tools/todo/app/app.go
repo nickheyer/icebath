@@ -21,13 +21,13 @@ func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
 }
 
-// The task list shows as a checklist, once for each reply, its newest; each call says what it did to the list and how many of its tasks
+// The task list shows as a checklist, once for each reply, its newest. Each call says what it did to the list and how many of its tasks
 // are done
 func (views) Views() []toolsapp.View {
 	return []toolsapp.View{{Tool: todotools.Name, Line: line, Result: checklist, Latest: true, Tasks: tasks}}
 }
 
-// How many tasks of the list a call leaves done, of how many; false for a call whose result tells none
+// How many tasks of the list a call leaves done, of how many. false for a call whose result tells none
 func tasks(call toolsapp.Call) (int, int, bool) {
 	var result todotools.Result
 	if call.Failed || !call.Decode(&result) || result.Summary.Total == 0 {
@@ -84,7 +84,7 @@ func line(call toolsapp.Call) string {
 	return strs.Count(count, "task")
 }
 
-// The list as a checklist under a head counting the items still open, folded once every item is settled and the reply is over; a reply
+// The list as a checklist under a head counting the items still open, folded once every item is settled and the reply is over. A reply
 // that ended with items open says so
 func checklist(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var result todotools.Result
@@ -140,7 +140,7 @@ type node struct {
 	depth int
 }
 
-// Items depth first, each parent before its subtasks; an item whose parent is missing, itself or in a loop at the top
+// Items depth first, each parent before its subtasks. An item whose parent is missing, itself or in a loop at the top
 func tree(items []todotools.Item) []node {
 	ids := map[string]bool{}
 	for _, item := range items {

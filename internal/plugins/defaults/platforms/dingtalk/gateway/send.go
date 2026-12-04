@@ -57,7 +57,7 @@ func settled(err error) error {
 	return err
 }
 
-// Where a chat is written to: the group it is, or the staff id of the person it is with
+// Where a chat is written to: the group it is, or the staff id of the user it is with
 func (r *robot) target(chat gateway.Chat) (group bool, staff string, err error) {
 	r.mu.Lock()
 	known, ok := r.chats[chat.ID]
@@ -111,7 +111,7 @@ func title(text string) string {
 	return "Message"
 }
 
-// The text of a message with its choices under it as links: tapping one writes its label into the chat as the person, which is how
+// The text of a message with its choices under it as links: tapping one writes its label into the chat as the user, which is how
 // DingTalk lets a robot's message be answered with a tap. What each label sends back is remembered until one is tapped
 func (r *robot) withChoices(chat gateway.Chat, text string, rows [][]gateway.Button) (string, map[string]string) {
 	data := map[string]string{}
@@ -221,7 +221,7 @@ func (r *robot) Delete(ctx context.Context, chat gateway.Chat, target string) er
 		return settled(r.call(ctx, http.MethodPost, "/v1.0/robot/otoMessages/batchRecall", map[string]any{"robotCode": r.code,
 			"processQueryKeys": []string{key}}, nil))
 	}
-	return gateway.Refuse(errors.New("DingTalk takes no card back once it is posted."))
+	return gateway.Refuse(errors.New("DingTalk can't delete a posted card."))
 }
 
 // Sets or takes off the robot's mark on a message
@@ -301,7 +301,7 @@ func (r *robot) close(id string) {
 	ctx, cancel := context.WithTimeout(r.link.Context(), callLimit)
 	defer cancel()
 	if err := r.stream(ctx, id, content, true); err != nil {
-		r.link.Log().Warn().Err(err).Msg("The card of a reply could not be closed")
+		r.link.Log().Warn().Err(err).Msg("A reply's card could not be closed")
 	}
 }
 
@@ -313,7 +313,7 @@ func (c cardRobot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outg
 	}
 	id, err := c.open(ctx, chat, out.Text)
 	if err != nil {
-		c.link.Log().Warn().Err(err).Msg("A reply could not be shown in a card and is posted whole")
+		c.link.Log().Warn().Err(err).Msg("A reply could not be shown in a card and is posted as one message")
 		return c.robot.Send(ctx, chat, out)
 	}
 	sent := gateway.Sent{IDs: []string{asCard + id}}
@@ -362,7 +362,7 @@ func (c cardRobot) Settle(_ context.Context, _ gateway.Chat, target string) erro
 func (c cardRobot) Edit(ctx context.Context, _ gateway.Chat, target string, out gateway.Outgoing) error {
 	id, ok := strings.CutPrefix(target, asCard)
 	if !ok || len(out.Buttons) > 0 {
-		return gateway.Refuse(errors.New("DingTalk lets only the card of a reply be changed once it is posted."))
+		return gateway.Refuse(errors.New("DingTalk only allows edits to a posted reply's card."))
 	}
 	return c.write(ctx, id, out.Text)
 }

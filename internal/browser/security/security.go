@@ -22,7 +22,7 @@ func Register(host *security.Security) {
 func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
 		{Name: "browser.attach", Title: "The browser the agent joins", Run: attach},
-		{Name: "browser.flags", Title: "Flags of the browser", Run: flags},
+		{Name: "browser.flags", Title: "Browser flags", Run: flags},
 		{Name: "browser.profile", Title: "Your sign-ins in the browser", Run: profile},
 		{Name: "browser.private", Title: "Private pages opened elsewhere", Run: private},
 	}
@@ -35,10 +35,10 @@ func attach(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if address == "" || !security.Cleartext(address) {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.High, Title: "The agent drives a browser of another computer over plain HTTP",
-		About: "Address of the browser is " + security.Shown(address) + ", whose debugging port asks no password, so anyone who reaches it " +
-			"drives that browser and its sign-ins, and the pages cross the network unencrypted.",
-		Fix: "Reach that browser through an SSH tunnel to its 127.0.0.1 port, and give the address of the tunnel in /browser."}}, nil
+	return []security.Finding{{Severity: security.High, Title: "The agent controls a remote browser over plain HTTP",
+		About: "The browser address is " + security.Shown(address) + ". Its debugging port has no password, so anyone who can reach it " +
+			"controls that browser and its sign-ins, and pages cross the network unencrypted.",
+		Fix: "Use an SSH tunnel to the browser's 127.0.0.1 port, and set the tunnel address in /browser."}}, nil
 }
 
 // Flags of Chromium that take its guards down, by how serious each is
@@ -73,17 +73,17 @@ func flags(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		}
 	}
 	if len(high) > 0 {
-		out = append(out, security.Finding{Key: "guards", Severity: security.High, Title: "Flags of the browser take its guards down",
-			About: "Flags of the browser hold " + strings.Join(high, " ") + ", so a page the agent opens reads other sites as you, passes for " +
-				"any site, or anyone on the network drives the browser.",
-			Fix:     "Take them out of Flags in the advanced settings of /browser.",
+		out = append(out, security.Finding{Key: "guards", Severity: security.High, Title: "Browser flags disable its protections",
+			About: "The browser flags include " + strings.Join(high, " ") + ". A page opened by the agent could read other sites as you or impersonate " +
+				"any site, or anyone on the network could control the browser.",
+			Fix:     "Remove them from Flags under Advanced in /browser.",
 			Repairs: "Takes " + strings.Join(high, " ") + " out of Flags.", Repair: remove(high)})
 	}
 	if len(medium) > 0 {
 		out = append(out, security.Finding{Key: "sandbox", Severity: security.Medium, Title: "The browser runs without its sandbox",
-			About: "Flags of the browser hold " + strings.Join(medium, " ") + ", so a page that breaks out of Chromium reaches this computer as you.",
-			Fix: "Take them out of Flags in the advanced settings of /browser, and run icebath as an ordinary user, whom Chromium's sandbox " +
-				"works for.",
+			About: "The browser flags include " + strings.Join(medium, " ") + ", so a page that escapes Chromium can act on this computer as you.",
+			Fix: "Remove them from Flags under Advanced in /browser, and run icebath as a regular user so Chromium's sandbox " +
+				"works.",
 			Repairs: "Takes " + strings.Join(medium, " ") + " out of Flags.", Repair: remove(medium)})
 	}
 	return out, nil
@@ -95,15 +95,15 @@ func profile(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.Medium, Title: "The agent browses with your own sign-ins",
-		About: "Profile of the browser is on, so the agent uses a copy of your browser profile, and a page that tricks it can act on every " +
-			"site you are signed in to, mail and banks among them, as you.",
+		About: "Profile is on, so the agent uses a copy of your browser profile. A prompt injection could act as you on every " +
+			"site you are signed in to, including mail and banks.",
 		Fix:     "Turn Profile off in /browser, and sign the agent's browser in to the sites it needs alone.",
 		Repairs: "Turns Profile off.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(browserconfig.UseRealProfile, false); err != nil {
 				return "", err
 			}
-			return "The agent browses with a profile of its own now.", nil
+			return "The agent now uses its own browser profile.", nil
 		}}}, nil
 }
 
@@ -114,9 +114,9 @@ func private(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.Medium, Title: "A browser off this computer may open your private network",
-		About: "Private in the settings of the browser is on, so a page that tricks the agent has it open the addresses of your network, " +
+		About: "Private is on in the browser settings, so a prompt injection could make the agent open addresses on your network, " +
 			"such as a router or a service with no password, and read them.",
-		Fix:     "Turn Private off in the advanced settings of /browser.",
+		Fix:     "Turn Private off under Advanced in /browser.",
 		Repairs: "Turns Private off.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(browserconfig.PrivateURLs, false); err != nil {

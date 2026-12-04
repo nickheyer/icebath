@@ -17,7 +17,7 @@ import (
 const usageURL = "https://api.anthropic.com/api/oauth/usage"
 
 // Windows of a Claude account signed in with OAuth: its session, its week and the weeks of single model families, then what it may spend
-// past them; none for an API key, whose limits this can't read
+// past them. None for an API key, whose limits this can't read
 func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route) (*provider.AccountUsage, error) {
 	token := strings.TrimSpace(route.APIKey)
 	if token == "" {
@@ -73,7 +73,7 @@ func oauthToken(key string) bool {
 	return strings.HasPrefix(key, "sk-ant-") || strings.HasPrefix(key, "eyJ") || strings.HasPrefix(key, "cc-")
 }
 
-// Time a window resets, from seconds since the epoch or ISO text; nil when not known
+// Time a window resets, from seconds since the epoch or ISO text. nil when not known
 func resetTime(value any) *time.Time {
 	switch v := value.(type) {
 	case float64:

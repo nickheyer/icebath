@@ -10,7 +10,7 @@ import (
 
 // Pages inside Providers that a search of Settings finds: the page of each provider of the profile, and over it the page of each of its
 // accounts. Listing the providers looks at the credential of every provider and account, which takes time, so they come as last read
-// while they are read again; the names the listing gives are kept for the rows of Settings that name a provider of the profile
+// while they are read again. The names the listing gives are kept for the rows of Settings that name a provider of the profile
 func providerPages(kit *tui.Kit, service providerv1connect.ProviderServiceClient, kept *names, name string) []tui.Page {
 	return tui.Remembered(Screen+":"+name, func() []tui.Page {
 		listed, err := service.List(kit.Env.Ctx, &providerv1.ListRequest{Profile: name})
@@ -45,9 +45,9 @@ func limitPages(kit *tui.Kit, service providerv1connect.ProviderServiceClient, n
 		for _, limit := range limits.GetLimits() {
 			title := limit.GetModel()
 			if title == "" {
-				title = "Every model of " + limit.GetProviderTitle()
+				title = "All models of " + limit.GetProviderTitle()
 			}
-			pages = append(pages, tui.Page{Title: title, Trail: []string{"Limits and abilities"}, About: "Limits of " + limitName(limit),
+			pages = append(pages, tui.Page{Title: title, Trail: []string{"Limits and abilities"}, About: limitName(limit) + " limits",
 				Words: limit.GetProvider() + " " + limit.GetProviderTitle(), Argument: LimitOf + limit.GetProvider() + ":" + limit.GetModel()})
 		}
 		return pages

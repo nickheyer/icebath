@@ -58,7 +58,7 @@ func (h *Packages) Carried() []string {
 	return out
 }
 
-// Installs every package the folder of archives carries that is not installed yet, from those archives alone; why one could not be
+// Installs every package the folder of archives carries that is not installed yet, from those archives alone. Why one could not be
 // installed, as sentences
 func (h *Packages) installCarried(ctx context.Context) []string {
 	var problems []string
@@ -77,7 +77,7 @@ func (h *Packages) installCarried(ctx context.Context) []string {
 	return problems
 }
 
-// Program the image of icebath laid out at build for the package and pins, as the file the package names says; false outside the image,
+// Program the image of icebath laid out at build for the package and pins, as the file the package names says. false outside the image,
 // for a package that names no such file, and in an image that wrote none
 func (h *Packages) Pinned(name string) (string, bool) {
 	p, err := h.Package(name)
@@ -108,16 +108,16 @@ func (h *Packages) Shipped() map[string]Installed {
 	return out
 }
 
-// Why the package can't be changed here: the image pins it; empty when it may be
+// Why the package can't be changed here: the image pins it. Empty when it may be
 func (h *Packages) pinnedBy(name string) string {
 	if _, ok := h.Pinned(name); !ok {
 		return ""
 	}
-	return fmt.Sprintf("The image of icebath pins %s as it was built, so it is not installed, changed or removed in a running container. "+
-		"Pull a newer image of icebath to change it.", name)
+	return fmt.Sprintf("The icebath image has %s built in, so it can't be installed, changed or removed in a running container. "+
+		"Pull a newer icebath image to change it.", name)
 }
 
-// Those of the names the image does not pin, each it pins said to the reporter; false when it pinned any
+// Those of the names the image does not pin, each it pins said to the reporter. false when it pinned any
 func (h *Packages) unpinned(names []string, r Reporter) ([]string, bool) {
 	ok := true
 	kept := slices.DeleteFunc(slices.Clone(names), func(name string) bool {
@@ -131,13 +131,13 @@ func (h *Packages) unpinned(names []string, r Reporter) ([]string, bool) {
 	return kept, ok
 }
 
-// Why a program the image pins can't run: it is gone from where the image laid it out, as when a volume is mounted over it; empty when
+// Why a program the image pins can't run: it is gone from where the image laid it out, as when a volume is mounted over it. Empty when
 // it is there, and for a package the image does not pin
 func (h *Packages) Lost(name string) string {
 	program, ok := h.Pinned(name)
 	if !ok || fsx.IsFile(program) {
 		return ""
 	}
-	return fmt.Sprintf("The %s of the image of icebath is missing from %s. Pull the current image and make the container again, since a "+
-		"volume mounted over the programs of the image hides them.", name, filepath.Dir(program))
+	return fmt.Sprintf("The icebath image's %s is missing from %s. Pull the current image and recreate the container. A "+
+		"volume mounted over the image's programs hides them.", name, filepath.Dir(program))
 }

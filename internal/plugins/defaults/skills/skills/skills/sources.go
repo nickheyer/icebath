@@ -76,7 +76,7 @@ func (b *Bundle) file(path string) ([]byte, bool) {
 	return nil, false
 }
 
-// Sets a file of the bundle in place when its path is there, else adds it
+// Sets a file of the bundle in place when its path is there, otherwise adds it
 func (b *Bundle) set(path string, data []byte) {
 	for i := range b.Files {
 		if b.Files[i].Path == path {
@@ -90,7 +90,7 @@ func (b *Bundle) set(path string, data []byte) {
 // A registry skills are found in and fetched from
 type Source interface {
 	ID() string
-	// Skills matching the query, at most limit; a source that can narrow by a GitHub tap's provider does so before the limit
+	// Skills matching the query, at most limit. A source that can narrow by a GitHub tap's provider does so before the limit
 	Search(ctx context.Context, query string, limit int, provider string) []Meta
 	// The skill's files, nil when the source does not have it or could not deliver it
 	Fetch(ctx context.Context, identifier string) *Bundle
@@ -222,7 +222,7 @@ type found struct {
 	settled []<-chan struct{}
 }
 
-// Asks the sources at once until the deadline, results merged as each answers; a source still working when time runs out keeps going
+// Asks the sources at once until the deadline, results merged as each answers. A source still working when time runs out keeps going
 // for a while, so what it finds is cached for the next search
 func (r *run) fanOut(ctx context.Context, sources []Source, query string, limits map[string]int, provider string, deadline time.Time,
 	done func(source string, n int), into *found) {
@@ -366,7 +366,7 @@ type Page struct {
 }
 
 // Every skill the sources a filter selects offer: no repeats, the most trusted first, official ones before others of their trust, then by
-// name; done hears of each source as it answers. A screen asks the sources for fewer skills than the command line
+// name. Done hears of each source as it answers. A screen asks the sources for fewer skills than the command line
 func (r *run) browsed(ctx context.Context, sources []Source, filter string, screen bool, done func(source string, n int)) *gathered {
 	began := time.Now()
 	limits := browseLimits
@@ -473,7 +473,7 @@ func listKey(r *run, sources []Source, kind, filter, query string) string {
 }
 
 // The list of the key, and whether this request asked the registries for it: the one kept while it holds, the one a gather going on brings
-// once it is done, else the one read gathers now, kept for the requests after it
+// once it is done, otherwise the one read gathers now, kept for the requests after it
 func (h *Hub) list(ctx context.Context, key string, read func() *gathered) (*gathered, bool, error) {
 	h.listing.Lock()
 	if list := h.lists[key]; list != nil && list.holds(time.Now()) {
@@ -519,7 +519,7 @@ func (h *Hub) list(ctx context.Context, key string, read func() *gathered) (*gat
 	return list, true, nil
 }
 
-// Keeps a list for the requests after it, the oldest let go when as many are kept as may be; one that holds no skill is never kept, so
+// Keeps a list for the requests after it, the oldest let go when as many are kept as may be. One that holds no skill is never kept, so
 // asking again really asks. Called with the listing lock held
 func (h *Hub) keepList(key string, list *gathered) {
 	delete(h.lists, key)

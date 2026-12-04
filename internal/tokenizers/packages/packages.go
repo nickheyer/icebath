@@ -23,7 +23,7 @@ func (kept) Extras() []packages.Extra { return nil }
 func (k kept) Keepings(*config.Config) []packages.Keeping {
 	var out []packages.Keeping
 	for _, held := range k.tokenizers.Kept() {
-		about := "The tokenizer of the models of " + held.Title() + ", which counts their tokens exactly."
+		about := "The tokenizer for " + held.Title() + " models, which counts their tokens exactly."
 		if held.Encoding {
 			about = "The tiktoken encoding " + held.Title() + " of OpenAI's models, which counts their tokens exactly."
 		}

@@ -31,10 +31,10 @@ func (l left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	for _, name := range names {
 		cfg := l.config.In(name)
 		for _, s := range l.graph.Kept(cfg, "") {
-			out = append(out, uninstall.Leftover{Title: "Subscription of Microsoft Graph for " + strs.Filled(s.Title, s.Owner),
+			out = append(out, uninstall.Leftover{Title: "Microsoft Graph subscription for " + strs.Filled(s.Title, s.Owner),
 				Where: s.ID + ", " + s.Resource, Part: uninstall.Data, Profile: name, Remove: func(ctx context.Context) error {
 					if err := l.graph.Remove(ctx, cfg, s.ID); err != nil {
-						return errors.New("The subscription " + s.ID + " was not let go of, and Microsoft may keep it until it ends: " +
+						return errors.New("The subscription " + s.ID + " was not deleted, and Microsoft may keep it until it expires: " +
 							err.Error())
 					}
 					return nil

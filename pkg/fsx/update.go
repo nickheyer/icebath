@@ -56,7 +56,7 @@ func UpdateJSON[T any](path string, perm os.FileMode, change func(value *T) erro
 		var value T
 		if len(bytes.TrimSpace(old)) > 0 {
 			if err := json.Unmarshal(old, &value); err != nil {
-				return nil, fmt.Errorf("%s does not read as JSON: %w", path, err)
+				return nil, fmt.Errorf("%s is not valid JSON: %w", path, err)
 			}
 		}
 		if err := change(&value); err != nil {
@@ -76,7 +76,7 @@ func UpdateYAML[T any](path string, perm os.FileMode, change func(value *T) erro
 		var value T
 		if len(bytes.TrimSpace(old)) > 0 {
 			if err := yaml.Unmarshal(old, &value); err != nil {
-				return nil, fmt.Errorf("%s does not read as YAML: %w", path, err)
+				return nil, fmt.Errorf("%s is not valid YAML: %w", path, err)
 			}
 		}
 		if err := change(&value); err != nil {
@@ -100,13 +100,13 @@ func ReadJSON[T any](path string) (T, error) {
 		return value, nil
 	}
 	if err := json.Unmarshal(data, &value); err != nil {
-		return value, fmt.Errorf("%s does not read as JSON: %w", path, err)
+		return value, fmt.Errorf("%s is not valid JSON: %w", path, err)
 	}
 	return value, nil
 }
 
 // Version of the file or folder at path as a reader compares it, from one look at it: its modification time and size, and what tells a
-// file put in its place apart (its device and inode and its change time, on Windows its volume and file index); empty when it is missing.
+// file put in its place apart (its device and inode and its change time, on Windows its volume and file index). Empty when it is missing.
 // Within one tick of the times the file system keeps, two writes in place of the same size, entries of a folder made and removed, or two
 // replacements by rename whose second file takes the number the first freed can read the same: a reader that keeps what it read by the
 // version takes Settled. A file in a folder rewritten in place moves no time of the folder

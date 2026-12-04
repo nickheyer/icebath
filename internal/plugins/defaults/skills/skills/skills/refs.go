@@ -50,7 +50,7 @@ func concrete(query string) bool {
 	return true
 }
 
-// Files beside a SKILL.md it names for the hub to fetch with it: in its support folders, or in its own folder; false when it tries to
+// Files beside a SKILL.md it names for the hub to fetch with it: in its support folders, or in its own folder. false when it tries to
 // climb out of them. Names that differ only in case are dropped, since they would land on one file of a case blind disk
 func referenced(skillMD string) (map[string]bool, bool) {
 	text := strings.ReplaceAll(skillMD, `\`, "/")

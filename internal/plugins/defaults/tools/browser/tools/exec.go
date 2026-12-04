@@ -258,7 +258,7 @@ func launcherScript(pipe terminal.ChildPipe) string {
 type route struct {
 	cdp  string
 	name string
-	// Local browser the Bot Desktop fences, lightpanda or local; empty for one elsewhere
+	// Local browser the Bot Desktop fences, lightpanda or local. Empty for one elsewhere
 	engine string
 	// The browser is the call's alone, so a named session gets no tab of its own
 	private bool
@@ -294,7 +294,8 @@ func (e *execState) takeNote(key string) (string, bool) {
 	return note, true
 }
 
-// Session key of a route's browser: the task's own, else by name or the default one of the profile, with the local suffix beside a cloud one
+// Session key of a route's browser: the task's own, otherwise by name or the default one of the profile, with the local suffix beside a
+// cloud one
 func execKey(cfg *config.Config, task, name string, sidecar bool) string {
 	key := task
 	switch {
@@ -487,7 +488,7 @@ func (r *registrant) codeVerdict(cfg *config.Config, code string) (string, bool,
 	return "", sidecar, nil
 }
 
-// Folder kept across calls, made when missing: browser.exec_workspace when set, under the profile when relative, else one per task
+// Folder kept across calls, made when missing: browser.exec_workspace when set, under the profile when relative, otherwise one per task
 func workspace(cfg *config.Config, task string) string {
 	path := execWorkspace(cfg)
 	if path != "" && !filepath.IsAbs(path) {
@@ -611,7 +612,7 @@ func (r *registrant) runCode(ctx context.Context, cfg *config.Config, python str
 		return execProc{code: 1, stderr: "browser_exec: " + fmt.Sprintf(format, args...) + "\n"}
 	}
 	if endpoint == "" {
-		return refuse("the browser route names no DevTools endpoint")
+		return refuse("the browser route has no DevTools endpoint")
 	}
 	if err := s.connect(setup, cfg.Getenv, endpoint); err != nil {
 		return refuse("%s", r.said(cfg, err.Error()))
@@ -728,7 +729,7 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 	}
 	stderr := clean(strings.TrimSpace(proc.stderr))
 	if utf8.RuneCountInString(stderr) > stderrCap {
-		stderr = strs.Head(stderr, stderrCap) + "\n… (stderr truncated)"
+		stderr = strs.Head(stderr, stderrCap) + "\n... (stderr truncated)"
 	}
 	if stderr != "" {
 		result["stderr"] = stderr
@@ -813,7 +814,7 @@ const (
 	execVision = " Screenshots are attached to your context automatically: when the exec output contains a capture_screenshot() path, the image " +
 		"arrives with this tool's result and you inspect it directly with your own vision. Never send browser screenshots to a separate vision tool."
 	textFirst = "page_info() for state, js() for reading/extracting DOM text, fill_input(selector, text) for inputs, and " +
-		"js(\"document.querySelector('…').click()\") for clicks."
+		"js(\"document.querySelector('...').click()\") for clicks."
 	detachedShots  = " Screenshots are not attached to this tool's results."
 	detachedVision = " To inspect one, pass its capture_screenshot() path to vision_analyze."
 	execVault      = " Vault: on a login, checkout or 2FA form, call browser_vault (action=list first), through tool_call when it is not in " +
@@ -827,7 +828,7 @@ const (
 		"value (js('document.title'), and wrap function bodies as js('(() => {...})()'), as a bare '() => {...}' returns the function itself, uncalled), " +
 		"fill_input(selector, text) types into inputs, click_at_xy(x, y) clicks viewport coordinates, capture_screenshot() saves and prints a " +
 		"screenshot path, cdp('Domain.method', **kwargs) is raw CDP: cdp('Accessibility.getFullAXTree')['nodes'] lists every element's " +
-		"role/name/backendDOMNodeId (filter in Python before printing, as it is thousands of nodes), then cdp('DOM.getBoxModel', backendNodeId=n) " +
+		"role/name/backendDOMNodeId (filter in Python before printing, because it is thousands of nodes), then cdp('DOM.getBoxModel', backendNodeId=n) " +
 		"gives click coordinates. ensure_real_tab() recovers from a stale/internal tab. Login walls: never guess credentials. See the vault note " +
 		"below if present, otherwise stop and ask the user."
 	localAbout = "Drive the user's own local browser (an Icebath-managed copy of their real default-Chromium profile, logins/cookies included) " +
@@ -836,7 +837,7 @@ const (
 )
 
 // Schema of browser_exec, its description fitted to the session: Lightpanda first since it renders nothing, then whether screenshots ride
-// back to the main model; the local parameter only with the user's own profile allowed
+// back to the main model. The local parameter only with the user's own profile allowed
 func (r *registrant) execSchema(env *tools.Env) map[string]any {
 	header := execHeader + detachedShots
 	switch {

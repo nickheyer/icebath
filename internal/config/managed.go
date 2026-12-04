@@ -35,7 +35,7 @@ const managedMarker = ".managed"
 // Name notices give the administrator's settings file where no system declares it
 const administrator = "The administrator's config.yaml"
 
-// Name notices give the administrator's settings: the option a system declares them in, else the administrator's config.yaml
+// Name notices give the administrator's settings: the option a system declares them in, otherwise the administrator's config.yaml
 func (c *Config) pinsNamed() string {
 	if d, ok := c.Declarer(); ok {
 		return strs.Filled(d.Settings, "The settings") + " of " + d.By
@@ -61,14 +61,14 @@ const declaredFile = "managed.json"
 
 // What declares the administrator's settings when a system writes their folder, as its managed.json says
 type Declarer struct {
-	// The system, as a person names it: NixOS, Home Manager
+	// The system, as a user names it: NixOS, Home Manager
 	By string `json:"by"`
 	// Option the pinned settings are declared in, and the one the variables of the .env are, such as services.icebath.settings
 	Settings    string `json:"settings"`
 	Environment string `json:"environment"`
 	// Command that puts a change of them in place, such as nixos-rebuild switch
 	Apply string `json:"apply"`
-	// Options that install icebath, which a person turns off to remove it, such as services.icebath.enable
+	// Options that install icebath, which a user turns off to remove it, such as services.icebath.enable
 	Enable string `json:"enable"`
 }
 
@@ -107,7 +107,7 @@ type declaredBy struct {
 	ok       bool
 }
 
-// Who sets what the administrator's folder pins, as a person reads it at the start of a sentence: the system that declares it, else your
+// Who sets what the administrator's folder pins, as a user reads it at the start of a sentence: the system that declares it, otherwise your
 // administrator
 func (c *Config) Pinner() string {
 	if d, ok := c.Declarer(); ok {
@@ -156,7 +156,7 @@ func (c *Config) managedSource(name string) string {
 }
 
 // Values of one of the administrator's files as parse reads them, kind naming that reading, and the version they were read from, read again
-// only once it changes, or while it had changed too lately to tell; a file that does not read is told loudly and pins nothing
+// only once it changes, or while it had changed too lately to tell. A file that does not read is told loudly and pins nothing
 func (c *core) adminRead(path, kind string, parse func(data []byte) (map[string]any, error)) (map[string]any, string) {
 	stamp, settled := fsx.Settled(path)
 	key := path + "\x00" + kind
@@ -235,7 +235,7 @@ func pinPlace() string {
 	return "the environment icebath started with"
 }
 
-// Settings of the administrator's config.yaml as adminConfig reads them, but as the file writes them, every reference kept: what a person is
+// Settings of the administrator's config.yaml as adminConfig reads them, but as the file writes them, every reference kept: what a user is
 // shown of a pinned value
 func adminWritten(data []byte) (map[string]any, error) {
 	var doc any
@@ -446,7 +446,7 @@ func (c *Config) tellPins(pins, written map[string]any) {
 				continue
 			}
 			if c.once("unknown pin", key) {
-				log.Warn().Msg(c.pinsNamed() + " holds " + key + ", which is not a setting; it is ignored")
+				log.Warn().Msg(c.pinsNamed() + " contains " + key + ", which is not a setting, so it is ignored")
 			}
 		}
 	}
@@ -478,7 +478,7 @@ func (c *Config) ManagedSystem() string {
 func (c *Config) managedSystem() string {
 	marker := strings.ToLower(strings.TrimSpace(os.Getenv(ManagedSystemEnv)))
 	set := marker != ""
-	// The marker of the config folder, else of the profile's folder
+	// The marker of the config folder, otherwise of the profile's folder
 	for _, dir := range []string{c.dir, c.ProfileDir(c.Profile())} {
 		if path := filepath.Join(dir, managedMarker); !set && fsx.Exists(path) {
 			set = true
@@ -508,7 +508,7 @@ const (
 	ByDeclaration = "declaration"
 )
 
-// Change refused because something above the person decides the key: the administrator's pins, a system that declares them, a level of
+// Change refused because something above the user decides the key: the administrator's pins, a system that declares them, a level of
 // Remote Config, or the package manager that installed icebath
 type LockedError struct {
 	Key string

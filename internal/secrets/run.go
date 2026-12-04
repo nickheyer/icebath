@@ -27,7 +27,7 @@ type Output struct {
 	Code           int
 }
 
-// Runs a helper program with exactly the variables given, those of this machine alone for none, its output as text; a timeout fails with
+// Runs a helper program with exactly the variables given, those of this machine alone for none, its output as text. A timeout fails with
 // the message given, a program that would not start with the label
 func Run(ctx context.Context, argv []string, env map[string]string, timeout time.Duration, label, timedOut string, stdin io.Reader) (Output, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -94,7 +94,7 @@ var sightings = struct {
 	held map[lookup]sighting
 }{held: map[lookup]sighting{}}
 
-// Program of the name on the search path as packages.Which finds it, empty when there is none; the answer stands for lookAgain, so the
+// Program of the name on the search path as packages.Which finds it, empty when there is none. The answer stands for lookAgain, so the
 // several reads of one page search the path once
 func Which(name, path string) string {
 	key := lookup{name: name, path: path}
@@ -124,14 +124,14 @@ type said struct {
 	text string
 }
 
-// Versions programs run with the variables of this machine alone said, by their path; a program is asked again once its file changes
+// Versions programs run with the variables of this machine alone said, by their path. A program is asked again once its file changes
 var versions = struct {
 	mu   sync.Mutex
 	held map[string]said
 }{held: map[string]said{}}
 
 // First line of what the program says of its version, "version unknown" when it says nothing or fails. A program run with the variables
-// of this machine alone says the same of the same file, so what it said is kept until its file changes; a file changed a moment ago is
+// of this machine alone says the same of the same file, so what it said is kept until its file changes. A file changed a moment ago is
 // asked on each call, as a change right after it may keep its version, and what it said then is not kept
 func Version(ctx context.Context, binary string, env map[string]string) string {
 	file, settled := fsx.Settled(binary)

@@ -58,7 +58,7 @@ type Hook struct {
 	Toolsets *[]string `json:"toolsets,omitempty"`
 	Disabled bool      `json:"disabled,omitempty"`
 	Created  time.Time `json:"created_at"`
-	// Feature that keeps the webhook and takes what comes to it, such as the event subscriptions of MCP servers; empty for a person's own
+	// Feature that keeps the webhook and takes what comes to it, such as the event subscriptions of MCP servers. Empty for a user's own
 	Owner string `json:"owner,omitempty"`
 	// How its events reach it, as the kind of that name takes them: the signed events services post when empty
 	Kind string `json:"kind,omitempty"`

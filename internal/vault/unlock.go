@@ -18,7 +18,7 @@ type token struct {
 	owner string
 }
 
-// Session tokens of the unlocked password managers: each forgotten once idle, its session ends or it is locked; a lock bumps the
+// Session tokens of the unlocked password managers: each forgotten once idle, its session ends or it is locked. A lock bumps the
 // generation of its key so an unlock begun before it can't land after it
 type tokens struct {
 	mu          sync.Mutex

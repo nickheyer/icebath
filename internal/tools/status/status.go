@@ -82,7 +82,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Tools, Rows: rows}}
 }
 
-// The toolsets of the profile: how many there are, how many are made of others and how many are the person's own, each composite with what
+// The toolsets of the profile: how many there are, how many are made of others and how many are the user's own, each composite with what
 // it is made of, and what is wrong with any of them
 func (r report) toolsets(cfg *config.Config) status.Row {
 	sets := r.tools.Sets(cfg)
@@ -105,7 +105,7 @@ func (r report) toolsets(cfg *config.Config) status.Row {
 	}
 	row.Value += ", " + strs.Count(composites, "composite")
 	if own > 0 {
-		row.Value += ", " + strs.Number(float64(own)) + " of your own"
+		row.Value += ", " + strs.Number(float64(own)) + " custom"
 	}
 	if problems := sets.Problems(); len(problems) > 0 {
 		row.Mark, row.Notes = status.Warn, problems
@@ -113,7 +113,7 @@ func (r report) toolsets(cfg *config.Config) status.Row {
 	return row
 }
 
-// Every place whose sessions get tools: what it starts from, how many tools it gets and what a person changed there
+// Every place whose sessions get tools: what it starts from, how many tools it gets and what a user changed there
 func (r report) places(cfg *config.Config) status.Row {
 	sets := r.tools.Sets(cfg)
 	places := r.tools.Places()
@@ -176,7 +176,7 @@ func (r report) held(cfg *config.Config) (status.Row, bool) {
 }
 
 // How tool search stands for a new session of the profile: on and how many tools it finds, off as the settings say, or not needed, with
-// the tokens the tools it would find take; a catalog that takes the share that would turn it on while it is turned off is marked
+// the tokens the tools it would find take. A catalog that takes the share that would turn it on while it is turned off is marked
 func (r report) searching(cfg *config.Config) status.Row {
 	assembly := r.tools.Catalog(cfg)
 	s := assembly.Searching

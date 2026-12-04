@@ -26,7 +26,7 @@ func bundle(name, title, about string, extras ...string) tools.Toolset {
 	return tools.Toolset{Name: name, Title: title, About: about, Members: append(slices.Clone(core), extras...)}
 }
 
-// Chat apps alpha has a bundle of its own for, each with the composite it starts from and what a person calls it
+// Chat apps alpha has a bundle of its own for, each with the composite it starts from and what a user calls it
 var chats = []struct{ surface, toolset, title string }{
 	{"telegram", "icebath-telegram", "Telegram"},
 	{"discord", "icebath-discord", "Discord"},
@@ -66,7 +66,7 @@ func (registrant) Toolsets() []tools.Toolset {
 		{Name: "video", About: "Watch videos and say what is in them, for a model that takes video", Off: true},
 		{Name: "image_gen", About: "Make images"},
 		{Name: "video_gen", About: "Make videos from words, an image or a reference", Off: true},
-		{Name: "computer_use", About: "Use the apps of this computer in the background, never taking your mouse"},
+		{Name: "computer_use", About: "Use this computer's apps in the background without taking your mouse"},
 		{Name: "terminal", About: "Run commands and manage the processes they start"},
 		{Name: "skills", About: "Read, make and change skills"},
 		{Name: "browser", Title: "Browser", About: "Drive a real browser: pages, clicks, forms, pop-ups, raw commands and saved accounts",
@@ -74,21 +74,21 @@ func (registrant) Toolsets() []tools.Toolset {
 		{Name: "cronjob", About: "Make, change, pause and run scheduled jobs"},
 		{Name: "file", About: "Read, write, change and search files"},
 		{Name: "tts", About: "Turn text into an audio file"},
-		{Name: "todo", About: "Plan and track the steps of a task"},
+		{Name: "todo", About: "Plan and track a task's steps"},
 		{Name: "memory", About: "Keep notes and what it knows of you across sessions"},
-		{Name: "context_engine", About: "Tools of the context engine in use"},
+		{Name: "context_engine", About: "Tools from the active context engine"},
 		{Name: "session_search", About: "Search past sessions and recall what was said"},
 		{Name: "connections", About: "Add MCP servers, turn them on and sign in to them"},
 		{Name: "projects", About: "Make projects and switch between them"},
 		{Name: "clarify", About: "Ask you questions, with choices or open ones"},
 		{Name: "code_execution", About: "Run scripts that call tools, saving model calls"},
-		{Name: "delegation", About: "Hand tasks to subagents with a context of their own"},
-		{Name: "kanban", About: "Work the tasks of the task board, for its workers and for planners"},
+		{Name: "delegation", About: "Delegate tasks to subagents with their own context"},
+		{Name: "kanban", About: "Work on task board tasks, for its workers and for planners"},
 		{Name: "discord", About: "Read and take part in a Discord server: messages, members, threads", Off: true},
 		{Name: "discord_admin", About: "Manage a Discord server: channels, roles, pins", Off: true},
 		{Name: "yuanbao", About: "Group info, members, direct messages and stickers on Yuanbao"},
 		{Name: "feishu_doc", About: "Read Feishu documents"},
-		{Name: "feishu_drive", About: "Read and answer the comments of Feishu documents"},
+		{Name: "feishu_drive", About: "Read and answer Feishu document comments"},
 		{Name: "spotify", About: "Find and play music on Spotify", Off: true},
 		{Name: "a2a", About: "Talk to other agents over A2A", Off: true},
 		{Name: "debugging", Title: "Debugging", About: "Find what is wrong: commands, the web and files",
@@ -102,7 +102,7 @@ func (registrant) Toolsets() []tools.Toolset {
 		{Name: "icebath-api-server", Title: "API", About: "Every tool a program calling the API can use, with no questions asked",
 			Members: coreWithout("kanban", "tts", "clarify", "computer_use")},
 		bundle("icebath-cli", "Terminal", "Every tool, with scheduled jobs"),
-		bundle("icebath-cron", "Scheduled jobs", "The tools of the terminal, for jobs that run on a schedule"),
+		bundle("icebath-cron", "Scheduled jobs", "The terminal toolset, for jobs that run on a schedule"),
 		bundle("icebath-telegram", "Telegram", "Every tool, for personal use"),
 		bundle("icebath-discord", "Discord", "Every tool, with the Discord tools to turn on", "discord", "discord_admin"),
 		bundle("icebath-whatsapp", "WhatsApp", "Every tool, for personal messages"),
@@ -132,7 +132,7 @@ func (registrant) Toolsets() []tools.Toolset {
 func (registrant) Bundles() []tools.Bundle {
 	nobody := []string{"clarify"}
 	out := []tools.Bundle{
-		{Title: "Every other place", About: "Chat apps and places with no toolset of their own", Toolset: "icebath-cli", Open: true},
+		{Title: "Every other place", About: "Chat apps and surfaces without their own toolset", Toolset: "icebath-cli", Open: true},
 		{Surface: "tui", Title: "Terminal app", About: "The app you work in, with your projects", Toolset: "icebath-cli", Open: true,
 			Adds: []string{"projects"}},
 		{Surface: "cli", Title: "Command line", About: "Questions asked from a shell", Toolset: "icebath-cli", Open: true},
@@ -145,7 +145,7 @@ func (registrant) Bundles() []tools.Bundle {
 		{Surface: "webhook", Title: "Webhooks", About: "Events that other services post", Toolset: "icebath-webhook"},
 		{Surface: "mcp-events", Title: "MCP events", About: "Events MCP servers send", Toolset: "icebath-webhook"},
 		{Surface: "kanban", Title: "Task board", About: "Workers the task board starts", Toolset: "icebath-cli", Open: true},
-		{Surface: "room", Title: "Rooms", About: "Replies of the members of a room, where nobody answers a question", Toolset: "icebath-cli",
+		{Surface: "room", Title: "Rooms", About: "Room member replies, where nobody can answer a question", Toolset: "icebath-cli",
 			Open: true, Leaves: nobody},
 		{Surface: "bots", Title: "Bots", About: "Messages from bots, where nobody answers a question", Toolset: "icebath-cli", Open: true,
 			Leaves: nobody},
@@ -154,7 +154,7 @@ func (registrant) Bundles() []tools.Bundle {
 		{Surface: "batch", Title: "Batches", About: "Runs over a dataset of prompts", Toolset: "icebath-cli", Open: true},
 		{Surface: "loop", Title: "Loops", About: "Prompts that run again and again", Toolset: "icebath-cron", Open: true},
 		{Surface: "heartbeat", Title: "Heartbeats", About: "Check-ins that come back to a session", Toolset: "icebath-cron", Open: true},
-		{Surface: "background", Title: "Background tasks", About: "Tasks a session hands to the background", Toolset: "icebath-cli",
+		{Surface: "background", Title: "Background tasks", About: "Tasks that a session runs in the background", Toolset: "icebath-cli",
 			Open: true},
 		{Surface: "curator", Title: "Skill curator", About: "Runs that tidy the skills", Toolset: "icebath-cron", Open: true},
 		{Surface: "memory_review", Title: "Memory review", About: "Runs that review what was learned", Toolset: "icebath-cron", Open: true},

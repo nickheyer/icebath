@@ -64,7 +64,7 @@ func Versions(body []byte) []string {
 	return out
 }
 
-// sha256 a checksums file gives the name, in lower case; empty when it lists no such name
+// sha256 a checksums file gives the name, in lower case. Empty when it lists no such name
 func ChecksumOf(body []byte, name string) string {
 	scanner := bufio.NewScanner(strings.NewReader(string(body)))
 	for scanner.Scan() {
@@ -98,7 +98,7 @@ func Unpack(archive, dir, goos string) (string, error) {
 		return "", fmt.Errorf("The release archive %s could not be unpacked: %w", filepath.Base(archive), err)
 	}
 	if !found {
-		return "", fmt.Errorf("The release archive %s holds no %s.", filepath.Base(archive), name)
+		return "", fmt.Errorf("The release archive %s has no %s.", filepath.Base(archive), name)
 	}
 	if err := os.Chmod(dest, 0o755); err != nil {
 		return "", err
@@ -106,7 +106,7 @@ func Unpack(archive, dir, goos string) (string, error) {
 	return dest, nil
 }
 
-// Writes the first member of a gzipped tarball the test wants to dest; whether one was found
+// Writes the first member of a gzipped tarball the test wants to dest. Whether one was found
 func unpackTar(archive, dest string, wanted func(string) bool) (bool, error) {
 	in, err := os.Open(archive)
 	if err != nil {
@@ -131,13 +131,13 @@ func unpackTar(archive, dest string, wanted func(string) bool) (bool, error) {
 			continue
 		}
 		if header.Typeflag != tar.TypeReg {
-			return false, fmt.Errorf("its %s is no regular file", header.Name)
+			return false, fmt.Errorf("its %s is not a regular file", header.Name)
 		}
 		return true, writeLimited(dest, tr)
 	}
 }
 
-// Writes the first member of a zip the test wants to dest; whether one was found
+// Writes the first member of a zip the test wants to dest. Whether one was found
 func unpackZip(archive, dest string, wanted func(string) bool) (bool, error) {
 	zr, err := zip.OpenReader(archive)
 	if err != nil {
@@ -149,7 +149,7 @@ func unpackZip(archive, dest string, wanted func(string) bool) (bool, error) {
 			continue
 		}
 		if !member.Mode().IsRegular() {
-			return false, fmt.Errorf("its %s is no regular file", member.Name)
+			return false, fmt.Errorf("its %s is not a regular file", member.Name)
 		}
 		r, err := member.Open()
 		if err != nil {
@@ -170,7 +170,7 @@ func writeLimited(dest string, r io.Reader) error {
 	}
 	n, err := io.Copy(out, io.LimitReader(r, programLimit+1))
 	if err == nil && n > programLimit {
-		err = errors.New("its program is larger than any program of icebath")
+		err = errors.New("its program is larger than any icebath program")
 	}
 	if err == nil {
 		err = out.Sync()

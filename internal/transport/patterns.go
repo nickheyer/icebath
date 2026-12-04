@@ -62,7 +62,7 @@ var (
 	memoryCeiling = []string{
 		"memory guard", "memory limit exceeded", "memory_guard_tier", "dynamic ceiling",
 		"memory ceiling", "available memory", "out of memory", "insufficient memory",
-		"prefill would require", "predicted peak would", "prefill safety cap", "metal_cap",
+		"prefill would require", "predicted peak", "prefill safety cap", "metal_cap",
 	}
 	memoryCodes     = strs.Set("prefill_memory_exceeded", "prefill_memory_aborted", "omlx_prefill_memory_exceeded")
 	contextOverflow = []string{
@@ -88,7 +88,7 @@ var (
 	roleAlternation = []string{
 		"roles must alternate", "role must alternate", "must alternate between",
 		"consecutive user messages", "consecutive messages with the same role",
-		"consecutive messages of the same role", "same role in a row", "multiple user messages in a row",
+		"consecutive messages", "same role in a row", "multiple user messages in a row",
 		"adjacent messages with the same role",
 	}
 	malformedArgs = []string{
@@ -111,7 +111,7 @@ var (
 	accountPolicyBlock   = []string{"blocked for a previous policy violation"}
 	contentPolicyBlocked = []string{
 		"flagged for possible cybersecurity risk", "trusted access for cyber",
-		"violates our usage policies", "violates openai's usage policies", "your request was flagged by",
+		"violates our usage policies", "violates openai's usage policies", "your request was flagged",
 		"prompt was flagged by our safety", "responses cannot be generated due to safety",
 		"content_filter", "responsibleaipolicyviolation", "new_sensitive",
 		"content exists risk", "data may contain inappropriate content", "data_inspection_failed",
@@ -143,7 +143,7 @@ var (
 		"self-signed certificate", "self signed certificate", "certificate has expired",
 		"hostname mismatch, certificate is not valid", "unable to verify the first certificate",
 		"x509: certificate signed by unknown authority", "x509: certificate has expired",
-		"x509: certificate is valid for", "tls: failed to verify certificate",
+		"x509: certificate is valid", "tls: failed to verify certificate",
 	}
 	tlsTransient = []string{
 		"bad record mac", "ssl alert", "tls alert", "ssl handshake failure", "tlsv1 alert", "sslv3 alert",

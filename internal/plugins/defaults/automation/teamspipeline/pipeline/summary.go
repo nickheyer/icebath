@@ -66,7 +66,7 @@ func items(value any) []string {
 	return out
 }
 
-// The summary the model's reply holds, prose or fences around its JSON ignored; false when it holds none
+// The summary the model's reply holds, prose or fences around its JSON ignored. false when it holds none
 func parseSummary(reply string) (Summary, bool) {
 	text := strings.TrimSpace(reply)
 	if start, end := strings.Index(text, "{"), strings.LastIndex(text, "}"); start >= 0 && end > start {
@@ -127,7 +127,7 @@ func heuristic(transcript string) Summary {
 		Notes: "Generated with heuristic fallback because no LLM summary response was available."}
 }
 
-// Summarizes the transcript with the helper model, else as alpha did without one
+// Summarizes the transcript with the helper model, otherwise as alpha did without one
 func summarize(ctx context.Context, client *auxiliary.Client, m Meeting, transcript string, found []Artifact) (Summary, error) {
 	temperature := 0.2
 	reply, err := client.Complete(ctx, auxiliary.Request{Task: Task, Temperature: &temperature, MaxTokens: 900, Messages: []*sessionsv1.Message{
@@ -137,7 +137,7 @@ func summarize(ctx context.Context, client *auxiliary.Client, m Meeting, transcr
 	if ctx.Err() != nil {
 		return Summary{}, ctx.Err()
 	}
-	why := "its reply held no summary."
+	why := "its reply did not include a summary."
 	if err == nil {
 		if parsed, ok := parseSummary(reply); ok {
 			return parsed, nil
@@ -147,11 +147,11 @@ func summarize(ctx context.Context, client *auxiliary.Client, m Meeting, transcr
 	}
 	// Why the model wrote none goes with the summary, so whoever reads it knows what to put right
 	made := heuristic(transcript)
-	made.Notes += " The helper model of meeting summaries gave none: " + why
+	made.Notes += " The meeting summaries helper model did not return a summary: " + why
 	return made, nil
 }
 
-// Title of a summary, else the meeting's id
+// Title of a summary, otherwise the meeting's id
 func (s *Summary) title(meeting string) string {
 	if strings.TrimSpace(s.Title) != "" {
 		return s.Title

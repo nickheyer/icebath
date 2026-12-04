@@ -42,7 +42,7 @@ func Reserve(port int) (int, error) {
 	return port, nil
 }
 
-// Listener of a port held for a sign in, else one opened now
+// Listener of a port held for a sign in, otherwise one opened now
 func listen(host string, port int) (net.Listener, error) {
 	reservedMu.Lock()
 	listener := reserved[port]
@@ -57,7 +57,7 @@ func listen(host string, port int) (net.Listener, error) {
 	return net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 }
 
-// A client ID metadata document port: a free one of those it declares, else one this process took before
+// A client ID metadata document port: a free one of those it declares, otherwise one this process took before
 func cimdPort() (int, bool) {
 	reservedMu.Lock()
 	taken := append([]int(nil), cimdTaken...)
@@ -85,7 +85,7 @@ var skipWords = map[string]bool{"skip": true, "cancel": true, "s": true, "n": tr
 // The sign in was given up on purpose
 var ErrSkipped = errors.New("You skipped the sign-in.")
 
-// One interactive sign in: the link the person opens, and the browser coming back to the loopback listener or pasted by hand
+// One interactive sign in: the link the user opens, and the browser coming back to the loopback listener or pasted by hand
 type Login struct {
 	ready  chan struct{}
 	back   chan url.Values
@@ -182,7 +182,7 @@ func (l *Login) Deliver(pasted string) error {
 	}
 	values, err := url.ParseQuery(strings.TrimPrefix(query, "?"))
 	if err != nil || values.Get("code") == "" && values.Get("error") == "" {
-		return errors.New("The address you pasted holds no code or error. Copy the whole address that the browser ended on.")
+		return errors.New("The pasted address has neither a code nor an error. Copy the full address from the browser's address bar.")
 	}
 	select {
 	case l.back <- values:

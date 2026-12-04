@@ -27,8 +27,8 @@ const utf16Max = 10 * 1024 * 1024
 // Lead of the error for a path that is not there
 const notFound = "File not found: "
 
-// Page of a file numbered by line from offset, at most limit lines: directly on this machine's files, else through one command that
-// answers every question at once, else one command per question
+// Page of a file numbered by line from offset, at most limit lines: directly on this machine's files, otherwise through one command that
+// answers every question at once, otherwise one command per question
 func (o *ops) readFile(path string, offset, limit int) *readResult {
 	path = o.expand(path)
 	if o.native {
@@ -95,15 +95,15 @@ func (o *ops) readProbe(path string, offset, end int, mark string) string {
 	arg := o.path(path)
 	echo := "echo " + mark
 	clamp := strconv.Itoa(4*o.lineLimit() + 1)
-	return "if [ -f " + arg + " ]; then " +
-		"wc -c < " + arg + " 2>/dev/null; " + echo + "; " +
-		"head -c 1000 " + arg + " 2>/dev/null | base64 2>/dev/null; __hs=$?; " + echo + "; " +
-		"sed -n '" + strconv.Itoa(offset) + "," + strconv.Itoa(end) + "p' " + arg + " 2>/dev/null | cut -b1-" + clamp + " 2>/dev/null; __hr=$?; " + echo + "; " +
-		"wc -l < " + arg + " 2>/dev/null; " + echo + "; " +
-		"tail -c 1 " + arg + " 2>/dev/null | wc -l; " + echo + "; " +
-		`echo "$__hs $__hr"; ` +
-		"elif [ -e " + arg + " ] || [ -L " + arg + " ]; then echo " + notRegularMark + "; " +
-		"else echo " + missingMark + "; fi"
+	return "if [ -f " + arg + " ];then " +
+		"wc -c < " + arg + " 2>/dev/null;" + echo + ";" +
+		"head -c 1000 " + arg + " 2>/dev/null | base64 2>/dev/null;__hs=$?;" + echo + ";" +
+		"sed -n '" + strconv.Itoa(offset) + "," + strconv.Itoa(end) + "p' " + arg + " 2>/dev/null | cut -b1-" + clamp + " 2>/dev/null;__hr=$?;" + echo + ";" +
+		"wc -l < " + arg + " 2>/dev/null;" + echo + ";" +
+		"tail -c 1 " + arg + " 2>/dev/null | wc -l;" + echo + ";" +
+		`echo "$__hs $__hr";` +
+		"elif [ -e " + arg + " ] || [ -L " + arg + " ];then echo " + notRegularMark + ";" +
+		"else echo " + missingMark + ";fi"
 }
 
 // Read straight from this machine's file with the page semantics of the command form, and the version it saw attached
@@ -255,7 +255,7 @@ func (o *ops) readSequential(path string, offset, limit int) *readResult {
 	return o.assemble(text, offset, end, total, size, newline)
 }
 
-// Binary by the bytes of a sample with the sample, else by the text a command printed with none
+// Binary by the bytes of a sample with the sample, otherwise by the text a command printed with none
 func (o *ops) detectBinary(path string) (bool, []byte) {
 	if sample, ok := o.sample(path, 1000); ok {
 		return binaryExtension(path) || binaryBytes(sample), sample
@@ -396,7 +396,7 @@ func (o *ops) utf16Shell(path string, offset, limit int) (string, int, string, b
 	return *page.Content, *page.Total, encoding, true
 }
 
-// Read of a path that is not there: the one file of its folder spelled the same in Unicode read in its place, else the error naming
+// Read of a path that is not there: the one file of its folder spelled the same in Unicode read in its place, otherwise the error naming
 // files of similar names
 func (o *ops) readMissing(path string, offset, limit int) *readResult {
 	if variant, ok := o.unicodeVariant(path); ok {

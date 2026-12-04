@@ -56,7 +56,7 @@ func (b *Backup) Next() (time.Time, bool) {
 	return last.At.Add(every), true
 }
 
-// Takes the scheduled backup of the settings folder when it is due, in a process that runs schedules; the backup lock lets only one take it
+// Takes the scheduled backup of the settings folder when it is due, in a process that runs schedules. The backup lock lets only one take it
 func (b *Backup) scheduled(ctx context.Context) {
 	what := b.config.GetString(backupconfig.Schedule)
 	if what == backupconfig.Off || len(b.runner.Scheduled()) == 0 {
@@ -78,7 +78,7 @@ func (b *Backup) scheduled(ctx context.Context) {
 			} else {
 				last.Taken = made.Path
 				if made.Incomplete() {
-					last.Failure = "It holds less than it should: " + problems(made.Manifest.Failed, 3)
+					last.Failure = "It is incomplete: " + problems(made.Manifest.Failed, 3)
 				}
 			}
 		default:

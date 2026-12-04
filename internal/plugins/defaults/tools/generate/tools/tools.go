@@ -151,7 +151,7 @@ func (r *registrant) job(call *tools.Call) *generation.Job {
 	return j
 }
 
-// Text of an argument, other values written out; empty when absent
+// Text of an argument, other values written out. Empty when absent
 func text(args map[string]any, name string) string {
 	switch value := args[name].(type) {
 	case nil:
@@ -181,7 +181,7 @@ func texts(value any) []string {
 	return out
 }
 
-// True or false of an argument that is one, or a word that says one; nil otherwise
+// True or false of an argument that is one, or a word that says one. nil otherwise
 func flag(value any) *bool {
 	var on bool
 	switch v := value.(type) {

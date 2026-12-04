@@ -76,7 +76,7 @@ func (r *Registry) Routes(mux *http.ServeMux, keyed func(http.Handler) http.Hand
 
 type Server struct {
 	Registry
-	// The windows that reach this server, and what it has to tell the person on each profile
+	// The windows that reach this server, and what it has to tell the user on each profile
 	Windows *Windows
 	Notices *Notices
 	config  *config.Config
@@ -94,12 +94,12 @@ type Server struct {
 	// What the system let the process have of the files and arenas the settings ask, as Limit left it
 	limits Limits
 	// The language a request of a window speaks, by the profile it works on and the language it names, and a request of the HTTP API, by
-	// the languages it accepts; nil until the languages host hands them over, English meanwhile
+	// the languages it accepts. nil until the languages host hands them over, English meanwhile
 	speak  func(profile, named string) *lang.Language
 	accept func(cfg *config.Config, accept string) *lang.Language
 }
 
-// Address this process serves at and since when; empty while it does not serve
+// Address this process serves at and since when. Empty while it does not serve
 func (s *Server) Serving() (string, time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -108,14 +108,14 @@ func (s *Server) Serving() (string, time.Time) {
 
 type routedKey struct{}
 
-// Settings of the profile a request of the HTTP API names, which keyed checked the key of; nil for any other request
+// Settings of the profile a request of the HTTP API names, which keyed checked the key of. nil for any other request
 func Routed(ctx context.Context) *config.Config {
 	cfg, _ := ctx.Value(routedKey{}).(*config.Config)
 	return cfg
 }
 
 // Makes the profile's HTTP API key once per run, the first time the API is asked for the profile, and saves it in the profile's .env,
-// unless the environment already supplies one. An empty .env line that would hide the server's own key is removed first; a key set in
+// unless the environment already supplies one. An empty .env line that would hide the server's own key is removed first. A key set in
 // both places, or one too short, is logged
 func (s *Server) keep(cfg *config.Config) {
 	if _, done := s.keys.LoadOrStore(cfg.Profile(), true); done {
@@ -129,11 +129,11 @@ func (s *Server) keep(cfg *config.Config) {
 	case written == "":
 		// An empty line of the .env, such as one a template left, would hide the key the server was started with
 		if _, err := cfg.RemoveEnv(serverconfig.APIKeyVariable); err != nil {
-			log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("An empty " + serverconfig.APIKeyVariable + " line of the profile's .env " +
-				"hides the key the server was started with, and it could not be taken out")
+			log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("An empty " + serverconfig.APIKeyVariable + " line in the profile's .env " +
+				"hides the server's startup key, and it could not be removed")
 		} else {
-			log.Info().Str("profile", cfg.Profile()).Msg("An empty " + serverconfig.APIKeyVariable + " line of the profile's .env, which " +
-				"hid the key the server was started with, was taken out")
+			log.Info().Str("profile", cfg.Profile()).Msg("An empty " + serverconfig.APIKeyVariable + " line in the profile's .env, which " +
+				"hid the server's startup key, was removed")
 		}
 	case written != given:
 		log.Warn().Str("profile", cfg.Profile()).Msg(serverconfig.APIKeyVariable + " is set both where the server was started and in the " +
@@ -141,14 +141,14 @@ func (s *Server) keep(cfg *config.Config) {
 	}
 	if key := cfg.Getenv(serverconfig.APIKeyVariable); key != "" {
 		if len(key) < serverconfig.APIKeyLength {
-			log.Warn().Str("profile", cfg.Profile()).Msgf("The key of the HTTP API is shorter than %d characters, so the API answers "+
-				"nobody until %s holds a longer one", serverconfig.APIKeyLength, serverconfig.APIKeyVariable)
+			log.Warn().Str("profile", cfg.Profile()).Msgf("The HTTP API key is shorter than %d characters, so the API refuses "+
+				"every request until %s is set to a longer key", serverconfig.APIKeyLength, serverconfig.APIKeyVariable)
 		}
 		return
 	}
 	if err := cfg.SaveEnv(serverconfig.APIKeyVariable, strs.Random(32)); err != nil {
 		log.Warn().Err(err).Str("profile", cfg.Profile()).
-			Msg("The key of the HTTP API could not be kept, so the API answers nobody until " + serverconfig.APIKeyVariable + " is set")
+			Msg("The HTTP API key could not be saved, so the API refuses every request until " + serverconfig.APIKeyVariable + " is set")
 	}
 }
 
@@ -163,8 +163,8 @@ func refuse(w http.ResponseWriter, status int, code, message string) {
 	w.Write(body)
 }
 
-// Lets a request through only with the key of the profile it names (the path's profile, else the server's start profile). The first
-// request for a profile makes its key; a profile whose key is missing or too short answers nobody
+// Lets a request through only with the key of the profile it names (the path's profile, otherwise the server's start profile). The first
+// request for a profile makes its key. A profile whose key is missing or too short answers nobody
 func (s *Server) keyed(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.config
@@ -180,15 +180,15 @@ func (s *Server) keyed(next http.Handler) http.Handler {
 		key := cfg.Getenv(serverconfig.APIKeyVariable)
 		if len(key) < serverconfig.APIKeyLength {
 			refuse(w, http.StatusUnauthorized, "api_key_unset", "The profile "+cfg.Profile()+" has no key for the API. Set "+
-				serverconfig.APIKeyVariable+" to a key of "+strconv.Itoa(serverconfig.APIKeyLength)+" characters or more in the .env of the profile.")
+				serverconfig.APIKeyVariable+" to a key with "+strconv.Itoa(serverconfig.APIKeyLength)+" characters or more in the profile's .env.")
 			return
 		}
 		given, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !bearer || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(given)), []byte(key)) != 1 {
 			log.Warn().Str("profile", cfg.Profile()).Str("from", r.RemoteAddr).Str("path", r.URL.Path).
-				Msg("A request of the HTTP API carried no key the profile takes")
-			refuse(w, http.StatusUnauthorized, "invalid_api_key", "The API key is wrong. The key of a profile is "+
-				serverconfig.APIKeyVariable+" in the .env of the profile.")
+				Msg("An HTTP API request did not have a valid key for the profile")
+			refuse(w, http.StatusUnauthorized, "invalid_api_key", "The API key is wrong. A profile's key is "+
+				serverconfig.APIKeyVariable+" in its .env.")
 			return
 		}
 		ctx := context.WithValue(r.Context(), routedKey{}, cfg)
@@ -204,8 +204,8 @@ func New(cfg *config.Config) *Server {
 	return &Server{config: cfg, Windows: newWindows(), Notices: newNotices()}
 }
 
-// Settings of the profile a request names; when it names none, the one its window is on, else the one the process started on. A profile
-// that is not there is not found
+// Settings of the profile a request names. When it names none, the one its window is on, otherwise the one the process started on. A
+// profile that is not there is not found
 func Profile(ctx context.Context, cfg *config.Config, name string) (*config.Config, error) {
 	found, err := cfg.Of(cmp.Or(strings.TrimSpace(name), Window(ctx)))
 	if err != nil {
@@ -214,7 +214,7 @@ func Profile(ctx context.Context, cfg *config.Config, name string) (*config.Conf
 	return found, nil
 }
 
-// The services every feature registered, made the first time they are asked for and the same from then on; asked for only once every
+// The services every feature registered, made the first time they are asked for and the same from then on. Asked for only once every
 // feature registered
 func (s *Server) Services() *connect.Server {
 	s.servicesOnce.Do(func() {
@@ -245,7 +245,7 @@ func (s *Server) handler(token string) http.Handler {
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, s.Services())
 	// The HTTP API is served beside the services, each request under the key of its profile. When the server has API routes, the key of the
-	// profile it started on is made now; every other profile's key is made the first time a request names that profile
+	// profile it started on is made now. Every other profile's key is made the first time a request names that profile
 	routes := http.NewServeMux()
 	served := false
 	s.Routes(routes, func(next http.Handler) http.Handler {
@@ -266,7 +266,7 @@ func (s *Server) handler(token string) http.Handler {
 		}
 		if _, password, ok := r.BasicAuth(); !ok || subtle.ConstantTimeCompare([]byte(password), []byte(token)) != 1 {
 			w.Header().Set("WWW-Authenticate", `Basic realm="icebath"`)
-			http.Error(w, "The password is wrong. The password of this server is on its page in /server.", http.StatusUnauthorized)
+			http.Error(w, "The password is wrong. This server's password is on its page in /server.", http.StatusUnauthorized)
 			return
 		}
 		mux.ServeHTTP(w, r)

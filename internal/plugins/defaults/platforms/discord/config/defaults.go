@@ -11,7 +11,7 @@ import (
 
 // What of access Discord has: servers with channels and threads, names people call the bot by, other bots, and roles
 var Shape = access.Shape{Env: "DISCORD", Groups: true, Mentions: true, Bots: true, Roles: true,
-	ID: "a user ID or username; enable Developer Mode to use Copy User ID"}
+	ID: "a user ID or username (enable Developer Mode to use Copy User ID)"}
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
@@ -113,7 +113,7 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: VoiceEffects, Title: "Voice effects", About: "Play background audio and brief acknowledgments while the bot works.",
 			Default: false, Advanced: true},
 		config.Setting{Key: VoiceAmbient, Title: "Background sound", About: "Play a quiet sound in the voice channel while the bot works.",
-			Help: "Requires Voice effects.", Default: false, Advanced: true},
+			Help: "Needs Voice effects turned on.", Default: false, Advanced: true},
 		config.Setting{Key: VoiceAmbientFile, Title: "Background sound file", About: "Audio file to loop while the bot works.",
 			Help: "Leave empty to use the built-in hum.", Default: "", Empty: true,
 			Path: &config.Path{Kind: config.PathFile, Exists: true}, Advanced: true},
@@ -122,7 +122,7 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: VoiceDuckVolume, Title: "Ducked volume", About: "How loud the background sound is while the bot speaks.",
 			Default: 0.06, Counts: config.Share, Least: config.Num(0), Most: config.Num(1), Advanced: true},
 		config.Setting{Key: VoiceAck, Title: "Spoken acknowledgements", About: "Say a short phrase once the bot starts on a longer task.",
-			Help: "Requires Voice effects.", Default: true, Advanced: true},
+			Help: "Needs Voice effects turned on.", Default: true, Advanced: true},
 		config.Setting{Key: VoiceAckPhrases, Title: "Acknowledgement phrases",
 			About: "Phrases to choose from when starting a task.", Default: Acknowledgements,
 			Split: config.SplitLines, Entry: &config.Entry{Noun: "phrase"}, Advanced: true},

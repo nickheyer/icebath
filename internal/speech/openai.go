@@ -84,7 +84,7 @@ type SpeechRequest struct {
 	Extra map[string]any
 }
 
-// Format of an OpenAI style speech reply the path's extension asks for: opus for .ogg, wav, flac, else mp3
+// Format of an OpenAI style speech reply the path's extension asks for: opus for .ogg, wav, flac, otherwise mp3
 func ResponseFormat(path string) string {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".ogg":
@@ -136,7 +136,7 @@ func (c OpenAI) SpeechStream(ctx context.Context, body map[string]any, headers m
 	return c.send(ctx, "audio/speech", "application/json", "application/octet-stream", payload, headers)
 }
 
-// Transcription of a file POSTed to audio/transcriptions with the fields: the text for response_format text, else the reply's JSON
+// Transcription of a file POSTed to audio/transcriptions with the fields: the text for response_format text, otherwise the reply's JSON
 func (c OpenAI) Transcription(ctx context.Context, path string, fields [][2]string) (any, error) {
 	parts := make([]Part, 0, len(fields)+1)
 	text := false
@@ -259,7 +259,7 @@ func (e *ReplyError) Error() string { return e.Message }
 var asrText = regexp2.MustCompile(`^\s*language\s+[\w.-]+(?:\s*<audio_language>[^<]*</audio_language>)?\s*<asr_text>\s*(?<text>.*)`,
 	regexp2.IgnoreCase|regexp2.Singleline|regexp2.Unicode)
 
-// Plain transcript of a reply that is text, an object with text, or another value; an object without text fails with its error
+// Plain transcript of a reply that is text, an object with text, or another value. An object without text fails with its error
 func TranscriptOf(reply any) (string, error) {
 	var text string
 	switch v := reply.(type) {
@@ -283,7 +283,7 @@ func TranscriptOf(reply any) (string, error) {
 	return text, nil
 }
 
-// Transcribes through an OpenAI style transcriptions API with the language and prompt hinted; a file the API refuses as unsupported,
+// Transcribes through an OpenAI style transcriptions API with the language and prompt hinted. A file the API refuses as unsupported,
 // corrupted or invalid, or that a failing service could not take, is sent once more transcoded to compact m4a
 func (j *Job) OpenAITranscribe(ctx context.Context, r Recognizer, client OpenAI, path, model string, hints Hints, label string) Transcript {
 	create := func(file string) (any, error) {
@@ -338,7 +338,7 @@ func (j *Job) OpenAITranscribe(ctx context.Context, r Recognizer, client OpenAI,
 }
 
 // Transcript of a failed call to an OpenAI style transcription API: the file's permission, the reply's own message, the connection, the
-// status, else the error itself
+// status, otherwise the error itself
 func (r Recognizer) OpenAIFailure(err error, path, label string) Transcript {
 	if errors.Is(err, os.ErrPermission) {
 		return r.Failure("Permission denied: " + path)
@@ -356,7 +356,7 @@ func (r Recognizer) OpenAIFailure(err error, path, label string) Transcript {
 	return r.Failure(fmt.Sprintf("Transcription failed: %v", err))
 }
 
-// Transcript of a failed call to a service's own API: the file's permission, the reply's own message, else the label and detail
+// Transcript of a failed call to a service's own API: the file's permission, the reply's own message, otherwise the label and detail
 func (r Recognizer) CloudFailure(err error, path, label, detail string) Transcript {
 	if errors.Is(err, os.ErrPermission) {
 		return r.Failure("Permission denied: " + path)
@@ -368,8 +368,8 @@ func (r Recognizer) CloudFailure(err error, path, label, detail string) Transcri
 	return r.Failure(label + " failed: " + cmp.Or(detail, err.Error()))
 }
 
-// Transcript of a service's reply to an upload: an error status with the detail the reply gives else its start, an empty transcript as
-// nothing said, else the text found in the reply
+// Transcript of a service's reply to an upload: an error status with the detail the reply gives otherwise its start, an empty transcript as
+// nothing said, otherwise the text found in the reply
 func (r Recognizer) Replied(response *http.Response, err error, path, label string, detail func(map[string]any) string,
 	text func(map[string]any) (string, error)) (Transcript, map[string]any) {
 	if err != nil {

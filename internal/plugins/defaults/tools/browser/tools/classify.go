@@ -217,7 +217,7 @@ func passwordFill(all []classified, password string) []fill {
 	return []fill{{best(passwords).control.Index, "current-password", password}}
 }
 
-// A control as a payment or address fill target; password and email inputs never match by their text
+// A control as a payment or address fill target. Password and email inputs never match by their text
 func classifyCheckout(c control) *classified {
 	tokens := strings.Fields(strings.ToLower(c.Autocomplete))
 	for _, token := range append(slices.Clone(paymentTokens), addressTokens...) {
@@ -251,7 +251,7 @@ func zfill2(s string) string {
 	return sign + s
 }
 
-// A payment or address item laid on the best control of each token, a combined expiry taking the place of month and year
+// A payment or address item laid on the best control of each token, a combined expiry replacing month and year
 func checkoutFills(all []classified, secret map[string]string, fields [][2]string) []fill {
 	var order []string
 	values := map[string]string{}
@@ -286,7 +286,7 @@ func checkoutFills(all []classified, secret map[string]string, fields [][2]strin
 	return slices.DeleteFunc(fills, func(f fill) bool { return f.Token == "cc-exp-month" || f.Token == "cc-exp-year" })
 }
 
-// One fill per single character box of one form side by side, else the best field takes the whole code
+// One fill per single character box of one form side by side, otherwise the best field takes the whole code
 func codeFills(codes []classified, code string) []fill {
 	top := codes[0]
 	for _, c := range codes[1:] {

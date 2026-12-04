@@ -38,6 +38,6 @@ func (c checks) startable(ctx context.Context, cfg *config.Config) ([]doctor.Fin
 	if standing.Install != "" {
 		fix = "Install what it lacks in /desktop, or with: " + standing.Install
 	}
-	return []doctor.Finding{{Status: doctor.Note, Text: "The agent desktop can't start, as it lacks " + strs.And(standing.Missing), Key: "missing",
+	return []doctor.Finding{{Status: doctor.Note, Text: "The agent desktop can't start without " + strs.And(standing.Missing), Key: "missing",
 		Fix: fix}}, nil
 }

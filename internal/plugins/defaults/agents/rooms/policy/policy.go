@@ -14,7 +14,7 @@ const (
 	// Fewest and most members a room seats for its discussions
 	MinMembers = 2
 	MaxMembers = 6
-	// Most bytes of the text of a message of the person and of a reply
+	// Most bytes of the text of a message of the user and of a reply
 	MaxTextBytes = 64 << 10
 	// Thread of a message that names none
 	Thread = "main"
@@ -79,7 +79,7 @@ func refused(format string, args ...any) error {
 	return &room.Refusal{Message: fmt.Sprintf(format, args...)}
 }
 
-// A log no decision can be made from, in words a person reads
+// A log no decision can be made from, in words a user reads
 func broken(format string, args ...any) error {
 	return fmt.Errorf(format, args...)
 }

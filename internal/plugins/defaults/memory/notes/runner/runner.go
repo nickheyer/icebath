@@ -184,7 +184,7 @@ func (r *Reviews) Of(session string) (Review, bool) {
 	return Review{}, false
 }
 
-// Starts a review of the session in the background, one at a time for a session; one the user did not ask for waits while
+// Starts a review of the session in the background, one at a time for a session. One the user did not ask for waits while
 // the session replies, as the profile says. False when one runs already
 func (r *Reviews) Start(cfg *config.Config, session string, scope Scope, focus string, attended bool) (bool, error) {
 	host := r.registry.Host()
@@ -220,7 +220,7 @@ func (r *Reviews) Start(cfg *config.Config, session string, scope Scope, focus s
 	return true, nil
 }
 
-// Gives up the reviews of the profile still waiting for a quiet session before its folder moves or goes; those running are runs, which the
+// Gives up the reviews of the profile still waiting for a quiet session before its folder moves or goes. Those running are runs, which the
 // host stops itself
 func (r *Reviews) Stop(profile string) error {
 	r.mu.Lock()
@@ -233,7 +233,7 @@ func (r *Reviews) Stop(profile string) error {
 	return nil
 }
 
-// Waits while the session replies, when the profile says a review waits for that, at most as long as it says; false when icebath stops
+// Waits while the session replies, when the profile says a review waits for that, at most as long as it says. false when icebath stops
 // first
 func (r *Reviews) quiet(ctx context.Context, cfg *config.Config, session string) bool {
 	if cfg.GetString(taskKey(memoryconfig.ReviewDefer)) == memoryconfig.DeferNever {
@@ -256,7 +256,7 @@ func (r *Reviews) store(cfg *config.Config) (sessions.Store, error) {
 }
 
 // Starts the run of the review: a session made from the session reviewed, which no list of sessions shows, as much of it carried over
-// as the budget allows, on the model the review task is held to, with every tool off but those the review may call; the skill tools hold
+// as the budget allows, on the model the review task is held to, with every tool off but those the review may call. The skill tools hold
 // its writes to the guards of a review
 func (r *Reviews) dispatch(ctx context.Context, cfg *config.Config, held *review, scope Scope, focus string) error {
 	store, err := r.store(cfg)
@@ -288,9 +288,9 @@ func (r *Reviews) dispatch(ctx context.Context, cfg *config.Config, held *review
 	return nil
 }
 
-// Provider, model and effort of a review: those the review task is held to, else the reviewed session's own; and the speed of the review
-// task, normal where it names none. A provider the task names that the profile no longer has gives way to the session's, with the model
-// chosen for it
+// Provider, model and effort of a review: those the review task is held to, otherwise the reviewed session's own. And the speed of the
+// review task, normal where it names none. A provider the task names that the profile no longer has gives way to the session's, with the
+// model chosen for it
 func (r *Reviews) route(cfg *config.Config, session *sessionsv1.Session) (provider.Route, string, string) {
 	held := auxiliary.Held(cfg, r.providers, memoryconfig.ReviewTask)
 	if held.Missing != "" {
@@ -307,7 +307,7 @@ func (r *Reviews) route(cfg *config.Config, session *sessionsv1.Session) (provid
 	return provider.Route{Provider: held.Provider, Model: held.Model}, held.Effort, held.Speed
 }
 
-// Most input tokens the whole review may send: the profile's budget, else a share of the model's window
+// Most input tokens the whole review may send: the profile's budget, otherwise a share of the model's window
 func (r *Reviews) budget(ctx context.Context, cfg *config.Config, route provider.Route) int {
 	if budget := cfg.GetInt(taskKey(memoryconfig.ReviewBudget)); budget > 0 {
 		return budget
@@ -423,7 +423,7 @@ func (r *Reviews) forget(held *review) {
 	}
 }
 
-// Messages the review wrote: those after the last message of the person, which is the review's own prompt
+// Messages the review wrote: those after the last message of the user, which is the review's own prompt
 func own(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	for i := len(messages) - 1; i >= 0; i-- {
 		if messages[i].GetRole() == sessionsv1.Role_ROLE_USER {

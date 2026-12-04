@@ -47,7 +47,7 @@ func (s *Session) EventCall(ctx context.Context, method string, params map[strin
 	decoder.UseNumber()
 	var out map[string]any
 	if err := decoder.Decode(&out); err != nil || out == nil {
-		return nil, fmt.Errorf("The MCP server answered %s with something that is no object: %s", method, string(raw))
+		return nil, fmt.Errorf("The MCP server answered %s with a non-object value: %s", method, string(raw))
 	}
 	return out, nil
 }

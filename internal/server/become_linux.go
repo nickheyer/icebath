@@ -16,7 +16,7 @@ import (
 )
 
 // Makes this process the account for good, as one started as root in the container image: its groups, its gid and its uid set on every
-// thread, real, effective and saved alike, after which the kernel leaves it no right of root; then the login environment of the account
+// thread, real, effective and saved alike, after which the kernel leaves it no right of root. Then the login environment of the account
 // and a working folder it may enter. Verified on every thread before anything else of the process runs, and a process that could take
 // root back ends at once. Nothing for the zero account
 func (s *Server) Become(account Account) error {
@@ -39,9 +39,9 @@ func (s *Server) Become(account Account) error {
 	if err := syscall.Setresuid(account.UID, account.UID, account.UID); err != nil {
 		return unbecome(account, "its uid", err)
 	}
-	// A change of ids makes a process undumpable, its files in /proc root's; it is an ordinary process of the account again
+	// A change of ids makes a process undumpable, its files in /proc root's. It is an ordinary process of the account again
 	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 1, 0, 0, 0); err != nil {
-		log.Warn().Err(err).Msg("This process stays undumpable after it became the account of the image")
+		log.Warn().Err(err).Msg("This process stays undumpable after switching to the image account")
 	}
 	if err := verify(account, groups); err != nil {
 		return err
@@ -62,30 +62,30 @@ func (s *Server) Become(account Account) error {
 	}
 	if unix.Access(".", unix.X_OK) != nil {
 		if err := os.Chdir(account.Home); err != nil {
-			log.Warn().Err(err).Msg("The working folder of this process is one the account of the image can't enter")
+			log.Warn().Err(err).Msg("The image account can't enter this process's working folder")
 		}
 	}
 	s.mu.Lock()
 	s.became = account
 	s.mu.Unlock()
 	log.Info().Str("account", account.Name).Int("uid", account.UID).Int("gid", account.GID).Ints("groups", groups).
-		Msg("icebath works as the account of its image")
+		Msg("icebath runs as its image account")
 	return nil
 }
 
 // Refusal of a start whose switch to the account failed, which then never runs as root
 func unbecome(account Account, what string, err error) error {
-	return fmt.Errorf("icebath could not give this process %s of the account %s of its image (%v), so it did not start rather than run as "+
-		"root. Start the container with the rights to change ids, which Docker gives a container unless they are dropped, or set %s=1 "+
+	return fmt.Errorf("icebath could not switch this process to %s for its image account %s (%v), so it did not start rather than run as "+
+		"root. Start the container with the capabilities to change ids, which Docker grants unless they are dropped, or set %s=1 "+
 		"to run as root.", what, account.Name, err, StayRoot)
 }
 
 // Whether every thread of the process is the account alone: each column of Uid and Gid of each /proc/self/task/*/status the account's,
-// its groups exactly those set, no capability permitted, effective or ambient; and that root can't be taken back on this thread
+// its groups exactly those set, no capability permitted, effective or ambient. And that root can't be taken back on this thread
 func verify(account Account, groups []int) error {
 	tasks, err := os.ReadDir("/proc/self/task")
 	if err != nil {
-		return fmt.Errorf("icebath could not see whether every thread of it became the account %s of its image: %w", account.Name, err)
+		return fmt.Errorf("icebath could not verify that all its threads switched to its image account %s: %w", account.Name, err)
 	}
 	for _, task := range tasks {
 		data, err := os.ReadFile("/proc/self/task/" + task.Name() + "/status")
@@ -94,7 +94,7 @@ func verify(account Account, groups []int) error {
 			continue
 		}
 		if wrong := unlike(string(data), account, groups); wrong != "" {
-			return fmt.Errorf("A thread of icebath is not the account %s of its image after the switch: %s. It did not start.", account.Name,
+			return fmt.Errorf("An icebath thread is not running as its image account %s after the switch: %s. It did not start.", account.Name,
 				wrong)
 		}
 	}
@@ -110,7 +110,7 @@ func verify(account Account, groups []int) error {
 	return nil
 }
 
-// What of the status of a thread is not the account's: an id other than its own, groups other than those set, or a capability; empty when
+// What of the status of a thread is not the account's: an id other than its own, groups other than those set, or a capability. Empty when
 // nothing is
 func unlike(status string, account Account, groups []int) string {
 	for line := range strings.Lines(status) {

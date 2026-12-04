@@ -18,7 +18,7 @@ func Register(registry *slash.Registry, verbs *server.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: server.Command, Usage: "[status|on|off|mode|rules|rule|scan …]", Help: "Warn the agent of dangerous code it writes", Run: c.run},
+		{Name: server.Command, Usage: "[status|on|off|mode|rules|rule|scan ...]", Help: "Warn the agent of dangerous code it writes", Run: c.run},
 	}
 }
 

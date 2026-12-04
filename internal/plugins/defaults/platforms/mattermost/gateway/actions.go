@@ -22,8 +22,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a post of the server to icebath may hold; how long the server is kept waiting for what a press did before it hears nothing, the
-// person then told in a post only they see; how long a press is remembered for that; and how long the server takes the answers of a
+// Most a post of the server to icebath may hold. How long the server is kept waiting for what a press did before it hears nothing, the
+// person then told in a post only they see. How long a press is remembered for that. And how long the server takes the answers of a
 // slash command at the address it gave with it
 const (
 	postedLimit = 1 << 20
@@ -70,7 +70,7 @@ type pressed struct {
 }
 
 // Address the server of the profile posts the slash commands of the bot and the presses of its buttons to, empty where the profile
-// names no public one: the bot's own port where the profile names one, else the API of icebath under the profile's name, so the posts
+// names no public one: the bot's own port where the profile names one, otherwise the API of icebath under the profile's name, so the posts
 // reach the bot of this profile whichever profile the API runs on
 func actionsOf(cfg *config.Config) string {
 	public := strings.TrimRight(strings.TrimSpace(cfg.GetString(mattermostconfig.PublicURL)), "/")
@@ -117,7 +117,7 @@ func (b *bot) choices(rows [][]gateway.Button, list []gateway.Button) []map[stri
 	address := b.actions()
 	if address == "" {
 		b.link.Log().Warn().
-			Msg("The choices of a post were left out, as the profile names no public address the server can post presses to")
+			Msg("A post's choices were left out because the profile has no public address for button callbacks")
 		return nil
 	}
 	var attachments []map[string]any
@@ -192,12 +192,12 @@ func answered(w http.ResponseWriter, body any) {
 func (b *bot) press(w http.ResponseWriter, r *http.Request) {
 	var press pressed
 	if err := json.NewDecoder(r.Body).Decode(&press); err != nil || press.User == "" || press.Channel == "" {
-		http.Error(w, "The post is no press of a button of the bot.", http.StatusBadRequest)
+		http.Error(w, "The post is not a button press for this bot.", http.StatusBadRequest)
 		return
 	}
 	data, ok := b.chosen(press.Context)
 	if !ok {
-		http.Error(w, "The press carries no choice this bot made.", http.StatusForbidden)
+		http.Error(w, "The button press does not match a choice from this bot.", http.StatusForbidden)
 		return
 	}
 	token := strs.Random(16)
@@ -217,7 +217,7 @@ func (b *bot) press(w http.ResponseWriter, r *http.Request) {
 	case <-time.After(pressWait):
 	case <-r.Context().Done():
 	}
-	// What the host says from here on is told in a post the person alone sees; what it said just now is still in the answer
+	// What the host says from here on is told in a post the user alone sees. What it said just now is still in the answer
 	b.mu.Lock()
 	if waits := b.presses[token]; waits != nil {
 		waits.late = true
@@ -246,8 +246,8 @@ func (b *bot) handed(press pressed, data, token string) {
 		Press: &gateway.Press{Data: data, Message: press.Post, Token: token}})
 }
 
-// Tells the one who pressed a choice what the press did: in the answer to the press while the server still waits for it, else in a post
-// only they see, where the server lets the bot make one
+// Tells the one who pressed a choice what the press did: in the answer to the press while the server still waits for it, otherwise in a
+// post only they see, where the server lets the bot make one
 func (b *bot) Acknowledge(ctx context.Context, press gateway.Press, text string) error {
 	// The host hands the answer of a press over as Markdown it has not written the way of the app, as it does a post
 	text = render(text)
@@ -278,12 +278,12 @@ func (b *bot) slashed(w http.ResponseWriter, r *http.Request) {
 	ours := form.Get("token") != "" && b.tokens[form.Get("token")]
 	b.mu.Unlock()
 	if !ours {
-		http.Error(w, "The command is none of this bot's.", http.StatusForbidden)
+		http.Error(w, "The command does not belong to this bot.", http.StatusForbidden)
 		return
 	}
 	typed, channel, writer := strings.TrimSpace(form.Get("command")), form.Get("channel_id"), form.Get("user_id")
 	if !strings.HasPrefix(typed, "/") || channel == "" || writer == "" {
-		http.Error(w, "The post names no command, channel or person.", http.StatusBadRequest)
+		http.Error(w, "The post has no command, channel or user.", http.StatusBadRequest)
 		return
 	}
 	text := strings.TrimSpace(typed + " " + form.Get("text"))
@@ -299,7 +299,7 @@ func (b *bot) slashed(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	shown := strings.ReplaceAll(strs.Clip(strs.Line(text), 80), "`", "'")
-	answered(w, map[string]any{"response_type": "ephemeral", "text": "Running `" + shown + "`…"})
+	answered(w, map[string]any{"response_type": "ephemeral", "text": "Running `" + shown + "`..."})
 	// A command typed in a thread names the post the thread hangs under, and runs there
 	root := form.Get("root_id")
 	go func() {
@@ -354,7 +354,7 @@ func (b *bot) learn(ctx context.Context) {
 	}
 	_, made, err := b.made(ctx)
 	if err != nil {
-		b.link.Log().Debug().Err(err).Msg("The slash commands of the bot could not be read")
+		b.link.Log().Debug().Err(err).Msg("The bot's slash commands could not be read")
 		return
 	}
 	b.mu.Lock()
@@ -367,7 +367,7 @@ func (b *bot) learn(ctx context.Context) {
 }
 
 // Gives the bot a slash command on every team it is in for each command the profile's chats run, by name and by alias, posted to icebath
-// at the public address; those it made before that are no longer wanted go. With no public address the bot keeps none, and a command is
+// at the public address. Those it made before that are no longer wanted go. With no public address the bot keeps none, and a command is
 // typed with a space before it, which the server then posts as a message. A command the server refuses, such as one of its own, is said
 // and the others are still made
 func (b *bot) Menu(ctx context.Context, commands []gateway.Command) error {
@@ -399,8 +399,8 @@ func (b *bot) Menu(ctx context.Context, commands []gateway.Command) error {
 			}
 		}
 		for trigger, want := range wanted {
-			shaped := command{Team: team, Trigger: trigger, Method: "P", URL: address, Name: strs.Fit(want.Name, 64, "…"),
-				About: strs.Fit(want.Help, 128, "…"), Listed: true, Usage: want.Usage, Help: want.Help}
+			shaped := command{Team: team, Trigger: trigger, Method: "P", URL: address, Name: strs.Fit(want.Name, 64, "..."),
+				About: strs.Fit(want.Help, 128, "..."), Listed: true, Usage: want.Usage, Help: want.Help}
 			old, ok := have[trigger]
 			switch {
 			case !ok:

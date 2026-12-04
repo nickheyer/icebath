@@ -11,7 +11,7 @@ import (
 )
 
 // How long the answer of a slow probe is taken as it is, and how long a read that takes a recent answer is served it at once while one
-// probe runs behind it for the next read. A later read waits for a probe, so a refresh a person asks for a moment after the last read
+// probe runs behind it for the next read. A later read waits for a probe, so a refresh a user asks for a moment after the last read
 // still asks for real
 const (
 	probeFresh = time.Second
@@ -20,7 +20,7 @@ const (
 
 // Answers of a slow probe of what a place needs, such as whether a daemon answers or a host takes a connection, by what the probe asks.
 // One probe of a key runs at a time and the calls that come meanwhile share its answer. It runs with the context that ends as icebath
-// stops, so a caller that leaves does not cut it short for the others; an answer is let go once it is too old to be served
+// stops, so a caller that leaves does not cut it short for the others. An answer is let go once it is too old to be served
 type Probes[T any] struct {
 	host *Terminal
 	mu   sync.Mutex
@@ -85,7 +85,7 @@ func (p *Probes[T]) Ask(key string, recent bool, run func(ctx context.Context) T
 	return entry.answer
 }
 
-// Starts the probe of the entry unless one is under way, answering what closes once it answered; the lock held
+// Starts the probe of the entry unless one is under way, answering what closes once it answered. The lock held
 func (p *Probes[T]) start(entry *probed[T], run func(ctx context.Context) T) chan struct{} {
 	if entry.running != nil {
 		return entry.running

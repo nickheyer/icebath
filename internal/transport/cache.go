@@ -50,7 +50,7 @@ func (s *scaffolds) add(prefix string) {
 	}
 }
 
-// Longest scaffold the content starts with and goes past with more than space, kept as the latest; empty for none
+// Longest scaffold the content starts with and goes past with more than space, kept as the latest. Empty for none
 func (s *scaffolds) find(content string) string {
 	if s == nil {
 		return ""
@@ -90,9 +90,9 @@ var machinePaced = []string{"subagent", "cron", "oneshot", "webhook", "kanban", 
 // Words the cache time setting takes for off
 var cacheOff = []string{transportconfig.CacheOff, "false", "disabled", "no", "none"}
 
-// How the request to the route is cached: off when the setting turns caching off or the route takes no markers. The kind decides first
-// for its own models; else the Anthropic API and Claude on any Anthropic endpoint get blocks marked as Anthropic places them, and Claude and
-// Kimi through OpenRouter, and Claude through a LiteLLM proxy, get markers on the OpenAI message shape
+// How the request to the route is cached: off when the setting turns caching off or the route takes no markers. The kind decides first for
+// its own models. Otherwise the Anthropic API and Claude on any Anthropic endpoint get blocks marked as Anthropic places them, and Claude
+// and Kimi through OpenRouter, and Claude through a LiteLLM proxy, get markers on the OpenAI message shape
 func (r *Registry) Caching(cfg *config.Config, request *provider.Request, route provider.Route, spec provider.Spec) Caching {
 	ttl := strings.ToLower(strings.TrimSpace(cfg.GetString(transportconfig.PromptCacheTTL)))
 	if slices.Contains(cacheOff, ttl) {
@@ -168,8 +168,8 @@ func (c Caching) marker() map[string]any {
 }
 
 // Messages and tools of a request, in the OpenAI shape, with the cache markers the caching places: the static part of the system prompt and
-// the rest of it, then the latest messages that can carry one, four markers in all; with direct tools the tool list and the last two completed
-// exchanges instead. A request that isn't cached gets copies without markers
+// the rest of it, then the latest messages that can carry one, four markers in all. With direct tools the tool list and the last two
+// completed exchanges instead. A request that isn't cached gets copies without markers
 func (c Caching) Plan(messages, tools []map[string]any) ([]map[string]any, []map[string]any) {
 	planned := make([]map[string]any, len(tools))
 	for i, tool := range tools {
@@ -221,7 +221,7 @@ func (c Caching) Plan(messages, tools []map[string]any) ([]map[string]any, []map
 	return out, planned
 }
 
-// Marks the static start of the system prompt and, when asked, the rest of it; the whole prompt when it holds no static start and fallback
+// Marks the static start of the system prompt and, when asked, the rest of it. The whole prompt when it holds no static start and fallback
 // is asked. The markers it placed
 func (c Caching) markSystem(message, marker map[string]any, rest, fallback bool) int {
 	content, text := message["content"].(string)
@@ -339,7 +339,7 @@ func (c Caching) exchanges(messages []map[string]any) []int {
 	return ends
 }
 
-// Scaffold and the rest of a text user message whose start is a known scaffold, the scaffold carrying the marker; nil for any other message
+// Scaffold and the rest of a text user message whose start is a known scaffold, the scaffold carrying the marker. nil for any other message
 func (c Caching) scaffold(message, marker map[string]any) []any {
 	content, ok := message["content"].(string)
 	if !ok || message["role"] != "user" {
@@ -448,8 +448,8 @@ func deepCopy(v any) any {
 
 var cronRun = regexp.MustCompile(`^(cron_.+)_\d{8}_\d{6}$`)
 
-// Scope of the provider's caches a request shares: the one it names, else its session, a cron run's folded into its job so every run of it
-// shares one; empty for a request of no session
+// Scope of the provider's caches a request shares: the one it names, otherwise its session, a cron run's folded into its job so every run
+// of it shares one. Empty for a request of no session
 func Scope(request *provider.Request) string {
 	scope := cmp.Or(request.CacheScope, request.SessionID)
 	if m := cronRun.FindStringSubmatch(scope); m != nil {
@@ -459,15 +459,15 @@ func Scope(request *provider.Request) string {
 }
 
 // Key a request tells a router that keeps a conversation on one backend: the one the work it is made for names, such as a task of the board
-// for every request made for it, else the scope of the provider's caches it shares, so the backend that wrote its cache is the one that
-// reads it
+// for every request made for it, otherwise the scope of the provider's caches it shares, so the backend that wrote its cache is the one
+// that reads it
 func Affinity(ctx context.Context, request *provider.Request) string {
 	return cmp.Or(provider.AffinityOf(ctx), Scope(request))
 }
 
 // Scope of the provider's caches a session's requests share, given the chain of summaries the session is in, oldest first: the first
 // session of the chain, which every summary that continues the conversation in a new session keeps, so the cache of the system prompt and
-// the tools outlives it; the session itself where the chain is not known. A chat reset starts a session no summary continues, which a new
+// the tools outlives it. The session itself where the chain is not known. A chat reset starts a session no summary continues, which a new
 // scope starts with
 func Root(lineage []string, session string) string {
 	if len(lineage) == 0 || lineage[0] == "" || !slices.Contains(lineage, session) {
@@ -476,7 +476,7 @@ func Root(lineage []string, session string) string {
 	return lineage[0]
 }
 
-// Prompt cache key of at most 64 characters, a hash of a longer one; empty for none
+// Prompt cache key of at most 64 characters, a hash of a longer one. Empty for none
 func BoundedKey(key string) string {
 	key = strings.TrimSpace(key)
 	if len(key) <= 64 {

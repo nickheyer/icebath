@@ -35,7 +35,7 @@ func Register(registry *vault.Registry) {
 		Open: func(cfg *config.Config) vault.Manager { return manager{cfg: cfg} }}})
 }
 
-// The bw program the profile names, else the one on the search path of its environment as found a moment ago, empty when there is none
+// The bw program the profile names, otherwise the one on the search path of its environment as found a moment ago, empty when there is none
 func binary(cfg *config.Config) string {
 	if pinned := strings.TrimSpace(cfg.GetString(bitwardenconfig.VaultBinary)); pinned != "" {
 		return filepath.Clean(pinned)
@@ -43,7 +43,7 @@ func binary(cfg *config.Config) string {
 	return secrets.Which("bw", cfg.Getenv("PATH"))
 }
 
-// Whether the bw program is there: the one the profile names a file, else one on the search path
+// Whether the bw program is there: the one the profile names a file, otherwise one on the search path
 func installed(cfg *config.Config) bool {
 	path := binary(cfg)
 	return path != "" && fsx.IsFile(path)

@@ -57,7 +57,7 @@ const (
 )
 
 // Text of the file as UTF-8 with its line ends made \n, and false when it is missing, unreadable, or slower to read than the context file
-// wait; a slow file is told to the user so a stuck mount cannot stall the prompt
+// wait. A slow file is told to the user so a stuck mount cannot stall the prompt
 func read(ctx context.Context, env *prompt.Env, path string) (string, bool) {
 	if !fsx.Exists(path) {
 		return "", false
@@ -89,7 +89,8 @@ func read(ctx context.Context, env *prompt.Env, path string) (string, bool) {
 	return "", false
 }
 
-// Characters a context file keeps: the context file limit when it is set, else a share of the model's window within the floor and ceiling
+// Characters a context file keeps: the context file limit when it is set, otherwise a share of the model's window within the floor and
+// ceiling
 func limit(env *prompt.Env) int {
 	if set := env.Config.GetInt(agentconfig.ContextFileMaxChars); set > 0 {
 		return set
@@ -249,7 +250,7 @@ func frontmatterless(content string) string {
 }
 
 // AGENTS.override.md, AGENTS.md or agents.md of each directory from the repository's root down to the working directory, the first one
-// with text winning in each; the same text twice is kept once, and all of them together are cut to the limit again
+// with text winning in each. The same text twice is kept once, and all of them together are cut to the limit again
 func agentsMD(ctx context.Context, env *prompt.Env, cwd string) string {
 	chain := []string{cwd}
 	if root := gitRoot(cwd); root != "" && root != cwd {
@@ -294,7 +295,7 @@ func agentsMD(ctx context.Context, env *prompt.Env, cwd string) string {
 	return truncate(env, strings.Join(sections, "\n\n"), "AGENTS.md (directory chain)", filepath.Join(cwd, "AGENTS.md"))
 }
 
-// Reads the instructions of the working directory as Claude Code reads them: its CLAUDE.md or claude.md, else the one in its .claude
+// Reads the instructions of the working directory as Claude Code reads them: its CLAUDE.md or claude.md, otherwise the one in its .claude
 // folder, the first one with text
 func claudeMD(ctx context.Context, env *prompt.Env, cwd string) string {
 	for _, name := range InstructionFiles[claudeKind] {

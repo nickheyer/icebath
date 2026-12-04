@@ -45,7 +45,7 @@ func LogPath(cfg *config.Config) string {
 	return logPath(cfg.ProfileDir(cfg.Profile()))
 }
 
-// Every server the profile has with how it stands, by name; nothing connects for it
+// Every server the profile has with how it stands, by name. Nothing connects for it
 func (m *Manager) Status(cfg *config.Config) []Status {
 	p := m.pool(cfg)
 	return p.status(keptValues(p.cfg))
@@ -228,7 +228,7 @@ type Probe struct {
 	Initialized bool
 }
 
-// Connects a server once with the settings given, lists what it offers and disconnects, registering nothing; a sign in it needs goes to the
+// Connects a server once with the settings given, lists what it offers and disconnects, registering nothing. A sign in it needs goes to the
 // signer of the context
 func (m *Manager) Probe(ctx context.Context, cfg *config.Config, name string, raw map[string]any, connectTimeout time.Duration, values map[string]string) (Probe, error) {
 	if issues := m.Attacks(cfg, name, raw, values); len(issues) > 0 {
@@ -343,7 +343,7 @@ type Signin struct {
 	// Profile whose server it signs in to, the only one whose requests may answer it
 	Profile string
 	Login   *mcp.Login
-	// Closed once it ended; Err why it failed, nil when it succeeded
+	// Closed once it ended. Err why it failed, nil when it succeeded
 	Done  chan struct{}
 	Err   error
 	Tools int
@@ -362,7 +362,7 @@ func (s *Signin) Reason() string {
 	return s.spec.unrendered(mcp.Redact(s.Err.Error()))
 }
 
-// Signs in to a server again from scratch, in the browser or on another device, then reconnects it; the link waits on the sign in's Login
+// Signs in to a server again from scratch, in the browser or on another device, then reconnects it. The link waits on the sign in's Login
 func (m *Manager) Login(cfg *config.Config, name, flow string) (*Signin, error) {
 	p := m.pool(cfg)
 	s, ok := p.spec(name)
@@ -377,7 +377,7 @@ func (m *Manager) LoginWith(cfg *config.Config, name string, raw map[string]any,
 	return m.loginWith(cfg, name, raw, flow, nil)
 }
 
-// Signs in to a server of the settings given, which commit keeps once a token came; a sign in that ends without one undoes what it wrote
+// Signs in to a server of the settings given, which commit keeps once a token came. A sign in that ends without one undoes what it wrote
 func (m *Manager) loginWith(cfg *config.Config, name string, raw map[string]any, flow string, commit func() error) (*Signin, error) {
 	p := m.pool(cfg)
 	s := parseSpec(p.cfg, name, raw, p.workspaceDir())
@@ -436,7 +436,7 @@ func (m *Manager) signIn(ctx context.Context, p *pool, s *spec, raw map[string]a
 			return undo(err)
 		}
 	} else if err := store.Remove(true); err != nil {
-		return fmt.Errorf("Could not forget the earlier sign-in of the server: %w", err)
+		return fmt.Errorf("Could not remove the server's earlier sign-in: %w", err)
 	}
 	p.forgetProvider(s.Name)
 	probe, err := m.Probe(mcp.WithSigner(ctx, signin.Login), p.cfg, s.Name, raw, max(s.ConnectTimeout, s.OAuth.Timeout+15*time.Second), nil)
@@ -449,9 +449,9 @@ func (m *Manager) signIn(ctx context.Context, p *pool, s *spec, raw map[string]a
 	signin.Tools = len(probe.Tools)
 	if !store.HasTokens() {
 		signin.NoToken = true
-		return undo(errors.New("The server answered but gave no sign-in token, so the sign-in did not finish. Providers such as Google Drive and " +
-			"Atlassian need an OAuth client that you create there, its ID and secret given as Client and Secret under Advanced, then Sign-in, on " +
-			"the page of the server in /mcp."))
+		return undo(errors.New("The server answered without a sign-in token, so the sign-in did not finish. Providers such as Google Drive and " +
+			"Atlassian need an OAuth client that you create there. Enter its ID and secret as Client and Secret under Advanced, then Sign-in, on " +
+			"the server's page in /mcp."))
 	}
 	if commit != nil {
 		if err := commit(); err != nil {
@@ -484,7 +484,7 @@ type Offered struct {
 	ReadOnly                         bool
 }
 
-// Tools of the server of the profile it offers now, its filter applied; none for a server that is not connected
+// Tools of the server of the profile it offers now, its filter applied. None for a server that is not connected
 func (m *Manager) Offers(cfg *config.Config, name string) []Offered {
 	p := m.pool(cfg)
 	p.mu.Lock()

@@ -5,7 +5,7 @@ import "container/list"
 // Most documents a client keeps open, the least recently touched closed past it and opened again on their next touch
 const maxDocuments = 64
 
-// What a client synced of one document and the diagnostics it holds for it; versions double as freshness tags, -1 meaning none
+// What a client synced of one document and the diagnostics it holds for it. Versions double as freshness tags, -1 meaning none
 type document struct {
 	version int
 	text    string

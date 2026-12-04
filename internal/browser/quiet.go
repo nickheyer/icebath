@@ -144,7 +144,7 @@ func setAll(dst, src map[string]any) {
 	}
 }
 
-// Writes the quiet preferences into the profile files of a user data dir on this machine, through a temp file and a rename; owned for a
+// Writes the quiet preferences into the profile files of a user data dir on this machine, through a temp file and a rename. Owned for a
 // profile of the agent's own, which also has browser sign in off
 func Seed(userDataDir string, owned bool) error {
 	for rel, keys := range quietFiles(owned) {

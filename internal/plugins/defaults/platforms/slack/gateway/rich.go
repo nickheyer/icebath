@@ -69,7 +69,7 @@ func (a *app) Rich(ctx context.Context, place gateway.Chat, into, markdown strin
 	if set == nil {
 		return gateway.Sent{}, false, nil
 	}
-	text := strs.Fit(markup.Render(shown, markup.Slack), messageLimit, "…")
+	text := strs.Fit(markup.Render(shown, markup.Slack), messageLimit, "...")
 	if into != "" {
 		_, _, _, err := a.at(place).api.UpdateMessageContext(ctx, place.ID, into, slack.MsgOptionText(text, false), slack.MsgOptionBlocks(set...))
 		if err != nil {
@@ -107,7 +107,7 @@ func unshown(err error) (gateway.Sent, bool, error) {
 
 // Puts the reply whole in the place of what showed it being written: what it grew by is added to the message Slack streams it into,
 // whose stream then ends, or the message the app changed as it grew takes the reply's text. A reply that is more than what was streamed,
-// such as one with the model's thinking or a footer about it, takes the place of what was streamed in that message once its stream ended.
+// such as one with the model's thinking or a footer about it, replaces what was streamed in that message once its stream ended.
 // A reply laid out in blocks, or that calls people by name, takes that form in the message once it is whole. A reply the message can't
 // hold, or that is not what was shown and was streamed into several messages, goes the usual way in their place
 func (a *app) commit(ctx context.Context, place gateway.Chat, f *flow, markdown string, out gateway.Outgoing) (gateway.Sent, bool, error) {
@@ -119,17 +119,17 @@ func (a *app) commit(ctx context.Context, place gateway.Chat, f *flow, markdown 
 	switch {
 	case f.native && strings.HasPrefix(markdown, f.sent) && utf8.RuneCountInString(markdown[f.base:]) <= messageLimit:
 		if err := a.grow(ctx, w, place, f, markdown); err != nil {
-			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("The end of a reply could not be streamed into its message of Slack")
+			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A reply's ending could not be streamed into its Slack message")
 			a.gone(ctx, w, place, f)
 			return gateway.Sent{}, false, nil
 		}
 		if err := a.end(ctx, w, place, f); err != nil {
-			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A stream of Slack could not be ended")
+			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A Slack stream could not be ended")
 		}
 		held, streamed = markdown[f.base:], true
 	case f.native && len(f.before) == 0 && fits:
 		if err := a.end(ctx, w, place, f); err != nil {
-			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A stream of Slack could not be ended")
+			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A Slack stream could not be ended")
 		}
 	case !f.native && fits:
 	default:
@@ -143,7 +143,7 @@ func (a *app) commit(ctx context.Context, place gateway.Chat, f *flow, markdown 
 	if streamed && set == nil && shown == held {
 		return gateway.Sent{IDs: ids}, true, nil
 	}
-	text := strs.Fit(markup.Render(shown, markup.Slack), messageLimit, "…")
+	text := strs.Fit(markup.Render(shown, markup.Slack), messageLimit, "...")
 	_, _, _, err := w.api.UpdateMessageContext(ctx, place.ID, f.ts, slack.MsgOptionText(text, false), slack.MsgOptionBlocks(set...))
 	if err != nil && set != nil && rejected(err) {
 		_, _, _, err = w.api.UpdateMessageContext(ctx, place.ID, f.ts, slack.MsgOptionText(text, false), slack.MsgOptionBlocks())
@@ -151,7 +151,7 @@ func (a *app) commit(ctx context.Context, place gateway.Chat, f *flow, markdown 
 	if err != nil {
 		if streamed {
 			// The reply shows in the message as it was streamed, which holds it whole
-			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A streamed reply of Slack could not take its last form")
+			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A streamed Slack reply could not be finalized")
 			return gateway.Sent{IDs: ids}, true, nil
 		}
 		a.gone(ctx, w, place, f)
@@ -161,7 +161,7 @@ func (a *app) commit(ctx context.Context, place gateway.Chat, f *flow, markdown 
 }
 
 // The Markdown of a reply as the blocks the profile has replies laid out in, with buttons under it for a thumb up or down where the
-// profile asks for those; nil for a reply that goes in Slack's own marks, and for one too long for the blocks
+// profile asks for those. nil for a reply that goes in Slack's own marks, and for one too long for the blocks
 func (a *app) laidOut(markdown string) []slack.Block {
 	var blocks []slack.Block
 	switch a.link.Config.GetString(slackconfig.Layout) {
@@ -346,7 +346,7 @@ func layout(markdown string) []laid {
 	return blocks
 }
 
-// The text in parts of at most so many characters, cut at a line end where one is near, else right at the limit, a block of code cut
+// The text in parts of at most so many characters, cut at a line end where one is near, otherwise right at the limit, a block of code cut
 // in two closed in the part it starts in and opened again in the next
 func pieces(text string, limit int) []string {
 	runes := []rune(text)
@@ -391,7 +391,7 @@ func pieces(text string, limit int) []string {
 	return out
 }
 
-// A heading as a block of plain text, the marks of bold and code gone and as much of it as a heading holds; nil where nothing is left
+// A heading as a block of plain text, the marks of bold and code gone and as much of it as a heading holds. nil where nothing is left
 func headed(text string) laid {
 	clean := strings.TrimSpace(strings.Map(func(r rune) rune {
 		if strings.ContainsRune("*_~`", r) {
@@ -402,7 +402,7 @@ func headed(text string) laid {
 	if clean == "" {
 		return nil
 	}
-	return laid{"type": "header", "text": map[string]any{"type": "plain_text", "text": strs.Fit(clean, headingLimit, "…"), "emoji": true}}
+	return laid{"type": "header", "text": map[string]any{"type": "plain_text", "text": strs.Fit(clean, headingLimit, "..."), "emoji": true}}
 }
 
 // A block of rich text that holds one element of the kind, made of the elements given
@@ -509,7 +509,7 @@ func padded(rows []string) ([][]string, int) {
 	return parsed, columns
 }
 
-// A table of Markdown as a table of Slack, its columns aligned as the line under its head says, each cell rich text; nil for one past
+// A table of Markdown as a table of Slack, its columns aligned as the line under its head says, each cell rich text. nil for one past
 // the rows, the columns or the characters a table of Slack holds
 func tabulated(rows []string, rule string) laid {
 	parsed, columns := padded(rows)
@@ -627,7 +627,7 @@ func italic(text string) (start, end int, inner string, ok bool) {
 }
 
 // The elements of rich text a line of Markdown is shown in: code, links, people and channels as Slack names them, and bold, italic and
-// struck words, each in its style; the line as text where it holds none of them
+// struck words, each in its style. The line as text where it holds none of them
 func inlines(text string) []any {
 	var out []any
 	words := func(text string, style map[string]bool) {

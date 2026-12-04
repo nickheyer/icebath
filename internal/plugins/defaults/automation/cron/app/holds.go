@@ -25,7 +25,7 @@ func (j *jobs) banner() string {
 		if h.GetHeld() == 0 {
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("The limit of %s holds %s until %s.", h.GetProvider(), strs.Count(int(h.GetHeld()), "job"),
+		lines = append(lines, fmt.Sprintf("The %s limit is delaying %s until %s.", h.GetProvider(), strs.Count(int(h.GetHeld()), "job"),
 			clock(h.GetUntil())))
 	}
 	return strings.Join(lines, " ")
@@ -48,8 +48,8 @@ func clock(stamp *timestamppb.Timestamp) string {
 func apartWords(job *cronv1.Job) string {
 	switch {
 	case job.GetHeldBy() != "":
-		return "The limit of " + job.GetHeldBy() + " holds it until " + clock(job.GetHeldUntil()) +
-			". Its missed run goes as its catch-up says once the limit lifts."
+		return "The " + job.GetHeldBy() + " limit is delaying it until " + clock(job.GetHeldUntil()) +
+			". When the limit lifts, its missed run follows its catch-up setting."
 	case job.GetRetryAt() != nil:
 		return fmt.Sprintf("The model could not be reached, so it runs again %s, try %d of %d.", render.Relative(timeOf(job.GetRetryAt())),
 			job.GetRetryAttempt(), job.GetRetries())
@@ -62,8 +62,8 @@ func (j *jobs) lift(provider string) tea.Cmd {
 	if provider == "" {
 		return nil
 	}
-	j.list.Confirm(cards.Question{Text: "Lift the hold on " + provider + "? Its jobs run again at the next look, and fail again if its limit " +
-		"did not lift yet.", Verb: "Lift"}, func() tea.Cmd {
+	j.list.Confirm(cards.Question{Text: "Lift the delay on " + provider + "? Its jobs run again at the next check, and fail again if its limit " +
+		"has not lifted yet.", Verb: "Lift"}, func() tea.Cmd {
 		j.hub.Busy("Lifting...")
 		return tui.Call(j.hub, func() (*cronv1.LiftResponse, error) {
 			return j.service.Lift(j.kit.Env.Ctx, &cronv1.LiftRequest{Profile: j.profile, Provider: provider})

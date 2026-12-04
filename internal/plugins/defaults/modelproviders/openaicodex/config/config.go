@@ -23,7 +23,7 @@ const (
 	LoginFlow = "login_flow"
 	// Seconds a token refresh may take
 	RefreshTimeout = "refresh_timeout"
-	// Whether the person's own sessions ask Codex for its security research access
+	// Whether the user's own sessions ask Codex for its security research access
 	Daybreak = "daybreak"
 )
 

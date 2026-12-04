@@ -27,8 +27,8 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		Run: c.language}}
 }
 
-// /language alone shows the session's language and the ones there are; with a language the session speaks it from then on; auto has it
-// follow the profile and the person again
+// /language alone shows the session's language and the ones there are. With a language the session speaks it from then on. Auto has it
+// follow the profile and the user again
 func (c commands) language(ctx context.Context, call *slash.Call) (string, error) {
 	said, cfg := lang.Of(ctx), call.Config
 	value := strings.TrimSpace(call.Argument)
@@ -53,7 +53,7 @@ func (c commands) language(ctx context.Context, call *slash.Call) (string, error
 			return "", err
 		}
 		spoken := c.languages.For(c.config.In(session.GetProfile()))
-		return spoken.T("This session follows the language of the profile again: %s.", spoken.Endonym()), nil
+		return spoken.T("This session follows the profile's language again: %s.", spoken.Endonym()), nil
 	}
 	id, ok := c.languages.Resolve(cfg, value)
 	if !ok {

@@ -29,7 +29,7 @@ func (tending) Sources() []runner.Source {
 
 func (tending) Service() runner.Service {
 	return runner.Service{Name: "programs", Title: "Programs on PATH",
-		About: "Links the commands of the programs icebath installed onto PATH, and in the image installs those it carries"}
+		About: "Links installed program commands onto PATH, and installs the bundled programs in the image"}
 }
 
 // Looks at the links and, in the image, at the programs it carries as the service starts and every minute after

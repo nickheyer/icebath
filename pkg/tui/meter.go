@@ -19,7 +19,7 @@ const (
 	meterSpan = time.Second
 	// How often the readout looks whether what it would show changed, drawing again only then
 	meterRefresh = 250 * time.Millisecond
-	// Frames of the log waiting for the file; a log that can't keep up loses frames rather than slowing the app
+	// Frames of the log waiting for the file. A log that can't keep up loses frames rather than slowing the app
 	meterBacklog = 512
 	// Bytes the frame log grows to before it is turned over, the one before kept beside it
 	frameLogSize = 64 << 20
@@ -45,7 +45,7 @@ type meter struct {
 	shown  bool
 	frames []frameTime
 	total  uint64
-	// A message other than the readout's own reached the app since the last frame, so the next frame is one of the app's; a frame drawn
+	// A message other than the readout's own reached the app since the last frame, so the next frame is one of the app's. A frame drawn
 	// only for the readout is left out of it, so an idle app's readout comes to rest
 	stirred bool
 	// Text of the readout as it was last painted
@@ -198,7 +198,7 @@ func recent(frames []frameTime, now time.Time) []frameTime {
 }
 
 // Writes each frame handed to it to the log as one JSON line until the frames end, the log written as every log of icebath is and turned
-// over past its size; a log that can't be written takes the frames and writes none, never disturbing the app
+// over past its size. A log that can't be written takes the frames and writes none, never disturbing the app
 func writeFrames(path string, frames <-chan tty.FrameStat) {
 	out := logx.NewFile(path, frameLogSize, 1)
 	defer out.Close()

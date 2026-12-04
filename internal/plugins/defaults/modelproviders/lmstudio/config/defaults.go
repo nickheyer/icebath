@@ -33,8 +33,8 @@ func Register(cfg *config.Config) {
 				)},
 			{Key: KVCache, Title: "Context memory", About: "Store the context cache in GPU or system memory.",
 				Help: "Leave empty for the LM Studio default.", Default: "", Empty: true, Advanced: true, Options: config.Options(
-					config.Option{Value: GPU, Title: "Graphics card", About: "Faster when GPU memory is available"},
-					config.Option{Value: CPU, Title: "Main memory", About: "Slower, but frees GPU memory for the model"},
+					config.Option{Value: GPU, Title: "GPU", About: "Faster when GPU memory is available"},
+					config.Option{Value: CPU, Title: "CPU", About: "Slower, but frees GPU memory for the model"},
 				)},
 			{Key: BatchSize, Title: "Batch size", About: "Prompt tokens to process per batch.",
 				Help: "Leave empty for the LM Studio default.", Default: 0, Empty: true, Counts: "tokens", Least: config.Num(1), Advanced: true},

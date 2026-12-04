@@ -37,16 +37,16 @@ func Plan(found room.Room, shot room.Snapshot, limits Limits) (Decision, error) 
 	if err := follow(found, shot.Events); err != nil {
 		return Decision{}, err
 	}
-	// The message the discussion answers is the newest of the person on its thread, as the index holds the thread at it
+	// The message the discussion answers is the newest of the user on its thread, as the index holds the thread at it
 	var source room.Event
 	var asked room.Message
 	committed := map[string]bool{}
 	for _, event := range shot.Events {
 		if thread, ok := threadOf(event); ok && thread != shot.Thread {
-			return Decision{}, broken("The index handed over the thread %s with an event of the thread %s.", shot.Thread, thread)
+			return Decision{}, broken("The index returned the thread %s with an event from the thread %s.", shot.Thread, thread)
 		}
 		if event.Seq > shot.Through {
-			return Decision{}, broken("The index handed over the event %d, past the event %d it read through.", event.Seq, shot.Through)
+			return Decision{}, broken("The index returned the event %d, past its read position %d.", event.Seq, shot.Through)
 		}
 		switch said := event.Payload.(type) {
 		case room.Message:
@@ -59,11 +59,11 @@ func Plan(found room.Room, shot room.Snapshot, limits Limits) (Decision, error) 
 	}
 	switch {
 	case source.ID == "":
-		return Decision{}, broken("The index handed over the thread %s with no message of the person on it.", shot.Thread)
+		return Decision{}, broken("The index returned the thread %s without a user message.", shot.Thread)
 	case source.Seq <= shot.Stopped:
-		return Decision{}, broken("The index handed over the discussion %s, which a stop of the work of the room ended.", source.ID)
+		return Decision{}, broken("The index returned the discussion %s, which a room stop already ended.", source.ID)
 	}
-	// Messages of the thread are the person's and the replies whose turn settled with them; those of the discussion are the replies to
+	// Messages of the thread are the user's and the replies whose turn settled with them. Those of the discussion are the replies to
 	// its message, with how each reply of it ended and the Continues it was given
 	var thread, replies []room.Event
 	ended := map[place]bool{}
@@ -71,7 +71,7 @@ func Plan(found room.Room, shot room.Snapshot, limits Limits) (Decision, error) 
 	for _, event := range shot.Events {
 		if at, ok := coordinatesOf(event.Payload); ok && at.Discussion == source.ID {
 			if parsed, _ := parseTurn(at.Turn); parsed.source != source.Seq {
-				return Decision{}, broken("The log holds a reply to the discussion %s whose turn names another message.", source.ID)
+				return Decision{}, broken("The log has a reply to the discussion %s, but its turn points to another message.", source.ID)
 			}
 		}
 		switch said := event.Payload.(type) {
@@ -96,7 +96,7 @@ func Plan(found room.Room, shot room.Snapshot, limits Limits) (Decision, error) 
 		}
 	}
 	if continues > room.MaxContinues {
-		return Decision{}, broken("The log lets the discussion %s go on %d times, past the %d a discussion may.", source.ID, continues,
+		return Decision{}, broken("The log continues the discussion %s %d times, over the limit of %d.", source.ID, continues,
 			room.MaxContinues)
 	}
 	// Each Continue gives the discussion its rounds and its replies once more
@@ -210,7 +210,7 @@ func handed(thread []room.Event, after int64, member room.Member) ([]room.Event,
 	return window, files
 }
 
-// Files of a message of the thread that are for the member, each with the event it came with: every file of a message of the person, and
+// Files of a message of the thread that are for the member, each with the event it came with: every file of a message of the user, and
 // those of a reply of another member that names the member among those its files are for, or names none
 func sharedWith(event room.Event, member room.Member) []room.Bound {
 	var files []room.File

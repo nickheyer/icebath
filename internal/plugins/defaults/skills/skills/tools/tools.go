@@ -204,7 +204,7 @@ func (r *registrant) view(ctx context.Context, call *tools.Call) string {
 	return text
 }
 
-// The unchanged stub when the session was served this very view before, else records it
+// The unchanged stub when the session was served this very view before, otherwise records it
 func (r *registrant) dedup(session, name, file string, result skills.Result, text string) string {
 	needed, _ := result["setup_needed"].(bool)
 	if session == "" || needed || result.Text("readiness_status") == skills.SetupNeeded {

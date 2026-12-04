@@ -14,7 +14,7 @@ var fenced = regexp.MustCompile("(?s)```[^\\n]*\\n.*?```|`[^`\\n]+`")
 
 // Paths of this computer the words name outside their blocks and spans of code, each once in the order named, cleaned and a leading ~
 // written out: whole from the root, the home folder or a drive, the name ending in one of the endings in any case, such as png or tar.gz.
-// A path inside a word, an address or another path is none; none for no endings
+// A path inside a word, an address or another path is none. None for no endings
 func Mentioned(words string, endings ...string) []string {
 	var out []string
 	for _, mention := range Mentions(words, endings...) {

@@ -43,7 +43,7 @@ type printer struct {
 	open    bool
 }
 
-// The printer of a run to the output, reading the settings of the profile for how it prints; a setting that can't be read is its default
+// The printer of a run to the output, reading the settings of the profile for how it prints. A setting that can't be read is its default
 func printing(ctx context.Context, settings configv1connect.ConfigServiceClient, profile string, out, errs io.Writer) *printer {
 	p := &printer{out: out, errs: errs, width: unsizedWidth, markdown: render.NewMarkdown(),
 		markup: valueOf(ctx, settings, agentconfig.Markup, profile, agentconfig.MarkupStrip),
@@ -82,7 +82,7 @@ func valueOf(ctx context.Context, settings configv1connect.ConfigServiceClient, 
 	return strs.Filled(text, fallback)
 }
 
-// The markup the printer shows: as written wherever the output is no terminal, else as Reply markup says
+// The markup the printer shows: as written wherever the output is no terminal, otherwise as Reply markup says
 func (p *printer) shown() string {
 	if !p.terminal {
 		return agentconfig.MarkupRaw
@@ -130,7 +130,7 @@ func (p *printer) opening() {
 	fmt.Fprintln(p.out, p.paint("icebath", cli.Bold, cli.Cyan))
 }
 
-// Text the reply being written grew by: printed as it comes where the markup is as written, else block by block once later text can no
+// Text the reply being written grew by: printed as it comes where the markup is as written, otherwise block by block once later text can no
 // longer change a block
 func (p *printer) grew(text string) {
 	if text == "" {

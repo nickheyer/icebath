@@ -11,9 +11,9 @@ import (
 )
 
 // What becomes of a run of a job an icebath left cut off, by the job's misfire rule, as alpha has it: as icebath stops, the run ends as
-// stopped, as alpha marks a running job interrupted; found cut off by an icebath that ended, the job runs again from the start now when it
+// stopped, as alpha marks a running job interrupted. Found cut off by an icebath that ended, the job runs again from the start now when it
 // is still on and catches up a run it misses, unless its next run is due within its grace, through its own path, so its script, its
-// bookkeeping and its delivery are those of any run; else the cut run is told as such and the job runs at its next time
+// bookkeeping and its delivery are those of any run. Otherwise the cut run is told as such and the job runs at its next time
 func (s *Scheduler) TakeUp(_ context.Context, cfg *config.Config, cut runner.Cut) runner.Taking {
 	fail := func(why string) runner.Taking { return runner.Taking{Way: runner.TakeFail, Why: why} }
 	if cut.Stopping {
@@ -42,5 +42,5 @@ func (s *Scheduler) TakeUp(_ context.Context, cfg *config.Config, cut runner.Cut
 	case !s.start(cfg, job.ID, "", ""):
 		return fail("Its job is running already, so it was not run again.")
 	}
-	return fail("Its job was run again from the start, as it catches up a run it missed.")
+	return fail("Its job was run again from the start to catch up a missed run.")
 }

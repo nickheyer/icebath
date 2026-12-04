@@ -36,7 +36,7 @@ var localTones = map[packages.Tone]tui.Tone{
 	packages.ToneDim:   tui.ToneDim,
 }
 
-// Terminal a job page of the kit draws the statuses of a job in: live, as wide as the screen; read on the UI loop before the job starts
+// Terminal a job page of the kit draws the statuses of a job in: live, as wide as the screen. Read on the UI loop before the job starts
 func Terminal(kit *tui.Kit) *packagesv1.Terminal {
 	width, _ := kit.WM.Size()
 	return &packagesv1.Terminal{Live: true, Width: int32(width)}

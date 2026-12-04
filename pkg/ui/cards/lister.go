@@ -82,13 +82,13 @@ type cellEdit struct {
 	in  *field.Field
 }
 
-// How rows read anew differ from the rows held
+// How rows read again differ from the rows held
 type drift int
 
 const (
 	// The very rows held, the slice the spec returns again to say nothing it shows changed
 	rowsSame drift = iota
-	// Rows read anew with the same cells, what the spec says of them besides their cells maybe not
+	// Rows read again with the same cells, what the spec says of them besides their cells maybe not
 	rowsReread
 	// Rows whose cells changed
 	rowsChanged
@@ -132,7 +132,7 @@ func (s *rowSet) had(r []string) (rowKept, bool) {
 	return had, ok && had.cells == len(r)
 }
 
-// Takes rows read anew, measuring the cells of the rows that differ from those held at their place and were not held at another, and
+// Takes rows read again, measuring the cells of the rows that differ from those held at their place and were not held at another, and
 // reports how they differ
 func (s *rowSet) take(rows [][]string) drift {
 	if len(rows) == len(s.rows) && (len(rows) == 0 || &rows[0] == &s.rows[0]) {
@@ -609,7 +609,7 @@ func (l *lister) clickRuns(msg tea.MouseClickMsg) bool {
 }
 
 // Reads the rows again when they may have changed since they were last read, a second went by, as cells that tell how long ago something
-// was or how long it has run change with the clock alone, or the filter text changed under the list; a cell being edited keeps the rows
+// was or how long it has run change with the clock alone, or the filter text changed under the list. A cell being edited keeps the rows
 // as they are until the edit ends
 func (l *lister) fresh() {
 	if l.edit == nil && (!l.loaded || l.read != news.Load() || time.Since(l.readAt) >= time.Second || l.bar.Query() != l.sifted) {
@@ -629,7 +629,7 @@ func (l *lister) refresh() {
 	if drift != rowsSame {
 		l.said++
 	}
-	// Cells that changed draw the list again, and so does what the spec says of rows read anew while their detail shows; rows read anew
+	// Cells that changed draw the list again, and so does what the spec says of rows read again while their detail shows. Rows read again
 	// with the same cells and the same rows kept draw nothing again
 	changed := drift == rowsChanged || drift == rowsReread && l.detailShown()
 	if l.retell() {
@@ -1127,7 +1127,7 @@ func (l *lister) table() []render.Column {
 }
 
 // Lays the columns out at the width over every shown row, from the widths their cells were measured at when read, so the columns hold still
-// as the rows scroll; laid out again only once the width, the cells, the rows shown or the columns changed
+// as the rows scroll. Laid out again only once the width, the cells, the rows shown or the columns changed
 func (l *lister) arrange(cols []render.Column, w int) {
 	key := layKey{w: w, ver: l.data.ver, sift: l.siftRev, cols: l.colsRev, shifts: uint64(l.shift)}
 	if l.laidOK && l.laid == key {
@@ -1373,7 +1373,8 @@ func (l *lister) Status() string {
 	return strings.Join(parts, " "+l.env.Theme.Glyphs.Sep+" ")
 }
 
-// Cursor in the filter bar while it takes typing, else at the end of the cell being typed into, the start of the row input while it is empty
+// Cursor in the filter bar while it takes typing, otherwise at the end of the cell being typed into, the start of the row input while it is
+// empty
 func (l *lister) Cursor() *tea.Cursor {
 	if l.bar.Active() && l.barred && l.edit == nil && l.capture == nil && l.ask == nil {
 		return tea.NewCursor(l.bar.CursorX(), l.barY)
@@ -1397,7 +1398,8 @@ func (l *lister) Cursor() *tea.Cursor {
 	return tea.NewCursor(x, y)
 }
 
-// Buttons of the table now: the answers to a question, the way out of a key capture, else what can be done with the row under the cursor
+// Buttons of the table now: the answers to a question, the way out of a key capture, otherwise what can be done with the row under the
+// cursor
 func (l *lister) Hints() []wm.Hint {
 	switch {
 	case l.capture != nil:

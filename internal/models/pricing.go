@@ -19,7 +19,7 @@ import (
 )
 
 // Note of a cost a subscription covers
-const IncludedNote = "subscription-included; no provider invoice for usage"
+const IncludedNote = "subscription-included, no provider invoice for usage"
 
 // Where a price came from
 const (
@@ -32,7 +32,7 @@ const (
 type Cost struct {
 	// USD, nil when not known
 	USD *big.Rat
-	// USD of each part the price prices: input, output, cache_read, cache_write and request; nil when not known
+	// USD of each part the price prices: input, output, cache_read, cache_write and request. nil when not known
 	Parts map[string]*big.Rat
 	// estimated, included or unknown
 	Status  string
@@ -61,7 +61,7 @@ type pricing struct {
 	notes   []string
 }
 
-// Kind whose price list a route bills by: its own when it publishes one, else the one claiming its address
+// Kind whose price list a route bills by: its own when it publishes one, otherwise the one claiming its address
 func (m *Models) priceSpec(route provider.Route) provider.Spec {
 	spec := m.Spec(route)
 	if len(spec.Prices) > 0 || spec.ListPrices != "" {
@@ -115,7 +115,7 @@ func bare(model string) string {
 }
 
 // Price of the route's model: none for a subscription, an aggregator's own catalog, the published price list of the kind billing it, the
-// prices its endpoint lists, else the list prices models.dev keeps for a first party API
+// prices its endpoint lists, otherwise the list prices models.dev keeps for a first party API
 func (m *Models) pricing(ctx context.Context, cfg *config.Config, route provider.Route) (pricing, bool) {
 	spec := m.Spec(route)
 	if spec.Included {
@@ -197,14 +197,14 @@ func floatOf(v any) float64 {
 	return f
 }
 
-// Prices of every model of the route's provider for showing beside them, as its own catalog publishes them; empty when it publishes none
+// Prices of every model of the route's provider for showing beside them, as its own catalog publishes them. Empty when it publishes none
 func (m *Models) Prices(ctx context.Context, cfg *config.Config, route provider.Route, refresh bool) map[string]provider.Price {
 	prices, _ := m.Registry.prices(ctx, m.env(cfg, route, refresh))
 	return prices
 }
 
-// Price of one model for showing beside it: the provider's own catalog, else its kind's price list or the list prices models.dev keeps;
-// nothing is fetched
+// Price of one model for showing beside it: the provider's own catalog, otherwise its kind's price list or the list prices models.dev
+// keeps; nothing is fetched
 func (m *Models) ShownPrice(cfg *config.Config, route provider.Route, catalog map[string]provider.Price) (provider.Price, bool) {
 	if price, ok := catalog[route.Model]; ok {
 		return price, true
@@ -223,7 +223,7 @@ func (m *Models) ShownPrice(cfg *config.Config, route provider.Route, catalog ma
 	return provider.Price{}, false
 }
 
-// The price at a share of it, as a vendor prices a tier: every rate scaled, those above its threshold too; false for a share or a rate
+// The price at a share of it, as a vendor prices a tier: every rate scaled, those above its threshold too. false for a share or a rate
 // that reads as no number
 func scaledPrice(price provider.Price, share string) (provider.Price, bool) {
 	by, ok := new(big.Rat).SetString(strings.TrimSpace(share))
@@ -260,7 +260,7 @@ func unknownCost(source string, notes ...string) Cost {
 }
 
 // The price at the share of it the provider of the route bills at, as the settings of the provider say for a kind whose prices depend on
-// them; false for a share that reads as no number
+// them. false for a share that reads as no number
 func (m *Models) billed(cfg *config.Config, route provider.Route, billing provider.Spec, price provider.Price) (provider.Price, bool) {
 	if billing.Billed == nil {
 		return price, true
@@ -273,8 +273,8 @@ func (m *Models) billed(cfg *config.Config, route provider.Route, billing provid
 }
 
 // Price a request the tier served on the route bills at, given the standard one found: the tier's own table where the kind keeps one, the
-// standard price at the tier's share where the kind prices the tier as one, else the standard price, each at the share the provider bills
-// at; false where it is not known, with why when the kind prices the tier and not the model
+// standard price at the tier's share where the kind prices the tier as one, otherwise the standard price, each at the share the provider
+// bills at. false where it is not known, with why when the kind prices the tier and not the model
 func (m *Models) tierPricing(cfg *config.Config, route provider.Route, tier string, found pricing, ok bool) (pricing, bool, string) {
 	billing := m.priceSpec(route)
 	if tiers, has := billing.TierPrices[tier]; tier != "" && has {

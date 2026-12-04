@@ -32,15 +32,15 @@ func verify(profile string, hook *Hook, header http.Header, body []byte) (hooksi
 		hooksig.Secrets{Current: hook.Secret, Previous: hook.Previous, PreviousUntil: hook.PreviousUntil})
 	if err == nil && verdict.Replayable && verdict.Scheme == hooksig.GenericV1 {
 		if _, told := weakTold.LoadOrStore(profile+"\x00"+hook.Name, true); !told {
-			log.Warn().Str("webhook", hook.Name).Msg("The webhook took a signature of the body alone (" + hooksig.SignatureV1Header + "), " +
-				"which whoever saw the event can send again. Have its sender add " + hooksig.TimestampHeader + " and sign with " +
-				hooksig.SignatureV2Header + ": HMAC-SHA256 of the timestamp, a full stop and the body.")
+			log.Warn().Str("webhook", hook.Name).Msg("The webhook accepted a body-only signature (" + hooksig.SignatureV1Header + "), " +
+				"which allows replays by anyone who saw the event. Have its sender add " + hooksig.TimestampHeader + " and sign with " +
+				hooksig.SignatureV2Header + ": HMAC-SHA256 over the timestamp, a full stop and the body.")
 		}
 	}
 	return verdict, err
 }
 
-// Id the sender gives the event, so a resent one is known, else a new one
+// Id the sender gives the event, so a resent one is known, otherwise a new one
 func deliveryID(header http.Header) string {
 	for _, name := range []string{"X-GitHub-Delivery", icebathDelivery, "svix-id", "webhook-id", "X-Request-ID"} {
 		if id := header.Get(name); id != "" {
@@ -50,7 +50,7 @@ func deliveryID(header http.Header) string {
 	return strs.Random(16)
 }
 
-// The body as JSON, else as a form; false when it is neither
+// The body as JSON, otherwise as a form. false when it is neither
 func parseBody(body []byte) (any, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
@@ -71,8 +71,8 @@ func parseBody(body []byte) (any, bool) {
 	return form, true
 }
 
-// Type of the event: the header GitHub, GitLab or icebath names it in, else the payload's event_type, type or hook_event_name, else
-// unknown
+// Type of the event: the header GitHub, GitLab or icebath names it in, otherwise the payload's event_type, type or hook_event_name,
+// otherwise unknown
 func eventType(header http.Header, payload any) string {
 	for _, name := range []string{"X-GitHub-Event", "X-GitLab-Event", icebathEvent} {
 		if value := header.Get(name); value != "" {

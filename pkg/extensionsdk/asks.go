@@ -11,13 +11,13 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// A question to the person of a session, one of a set AskUser asks at once
+// A question to the user of a session, one of a set AskUser asks at once
 type Question struct {
-	// Key of its answer, stable within the set; its place in the set, from 1, when empty
+	// Key of its answer, stable within the set. Its place in the set, from 1, when empty
 	ID string
 	// Short heading of the question, and the question itself
 	Header, Text string
-	// Choices to pick from as shown, the recommended one first; none for an open question, which takes typed text
+	// Choices to pick from as shown, the recommended one first. None for an open question, which takes typed text
 	Choices []string
 	// Any number of the choices may be picked
 	Many bool
@@ -25,9 +25,9 @@ type Question struct {
 	Secret bool
 }
 
-// How the person answered a set of questions
+// How the user answered a set of questions
 type Answers struct {
-	// The picked choices or the typed text by question id, none for a question skipped; no entry for a question never answered
+	// The picked choices or the typed text by question id, none for a question skipped. No entry for a question never answered
 	Values map[string][]string
 	// Submitted, Cancelled or TimedOut, the answers locked before kept either way
 	Outcome string
@@ -35,9 +35,9 @@ type Answers struct {
 
 // How a set of questions ended
 const (
-	// The person answered or skipped every question
+	// The user answered or skipped every question
 	Submitted = "submitted"
-	// The person dismissed the questions
+	// The user dismissed the questions
 	Cancelled = "cancelled"
 	// No answer came in time
 	TimedOut = "timed_out"
@@ -77,7 +77,7 @@ type MCPResult struct {
 
 // A tool of an MCP server the extension may call
 type MCPTool struct {
-	// Server and the tool's own name, which CallMCP names it by, and what a person calls it and what it does
+	// Server and the tool's own name, which CallMCP names it by, and what a user calls it and what it does
 	Server, Name, Title, About string
 	// The server marks it read-only, so it changes nothing
 	ReadOnly bool

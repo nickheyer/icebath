@@ -22,15 +22,15 @@ type answers struct {
 }
 
 // Where the sessions of a profile work, which extensions read and move: the folder of a session with its repository, worktree and
-// project, and the move of a session to another folder under the rules of a person's /cd from a chat app
+// project, and the move of a session to another folder under the rules of a user's /cd from a chat app
 func Register(registry *extensions.Registry, host *projects.Projects, stores *sessions.Registry) {
 	a := answers{projects: host, sessions: stores}
 	registry.Register(extensions.Parts{Serve: []extensions.Answer{
 		{Request: &protocolv1.SessionFolder{}, Name: "session_folder", Grant: "folders", Noun: "the folders your sessions work in",
 			Trust: "Reads the folder each of your sessions works in, with its project and git branch, and hears when a session moves.",
 			Limit: 30 * time.Second, Often: 600, Serve: a.folder},
-		{Request: &protocolv1.SessionCd{}, Name: "session_cd", Grant: "cd", Noun: "moves of your sessions to other folders",
-			Trust: "Moves your sessions to work in other folders inside the one each works in or of a project, as /cd does from a chat app.",
+		{Request: &protocolv1.SessionCd{}, Name: "session_cd", Grant: "cd", Noun: "session moves to other folders",
+			Trust: "Moves your sessions to other folders inside their current folder or inside a project, like /cd from a chat app.",
 			Limit: 30 * time.Second, Often: 30, Together: 2, Serve: a.cd},
 	}})
 }

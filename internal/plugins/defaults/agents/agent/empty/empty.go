@@ -39,7 +39,7 @@ type Streak struct {
 	retries  int
 }
 
-// Records one reply with nothing in it at its cost, nil where it is not known; a streak not asked again yet starts anew
+// Records one reply with nothing in it at its cost, nil where it is not known. A streak not asked again yet starts again
 func (s *Streak) Record(attempt Attempt, cost *big.Rat) {
 	if s.retries == 0 {
 		s.attempts, s.cost = nil, nil
@@ -78,7 +78,7 @@ func (s *Streak) Cost() *big.Rat {
 }
 
 // Whether the same request keeps giving the same nothing, so no retry will help: two replies or more, all of one model, provider and finish
-// reason, each saying it generated no tokens, or none saying what it took and nothing of any seen as it came; never while the guard is off
+// reason, each saying it generated no tokens, or none saying what it took and nothing of any seen as it came. Never while the guard is off
 func (s *Streak) Deterministic(on bool) bool {
 	if !on || len(s.attempts) < 2 {
 		return false

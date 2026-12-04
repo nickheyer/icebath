@@ -78,7 +78,7 @@ func (s *screen) sources() tea.Cmd {
 	return s.hub.Push(list)
 }
 
-// Asks the repository of a new source and the folder of its skills, then adds it, in hand on the list; a repository there already takes
+// Asks the repository of a new source and the folder of its skills, then adds it, in hand on the list. A repository there already takes
 // the folder
 func (s *screen) addSource(list *cards.List) tea.Cmd {
 	f := s.kit.Flow(s.hub, "Add a source")
@@ -104,7 +104,7 @@ func (s *screen) removeSource(l *cards.List, repo string) tea.Cmd {
 	return nil
 }
 
-// Adds a source with the folder of its skills, gives one there already the folder, or removes it, the note saying what happened; once it
+// Adds a source with the folder of its skills, gives one there already the folder, or removes it, the note saying what happened. Once it
 // was added and the sources are read again, after puts it in hand
 func (s *screen) tap(repo, folder string, remove bool, after func()) tea.Cmd {
 	s.hub.Busy("Saving...")

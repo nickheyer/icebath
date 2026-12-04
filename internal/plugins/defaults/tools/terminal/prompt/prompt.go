@@ -73,11 +73,11 @@ func (r registrant) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Sec
 	return []prompt.Section{{Tier: prompt.Turn, Text: heading + "\n\n" + text + "\n\n" + end}}, nil
 }
 
-// What the agent is told of a remote backend: what its probe found, else what the backend says it is
+// What the agent is told of a remote backend: what its probe found, otherwise what the backend says it is
 func (r registrant) remote(ctx context.Context, env *prompt.Env, backend terminal.Backend) string {
 	lead := "Terminal backend: " + backend.Name + ". Your `terminal`, `read_file`, `write_file`, `patch`, and `search_files` tools all operate inside "
 	if probed := r.host.Probe(ctx, env.Config, backend); probed != "" {
-		return lead + "this " + backend.Name + " environment, NOT on the machine where Icebath itself is running. The host OS, home, and cwd of the " +
+		return lead + "this " + backend.Name + " environment, NOT on the machine where Icebath itself is running. The host OS, home, and cwd for the " +
 			"Icebath process are irrelevant. Only the following backend state matters:\n" + probed + "\n  The sandbox's current user, $HOME, and " +
 			"working directory are not listed here. If you need them, probe directly with a terminal call like `whoami && pwd`."
 	}
@@ -113,8 +113,8 @@ func (r registrant) local(env *prompt.Env) []string {
 	return []string{strings.Join(lines, "\n"), windowsShellHint}
 }
 
-// Working folder setting when it names a folder that exists, else the session's folder, else the folder its commands last ended in; empty
-// when none is known, never the folder the server process started in, which no window of a shared server works in
+// Working folder setting when it names a folder that exists, otherwise the session's folder, otherwise the folder its commands last ended
+// in; empty when none is known, never the folder the server process started in, which no window of a shared server works in
 func (r registrant) cwd(env *prompt.Env) string {
 	configured := strings.TrimSpace(env.Config.GetString(hostconfig.Cwd))
 	if configured != "" {

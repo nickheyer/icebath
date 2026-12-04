@@ -18,7 +18,7 @@ func (a *Agent) Pinnable(settings *config.Config, name string) string {
 	if _, ok := a.provider(settings, name); ok {
 		return ""
 	}
-	return fmt.Sprintf("The model was not set, because the profile has no provider named %s. /providers adds it, and the Agent page of the profile picks the model.", name)
+	return fmt.Sprintf("The model was not set because the profile has no provider named %s. Add it in /providers, then pick the model on the profile's Agent page.", name)
 }
 
 // A reply being written in a session of the profile this process runs holds the profile's folder in place until it ends: why, naming the
@@ -40,7 +40,7 @@ func (a *Agent) Holds(profile string) string {
 		strs.And(writing), profile)
 }
 
-// The agent keeps nothing of a deleted profile that its sessions, which the session store deletes, do not take with them; its runs of
+// The agent keeps nothing of a deleted profile that its sessions, which the session store deletes, do not take with them. Its runs of
 // the profile were let go of by Stop
 func (a *Agent) DeleteProfile(profile string) error {
 	return a.StopProfile(profile)
@@ -61,7 +61,7 @@ func (a *Agent) StopProfile(profile string) error {
 		}
 		select {
 		case <-waiting.Done():
-			return fmt.Errorf("A session of the profile %s was still being opened.", profile)
+			return fmt.Errorf("A session in the profile %s was still being opened.", profile)
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
@@ -75,7 +75,7 @@ func (a *Agent) StopProfile(profile string) error {
 	// The turns stopped have ended before this process says it stopped its work, so none writes once the folder moves
 	for _, id := range stopped {
 		if err := a.life.gates.idle(waiting, id); err != nil {
-			return fmt.Errorf("A reply in a session of the profile %s did not stop in time.", profile)
+			return fmt.Errorf("A reply in the profile %s did not stop in time.", profile)
 		}
 	}
 	// Each session is given up in the store too, so the process that moves or removes the profile finds none of them owned here
@@ -91,7 +91,7 @@ func (a *Agent) StopProfile(profile string) error {
 			}
 			select {
 			case <-waiting.Done():
-				return fmt.Errorf("A session of the profile %s was not given up in time.", profile)
+				return fmt.Errorf("A session in the profile %s was not released in time.", profile)
 			case <-time.After(25 * time.Millisecond):
 			}
 		}
@@ -99,7 +99,7 @@ func (a *Agent) StopProfile(profile string) error {
 	return nil
 }
 
-// Runs of a renamed profile's sessions go on under its new name, as the store moved the sessions there; moving what moved already is no
+// Runs of a renamed profile's sessions go on under its new name, as the store moved the sessions there. Moving what moved already is no
 // failure
 func (a *Agent) Move(old, renamed string) ([]string, error) {
 	a.mu.Lock()

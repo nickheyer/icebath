@@ -1,5 +1,5 @@
 // /pairing: who may write to the chat apps of the profile, from any client that runs the server's commands. At this computer anyone may use
-// it, on any profile; from a chat app only an approver writing in a chat of their own with the bot, on the profile of that chat
+// it, on any profile. From a chat app only an approver writing in a chat of their own with the bot, on the profile of that chat
 package slash
 
 import (
@@ -60,8 +60,8 @@ func (c commands) allowed(ctx context.Context, call *slash.Call, named string) (
 	if peer.GetChatType() == access.Direct && c.access.Approver(cfg, source, peer.GetUserId()) && (named == "" || named == cfg.Profile()) {
 		return cfg, nil
 	}
-	return nil, errors.New("Only an approver may change who is let in from a chat app, in a chat of their own with the bot. Open icebath " +
-		"on your computer and type /pairing, or list yourself under Approvers in the settings of the chat apps.")
+	return nil, errors.New("Only an approver can change access from a chat app, and only in a direct chat with the bot. Open icebath " +
+		"on your computer and type /pairing, or add yourself to Approvers in the chat app settings.")
 }
 
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
@@ -93,7 +93,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return c.list(cfg)
 	case "approve":
 		if len(rest) == 0 {
-			return "", errors.New("Give the pairing code the person was sent, such as /pairing approve ABCD2345.")
+			return "", errors.New("Give the pairing code they received, such as /pairing approve ABCD2345.")
 		}
 		person, err := c.access.Redeem(ctx, cfg, strings.Join(rest, ""))
 		if err != nil {
@@ -167,7 +167,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	return "", errors.New("/pairing does not know " + verb + ".\nUsage: " + usage)
 }
 
-// A person as a line names them: what they are called with their id, or the id alone
+// A user as a line names them: what they are called with their id, or the id alone
 func called(person access.Person) string {
 	if person.Name == "" || strings.EqualFold(person.Name, person.User) {
 		return person.User

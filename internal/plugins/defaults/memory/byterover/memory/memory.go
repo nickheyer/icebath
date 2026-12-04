@@ -77,8 +77,8 @@ type lookup struct {
 	there bool
 }
 
-// Whether brv is there for the profile: the search made within the last moments, else a new one, kept with the time it was made. Searches
-// older than that are dropped as each new one is kept
+// Whether brv is there for the profile: the search made within the last moments, otherwise a new one, kept with the time it was made.
+// Searches older than that are dropped as each new one is kept
 func (l *lookups) there(cfg *config.Config, search func() bool) bool {
 	profile := cfg.Profile()
 	l.mu.Lock()
@@ -149,8 +149,8 @@ func (k kinds) Kinds() []memory.Kind {
 	}}
 }
 
-// Path of the brv program: on the search path, else in the package store, else installed now when asked and the profile allows installs on
-// demand; empty when there is none
+// Path of the brv program: on the search path, otherwise in the package store, otherwise installed now when asked and the profile allows
+// installs on demand. Empty when there is none
 func (k kinds) program(ctx context.Context, cfg *config.Config, install bool) string {
 	return k.packages.Host().Program(ctx, cfg, byteroverpackages.Brv, "brv", install)
 }
@@ -232,7 +232,7 @@ func (s *service) Ended(context.Context, string, []memory.Exchange) error { retu
 // What the compaction folded away was curated before it, as it was handed to Checkpoint
 func (s *service) Compacted(context.Context, string, []memory.Exchange) error { return nil }
 
-// Curates the last ten messages of the person and the agent a compaction is about to fold away, alpha's pre-compression flush; it hands
+// Curates the last ten messages of the user and the agent a compaction is about to fold away, alpha's pre-compression flush. It hands
 // the summary nothing, and keeps no durable checkpoint
 func (s *service) Checkpoint(_ context.Context, _ string, folding []memory.Exchange, _ bool) (string, error) {
 	var parts []string

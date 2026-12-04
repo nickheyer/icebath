@@ -22,7 +22,7 @@ func (checks) Checks(*config.Config) []security.Check {
 }
 
 // Whether security guidance is off, so nothing hands the agent guidance on eval of input, shell commands built from strings, unsafe loads
-// and the like it writes; or on with patterns left out
+// and the like it writes. Or on with patterns left out
 func off(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !guidance.On(cfg) {
 		finding := security.Finding{Key: "off", Severity: security.Low, Title: "Nothing warns of dangerous code the agent writes",

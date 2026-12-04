@@ -29,7 +29,7 @@ func (g *Gateway) met(ctx context.Context, link *Link, chat Chat, person Person)
 	}
 }
 
-// Puts the person first among the people of the chat, by what they are called now; true when that changed what is kept
+// Puts the user first among the people of the chat, by what they are called now. true when that changed what is kept
 func (p *place) meet(person Person) bool {
 	person = Person{ID: person.ID, Name: person.Name, Aliases: slices.Clone(person.Aliases), Bot: person.Bot}
 	at := slices.IndexFunc(p.People, func(known Person) bool { return known.ID == person.ID })
@@ -81,7 +81,7 @@ func (g *Gateway) people(ctx context.Context, link *Link, chat Chat) []Person {
 	return out
 }
 
-// What a person is called by after an at sign: their name, each of their handles and their id
+// What a user is called by after an at sign: their name, each of their handles and their id
 func callable(person Person) []string {
 	var out []string
 	for _, name := range append([]string{person.Name, person.ID}, person.Aliases...) {

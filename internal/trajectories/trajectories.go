@@ -1,5 +1,5 @@
 // Package trajectories keeps what sessions did as the trajectories training and evaluation tools read: the trajectory of a session saved
-// each time one of its replies ends while the settings say so, the files of trajectories every feature keeps, their upload to the person's
+// each time one of its replies ends while the settings say so, the files of trajectories every feature keeps, their upload to the user's
 // Hugging Face dataset, and their compression to a token budget, a helper model summarizing the middle of each that runs over it
 package trajectories
 
@@ -31,11 +31,11 @@ const (
 type File struct {
 	// Whole path of the file
 	Path string
-	// What a person calls it, such as "Batch nightly"
+	// What a user calls it, such as "Batch nightly"
 	Title string
 	// One of the kinds
 	Kind string
-	// Path an upload puts it at in the person's dataset of trajectories, such as batches/nightly/trajectories.jsonl
+	// Path an upload puts it at in the user's dataset of trajectories, such as batches/nightly/trajectories.jsonl
 	Name string
 }
 
@@ -121,7 +121,7 @@ func New(cfg *config.Config, ax *auxiliary.Auxiliary, providers *provider.Regist
 	return t
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (t *Trajectories) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = t

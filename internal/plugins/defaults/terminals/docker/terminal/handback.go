@@ -206,7 +206,7 @@ func walkArgv(binds []bind, mountPoints []string, tail []string) []string {
 	return append(argv, tail...)
 }
 
-// Runs docker with the target and argv until the deadline, the input on stdin; a throwaway container named by the target is removed
+// Runs docker with the target and argv until the deadline, the input on stdin. A throwaway container named by the target is removed
 // when it runs out its time
 func dockerIn(ctx context.Context, docker engine, target, argv []string, deadline time.Time, input []byte) (*terminal.Captured, error) {
 	ctx, cancel := context.WithTimeout(ctx, max(time.Until(deadline), time.Second))

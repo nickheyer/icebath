@@ -49,7 +49,7 @@ const (
 		"persist_on_release=True). /stop, /new, or process exit halts " +
 		"running subagents (whole tree), and each returns an 'interrupted' completion with partial output.\n\n" +
 		"RULES:\n" +
-		"- Children know nothing of this conversation: pass everything needed via 'context', including any required output language, tone, or style " +
+		"- Children do not see this conversation: pass everything needed via 'context', including any required output language, tone, or style " +
 		"(e.g. \"respond in Chinese\").\n" +
 		"- Child summaries are SELF-REPORTS, not verified facts: a child claiming \"uploaded successfully\" or \"file written\" may be wrong. For " +
 		"external side effects (uploads, remote writes, publishing), require a verifiable handle (URL, ID, absolute path) and verify it yourself before " +
@@ -97,12 +97,12 @@ func joins(env *tools.Env) bool {
 	return env.Config != nil && inlineChats(env.Config, env.Platform)
 }
 
-// Surfaces with no chat thread of a person's own
+// Surfaces with no chat thread of a user's own
 var nonMessaging = map[string]bool{"": true, "acp": true, "api_server": true, "cli": true, "codex": true, "gateway": true, "kanban": true, "local": true,
 	"msgraph_webhook": true, "tool": true, "tui": true, "webhook": true, "oneshot": true, "subagent": true, "desktop": true}
 
-// Whether a chat app session waits for the subagents of its own agent inside the turn: as the settings say, else when the chat shows no
-// messages of the agent while it works, which no chat app here does
+// Whether a chat app session waits for the subagents of its own agent inside the turn: as the settings say, otherwise when the chat shows
+// no messages of the agent while it works, which no chat app here does
 func inlineChats(settings *config.Config, platform string) bool {
 	if nonMessaging[strings.ToLower(strings.TrimSpace(platform))] {
 		return false
@@ -135,7 +135,7 @@ func (d delegates) schema(env *tools.Env) map[string]any {
 			"design mock, a chart). Vision-capable children receive the pixels on their first turn, and non-vision children get path hints for "+
 			"vision_analyze. Text files do NOT belong here, so put paths in 'context' instead.", map[string]any{"items": map[string]any{"type": "string"}}),
 		"toolsets": param("array", "Optional toolsets this child may use, a subset of the ones your own tools belong to (e.g. a read-only research "+
-			"child without the terminal). Every toolset of yours a child may use when omitted. It can never get a tool you do not have.",
+			"child without the terminal). When omitted, the child may use all your toolsets. It can never get a tool you do not have.",
 			map[string]any{"items": map[string]any{"type": "string"}}),
 	}
 	if independent {
@@ -233,7 +233,7 @@ func (d delegates) delegate(ctx context.Context, call *tools.Call) string {
 
 // How a call of delegate_task is carried out beyond what it asks: the route its tasks go on in place of the backend's when one is given,
 // the effort and the speed its subagents run at over those of their route when given, such as those of the review task, in the background
-// when forced even where the session's chat would join them; and for another than the agent, such as an extension, who started it and
+// when forced even where the session's chat would join them. And for another than the agent, such as an extension, who started it and
 // whether its result goes to them alone rather than into the session too
 type delegating struct {
 	route         *delegation.Route
@@ -263,7 +263,7 @@ func (a *Agent) delegateWith(ctx context.Context, parent *run, call *tools.Call,
 	return tools.JSON(a.execute(ctx, b, true))
 }
 
-// The batch of a spawn of delegate_task with the subagent of each of its tasks made, those the delegation refuses left out; nil and the
+// The batch of a spawn of delegate_task with the subagent of each of its tasks made, those the delegation refuses left out. nil and the
 // result of the call when the call is refused: spawning paused, the depth limit reached, tasks that do not read, toolsets no tool belongs
 // to, no task placed, the budget of a one-shot run spent, or a subagent that could not be made
 func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how delegating) (*batch, string) {
@@ -283,7 +283,7 @@ func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how
 	}
 	topRole := normalizeRole(args["role"])
 	if requested, ok := args["max_iterations"]; ok && requested != nil {
-		log.Debug().Msgf("delegate_task: ignoring caller-supplied max_iterations=%v; using delegation.max_iterations=%d from config",
+		log.Debug().Msgf("delegate_task: ignoring caller-supplied max_iterations=%v, using delegation.max_iterations=%d from config",
 			requested, cfg.GetInt(delegationconfig.MaxIterations))
 	}
 	tasks, refusal := parseTasks(args, topRole, a.maxChildren(cfg))
@@ -352,7 +352,7 @@ func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how
 				built.cleanup()
 				if serr == nil {
 					if _, err := store.Delete(context.WithoutCancel(ctx), built.session()); err != nil {
-						log.Warn().Str("session", built.session()).Err(err).Msg("Could not remove the session of a subagent that never ran")
+						log.Warn().Str("session", built.session()).Err(err).Msg("Could not remove the session for a subagent that never ran")
 					}
 				}
 			}
@@ -418,7 +418,7 @@ func (a *Agent) refundOneshot(parent *run, cfg *config.Config, env *tools.Env, c
 	top.mu.Unlock()
 }
 
-// Runs the subagents of a call to their ends, several at once up to the limit, and gives what they came to; a parent's stop, when it is
+// Runs the subagents of a call to their ends, several at once up to the limit, and gives what they came to. A parent's stop, when it is
 // honoured, takes the results of those still running as interrupted
 func (a *Agent) execute(ctx context.Context, b *batch, honour bool) *combined {
 	var running []*child
@@ -472,7 +472,7 @@ type combined struct {
 	Note            string   `json:"note,omitempty"`
 }
 
-// Runs several subagents at once, at most the settings' limit at a time; a parent's stop, when honoured, takes those not finished as
+// Runs several subagents at once, at most the settings' limit at a time. A parent's stop, when honoured, takes those not finished as
 // interrupted. Each one's end is recorded on the background unit it belongs to, a failure told to the parent early while its siblings run
 func (a *Agent) parallel(ctx context.Context, b *batch, running []*child, honour bool) []*entry {
 	slots := make(chan struct{}, maxChildren(b.cfg))
@@ -636,7 +636,7 @@ func (a *Agent) room(r *run) (int, int) {
 	return window, used
 }
 
-// Runs a control action on the children of the session's spawn tree, what it did told the person as the call's Display
+// Runs a control action on the children of the session's spawn tree, what it did told the user as the call's Display
 func (a *Agent) control(ctx context.Context, call *tools.Call, action string) string {
 	session, args := call.SessionID, call.Args
 	if action == "list" {
@@ -696,7 +696,7 @@ func (a *Agent) control(ctx context.Context, call *tools.Call, action string) st
 	}
 	call.Display = "Told the subagent on “" + goal + "”: " + strs.Line(message)
 	return tools.JSON(map[string]any{"action": action, "subagent_id": id, "status": "queued", "note": "Steering text queued. The subagent reads it " +
-		"at its next step, right after its current model call or tool batch, and a long tool call it runs is asked to hand its work to the " +
+		"at its next step, right after its current model call or tool batch, and a long-running tool call is asked to move to the " +
 		"background first. If the child finishes before that, the text is reported back as missed_steer in its completion entry."})
 }
 

@@ -22,7 +22,7 @@ const (
 const noticeTTL = 12 * time.Second
 
 // Tells the window what befalls the updates of icebath as it happens, for as long as the app runs: of its server's install a newer version
-// found once, an update started, done, failed or settled at the new program's first start; with mine, what an update of another process
+// found once, an update started, done, failed or settled at the new program's first start. With mine, what an update of another process
 // asks of this window's own, such as that it closes once its work is done
 func follow(kit *tui.Kit, service updatev1connect.UpdateServiceClient, mine bool) {
 	ctx := kit.Env.Ctx

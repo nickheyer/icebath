@@ -77,8 +77,8 @@ func (p *providers) add() tea.Cmd {
 	})
 }
 
-// Adds a provider of the kind as a job that starts after its kind, as a list that names one kind asks; every kind is listed when the kind is
-// none icebath knows
+// Adds a provider of the kind as a job that starts after its kind, as a list that names one kind asks. Every kind is listed when the kind
+// is none icebath knows
 func (p *providers) addOf(kind string) tea.Cmd {
 	p.hub.Busy("Loading provider types...")
 	return tui.Call(p.hub, func() (*providerv1.SpecsResponse, error) {
@@ -183,13 +183,13 @@ func (p *providers) kindFacts(spec *providerv1.Spec) []string {
 	return lines
 }
 
-// Next step once a kind is picked: its address when it needs one, else how to connect it
+// Next step once a kind is picked: its address when it needs one, otherwise how to connect it
 func (p *providers) kindPicked(j *job, a *adding) tea.Cmd {
 	if !a.spec.GetNeedsAddress() {
 		return p.connectStep(j, a)
 	}
 	fields := []cards.Field{{ID: "address", Label: "Address", Value: a.address, Check: checkAddress}}
-	return j.Ask("The address of the server that runs the models.", fields, "", func(values map[string]string) tea.Cmd {
+	return j.Ask("Model server address", fields, "", func(values map[string]string) tea.Cmd {
 		a.address = strings.TrimRight(strings.TrimSpace(values["address"]), "/")
 		return p.connectStep(j, a)
 	})
@@ -226,7 +226,7 @@ func (p *providers) connectStep(j *job, a *adding) tea.Cmd {
 	return p.wayStep(j, "How do you want to connect "+a.spec.GetDisplayName()+"?", ways, target)
 }
 
-// Writes the provider being added once, with its address, and keeps the credential in its first account; the provider goes again when
+// Writes the provider being added once, with its address, and keeps the credential in its first account. The provider goes again when
 // the account can't be kept, so nothing half made stays
 func (p *providers) keepNew(ctx context.Context, a *adding, fields map[string]any, identity string) (*providerv1.Account, error) {
 	if a.made == nil {
@@ -268,7 +268,7 @@ func (p *providers) finishAdd(j *job, a *adding, account *providerv1.Account) te
 func (p *providers) addAccount(entry *providerv1.Provider) tea.Cmd {
 	ways := p.ways(entry)
 	if len(ways) == 0 {
-		return p.hub.Say(entry.GetDisplayName()+" takes no account of its own.", cards.NoteInfo)
+		return p.hub.Say(entry.GetDisplayName()+" does not use accounts.", cards.NoteInfo)
 	}
 	j := newJob(p.kit, p.hub, "Add an account")
 	target := Target{Profile: p.profile, Provider: entry, Hub: p.hub, Next: j.Show, Getenv: p.env}
@@ -279,8 +279,8 @@ func (p *providers) addAccount(entry *providerv1.Provider) tea.Cmd {
 	return p.wayStep(j, "How do you want to connect the account?", ways, target)
 }
 
-// Step that picks the way to connect, skipped when there is one; then the name of the account when another account of the provider
-// connects that way already; then the way's own step
+// Step that picks the way to connect, skipped when there is one. Then the name of the account when another account of the provider
+// connects that way already. Then the way's own step
 func (p *providers) wayStep(j *job, intro string, ways []way, target Target) tea.Cmd {
 	take := func(w way) tea.Cmd {
 		if target.Account != nil || !sameWay(target.Provider, w) {
@@ -292,7 +292,7 @@ func (p *providers) wayStep(j *job, intro string, ways []way, target Target) tea
 			}
 			return "required"
 		}}}
-		return j.Ask("Name this account, since "+target.Provider.GetDisplayName()+" has one that connects the same way.", fields, "",
+		return j.Ask(target.Provider.GetDisplayName()+" already has an account with this sign-in method, so this account needs a name.", fields, "",
 			func(values map[string]string) tea.Cmd {
 				return w.Open(p.kit, p.kept(target, strings.TrimSpace(values["name"])))
 			})
@@ -336,7 +336,7 @@ func (p *providers) wayStep(j *job, intro string, ways []way, target Target) tea
 	return j.Show(list)
 }
 
-// The target with the name the person gave and the keeping of its credential, in an account of the provider unless the job keeps it
+// The target with the name the user gave and the keeping of its credential, in an account of the provider unless the job keeps it
 func (p *providers) kept(target Target, title string) Target {
 	target.Title = title
 	if target.Keep == nil {
@@ -411,7 +411,7 @@ func (p *providers) key(target Target) tea.Cmd {
 		}
 		return ""
 	}}
-	return p.keepStep(target, "Paste the API key of your "+target.Provider.GetDisplayName()+" account.", field, func(value string) map[string]any {
+	return p.keepStep(target, "Paste the API key for your "+target.Provider.GetDisplayName()+" account.", field, func(value string) map[string]any {
 		return map[string]any{providerconfig.APIKeyField: value}
 	})
 }
@@ -428,7 +428,7 @@ func (p *providers) linked(target Target) tea.Cmd {
 	if names := target.Provider.GetKeyEnv(); len(names) > 0 {
 		field.Value = names[0]
 	}
-	return p.keepStep(target, "Name the variable that holds the API key of your "+target.Provider.GetDisplayName()+" account.", field,
+	return p.keepStep(target, "Enter the environment variable with the API key for your "+target.Provider.GetDisplayName()+" account.", field,
 		func(value string) map[string]any { return map[string]any{providerconfig.KeyEnv: value} })
 }
 
@@ -463,7 +463,7 @@ func (p *providers) keepStep(target Target, intro string, field cards.Field, fie
 }
 
 // Keeps a credential in an account of the provider, the one named or a new one the server names after the title, who signed in or the
-// way it signs in; each field as YAML, nil ones left out
+// way it signs in. Each field as YAML, nil ones left out
 func connectAccount(ctx context.Context, p *providers, provider, name, title, identity string, fields map[string]any) (*providerv1.Account, error) {
 	request := &providerv1.ConnectRequest{Profile: p.profile, Provider: provider, Account: name, Title: title, Identity: identity,
 		Fields: map[string]string{}}

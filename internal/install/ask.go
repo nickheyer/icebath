@@ -173,7 +173,7 @@ func (p *Presence) Asking(ask Ask) (*Asked, error) {
 	recorded := p.release != nil
 	p.mu.Unlock()
 	if !recorded {
-		return nil, errors.New("This icebath is not in the record of the icebath processes, so it can't ask the others to wait or end.")
+		return nil, errors.New("This icebath is not in the icebath process registry, so it can't ask the others to wait or exit.")
 	}
 	var suffix [8]byte
 	rand.Read(suffix[:])
@@ -231,7 +231,7 @@ func (a *Asked) Ack(p Process) (Ack, bool) {
 }
 
 // Waits until every process asked to end answered ready or is gone, the deadline passed with a few seconds more for the last looks, or
-// the context ended; the answers then
+// the context ended. The answers then
 func (a *Asked) Wait(ctx context.Context) []Ack {
 	deadline := a.record.Until.Add(3 * askPoll)
 	for {
@@ -365,7 +365,7 @@ func (p *Presence) answer() {
 			err = fsx.Write(filepath.Join(answersDir(id), self.key+".json"), data, 0o600)
 		}
 		if err != nil {
-			log.Debug().Err(err).Msg("The answer of this icebath process to an ask could not be written")
+			log.Debug().Err(err).Msg("This icebath process could not write its reply to a request")
 		}
 		if ack.State == Ending {
 			p.End(r.Words)

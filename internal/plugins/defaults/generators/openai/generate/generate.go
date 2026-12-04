@@ -52,7 +52,7 @@ var models = func() []tier {
 	return out
 }()
 
-// Tier of the list the model names, else when passthrough a model of OpenAI's that no tier is, else the default
+// Tier of the list the model names, otherwise when passthrough a model of OpenAI's that no tier is, otherwise the default
 func pick(list []tier, model string, passthrough bool) tier {
 	model = strings.TrimSpace(model)
 	if i := slices.IndexFunc(list, func(t tier) bool { return t.id == model }); i >= 0 && model != "" {

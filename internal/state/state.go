@@ -29,7 +29,7 @@ const reachWait = 5 * time.Second
 
 // What icebath keeps for each profile apart from its settings: the server the windows of this computer on it run on, which each profile sets
 // for itself in a file of its folder only its user reads. The terminal's window connects to the server its profile names as it starts and
-// again whenever it switches to a profile that names another, or the person sets another for its profile
+// again whenever it switches to a profile that names another, or the user sets another for its profile
 type State struct {
 	config *config.Config
 
@@ -38,7 +38,7 @@ type State struct {
 	profile, running string
 	// Why the server the window's profile names did not answer or refused its password as the window connected, empty when it took it
 	unreached string
-	// How long the check as the window connects waits for that server, as the window's settings say; nil until handed over
+	// How long the check as the window connects waits for that server, as the window's settings say. nil until handed over
 	wait func() time.Duration
 	// Told of each profile whose server is set, so a window on it connects again
 	changed []func(profile string)
@@ -149,7 +149,7 @@ func reach(ctx context.Context, backend string, env httpx.Env, wait time.Duratio
 	return nil
 }
 
-// Server the windows of this computer on the profile run on, empty for each terminal's own; the window's profile when none is named
+// Server the windows of this computer on the profile run on, empty for each terminal's own. The window's profile when none is named
 func (s *State) Backend(profile string) (string, error) {
 	if profile == "" {
 		profile = s.Profile()
@@ -160,12 +160,12 @@ func (s *State) Backend(profile string) (string, error) {
 	return s.read(profile)
 }
 
-// Sets the server the windows of this computer on the profile run on, empty for each terminal's own; the window's profile when none is
+// Sets the server the windows of this computer on the profile run on, empty for each terminal's own. The window's profile when none is
 // named. The window of this terminal connects again when it is on that profile
 func (s *State) SetBackend(profile, backend string) error {
 	if backend != "" {
 		if u, err := url.Parse(backend); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return errors.New("That is not the address of an icebath server. An address starts with http:// or https://, such as " +
+			return errors.New("That is not an icebath server address. An address starts with http:// or https://, such as " +
 				"http://192.168.1.20:" + serverconfig.Port + ".")
 		}
 	}
@@ -238,7 +238,7 @@ func (s *State) Delete(profile string) error {
 	return nil
 }
 
-// Address of a server as a person reads it, its password left out
+// Address of a server as a user reads it, its password left out
 func Address(backend string) string {
 	u, err := url.Parse(backend)
 	if err != nil {

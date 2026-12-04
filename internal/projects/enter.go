@@ -22,12 +22,12 @@ type Entered struct {
 	Folder string
 	// It worked in a folder of the project already and stayed there
 	Stayed bool
-	// What happened, line by line, for the person
+	// What happened, line by line, for the user
 	Lines []string
 }
 
 // Moves the session of the profile of the settings into the main folder of the project, the folder of its commands with it wherever the
-// place they run in reaches that folder, the lines of what happened saying where they start; a session in a folder of the project already
+// place they run in reaches that folder, the lines of what happened saying where they start. A session in a folder of the project already
 // stays. An error means the session did not move
 func (p *Projects) Enter(ctx context.Context, cfg *config.Config, session string, project Project) (Entered, error) {
 	projects, err := p.load()
@@ -45,7 +45,7 @@ func (p *Projects) Enter(ctx context.Context, cfg *config.Config, session string
 			project.Title())
 	}
 	if strings.TrimSpace(session) == "" {
-		return Entered{}, errors.New("Name the session that moves into the project.")
+		return Entered{}, errors.New("Give the session to move into the project.")
 	}
 	store, err := p.sessions.Of(cfg)
 	if err != nil {
@@ -66,7 +66,7 @@ func (p *Projects) Enter(ctx context.Context, cfg *config.Config, session string
 	}
 	main := project.Main()
 	if !fsx.IsDir(main) {
-		return Entered{}, fmt.Errorf("The main folder %s of the project %s is gone from this computer. Make another of its folders the main "+
+		return Entered{}, fmt.Errorf("The main folder %s for the project %s is gone from this computer. Make another folder the main "+
 			"one, or add one, then try again.", fsx.Tilde(main), project.Title())
 	}
 	line, err := p.moved(ctx, cfg, store, session, found.GetDirectory(), main, project)
@@ -85,7 +85,7 @@ type Moved struct {
 }
 
 // Records the session's move to the folder with the folder's git facts, has its commands follow where the place they run in reaches it,
-// and tells every feature: the projects' own hearing, and what hears of sessions that moved. The line the person is told of where its
+// and tells every feature: the projects' own hearing, and what hears of sessions that moved. The line the user is told of where its
 // commands start
 func (p *Projects) moved(ctx context.Context, cfg *config.Config, store sessions.Store, session, from, folder string, project Project) (string,
 	error) {
@@ -95,7 +95,7 @@ func (p *Projects) moved(ctx context.Context, cfg *config.Config, store sessions
 	if err := store.Update(ctx, session, sessions.Change{Directory: &folder, GitBranch: &branch, GitRoot: &root}); err != nil {
 		return "", err
 	}
-	// Its commands follow where the place they run in reaches the folder, and the person is told where they start
+	// Its commands follow where the place they run in reaches the folder, and the user is told where they start
 	followed := p.terminal.Follow(cfg, session, folder)
 	// The session works in the folder from here on, so every feature hears of it
 	p.Hooks().Changed(context.WithoutCancel(ctx))
@@ -106,14 +106,14 @@ func (p *Projects) moved(ctx context.Context, cfg *config.Config, store sessions
 	return followed.Line(), nil
 }
 
-// Moves a session of the profile of the settings to a folder under the rules of a person's /cd: a folder of this computer that is there,
+// Moves a session of the profile of the settings to a folder under the rules of a user's /cd: a folder of this computer that is there,
 // that the profile's guard of the tools lets be read, for a session whose folder no one else names, as a code editor names the folder of
 // a session it shows and a session that works for another works where that one gave it. Near keeps the move to folders inside the one the
 // session works in and those of the projects, as for a person in a chat app or an extension. Its commands follow, and every feature hears of
 // it. An error says in words why it did not move
 func (p *Projects) Move(ctx context.Context, cfg *config.Config, session, folder string, near bool) (Entered, error) {
 	if strings.TrimSpace(session) == "" {
-		return Entered{}, errors.New("Name the session that moves.")
+		return Entered{}, errors.New("Give the session to move.")
 	}
 	store, err := p.sessions.Of(cfg)
 	if err != nil {
@@ -133,9 +133,9 @@ func (p *Projects) Move(ctx context.Context, cfg *config.Config, session, folder
 	}
 	switch {
 	case !filepath.IsAbs(folder):
-		return Entered{}, errors.New("Name the folder by its whole path, such as ~/code/site.")
+		return Entered{}, errors.New("Give the folder as an absolute path, such as ~/code/site.")
 	case sessions.Surface(found) == acp.Source:
-		return Entered{}, fmt.Errorf("A code editor shows this session and names the folder it works in, so it stays in %s.", fsx.Tilde(from))
+		return Entered{}, fmt.Errorf("A code editor controls this session's folder, so it stays in %s.", fsx.Tilde(from))
 	case found.GetSource() == sessions.SourceSubagent:
 		return Entered{}, fmt.Errorf("This session works for another session, in the folder that session gave it, so it stays in %s.",
 			fsx.Tilde(from))
@@ -155,8 +155,8 @@ func (p *Projects) Move(ctx context.Context, cfg *config.Config, session, folder
 	}
 	project, inProject := within(projects, folder, real)
 	if near && !inProject && (from == "" || !fsx.Within(real, fsx.Resolved(from))) {
-		return Entered{}, fmt.Errorf("From here a session moves only into folders inside the one it works in, %s, or into a folder of a "+
-			"project, and %s is neither. Move it from the terminal app, or add the folder to a project first.", fsx.Tilde(from),
+		return Entered{}, fmt.Errorf("From here a session can only move into folders inside its current folder, %s, or into a project "+
+			"folder, and %s is neither. Move it from the terminal app, or add the folder to a project first.", fsx.Tilde(from),
 			fsx.Tilde(folder))
 	}
 	if from != "" && fsx.Resolved(from) == real {

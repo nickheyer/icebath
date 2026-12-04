@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Name of the service, which a person controls it by
+// Name of the service, which a user controls it by
 const Name = "meet"
 
 // Source the deliveries of summaries name
@@ -36,7 +36,7 @@ func (m *Meet) Service() runner.Service {
 }
 
 // Takes up the calls the profiles want, every two seconds, until the context ends: then each call this icebath drives is handed over to
-// icebath server when it runs the service and this is a window, else left; owed summaries go out at the next look of any icebath
+// icebath server when it runs the service and this is a window, otherwise left. Owed summaries go out at the next look of any icebath
 func (m *Meet) Start(ctx context.Context, _ *runner.Runner) error {
 	err := runner.Every(ctx, func() time.Duration { return look }, func(ctx context.Context) error {
 		m.looked(ctx)
@@ -66,7 +66,7 @@ func (m *Meet) serverRuns() bool {
 	return false
 }
 
-// Makes the summaries that are due and takes up waiting calls: the server takes any call whose lock is free; a terminal takes calls of the
+// Makes the summaries that are due and takes up waiting calls: the server takes any call whose lock is free. A terminal takes calls of the
 // profiles it works on, and only while the server does not run the service
 func (m *Meet) looked(ctx context.Context) {
 	names, err := profile.Names(m.config)
@@ -118,7 +118,7 @@ func (m *Meet) begin(ctx context.Context, cfg *config.Config, ask Ask, release f
 }
 
 // A call this icebath drove stopped: handed over to icebath server when this window stopped while the server runs the service, its lock
-// let go and nothing else; else ended for its reason, the profile's wish for it forgotten, its summary owed when it heard anything
+// let go and nothing else. Else ended for its reason, the profile's wish for it forgotten, its summary owed when it heard anything
 func (m *Meet) ended(cfg *config.Config, r *running, reason string) {
 	defer func() {
 		m.mu.Lock()
@@ -186,7 +186,7 @@ func (m *Meet) forget(cfg *config.Config) {
 		st.State, st.Reason, st.Ended = Left, ReasonForgotten, time.Now()
 		st.SummaryOwed = st.Summary && st.Lines > 0
 		if err := writeJSON(statusPath(cfg, st.ID), st); err != nil {
-			log.Warn().Err(err).Str("call", st.ID).Msg("A Google Meet call nothing runs any more could not be said to be over")
+			log.Warn().Err(err).Str("call", st.ID).Msg("An abandoned Google Meet call could not be marked as ended")
 			continue
 		}
 		m.tell(Happened{Kind: HappenedLeft, Profile: cfg.Profile(), Reason: ReasonForgotten})

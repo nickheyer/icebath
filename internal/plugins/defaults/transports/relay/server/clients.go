@@ -22,7 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// A program of the person's that holds a key of the relay: its name, the key kept only as its SHA-256, what it may reach and what it used
+// A program of the user's that holds a key of the relay: its name, the key kept only as its SHA-256, what it may reach and what it used
 type Client struct {
 	Name string    `json:"name"`
 	Hash string    `json:"hash"`
@@ -68,7 +68,7 @@ func newKey() (string, error) {
 	return relayconfig.KeyPrefix + base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-// The clients of the profile, in the order they were made; none when the file is not there
+// The clients of the profile, in the order they were made. None when the file is not there
 func (r *Relay) Clients(cfg *config.Config) ([]Client, error) {
 	r.kept.Lock()
 	defer r.kept.Unlock()
@@ -90,7 +90,7 @@ func readClients(cfg *config.Config) ([]Client, error) {
 	return clients, nil
 }
 
-// Writes the clients, readable by the person alone
+// Writes the clients, readable by the user alone
 func writeClients(cfg *config.Config, clients []Client) error {
 	data, err := json.MarshalIndent(clients, "", "  ")
 	if err != nil {
@@ -186,7 +186,7 @@ func (r *Relay) RemoveClient(cfg *config.Config, name string) error {
 	})
 }
 
-// The client whose key this is, compared in constant time with every client's; false for a key of none
+// The client whose key this is, compared in constant time with every client's. false for a key of none
 func (r *Relay) holder(cfg *config.Config, key string) (Client, bool) {
 	if !strings.HasPrefix(key, relayconfig.KeyPrefix) {
 		return Client{}, false

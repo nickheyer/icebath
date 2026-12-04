@@ -43,7 +43,7 @@ func variables(names []string) []string {
 // Registration of any kind icebath takes, such as one a plugin of icebath added that this library has no type of: its spec, a message
 // whose type names the kind, its key among the registrations of its kind, and what answers the requests icebath asks of it
 type Kind struct {
-	// What a person calls one, such as board, for the failures of registering it
+	// What a user calls one, such as board, for the failures of registering it
 	Noun string
 	Key  string
 	Spec proto.Message
@@ -123,7 +123,7 @@ func (t Tool) bind() (*binding, error) {
 	}
 	parameters, err := structOf(t.Parameters)
 	if err != nil {
-		return nil, fmt.Errorf("the parameters of tool %s are no JSON object: %w", name, err)
+		return nil, fmt.Errorf("the parameters for tool %s are not a JSON object: %w", name, err)
 	}
 	spec := &protocolv1.Tool{Name: name, Toolset: t.Toolset, Title: t.Title, About: t.About, Description: t.Description, Parameters: parameters,
 		Needs: variables(t.Needs), Check: t.Check != nil, ReadOnly: t.ReadOnly, Untrusted: t.Untrusted, RunsCode: t.RunsCode}
@@ -179,7 +179,7 @@ type HookResult struct {
 	Args    map[string]any
 	Rule    string
 	Context string
-	// Text that takes the place of what fired it, nil to keep that
+	// Text that replaces what fired it, nil to keep that
 	Replace *string
 	Set     map[string]string
 }
@@ -205,7 +205,7 @@ func (h Hook) bind() (*binding, error) {
 			}
 			args, err := structOf(result.Args)
 			if err != nil {
-				return nil, fmt.Errorf("the arguments the hook on %s answered are no JSON object: %w", point, err)
+				return nil, fmt.Errorf("the arguments returned by the hook on %s are not a JSON object: %w", point, err)
 			}
 			return &protocolv1.HookResult{Action: string(result.Action), Message: result.Message, Args: args, Rule: result.Rule,
 				Context: result.Context, Replace: result.Replace, Set: result.Set}, nil

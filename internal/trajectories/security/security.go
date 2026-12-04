@@ -48,11 +48,11 @@ func readable(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 	if len(open) == 0 {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.High, Title: "Others can " + reach.Said() + " the trajectories of the profile",
-		About: reach.Subject() + " can " + reach.Said() + " " + open[0] + ", where the trajectories keep every prompt, every reply of the " +
-			"agent and every result of its tools.",
-		Fix:     "Make the folder of the trajectories yours alone, or choose a Folder of your own under Trajectories in /settings.",
-		Repairs: "Makes the folder of the trajectories and everything in it yours alone.",
+	return []security.Finding{{Severity: security.High, Title: "Others can " + reach.Said() + " the profile's trajectories",
+		About: reach.Subject() + " can " + reach.Said() + " " + open[0] + ", where the trajectories store every prompt, every agent " +
+			"reply and every tool result.",
+		Fix:     "Restrict the trajectories folder to your user, or choose a private Folder under Trajectories in /settings.",
+		Repairs: "Makes the trajectories folder and its contents readable only by you.",
 		Repair: func(context.Context) (string, error) {
 			for _, path := range open {
 				if err := security.Private(path); err != nil {
@@ -63,7 +63,7 @@ func readable(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 		}}}, nil
 }
 
-// Datasets of the person's Hugging Face account that the trajectories and the traces of the profile's sessions went to and anyone can read
+// Datasets of the user's Hugging Face account that the trajectories and the traces of the profile's sessions went to and anyone can read
 func public(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	folder := export.Exports(cfg.ProfileDir(cfg.Profile()))
 	seen := map[string]bool{}
@@ -75,11 +75,11 @@ func public(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		seen[upload.Repo] = true
 		repo, endpoint := upload.Repo, upload.Endpoint
 		out = append(out, security.Finding{Key: repo, Severity: security.Medium,
-			Title: "Sessions of the profile went to the dataset " + repo + ", which anyone can read",
-			About: "Its trajectories or traces hold what the agent was told and did, the secrets icebath knows masked, but the rest of what " +
-				"its sessions saw, such as the files it read, is there for anyone to read.",
+			Title: "The profile's sessions were uploaded to the dataset " + repo + ", which is public",
+			About: "Its trajectories or traces contain the agent's prompts and actions. Known secrets are masked, but everything else " +
+				"from its sessions, such as the files it read, is public.",
 			Fix:     "Make the dataset private in its settings on Hugging Face, or remove what you did not mean to share.",
-			Repairs: "Makes the dataset " + repo + " private, with the Hugging Face token of the profile.",
+			Repairs: "Makes the dataset " + repo + " private, with the profile's Hugging Face token.",
 			Repair: func(ctx context.Context) (string, error) {
 				ctx, cancel := context.WithTimeout(ctx, time.Minute)
 				defer cancel()

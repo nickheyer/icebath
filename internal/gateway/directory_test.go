@@ -91,8 +91,8 @@ func TestPlacesAToolSendsTo(t *testing.T) {
 	for aim, want := range map[string]string{
 		"nowhere:c1":       `There is no chat app named "nowhere". The ones connected are testapp.`,
 		"":                 `There is no chat app named "". The ones connected are testapp.`,
-		"testapp:weekend":  `Test App has 2 chats called "weekend": testapp:g9 and testapp:g8. Name the one meant by its id.`,
-		"testapp:#nothing": `Test App knows no chat called "#nothing". List the places that can be sent to and name one of them.`,
+		"testapp:weekend":  `Test App has 2 chats called "weekend": testapp:g9 and testapp:g8. Use the chat's id instead.`,
+		"testapp:#nothing": `Test App has no known chat called "#nothing". List the available targets and use one.`,
 	} {
 		if _, err := g.Post(ctx, "default", "", aim, "lost"); err == nil || err.Error() != want {
 			t.Errorf("a message for %q gave %v", aim, err)
@@ -104,7 +104,7 @@ func TestPlacesAToolSendsTo(t *testing.T) {
 
 	// The session of a chat with one person has what was posted there from elsewhere noted, and the one that posted it is told nothing
 	if posted, err = g.Post(ctx, "default", "another session", "testapp:c1", "see you at five"); err != nil || !posted.Told || len(runs.noted) != 1 ||
-		!strings.HasPrefix(runs.noted[0], direct+": [You posted this in this chat from another session of yours.") ||
+		!strings.HasPrefix(runs.noted[0], direct+": [You posted this in this chat from one of your other sessions.") ||
 		!strings.HasSuffix(runs.noted[0], "\n\nsee you at five") {
 		t.Errorf("a message into a chat with a session went as %+v, %v, noted %q", posted, err, runs.noted)
 	}
@@ -135,7 +135,7 @@ func TestPlacesAToolSendsTo(t *testing.T) {
 		t.Errorf("a message to another place of a run that delivers went as %+v, %v", posted, err)
 	}
 
-	// A mark goes on the message named, or on the last one a person wrote there, and comes off again
+	// A mark goes on the message named, or on the last one a user wrote there, and comes off again
 	if place, message, err := g.Mark(ctx, "default", "testapp:c1", "m77", "👍", false); err != nil || message != "m77" || place.Chat.ID != "c1" ||
 		apps.marked[0] != "on c1 m77 👍" {
 		t.Errorf("a mark on a message named went as %+v, %q, %v, %v", place, message, err, apps.marked)
@@ -144,7 +144,7 @@ func TestPlacesAToolSendsTo(t *testing.T) {
 	if _, message, err := g.Mark(ctx, "default", "testapp:c1", "", "👀", true); err != nil || message != hello.ID || apps.marked[1] != "off c1 "+hello.ID+" 👀" {
 		t.Errorf("a mark on the last message went on %q, %v, %v", message, err, apps.marked)
 	}
-	if _, _, err := g.Mark(ctx, "default", "testapp:c404", "", "👀", false); err == nil || !strings.HasPrefix(err.Error(), "Name the message to mark by its id") {
+	if _, _, err := g.Mark(ctx, "default", "testapp:c404", "", "👀", false); err == nil || !strings.HasPrefix(err.Error(), "Give the message id to mark") {
 		t.Errorf("a mark on no message gave %v", err)
 	}
 	apps.refuse = errors.New("no such emoji")

@@ -19,7 +19,7 @@ func (p projects) Checks(*config.Config) []security.Check {
 	return []security.Check{{Name: "extensions.projects", Title: "Extensions projects keep", Run: p.run}}
 }
 
-// Each extension of a project the person allowed to run, with where: code a repository carries runs in the sessions working there; held
+// Each extension of a project the user allowed to run, with where: code a repository carries runs in the sessions working there; held
 // as high where others can change its folder, so they could put code of their own in its place
 func (p projects) run(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	host := p.extensions
@@ -45,7 +45,7 @@ func (p projects) run(_ context.Context, cfg *config.Config) ([]security.Finding
 		if who, err := places.Others(dir); err == nil && who != "" {
 			finding.Key, finding.Severity = "open:"+dir, security.High
 			finding.Title = strs.Capital(who) + " can change the extension " + name + " of a project you allowed"
-			finding.About = about + " " + strs.Capital(who) + " can put code of their own in its folder, which then runs as you."
+			finding.About = about + " " + strs.Capital(who) + " can add their own code to its folder, which then runs as you."
 			finding.Fix = "Take the right to change " + dir + " from them, or turn the extension off in /extensions projects."
 			finding.Repairs = "Takes the right to change the folder from everyone but its owner."
 			finding.Repair = func(context.Context) (string, error) {

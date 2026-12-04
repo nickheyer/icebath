@@ -28,7 +28,7 @@ type document struct {
 	Excerpts    web.Texts       `json:"excerpts"`
 }
 
-// The page with the first of the contents given that holds something, else its excerpts a paragraph each
+// The page with the first of the contents given that holds something, otherwise its excerpts a paragraph each
 func (d document) page(contents ...json.RawMessage) *web.Page {
 	text := strings.Join(d.Excerpts, "\n\n")
 	for _, raw := range contents {

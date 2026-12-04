@@ -55,12 +55,12 @@ func exhaustedKey(id string) string {
 	return providerconfig.Key + "." + id + "." + providerconfig.OnExhausted
 }
 
-// Name a person knows an account of the provider by: its title, its own name when it has none
+// Name a user knows an account of the provider by: its title, its own name when it has none
 func accountTitle(instance provider.Instance, account string) string {
 	return instance.AccountTitle(account)
 }
 
-// Provider of the session the text names, as a person typed it: its id, else the first provider of the kind it names; the provider the
+// Provider of the session the text names, as a user typed it: its id, otherwise the first provider of the kind it names. The provider the
 // session runs on now for none
 func (a *Agent) sessionInstance(r *run, text string) (provider.Instance, error) {
 	if text == "" {
@@ -78,8 +78,8 @@ func (a *Agent) sessionInstance(r *run, text string) (provider.Instance, error) 
 	return instance, nil
 }
 
-// Account of the provider the text names: its name, else the one title it is shown by; an error naming what to do for none or for a title
-// two accounts share
+// Account of the provider the text names: its name, otherwise the one title it is shown by. An error naming what to do for none or for a
+// title two accounts share
 func accountNamed(instance provider.Instance, text string) (string, error) {
 	if slices.Contains(instance.Accounts, text) {
 		return text, nil
@@ -96,12 +96,12 @@ func accountNamed(instance provider.Instance, text string) (string, error) {
 	case 0:
 		return "", fmt.Errorf("%s has no account named %s. Add one in /providers.", instance.Label(), text)
 	}
-	return "", fmt.Errorf("%s has %d accounts named %s. Rename one in /providers, or name it by %s.", instance.Label(), len(found), text,
+	return "", fmt.Errorf("%s has %d accounts named %s. Rename one in /providers, or use %s.", instance.Label(), len(found), text,
 		strings.Join(found, " or "))
 }
 
 // Holds the session to one account of a provider, or to its rotation, and sets what it does once that account runs out, or drops the
-// session's own choice; sends the last turn again on it when asked
+// session's own choice. Sends the last turn again on it when asked
 func (a *Agent) SetAccount(ctx context.Context, id, name, account, onExhausted string, retry, clear bool) (*agentv1.SetAccountResponse, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -261,7 +261,7 @@ func (a *Agent) storeWaits(profile string, edit func(waits []armedWait) []armedW
 	}
 }
 
-// Drops the retry this process armed for the session of the profile, its timer and its record; whether one was armed
+// Drops the retry this process armed for the session of the profile, its timer and its record. Whether one was armed
 func (a *Agent) cancelWait(profile, id string) bool {
 	a.waits.mu.Lock()
 	timer := a.waits.timers[id]
@@ -306,7 +306,7 @@ func (a *Agent) fire(w armedWait, timer *time.Timer) {
 		return
 	}
 	// The wait is this process's only while its record still names this process: one another process took up with the session, which
-	// then fires it there, or one the person called off, is not sent again from here
+	// then fires it there, or one the user called off, is not sent again from here
 	held := false
 	a.storeWaits(w.Profile, func(waits []armedWait) []armedWait {
 		held = slices.ContainsFunc(waits, func(kept armedWait) bool { return kept.Session == w.Session && kept.Owner == w.Owner })
@@ -318,7 +318,7 @@ func (a *Agent) fire(w armedWait, timer *time.Timer) {
 	r, err := a.run(w.Session)
 	switch {
 	case errors.Is(err, sessions.ErrNotFound):
-		log.Info().Str("session", w.Session).Msg("A wait for an account was dropped, as its session is gone")
+		log.Info().Str("session", w.Session).Msg("A wait for an account was dropped because its session is gone")
 	case errors.As(err, new(*sessions.Elsewhere)):
 		// Another process took the session up meanwhile, and the wait with it
 		return

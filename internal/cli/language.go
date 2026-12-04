@@ -10,7 +10,7 @@ import (
 )
 
 // Has the help of every command, its flags and the groups of the root said in the language: under the structural name cli:<path>:short,
-// cli:<path>:long, cli:<path>:flag.<name> and cli:group.<id>:title, else by its English
+// cli:<path>:long, cli:<path>:flag.<name> and cli:group.<id>:title, otherwise by its English
 func spoken(root *cobra.Command, l *lang.Language) {
 	for _, group := range root.Groups() {
 		group.Title = l.Copy("cli:group."+group.ID+":title", group.Title)

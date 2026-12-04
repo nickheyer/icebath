@@ -116,7 +116,7 @@ func stage(b *packages.Build) error {
 	return verify(b.Ctx, filepath.Join(b.Dir, provenance))
 }
 
-// Verifies the checksums' signature with the pinned key in a keyring of its own; without gpg, or when the key does not import, the
+// Verifies the checksums' signature with the pinned key in a keyring of its own. Without gpg, or when the key does not import, the
 // checksum of the archive alone stays enforced
 func verify(ctx context.Context, dir string) error {
 	gpg, err := exec.LookPath("gpg")

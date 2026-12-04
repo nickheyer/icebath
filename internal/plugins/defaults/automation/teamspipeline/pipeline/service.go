@@ -28,7 +28,7 @@ func (p *Pipeline) Sources() []runner.Source {
 }
 
 func (p *Pipeline) Service() runner.Service {
-	return runner.Service{Name: Name, Title: "Teams meetings", About: "Summarizes Microsoft Teams meetings Microsoft Graph tells of",
+	return runner.Service{Name: Name, Title: "Teams meetings", About: "Summarizes Microsoft Teams meetings reported by Microsoft Graph",
 		Limit: 30 * time.Second}
 }
 
@@ -123,8 +123,8 @@ func (p *Pipeline) pass(ctx context.Context) (next time.Time) {
 				soon(job.Next)
 			}
 		}
-		// The jobs of a profile a stop of icebath holds wait, kept as they are, until it is lifted; its subscriptions are still looked after by
-		// the keeper of Microsoft Graph, so no meeting is missed meanwhile. The lift wakes the service
+		// The jobs of a profile a stop of icebath holds wait, kept as they are, until it is lifted. Its subscriptions are still looked
+		// after by the keeper of Microsoft Graph, so no meeting is missed meanwhile. The lift wakes the service
 		if p.host.Held(name) != "" || len(jobs) == 0 {
 			continue
 		}

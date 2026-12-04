@@ -16,7 +16,7 @@ import (
 // Name of the tool
 const Name = "text_to_speech"
 
-// What the description says of who picks the voice, when the person does and when the model may
+// What the description says of who picks the voice, when the user does and when the model may
 const configured = "Voice and provider are user-configured (built-in providers like edge/openai or custom command providers under tts.providers.<name>), " +
 	"not model-selected."
 
@@ -66,7 +66,7 @@ func schema(cache string, picker *speech.Picker) map[string]any {
 		"output_path": map[string]any{"type": "string", "description": "Optional custom file path to save the audio. Defaults to " + cache +
 			"/tts_<timestamp>.mp3"},
 		"speed": map[string]any{"type": "number", "description": "Playback speed multiplier. 1.0 = normal, 0.5 = very slow (language learning), 2.0 = fast. " +
-			"Range: 0.25-4.0. Overrides the speed configured in config.yaml."},
+			"Range: 0.25-4.0. Overrides the speed from config.yaml."},
 		"instructions": map[string]any{"type": "string", "description": "Optional voice-design guidance: tone, emotion, pacing, accent, whispering, impressions " +
 			"(e.g. 'Speak in a cheerful, excited whisper'). Forwarded to the OpenAI backend (gpt-4o-mini-tts and OpenAI-compatible voice-design servers). " +
 			"Silently ignored by backends that don't support it."},
@@ -150,7 +150,7 @@ func (r *registrant) find(ctx context.Context, job *speech.Job, query any) strin
 	}
 	voice := job.Speaker()
 	if voice.Picker == nil {
-		return failure("find_voices needs a voice the model may pick per call, such as ElevenLabs or a voice of an extension that lists its " +
+		return failure("find_voices needs a voice provider with per-call voice selection, such as ElevenLabs or an extension voice that lists its " +
 			"voices. The user's voice (tts.provider: " + voice.Name + ") is picked by the user.")
 	}
 	page, err := voice.Picker.Find(ctx, job, asked)

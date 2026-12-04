@@ -9,11 +9,11 @@ service DesktopService {
   rpc Status(StatusRequest) returns (Screen);
   // Starts the screen, one already up kept
   rpc Start(StartRequest) returns (Screen);
-  // Stops the screen, handing control back to the agent first; refused while a person holds it unless forced
+  // Stops the screen, handing control back to the agent first. Refused while a user holds it unless forced
   rpc Stop(StopRequest) returns (StopReply);
-  // A picture of the screen saved into the image cache, withheld while a person holds it
+  // A picture of the screen saved into the image cache, withheld while a user holds it
   rpc Thumbnail(ThumbnailRequest) returns (ThumbnailReply);
-  // A person takes the screen under the viewer id of their client
+  // A user takes the screen under the viewer id of their client
   rpc Take(TakeRequest) returns (Lease);
   // Hands the screen back to the agent, by the viewer that took it or with force by anyone
   rpc Release(ReleaseRequest) returns (Lease);
@@ -38,7 +38,7 @@ message StartRequest {
 
 message StopRequest {
   string profile = 1;
-  // Stops it while a person holds it
+  // Stops it while a user holds it
   bool force = 2;
 }
 
@@ -55,7 +55,7 @@ message ThumbnailRequest {
 message ThumbnailReply {
   // Where the picture was saved, empty when no screen runs or it was withheld
   string path = 1;
-  // Why the picture was withheld, human_has_control while a person holds the screen
+  // Why the picture was withheld, human_has_control while a user holds the screen
   string suppressed = 2;
   // The picture as JPEG, which the terminal shows whichever computer it runs on
   bytes data = 3;
@@ -65,7 +65,7 @@ message TakeRequest {
   string profile = 1;
   // Id of the client taking it, random and kept for the life of the client
   string viewer = 2;
-  // What the person takes it for
+  // What the user takes it for
   string reason = 3;
 }
 
@@ -97,7 +97,7 @@ message InstallDone {
   // Exit code: -1 cancelled, -2 no sudo on the host
   int32 code = 1;
   Screen status = 2;
-  // Why the install failed, in words; empty when it worked
+  // Why the install failed, in words. Empty when it worked
   string reason = 3;
   // File in the profile's logs folder that keeps all the package manager printed, for a failure that printed anything
   string log = 4;
@@ -112,7 +112,7 @@ message PasswordReply {}
 
 message SwitchRequest {
   string profile = 1;
-  // Moves to the new image, else keeps the one the sandbox runs
+  // Moves to the new image, otherwise keeps the one the sandbox runs
   bool approve = 2;
 }
 
@@ -139,7 +139,7 @@ message Change {
 message Lease {
   // agent or human
   string holder = 1;
-  // Short hash of the client of the person holding it, empty while the agent holds it
+  // Short hash of the client of the user holding it, empty while the agent holds it
   string viewer_hash = 2;
   // Unix seconds of the last change of hands
   double since = 3;

@@ -21,7 +21,7 @@ func Register(registry *status.Registry, shell *hooks.Registrant) {
 }
 
 // The hook folders of the profile: how many there are, how many run and how many wait to be allowed, can't be read, keep failing or name
-// events nothing in this icebath fires, at every depth while there are any; each folder with where it is, its events, how it stands and
+// events nothing in this icebath fires, at every depth while there are any. Each folder with where it is, its events, how it stands and
 // its last run in the full report
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config

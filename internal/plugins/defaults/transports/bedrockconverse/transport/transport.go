@@ -43,7 +43,7 @@ type registrant struct {
 	models    *models.Models
 	pool      transport.Pool
 	profiles  aws.Profiles
-	// Sections whose cachePoint each model refused, by the model and the section; routes IAM refused streaming to
+	// Sections whose cachePoint each model refused, by the model and the section. Routes IAM refused streaming to
 	markers, unstreamed sync.Map
 }
 
@@ -92,7 +92,7 @@ type prepared struct {
 	aliases    map[string]string
 }
 
-// Kind of the route as its provider has it, else as its plugin registers it
+// Kind of the route as its provider has it, otherwise as its plugin registers it
 func (c *client) kind(cfg *config.Config) provider.Spec {
 	if instance, ok := c.r.providers.Instance(cfg, c.route.Provider); ok && instance.ID == c.route.Provider && instance.Spec.Name == c.route.Spec {
 		return instance.Spec
@@ -230,7 +230,7 @@ func denied(text string) bool {
 		"not authorized", "accessdenied")
 }
 
-// HTTP request of the body at the model's operation, signed when the route signs, else with its Bedrock API key as the bearer
+// HTTP request of the body at the model's operation, signed when the route signs, otherwise with its Bedrock API key as the bearer
 func (c *client) request(ctx context.Context, p *prepared, operation string) (*http.Request, []byte, error) {
 	payload, err := json.Marshal(p.body)
 	if err != nil {
@@ -275,7 +275,7 @@ func refusal(p *prepared, response *http.Response, data []byte) *provider.APIErr
 	return failure
 }
 
-// One streamed attempt: the reply, whether any of it reached the person, and the error that ended it
+// One streamed attempt: the reply, whether any of it reached the user, and the error that ended it
 func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, bool, error) {
 	timeouts := p.limits.Stream(ctx)
 	if provider.AskedTier(p.body) == "flex" {
@@ -439,7 +439,7 @@ func (r *parts) call(id, name string, input any) {
 	r.calls = append(r.calls, &sessionsv1.ToolCall{Id: id, Name: name, Arguments: string(args)})
 }
 
-// Folds a reasoning payload into the reply and the block it came in, nested or flat; the text it added
+// Folds a reasoning payload into the reply and the block it came in, nested or flat. The text it added
 func (r *parts) reasoning(raw any, kept map[string]any) string {
 	reasoning, ok := raw.(map[string]any)
 	if !ok {
@@ -513,7 +513,7 @@ func (r *parts) build(p *prepared, ordered []any, usage map[string]any, stop str
 	count := func(key string) int64 { n, _ := usage[key].(float64); return int64(n) }
 	reply := &provider.Response{Message: message, FinishReason: finish}
 	if len(usage) > 0 {
-		// The tier the answer says served it, else the one asked, which nothing said was left
+		// The tier the answer says served it, otherwise the one asked, which nothing said was left
 		reply.Usage = &provider.Usage{Input: count("inputTokens"), CacheRead: count("cacheReadInputTokens"), CacheWrite: count("cacheWriteInputTokens"),
 			Output: count("outputTokens"), Tier: cmp.Or(transport.Text(usage["serviceTier"]), provider.AskedTier(p.body))}
 	}
@@ -522,7 +522,7 @@ func (r *parts) build(p *prepared, ordered []any, usage map[string]any, stop str
 
 // Tier an answer says served the request: the serviceTier {"type": ...} of a Converse answer as the API reference gives it
 // (docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html), read the same way from the metadata event of a stream that
-// carries one; empty where it says none
+// carries one. Empty where it says none
 func tierOf(answer map[string]any) string {
 	shape, _ := answer["serviceTier"].(map[string]any)
 	return strings.ToLower(strings.TrimSpace(transport.Text(shape["type"])))

@@ -113,7 +113,7 @@ const (
 // One attempt of a run or one try of a delivery, as the ledger keeps it
 type Attempt struct {
 	ID, Kind string
-	// Run it is of, empty for a delivery of no run; what started that and what of it, and what a person calls it
+	// Run it is of, empty for a delivery of no run. What started that and what of it, and what a user calls it
 	Run, Source, Origin, Title string
 	// Its number among the attempts of its run, or among the tries of its delivery, from 1
 	Number int
@@ -136,7 +136,7 @@ type Attempt struct {
 	Cost          float64
 	// Session it ran in, empty for one of none
 	Session string
-	// Place a try of a delivery was sent to, and the result of the queue it is a try of; how it came out: delivered, waiting, given up or
+	// Place a try of a delivery was sent to, and the result of the queue it is a try of. How it came out: delivered, waiting, given up or
 	// unknown, and for a run how its results came out
 	Address, Delivery, Outcome string
 }
@@ -144,7 +144,7 @@ type Attempt struct {
 // What a reading of the ledger takes, newest first
 type Query struct {
 	Kind, Run, Source, Origin, Status string
-	// Attempts taken before this time alone, for the page after one already read; any when zero
+	// Attempts taken before this time alone, for the page after one already read. Any when zero
 	Before time.Time
 	// Most attempts read, at most 500, 100 when zero
 	Limit int
@@ -209,7 +209,7 @@ func (r *Runner) ledger(profile string) (*sql.DB, error) {
 	return db, nil
 }
 
-// Lets go of the ledger of the profile, its folder about to move or go; the next use opens it again where the profile is then
+// Lets go of the ledger of the profile, its folder about to move or go. The next use opens it again where the profile is then
 func (r *Runner) unledger(profile string) {
 	l := &r.ledgers
 	l.mu.Lock()
@@ -240,7 +240,7 @@ func (r *Runner) closeLedgers() error {
 // lock of its first open so a new one starts, one icebath of this computer at a time
 func openLedger(folder string) (*sql.DB, error) {
 	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return nil, fmt.Errorf("The folder %s of the ledger of runs can't be made: %s", folder, strs.Full(err.Error()))
+		return nil, fmt.Errorf("The run ledger folder %s can't be created: %s", folder, strs.Full(err.Error()))
 	}
 	path := filepath.Join(folder, ledgerFile)
 	var db *sql.DB
@@ -278,7 +278,7 @@ func openLedger(folder string) (*sql.DB, error) {
 }
 
 // Connections to the ledger at the path: every write taking the write lock as it begins, waiting for another icebath's, each kept on disk
-// before it returns; the file checked and brought into the ledger's shape in one transaction, so another icebath never sees it half made
+// before it returns. The file checked and brought into the ledger's shape in one transaction, so another icebath never sees it half made
 func connectLedger(path string) (*sql.DB, error) {
 	// Made owner only before SQLite first opens it, whatever the umask
 	if f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
@@ -305,7 +305,7 @@ func shapeLedger(ctx context.Context, db *sql.DB, path string) error {
 		return err
 	}
 	if id != 0 && id != ledgerApplication {
-		return fmt.Errorf("The file %s is not a ledger of icebath. Move it aside, then start icebath again.", path)
+		return fmt.Errorf("The file %s is not an icebath ledger. Move it away, then start icebath again.", path)
 	}
 	want, err := sqlitex.Declare(ctx, ledgerSchema)
 	if err != nil {
@@ -316,7 +316,7 @@ func shapeLedger(ctx context.Context, db *sql.DB, path string) error {
 	}
 	var mode string
 	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&mode); err != nil || !strings.EqualFold(mode, "wal") {
-		log.Debug().Str("path", path).Str("mode", mode).Msg("The ledger of runs keeps no write-ahead log on its file system")
+		log.Debug().Str("path", path).Str("mode", mode).Msg("The run ledger's file system does not support a write-ahead log")
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -474,7 +474,7 @@ func (r *Runner) Missed(cfg *config.Config, source, origin, title string, count 
 }
 
 // Lets the attempts that ended go past the age and the number the profile keeps, the oldest first, and the deliveries that settled with
-// them; a delivery waiting or being sent is never let go
+// them. A delivery waiting or being sent is never let go
 func (r *Runner) prune(cfg *config.Config) {
 	r.ledgered(cfg.Profile(), "prune", func(tx *sql.Tx) error {
 		finished := "finished_at IS NOT NULL"

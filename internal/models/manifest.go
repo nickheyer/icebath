@@ -45,8 +45,8 @@ type ManifestModel struct {
 	Default bool
 }
 
-// Catalog of the profile: a fresh copy kept on disk as it is, a stale one while a refresh runs in the background, else fetched now, the
-// shipped one when none of that works
+// Catalog of the profile: a fresh copy kept on disk as it is, a stale one while a refresh runs in the background, otherwise fetched now,
+// the shipped one when none of that works
 func (m *Models) manifest(cfg *config.Config, refresh bool) map[string]any {
 	s := m.of(cfg)
 	if !cfg.GetBool(modelsconfig.CatalogEnabled) {
@@ -111,7 +111,7 @@ func (s *state) holdManifest(data map[string]any, at time.Time) map[string]any {
 	return data
 }
 
-// Copy of the catalog on disk and when it was written, nil when missing or of a shape this build can't read; decoded once for each version
+// Copy of the catalog on disk and when it was written, nil when missing or of a shape this build can't read. Decoded once for each version
 // of the file, which its readers only read
 func (s *state) readManifest() (map[string]any, time.Time) {
 	path := s.file(manifestCache)
@@ -140,8 +140,8 @@ func (s *state) writeManifest(data map[string]any) {
 	}
 }
 
-// Catalog at the address, else at the mirror of the shipped one; nil when neither gives a valid one. Shown is the address as the settings
-// write it, what the log says
+// Catalog at the address, otherwise at the mirror of the shipped one. nil when neither gives a valid one. Shown is the address as the
+// settings write it, what the log says
 func (s *state) fetchManifest(env httpx.Env, address, shown string) map[string]any {
 	if data := s.getManifest(env, address, shown); data != nil {
 		return data
@@ -155,7 +155,7 @@ func (s *state) fetchManifest(env httpx.Env, address, shown string) map[string]a
 	return nil
 }
 
-// Catalog one address gives, asked through the network settings of the profile's environment; nil when it doesn't answer with a valid one.
+// Catalog one address gives, asked through the network settings of the profile's environment. nil when it doesn't answer with a valid one.
 // The log says the address as shown, which is how the settings write it, never the address a reference in it comes to
 func (s *state) getManifest(env httpx.Env, target, shown string) map[string]any {
 	data, err := askManifest(context.Background(), env, target, shown)
@@ -166,7 +166,7 @@ func (s *state) getManifest(env httpx.Env, target, shown string) map[string]any 
 	return data
 }
 
-// Catalog one address gives, asked through the network settings of the environment; why not when it doesn't answer with a catalog this
+// Catalog one address gives, asked through the network settings of the environment. Why not when it doesn't answer with a catalog this
 // build reads. The error names the address as shown, which is how the settings write it, never the address a reference in it comes to
 func askManifest(ctx context.Context, env httpx.Env, target, shown string) (map[string]any, error) {
 	reply, err := send(ctx, env, "GET", target, map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}, nil, manifestWait, true)
@@ -190,13 +190,13 @@ func askManifest(ctx context.Context, env httpx.Env, target, shown string) (map[
 type CatalogSource struct {
 	// Kind of provider whose own catalog it is, empty for the main catalog
 	Provider string
-	// Address asked, and the address as the settings write it, which is what a person is told
+	// Address asked, and the address as the settings write it, which is what a user is told
 	Address, Shown string
 	// The profile set the address rather than reading icebath's own
 	Set bool
 }
 
-// Addresses the profile reads catalogs of models from: the main one, then the own catalog of each kind of provider by kind; none while the
+// Addresses the profile reads catalogs of models from: the main one, then the own catalog of each kind of provider by kind. None while the
 // online catalog is turned off
 func (m *Models) CatalogSources(cfg *config.Config) []CatalogSource {
 	if !cfg.GetBool(modelsconfig.CatalogEnabled) {
@@ -220,7 +220,7 @@ func (m *Models) CatalogSources(cfg *config.Config) []CatalogSource {
 	return out
 }
 
-// Why the catalog at the source can't be read, asked now through the profile's network settings and kept nowhere; nil when it answers
+// Why the catalog at the source can't be read, asked now through the profile's network settings and kept nowhere. nil when it answers
 // with a catalog this build reads
 func (m *Models) AskCatalog(ctx context.Context, cfg *config.Config, source CatalogSource) error {
 	_, err := askManifest(ctx, cfg.Getenv, source.Address, source.Shown)
@@ -237,7 +237,7 @@ func Shipped() []byte {
 func CheckCatalog(raw []byte) error {
 	data, ok := decodeManifest(raw)
 	if !ok {
-		return fmt.Errorf("It is no catalog of models: it needs a version of at most %d and providers whose models each have an id.",
+		return fmt.Errorf("It is not a model catalog. A catalog needs a version of at most %d, and every model listed under a provider needs an id.",
 			manifestVersion)
 	}
 	providers, _ := data["providers"].(map[string]any)
@@ -294,7 +294,7 @@ func decodeManifest(raw []byte) (map[string]any, bool) {
 	return data, true
 }
 
-// Catalog shipped with icebath, decoded once, as it never changes while icebath runs; its readers only read it
+// Catalog shipped with icebath, decoded once, as it never changes while icebath runs. Its readers only read it
 var shipped = sync.OnceValue(func() map[string]any {
 	data, ok := decodeManifest(shippedManifest)
 	if !ok {
@@ -309,7 +309,7 @@ func block(manifest map[string]any, kind string) map[string]any {
 	return b
 }
 
-// Models the online catalog lists for the kind, from the catalog its models.catalog.providers entry names first; nil when it lists none
+// Models the online catalog lists for the kind, from the catalog its models.catalog.providers entry names first. nil when it lists none
 func (m *Models) Manifest(cfg *config.Config, kind string, refresh bool) []ManifestModel {
 	b := m.override(cfg, kind, refresh)
 	if b == nil {
@@ -333,7 +333,7 @@ func manifestModels(b map[string]any) []ManifestModel {
 	return out
 }
 
-// Address of the catalog a kind's own entry of models.catalog.providers points at, read and as written; empty when it names none
+// Address of the catalog a kind's own entry of models.catalog.providers points at, read and as written. Empty when it names none
 func overrideAddress(cfg *config.Config, kind string) (string, string) {
 	if !cfg.GetBool(modelsconfig.CatalogEnabled) {
 		return "", ""
@@ -346,7 +346,7 @@ func overrideAddress(cfg *config.Config, kind string) (string, string) {
 }
 
 // Block of a catalog a kind's own entry of models.catalog.providers points at, read again once it is older than the refresh interval or
-// when refresh asks; nil when it names none or it can't be read
+// when refresh asks. nil when it names none or it can't be read
 func (m *Models) override(cfg *config.Config, kind string, refresh bool) map[string]any {
 	target, shown := overrideAddress(cfg, kind)
 	if target == "" {
@@ -375,7 +375,7 @@ func (m *Models) override(cfg *config.Config, kind string, refresh bool) map[str
 	return block(data, kind)
 }
 
-// Block of a kind's own catalog as last read, nothing fetched; nil when none was read
+// Block of a kind's own catalog as last read, nothing fetched. nil when none was read
 func (m *Models) heldOverride(cfg *config.Config, kind string) map[string]any {
 	target, _ := overrideAddress(cfg, kind)
 	if target == "" {
@@ -387,8 +387,8 @@ func (m *Models) heldOverride(cfg *config.Config, kind string) map[string]any {
 	return block(s.overrides[target].data, kind)
 }
 
-// Models the kind's catalog curates, in its order: its own catalog's block first, else the online catalog's, else what its plugin
-// curates; the list every kind's model list and default model start from
+// Models the kind's catalog curates, in its order: its own catalog's block first, otherwise the online catalog's, otherwise what its plugin
+// curates. The list every kind's model list and default model start from
 func (m *Models) KindList(cfg *config.Config, spec provider.Spec, refresh bool) []string {
 	var ids []string
 	for _, model := range m.Manifest(cfg, spec.Name, refresh) {
@@ -404,7 +404,7 @@ func (m *Models) KindList(cfg *config.Config, spec provider.Spec, refresh bool) 
 }
 
 // Model the catalog labels the kind's default: its own catalog's block first, then the online catalog from what is held or kept, the
-// shipped catalog else; nothing is fetched
+// shipped catalog else. Nothing is fetched
 func (m *Models) ManifestDefault(cfg *config.Config, kind string) string {
 	s := m.of(cfg)
 	s.mu.Lock()
@@ -430,7 +430,7 @@ func (m *Models) RefreshInterval(cfg *config.Config) time.Duration {
 	return cfg.GetDuration(modelsconfig.KeptFor)
 }
 
-// Fetches the online catalog again now, the addresses that failed asked again too; false while it is turned off
+// Fetches the online catalog again now, the addresses that failed asked again too. false while it is turned off
 func (m *Models) RefreshCatalogs(cfg *config.Config) bool {
 	if !cfg.GetBool(modelsconfig.CatalogEnabled) {
 		return false

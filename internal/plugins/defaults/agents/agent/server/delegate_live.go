@@ -41,7 +41,7 @@ func liveRoot(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", "delegation", "live")
 }
 
-// Append only log of one subagent's work that its parent and the user can follow while it runs; its first failed write silences it
+// Append only log of one subagent's work that its parent and the user can follow while it runs. Its first failed write silences it
 type transcript struct {
 	path string
 	mu   sync.Mutex
@@ -209,7 +209,7 @@ type manifestTask struct {
 	Model      string `json:"model,omitempty"`
 }
 
-// Transcripts of a delegation's tasks, one each, and its manifest; old delegation folders no stored subagent session names pruned first.
+// Transcripts of a delegation's tasks, one each, and its manifest. Old delegation folders no stored subagent session names pruned first.
 // The delegation id, and its writers, those that could not be made having no path
 func (a *Agent) transcripts(ctx context.Context, cfg *config.Config, tasks []*task, model, provider string) (string, []*transcript) {
 	a.pruneLive(ctx, cfg)

@@ -46,7 +46,7 @@ type ChildResult struct {
 // Longest wait, once the child is killed, for anything outside its tree still holding an output pipe
 const childDrain = 10 * time.Second
 
-// Runs the child in a process group of its own that dies with icebath, recorded in the profile's ledger; its whole tree killed at the
+// Runs the child in a process group of its own that dies with icebath, recorded in the profile's ledger. Its whole tree killed at the
 // timeout or when ctx ends
 func (t *Terminal) RunChild(ctx context.Context, cfg *config.Config, run ChildRun) (ChildResult, error) {
 	reqR, reqW, err := os.Pipe()

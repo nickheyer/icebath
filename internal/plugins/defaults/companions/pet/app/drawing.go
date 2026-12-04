@@ -54,7 +54,7 @@ type lookKey struct {
 }
 
 // Draws one state of a sheet whose frames fill the box as a picture of its frames drawn as the mode asks: in pixels at the size of the pet,
-// scaled to whole cells of the terminal, or in text blocks the columns of Text pet width across; a state without frames is drawn as the pet
+// scaled to whole cells of the terminal, or in text blocks the columns of Text pet width across. A state without frames is drawn as the pet
 // at rest. It scales every frame, so it runs off the UI loop
 func makeLook(g *gfx.Terminal, sheet *pet.Sheet, box image.Rectangle, key lookKey, mode string) *look {
 	frames := sheet.Frames(key.state)

@@ -91,7 +91,7 @@ func (h *Hub) digestOf(dir string) (string, error) {
 }
 
 // Every path under a folder as walkFiles walks it, with its kind and version (fsx.Settled), a link looked through as contentDigest reads
-// it: what the digest is read again for once it moves; and whether every one was settled
+// it: what the digest is read again for once it moves. And whether every one was settled
 func folderMark(root string) (string, bool) {
 	var b strings.Builder
 	settled := true

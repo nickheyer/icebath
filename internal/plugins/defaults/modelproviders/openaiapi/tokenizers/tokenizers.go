@@ -16,7 +16,7 @@ func Register(registry *tokenizers.Registry) {
 	registry.Register(published{})
 }
 
-// The tiktoken encoding each OpenAI model reads, as tiktoken names it, and gpt-oss's tokenizer and chat template from the hub; a model
+// The tiktoken encoding each OpenAI model reads, as tiktoken names it, and gpt-oss's tokenizer and chat template from the hub. A model
 // tiktoken names no encoding for is counted by OpenAI
 func (published) Tokenizers(_ context.Context, _ *config.Config, route provider.Route) []tokenizers.Source {
 	if route.Spec != openaiapiconfig.Name {

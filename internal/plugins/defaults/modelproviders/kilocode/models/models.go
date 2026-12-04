@@ -33,7 +33,7 @@ func (prices) Models(context.Context, *config.Config, provider.Route) ([]string,
 	return nil, false
 }
 
-// Prices the Kilo gateway lists, nothing for the models it marks free; those it can't price are left out
+// Prices the Kilo gateway lists, nothing for the models it marks free. Those it can't price are left out
 func (p prices) Prices(ctx context.Context, env *models.Env) (map[string]provider.Price, bool) {
 	route := env.Route
 	if route.Spec != kilocodeconfig.Name {

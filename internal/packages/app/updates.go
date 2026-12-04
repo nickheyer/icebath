@@ -52,7 +52,7 @@ func updateRows(plan *packagesv1.UpdatesResponse) []updateRow {
 		case newer.GetFailure() != "":
 			rows = append(rows, updateRow{group: "Programs", cells: []string{newer.GetName(), "", strs.Full(newer.GetFailure())}})
 		case newer.GetRebuilt():
-			rows = append(rows, updateRow{group: "Programs", cells: []string{newer.GetName(), newer.GetNewest(), "Newer downloads of the same version"}})
+			rows = append(rows, updateRow{group: "Programs", cells: []string{newer.GetName(), newer.GetNewest(), "Newer downloads for the same version"}})
 		default:
 			versions := newer.GetNewest()
 			if from := newer.GetPinned(); from != "" {
@@ -65,10 +65,10 @@ func updateRows(plan *packagesv1.UpdatesResponse) []updateRow {
 		rows = append(rows, updateRow{group: "Reinstalls", cells: []string{set, "", "With the versions icebath pins now"}})
 	}
 	for _, name := range plan.GetEnvironments() {
-		rows = append(rows, updateRow{group: "Python", cells: []string{name, "", "To the newest its feature allows"}})
+		rows = append(rows, updateRow{group: "Python", cells: []string{name, "", "To the newest compatible version"}})
 	}
 	for _, name := range plan.GetNode() {
-		rows = append(rows, updateRow{group: "Node", cells: []string{name, "", "To the newest its feature allows"}})
+		rows = append(rows, updateRow{group: "Node", cells: []string{name, "", "To the newest compatible version"}})
 	}
 	return rows
 }
@@ -86,7 +86,7 @@ func (p *page) updatesPage() tea.Cmd {
 		return tui.Async(func() func() tea.Cmd {
 			reply, err := p.service.Updates(p.kit.Env.Ctx, &packagesv1.UpdatesRequest{Profile: p.profile})
 			return func() tea.Cmd {
-				// The note that says how an update went, which took the place of the spinner as its page closed, stays
+				// The note that says how an update went, which replaced the spinner as its page closed, stays
 				if p.hub.Waiting() {
 					p.hub.Quiet()
 				}

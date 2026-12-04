@@ -70,7 +70,7 @@ func brave(ctx context.Context, b *browser, q query) ([]result, error) {
 	})
 }
 
-// DuckDuckGo's HTML page, served from Bing's index; ads left out
+// DuckDuckGo's HTML page, served from Bing's index. Ads left out
 func duckduckgo(ctx context.Context, b *browser, q query) ([]result, error) {
 	form := [][2]string{{"q", q.text}, {"b", ""}, {"l", q.region}}
 	if q.timelimit != "" {
@@ -319,7 +319,7 @@ func introduction(text string) (string, error) {
 	return page.Extract, nil
 }
 
-// Yahoo, served from Bing's index; ads left out, its redirect links unwrapped
+// Yahoo, served from Bing's index. Ads left out, its redirect links unwrapped
 func yahoo(ctx context.Context, b *browser, q query) ([]result, error) {
 	params := [][2]string{{"p", q.text}}
 	if q.timelimit != "" {

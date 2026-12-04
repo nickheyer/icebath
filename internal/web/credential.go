@@ -22,7 +22,7 @@ func Credential(ctx context.Context, providers *provider.Registry, creds *creden
 }
 
 // Credential of a kind as Credential gives it, for a page or a standing that shows whether a backend, tool or service can be used rather
-// than a call about to go out: read as it is kept, nothing renewed or added; a key found where Credential would add the provider from
+// than a call about to go out: read as it is kept, nothing renewed or added. A key found where Credential would add the provider from
 // counts
 func ViewCredential(providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, kind string) (credentials.Credential, bool) {
 	if route, ok := creds.KindView(providers, cfg, kind); ok {
@@ -82,7 +82,7 @@ type XAI struct {
 	Source string
 }
 
-// Bearer of direct calls to xAI under the context given: the API key first when preferred, else the Grok sign in first, the sign-in
+// Bearer of direct calls to xAI under the context given: the API key first when preferred, otherwise the Grok sign in first, the sign-in
 // renewed when due. An address set in ICEBATH_XAI_BASE_URL or XAI_BASE_URL is used only over HTTPS on x.ai, so the bearer never leaves xAI
 func XAIBearer(ctx context.Context, providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, preferKey bool) (XAI, bool) {
 	return XAIBearerFrom(cfg, preferKey, func(kind string) (credentials.Credential, bool) { return Credential(ctx, providers, creds, cfg, kind) })

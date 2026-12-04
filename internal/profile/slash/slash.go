@@ -17,7 +17,7 @@ const (
 
 type filler struct{}
 
-// Registers what fills the holes @profile and profile of every command's usage as a person completes a line: the profiles of this
+// Registers what fills the holes @profile and profile of every command's usage as a user completes a line: the profiles of this
 // icebath, each with its @ where the hole has one
 func Register(host *slash.Slash) {
 	host.Register(filler{})

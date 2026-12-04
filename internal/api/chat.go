@@ -52,12 +52,12 @@ type told struct {
 	system  string
 	history []said
 	last    content
-	// What the person wrote first, which with the system text names the conversation
+	// What the user wrote first, which with the system text names the conversation
 	first string
 }
 
-// Reads the messages of a request: those of the system are what the agent is told, the last one of the person is the one to answer,
-// and the others of the person and of the agent are the conversation so far
+// Reads the messages of a request: those of the system are what the agent is told, the last one of the user is the one to answer,
+// and the others of the user and of the agent are the conversation so far
 func (a *API) messages(ctx context.Context, cfg *config.Config, messages []chatMessage) (told, error) {
 	var out told
 	var system []string
@@ -101,7 +101,7 @@ func (a *API) messages(ctx context.Context, cfg *config.Config, messages []chatM
 	}
 	out.system = strings.Join(system, "\n\n")
 	if last < 0 || !out.last.visible() {
-		return told{}, invalid("The messages hold no message of the user that says anything. End them with the message to answer.")
+		return told{}, invalid("The messages contain no user message with content. End them with the message to answer.")
 	}
 	return out, nil
 }
@@ -145,7 +145,7 @@ func (a *API) hosted(cfg *config.Config, path string) string {
 	return fsx.ExpandHome(path)
 }
 
-// Hands a program the images a reply names: each takes the place of its name as a picture the program can show, where the profile's
+// Hands a program the images a reply names: each replaces its name as a picture the program can show, where the profile's
 // guards let the file be read. Any other file stays named as it was
 func (a *API) inlined(cfg *config.Config, text string) string {
 	if !strings.Contains(text, "MEDIA:") {
@@ -185,7 +185,7 @@ func extras(reply runner.Reply, reason string, completed bool) map[string]any {
 		"stopped": reply.Stopped, "waiting": reply.Waiting, "error": reply.Failure, "finish_reason": reason}
 }
 
-// Answers a request of chat completions: the agent answers the last message of the person in the session of the conversation, whole
+// Answers a request of chat completions: the agent answers the last message of the user in the session of the conversation, whole
 // or as it writes
 func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var raw json.RawMessage
@@ -213,7 +213,7 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 	if err != nil {
 		return err
 	}
-	// A program that names its session goes on in it, or in the one its name led to before; any other is told by how it starts
+	// A program that names its session goes on in it, or in the one its name led to before. Any other is told by how it starts
 	var session, conversation string
 	switch {
 	case given != "":
@@ -357,7 +357,7 @@ func (a *API) once(w http.ResponseWriter, r *http.Request, cfg *config.Config, w
 }
 
 // Takes the name for this request to answer, waiting while another request under it is answered: done with nothing held once kept says
-// what the name is for was kept, else held until the release handed back lets the name go, after the answer was kept
+// what the name is for was kept, otherwise held until the release handed back lets the name go, after the answer was kept
 func (a *API) take(ctx context.Context, flight string, kept func() bool) (release func(), done bool, err error) {
 	for {
 		if kept() {

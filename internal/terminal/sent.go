@@ -80,7 +80,7 @@ func Withheld(p, home, profile string) bool {
 
 // The sandbox the session runs its commands in, when it has one now, for the files one reply of it names: taken up the first time held is
 // called, which gives it each time after, nil for none and for no session, and let go of by release. folder gives the folder the session
-// works in, read then; an error from it, for a session that is not there, means no sandbox
+// works in, read then. An error from it, for a session that is not there, means no sandbox
 func (t *Terminal) Leased(cfg *config.Config, session string, folder func() (string, error)) (held func() *Lease, release func()) {
 	var lease *Lease
 	asked := false

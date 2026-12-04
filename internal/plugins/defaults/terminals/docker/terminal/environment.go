@@ -215,7 +215,7 @@ func (c *container) runArgs() []string {
 	return append(securityArgs(c.asUser, s6, c.o.snap), c.args...)
 }
 
-// Words of a command of the runtime or of its flags as a person is told them: the program, the image and what the settings gave each as
+// Words of a command of the runtime or of its flags as a user is told them: the program, the image and what the settings gave each as
 // the settings write it, every ${NAME} kept, the rest as they are
 func (c *container) told(words []string) []string {
 	c.mu.Lock()
@@ -575,8 +575,8 @@ func (c *container) background(work func()) {
 	})
 }
 
-// Leaves a container later runs reuse running, stripped of setuid bits, else stops it, hands its sandbox files back to the host user and
-// removes it; force removes either
+// Leaves a container later runs reuse running, stripped of setuid bits, otherwise stops it, hands its sandbox files back to the host user
+// and removes it. Force removes either
 func (c *container) Cleanup(force bool) error {
 	id := c.take()
 	if id == "" {
@@ -626,7 +626,7 @@ func (e *environment) RecoverGone(ctx context.Context, output string) bool {
 	return gone && e.box.o.reuse && e.box.recreate(ctx)
 }
 
-// Finds the container again, or runs a new one, and takes the snapshot of its shell anew
+// Finds the container again, or runs a new one, and takes the snapshot of its shell again
 func (c *container) recreate(ctx context.Context) bool {
 	c.recovering.Lock()
 	defer c.recovering.Unlock()
@@ -694,7 +694,7 @@ func (c *container) follow(ctx context.Context) error {
 	return nil
 }
 
-// Stops a workspace's container when it goes idle rather than removing it, so the workspace's next session starts it again; any other
+// Stops a workspace's container when it goes idle rather than removing it, so the workspace's next session starts it again. Any other
 // is cleaned up
 func (e *environment) StopIdle() error {
 	c := e.box

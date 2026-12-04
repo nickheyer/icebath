@@ -24,15 +24,15 @@ const (
 
 // One entry of the allowlist as every page and command shows it
 type Entry struct {
-	// As the person wrote it, every ${NAME} kept
+	// As the user wrote it, every ${NAME} kept
 	Value string
 	// KindAction, KindPattern or KindCommand, by what it reads as
 	Kind string
-	// How a person reads it: a kind of risky action with a capital first letter, any other as written
+	// How a user reads it: a kind of risky action with a capital first letter, any other as written
 	Title string
 	// What it lets through, in a few words
 	Through string
-	// What asks about it, for a kind of risky action; for an entry that refers to a variable, which of the variables it names are not set
+	// What asks about it, for a kind of risky action. For an entry that refers to a variable, which of the variables it names are not set
 	About string
 }
 
@@ -92,8 +92,8 @@ func place(kind string) int {
 }
 
 // Items of the list of text under the key, such as the allowlist or the blocked commands, in the order the settings hold them: each as the
-// settings hold it, which a change of another item writes back as it is; as a person wrote it, every ${NAME} kept, which is what a person
-// is shown and what a change starts from; and as it reads for use, which is what a command is matched against. A list written as one text
+// settings hold it, which a change of another item writes back as it is. As a user wrote it, every ${NAME} kept, which is what a person
+// is shown and what a change starts from. And as it reads for use, which is what a command is matched against. A list written as one text
 // is one item for each of its lines, never one for each of its words
 func items(cfg *config.Config, key string) []config.Item {
 	return cfg.Items(key)
@@ -141,9 +141,9 @@ func (a *Approvals) Allowed(cfg *config.Config) []Entry {
 	return a.Listed(cfg, a.Kinds())
 }
 
-// Every entry of the profile's allowlist as a person wrote it, every ${NAME} kept and never the value of the variable it names, each
+// Every entry of the profile's allowlist as a user wrote it, every ${NAME} kept and never the value of the variable it names, each
 // once: the kinds of risky action first, then the patterns, then the commands, each group sorted. What an entry lets through is read from
-// what it reads as; an entry that refers to a variable is titled as written, with what is not set of it said in its About. Read against
+// what it reads as. An entry that refers to a variable is titled as written, with what is not set of it said in its About. Read against
 // the kinds of risky action Kinds gave, so a caller that shows those too asks the tools for them once
 func (a *Approvals) Listed(cfg *config.Config, kinds []config.Option) []Entry {
 	known := byValue(kinds)
@@ -160,7 +160,7 @@ func (a *Approvals) Listed(cfg *config.Config, kinds []config.Option) []Entry {
 		entry := Entry{Value: value, Kind: kindOfAll(value, uses(held), known), Title: value}
 		switch entry.Kind {
 		case KindAction:
-			entry.Through = "Every action of this kind"
+			entry.Through = "All actions like this"
 			if !referring {
 				kind := known[value]
 				entry.Title, entry.About = kind.Title, kind.About
@@ -188,7 +188,7 @@ func (a *Approvals) Count(cfg *config.Config) int {
 
 // Adds the entries to the profile's allowlist, the one way anything is allowed for good: the page, an answer of always, /approve always,
 // the command line and Settings all end here. Each new one is added after those the allowlist holds, which stay exactly as they are
-// written; one the allowlist holds already, as written or as an entry that refers to a variable reads, is not added again. Gives those
+// written. One the allowlist holds already, as written or as an entry that refers to a variable reads, is not added again. Gives those
 // that were new and how many it holds now
 func (a *Approvals) Allow(cfg *config.Config, entries []string) ([]string, int, error) {
 	a.allow.Lock()
@@ -240,7 +240,7 @@ func (a *Approvals) Forbid(cfg *config.Config, entries []string) ([]string, erro
 	return added, cfg.Set(approvalsconfig.Deny, list)
 }
 
-// Takes command globs out of the profile's list of commands blocked always, every other item kept exactly as it is written; whether it took
+// Takes command globs out of the profile's list of commands blocked always, every other item kept exactly as it is written. Whether it took
 // anything out. A glob that an item blocks among others, such as one of the globs a variable it refers to holds, is refused and nothing is
 // taken out, as taking the item out would let the others through too
 func (a *Approvals) Unforbid(cfg *config.Config, entries []string) (bool, error) {
@@ -272,7 +272,7 @@ func (a *Approvals) Unforbid(cfg *config.Config, entries []string) (bool, error)
 }
 
 // Takes entries out of the profile's allowlist, the one way anything stops being allowed for good: every item written as one of them, or
-// that refers to a variable and reads as one, every other item kept exactly as it is written. Whether it took anything out; nothing is
+// that refers to a variable and reads as one, every other item kept exactly as it is written. Whether it took anything out. Nothing is
 // written when it took nothing
 func (a *Approvals) Disallow(cfg *config.Config, entries []string) (bool, error) {
 	a.allow.Lock()
@@ -297,8 +297,8 @@ func (a *Approvals) Disallow(cfg *config.Config, entries []string) (bool, error)
 }
 
 // Puts one allowed command or pattern in the place of another in one write, so neither is ever missing: the item written as the old one, or
-// else that refers to a variable and reads as it, is given the new text where it stands, any other item written so taken out, and every
-// other item kept exactly as it is written. Refused when another item is the new one already
+// otherwise that refers to a variable and reads as it, is given the new text where it stands, any other item written so taken out, and
+// every other item kept exactly as it is written. Refused when another item is the new one already
 func (a *Approvals) Change(cfg *config.Config, old, entry string) error {
 	a.allow.Lock()
 	defer a.allow.Unlock()
@@ -415,10 +415,10 @@ func checkMode(cfg *config.Config, _ string, value any) error {
 	if unset := cfg.Unset(setting, text); unset != "" {
 		return errors.New(errModes.Error() + " " + unset)
 	}
-	return fmt.Errorf("%s does not read as a mode. %s", text, errModes.Error())
+	return fmt.Errorf("%s is not a mode. %s", text, errModes.Error())
 }
 
-// Write of Mode that its row and the command line ask for, made by SetMode as every other change of it; the default put back as
+// Write of Mode that its row and the command line ask for, made by SetMode as every other change of it. The default put back as
 // any other default is
 func (a *Approvals) writeMode(cfg *config.Config, _ string, value any) (bool, error) {
 	if value == nil {
@@ -429,7 +429,7 @@ func (a *Approvals) writeMode(cfg *config.Config, _ string, value any) (bool, er
 	return true, err
 }
 
-// Mode as a person is shown it: the title of the mode in effect, or the text written for it where that refers to a variable, whose value is
+// Mode as a user is shown it: the title of the mode in effect, or the text written for it where that refers to a variable, whose value is
 // never shown
 func ModeShown(cfg *config.Config) string {
 	if written := strings.TrimSpace(cast.ToString(cfg.Written(approvalsconfig.Mode))); config.Referencing(written) {

@@ -12,7 +12,7 @@ type Account struct {
 	Groups []int
 	// Its home folder and login shell, as /etc/passwd of the image gives them
 	Home, Shell string
-	// Folder only it may use while it runs, its XDG_RUNTIME_DIR; empty for none
+	// Folder only it may use while it runs, its XDG_RUNTIME_DIR. Empty for none
 	Runtime string
 }
 

@@ -77,7 +77,7 @@ func stagedOf(r pending.Record) (Staged, error) {
 	return Staged{ID: r.ID, Target: payload.Target, Ops: payload.Operations, Origin: r.Origin, Session: r.Session, Created: r.Created()}, nil
 }
 
-// Writes waiting, oldest first; a record that can't be read as a memory write is left out
+// Writes waiting, oldest first. A record that can't be read as a memory write is left out
 func (p *Pending) List() ([]Staged, error) {
 	p.expire(context.Background())
 	records, _, err := p.queue.List()
@@ -137,7 +137,7 @@ func (p *Pending) Stage(ctx context.Context, write Staged, reason string) (Stage
 	return write, nil
 }
 
-// What the person is told once a change to the notes waits for them, the same each time so it is told once while it waits to be shown
+// What the user is told once a change to the notes waits for them, the same each time so it is told once while it waits to be shown
 const heldNotice = "Changes to the agent's notes wait for your approval. Review them on the Memory screen (/memory pending)."
 
 // Holds the write for the user of the profile of the settings, with why nobody could approve it where it was made, and tells them once in
@@ -156,7 +156,7 @@ var ErrNoStaged = errors.New("That change is no longer waiting.")
 // Error of a staged write whose file was turned off since
 var ErrOff = errors.New("Writes to that file are off.")
 
-// Applies the staged write of the id to the store, keeping it waiting when it can't be applied, such as an entry changed since; the result
+// Applies the staged write of the id to the store, keeping it waiting when it can't be applied, such as an entry changed since. The result
 // says what the change came to. The queue stays locked while it is applied, so the write is taken out only once it went, and no other
 // icebath sees it gone meanwhile or applies it twice
 func (m *Memory) Approve(ctx context.Context, cfg *config.Config, id string) (Result, error) {

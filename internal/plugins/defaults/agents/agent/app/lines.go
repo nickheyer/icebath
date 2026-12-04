@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// A line the person ran in the window after the mark of a liner, and what it printed so far
+// A line the user ran in the window after the mark of a liner, and what it printed so far
 type lineRun struct {
 	liner *toolsapp.Liner
 	ran   toolsapp.Ran
@@ -25,7 +25,7 @@ type lineRun struct {
 	version int
 }
 
-// Liner whose mark starts the text, with the line after the mark; false for text no liner takes
+// Liner whose mark starts the text, with the line after the mark. false for text no liner takes
 func (d *desk) liner(text string) (*toolsapp.Liner, string, bool) {
 	for i := range d.liners {
 		liner := &d.liners[i]
@@ -46,7 +46,7 @@ func (c *chat) running() *lineRun {
 	return nil
 }
 
-// Runs the line in the window, what it prints shown under it as it comes; one line runs at a time. The person's shell is found off the UI
+// Runs the line in the window, what it prints shown under it as it comes. One line runs at a time. The user's shell is found off the UI
 // loop, as finding it reads the disk, and the line starts once it is
 func (c *chat) runLine(liner *toolsapp.Liner, line string) tea.Cmd {
 	c.follow = true
@@ -113,7 +113,7 @@ func (c *chat) printed(run *lineRun, epoch int) func(ran toolsapp.Ran) {
 	}
 }
 
-// Stops the line running now, one that has not started yet before it does; nothing when none runs
+// Stops the line running now, one that has not started yet before it does. Nothing when none runs
 func (c *chat) stopLine() tea.Cmd {
 	switch run := c.running(); {
 	case run == nil:
@@ -126,7 +126,7 @@ func (c *chat) stopLine() tea.Cmd {
 	return nil
 }
 
-// Reads the lines run in the session before, placing them among its messages by the time each ran; the line running now stays
+// Reads the lines run in the session before, placing them among its messages by the time each ran. The line running now stays
 func (c *chat) keptLines(epoch int) tea.Cmd {
 	id, profile := c.id, c.on()
 	if id == "" || len(c.desk.liners) == 0 {

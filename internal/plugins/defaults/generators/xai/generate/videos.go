@@ -51,7 +51,7 @@ var videoModels = []generation.Model{
 		Price: "See https://docs.x.ai/developers/pricing", Modalities: []string{"image"}},
 }
 
-// Model for what the video is made from: one named explicitly as it is, else the image model for a still and the text model otherwise
+// Model for what the video is made from: one named explicitly as it is, otherwise the image model for a still and the text model otherwise
 func modelFor(model, modality string, explicit bool) string {
 	requested := strings.TrimSpace(model)
 	switch {
@@ -103,7 +103,8 @@ func (s *Services) media(job *generation.Job, source, kind, fallback string) (st
 	return generation.DataURL(mime, data), nil
 }
 
-// Makes a video from text, a still or reference pictures with the model video_gen.xai.model names, else the one for what it is made from
+// Makes a video from text, a still or reference pictures with the model video_gen.xai.model names, otherwise the one for what it is made
+// from
 func (s *Services) Generate(ctx context.Context, job *generation.Job, request generation.VideoRequest) generation.Result {
 	return s.run(ctx, job.Config, "generation", request.Prompt, request.Model, request.Aspect, func(bearer web.XAI) (generation.Result, error) {
 		return s.generate(ctx, job, bearer, request)

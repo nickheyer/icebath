@@ -23,7 +23,7 @@ message HealthResponse {
 
 // Something of icebath that is not well
 message Problem {
-  // What it is, by the name a person controls it by, and what a person calls it
+  // What it is, by the name a user controls it by, and what a user calls it
   string name = 1;
   string title = 2;
   // Why it is not well, a sentence

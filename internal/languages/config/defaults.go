@@ -16,7 +16,7 @@ func Register(cfg *config.Config, languages func(values *config.Config) []config
 					"the profile's locales folder.",
 				Default: "", Empty: true, Env: []string{UseVariable}, NamesOf: languages, Picks: PickLanguage, Slash: "language"},
 			{Key: Agent, Title: "Tell the agent", About: "Ask the agent to write to you in your language as well.", Default: true},
-			{Key: Folder, Title: "Catalog folder", About: "Folder of translation catalogs that override bundled translations.",
+			{Key: Folder, Title: "Catalog folder", About: "Translation catalogs in this folder override the bundled translations.",
 				Help:    "Use one subfolder per language containing YAML catalogs.",
 				Default: "", Empty: true, Env: []string{FolderVariable}, Advanced: true,
 				Path: &config.Path{Kind: config.PathFolder}},

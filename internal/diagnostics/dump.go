@@ -26,7 +26,7 @@ import (
 type Trigger string
 
 const (
-	// A person asked for it with /heapdump, or Dump at start did
+	// A user asked for it with /heapdump, or Dump at start did
 	Manual Trigger = "manual"
 	// The memory watch at its high level
 	High Trigger = "high"
@@ -54,19 +54,19 @@ type Dump struct {
 	Size int64
 }
 
-// File a person opens first of the dump: its heap profile, else its facts
+// File a user opens first of the dump: its heap profile, otherwise its facts
 func (d Dump) Main() string {
 	return cmp.Or(d.Profile, d.Facts)
 }
 
 // Writes a dump of this process: the memory facts first, which explain a dump where the profile of a very large heap could not be written,
-// then the heap profile after a collection, so it shows what is live; an automatic dump writes the profile only while Heap profiles is on,
+// then the heap profile after a collection, so it shows what is live. An automatic dump writes the profile only while Heap profiles is on,
 // as profiles written at every level can fill a disk. The oldest dumps past Dump space go after it
 func (d *Diagnostics) Dump(trigger Trigger) (Dump, error) {
 	gathered := d.facts(trigger)
 	folder := d.Folder()
 	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return Dump{}, fmt.Errorf("The folder of the memory dumps, %s, could not be made: %w", folder, err)
+		return Dump{}, fmt.Errorf("The memory dump folder, %s, could not be created: %w", folder, err)
 	}
 	stamp := strings.NewReplacer(":", "-", ".", "-").Replace(gathered.Timestamp)
 	base := filepath.Join(folder, fmt.Sprintf("%s%s-%d-%s", dumpPrefix, stamp, gathered.PID, trigger))
@@ -114,7 +114,7 @@ func writeHeap(path string) error {
 	return errors.Join(pprof.WriteHeapProfile(file), file.Close())
 }
 
-// The dumps in the folder, every process's, newest first; a file icebath did not write is left out
+// The dumps in the folder, every process's, newest first. A file icebath did not write is left out
 func (d *Diagnostics) Dumps() []Dump {
 	folder := d.Folder()
 	entries, err := os.ReadDir(folder)
@@ -296,7 +296,7 @@ func (d *Diagnostics) facts(trigger Trigger) memoryFacts {
 	f.Analysis.PotentialLeaks = leaks
 	f.Analysis.Recommendation = "Nothing points to a leak. The heap profile shows what holds the memory."
 	if len(leaks) > 0 {
-		f.Analysis.Recommendation = fmt.Sprintf("%d signs of a leak, listed above. The heap profile shows what holds the memory.", len(leaks))
+		f.Analysis.Recommendation = fmt.Sprintf("%d possible leaks, listed above. The heap profile shows where the memory is used.", len(leaks))
 	}
 	return f
 }

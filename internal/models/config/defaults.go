@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Registers the settings of the model list; picks names the kind of thing a provider is to the pickers of the app
+// Registers the settings of the model list. Picks names the kind of thing a provider is to the pickers of the app
 func Register(cfg *config.Config, picks string) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
@@ -45,7 +45,7 @@ func Register(cfg *config.Config, picks string) {
 	}})
 }
 
-// Registers the settings of what a model picked goes through before it takes effect; model names the kind of thing a model is to the
+// Registers the settings of what a model picked goes through before it takes effect. Model names the kind of thing a model is to the
 // pickers of the app
 func Guards(cfg *config.Config, model string) {
 	cfg.Register(config.Sections{{
@@ -64,7 +64,7 @@ func Guards(cfg *config.Config, model string) {
 			{Key: GuardTraining, Title: "Training data policy", About: "How to handle model tiers that may use your data for training.",
 				Help: "These tiers offer lower prices in exchange for using prompts and replies as training data.", Default: TrainingAsk,
 				Options: config.Options(
-					config.Option{Value: TrainingAsk, Title: "Ask first", About: "Confirm each selection before use"},
+					config.Option{Value: TrainingAsk, Title: "Ask", About: "Confirm each selection before use"},
 					config.Option{Value: TrainingRefuse, Title: "Block", About: "Block these tiers wherever selected"},
 					config.Option{Value: TrainingAllow, Title: "Allow", About: "Allow without confirmation, including unattended runs"},
 				)},

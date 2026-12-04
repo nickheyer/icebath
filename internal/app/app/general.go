@@ -2,6 +2,7 @@ package app
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -28,7 +29,7 @@ const atKeys = "keys"
 // Start of what the page of General is opened at to put the first row of a section folded into it in hand, the key of the section after it
 const atSection = "section:"
 
-// Options of General a person sets first, in this order
+// Options of General a user sets first, in this order
 var firstOptions = []string{config.Timezone, appconfig.Option}
 
 func generalPage(settings configv1connect.ConfigServiceClient) tui.Screen {
@@ -75,11 +76,12 @@ type general struct {
 	options *configapp.Rows
 	loaded  bool
 	err     error
-	// How many actions hold other keys than their defaults, and the count of the changes to the keys it was counted at
+	// How many actions there are, how many of them hold other keys than their defaults, and the count of the changes to the keys they were
+	// counted at
 	changed struct {
-		ok    bool
-		keys  uint64
-		count int
+		ok           bool
+		keys         uint64
+		total, count int
 	}
 }
 
@@ -185,7 +187,7 @@ func (g *general) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Rows of the first view: the options a person sets first, the others of General and Keyboard, the keyboard shortcuts, then the options of
+// Rows of the first view: the options a user sets first, the others of General and Keyboard, the keyboard shortcuts, then the options of
 // each section General shows under its title, and the advanced ones behind their row or in place when they are few
 func (g *general) rows() []generalRow {
 	everyday, rare := g.options.Section(config.GeneralKey)
@@ -241,9 +243,11 @@ func (g *general) cells(r generalRow) []string {
 	case r.setting != nil:
 		return g.options.Cells(r.setting)
 	case r.keys:
-		said := "None changed"
-		if changed := g.keysChanged(); changed > 0 {
-			said = strs.Count(changed, "key") + " changed"
+		// What the row opens, counted as a row that opens a section counts its settings
+		total, changed := g.keysChanged()
+		said := strs.Count(total, "shortcut")
+		if changed > 0 {
+			said += ", " + strconv.Itoa(changed) + " changed"
 		}
 		return []string{"Shortcuts", render.Dim(t.Glyphs.Forward, t), render.Dim(said, t)}
 	}
@@ -251,19 +255,20 @@ func (g *general) cells(r generalRow) []string {
 	return cells
 }
 
-// How many actions hold other keys than their defaults, counted again only once the keys changed
-func (g *general) keysChanged() int {
+// How many actions there are and how many of them hold other keys than their defaults, counted again only once the keys changed
+func (g *general) keysChanged() (total, changed int) {
 	bound := g.kit.Env.Keys
 	if c := &g.changed; !c.ok || c.keys != bound.Version() {
+		actions := bound.Actions()
 		count := 0
-		for _, action := range bound.Actions() {
+		for _, action := range actions {
 			if !bound.AtDefault(action.ID) {
 				count++
 			}
 		}
-		c.ok, c.keys, c.count = true, bound.Version(), count
+		c.ok, c.keys, c.total, c.count = true, bound.Version(), len(actions), count
 	}
-	return g.changed.count
+	return g.changed.total, g.changed.count
 }
 
 func (g *general) detail(r generalRow, cut bool) []string {

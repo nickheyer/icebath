@@ -117,7 +117,7 @@ func Captures(cfg *config.Config) []Capture {
 	}
 	matched, _ := filepath.Glob(filepath.Join(profileDir(cfg), "cache", "browser-use", "lightpanda", "*.log"))
 	for _, path := range matched {
-		out = append(out, Capture{Title: "Lightpanda of " + strings.TrimSuffix(filepath.Base(path), ".log"), Path: path})
+		out = append(out, Capture{Title: "Lightpanda " + strings.TrimSuffix(filepath.Base(path), ".log"), Path: path})
 	}
 	return out
 }
@@ -146,7 +146,7 @@ func freeDebugPort(preferred, attempts int) int {
 	return preferred + 1
 }
 
-// Command a person runs to start a debuggable browser themselves, of those on the search path given, empty when there is no browser to
+// Command a user runs to start a debuggable browser themselves, of those on the search path given, empty when there is no browser to
 // name
 func manualCommand(cfg *config.Config, path string, port int) string {
 	if candidates := debugCandidates(path); len(candidates) > 0 {
@@ -231,7 +231,7 @@ func readTail(path string) string {
 	return strings.TrimSpace(strings.ToValidUTF8(string(data), "�"))
 }
 
-// Starts each Chromium of the machine with the debugging port in the environment until one keeps running; whether one did, and every
+// Starts each Chromium of the machine with the debugging port in the environment until one keeps running. Whether one did, and every
 // attempt
 func launchDebug(ctx context.Context, cfg *config.Config, env map[string]string, port int) (bool, []*attempt) {
 	dir := debugDir(cfg)
@@ -292,7 +292,7 @@ func launchDebug(ctx context.Context, cfg *config.Config, env map[string]string,
 	return false, attempts
 }
 
-// Starts one program detached in the environment, the person's own as personalEnv makes it, its output dropped and its errors in the
+// Starts one program detached in the environment, the user's own as personalEnv makes it, its output dropped and its errors in the
 // launch log, the errors of the launch before turned over first as every log of a program that outlives icebath is
 func spawnDebug(cfg *config.Config, env map[string]string, program string, port int, logPath string) (*exec.Cmd, error) {
 	f, err := logs.Capture(cfg, logPath)
@@ -342,7 +342,7 @@ func httpReachable(env httpx.Env, u *url.URL, timeout time.Duration) bool {
 	return false
 }
 
-// Finds or launches the default local debug browser, telling each step; empty when none answers
+// Finds or launches the default local debug browser, telling each step. Empty when none answers
 func (b *Browser) localDefault(ctx context.Context, cfg *config.Config, port int, say func(message, level string)) string {
 	if found := discoverLocal(ctx, port, 2*time.Second); found != "" {
 		say("Found a browser with remote debugging at "+found+".", "info")
@@ -391,12 +391,12 @@ func (b *Browser) localDefault(ctx context.Context, cfg *config.Config, port int
 	return ""
 }
 
-// Error of an address /browser connect refuses, for the person to fix
+// Error of an address /browser connect refuses, for the user to fix
 type BadAddress struct{ Message string }
 
 func (e *BadAddress) Error() string { return e.Message }
 
-// Checks, reaches or launches the browser at the address and attaches the profile's browser tools to it, telling each step; whether they
+// Checks, reaches or launches the browser at the address and attaches the profile's browser tools to it, telling each step. Whether they
 // are attached and the endpoint, or the one tried when no browser answered
 func (b *Browser) Connect(ctx context.Context, cfg *config.Config, address string, say func(message, level string)) (bool, string, error) {
 	address = strings.TrimSpace(address)
@@ -417,7 +417,7 @@ func (b *Browser) Connect(ctx context.Context, cfg *config.Config, address strin
 		return false, "", &BadAddress{"“" + address + "” is not a browser address. It must start with http://, https://, ws:// or wss://."}
 	}
 	if u.Hostname() == "" {
-		return false, "", &BadAddress{"“" + address + "” names no computer. Give one such as " + DefaultURL + "."}
+		return false, "", &BadAddress{"“" + address + "” has no host. Give an address such as " + DefaultURL + "."}
 	}
 	port := 80
 	if p := u.Port(); p != "" {
@@ -437,8 +437,8 @@ func (b *Browser) Connect(ctx context.Context, cfg *config.Config, address strin
 		conn, err := httpx.Dialing(&net.Dialer{Timeout: 2 * time.Second})(context.Background(), "tcp", net.JoinHostPort(u.Hostname(), strconv.Itoa(port)))
 		if err != nil {
 			log.Debug().Str("address", redactEndpoint(address)).Err(err).Msg("browser connect: dial failed")
-			return false, "", fmt.Errorf("Could not reach a browser at %s. Check that it is running with remote debugging on and that the address is "+
-				"right.", redactEndpoint(address))
+			return false, "", fmt.Errorf("Could not reach a browser at %s. Check the address, and check that remote debugging is enabled in "+
+				"the browser.", redactEndpoint(address))
 		}
 		conn.Close()
 	case local:
@@ -449,8 +449,8 @@ func (b *Browser) Connect(ctx context.Context, cfg *config.Config, address strin
 		address = found
 		u, _ = url.Parse(found)
 	case !httpReachable(cfg.Getenv, u, 2*time.Second):
-		return false, "", errors.New("Could not reach a browser at " + redactEndpoint(address) + ". Check that it is running with remote debugging " +
-			"on and that the address is right.")
+		return false, "", errors.New("Could not reach a browser at " + redactEndpoint(address) + ". Check the address, and check that remote " +
+			"debugging is enabled in the browser.")
 	}
 	normalized := u.String()
 	if !strings.HasPrefix(u.Path, "/devtools/browser/") {
@@ -465,7 +465,7 @@ func (b *Browser) Connect(ctx context.Context, cfg *config.Config, address strin
 	return true, normalized, nil
 }
 
-// Detaches the profile's browser tools from the browser they were attached to and forgets its address, answering what happened; held when
+// Detaches the profile's browser tools from the browser they were attached to and forgets its address, answering what happened. Held when
 // an environment variable still names an address, which wins
 func (b *Browser) Disconnect(ctx context.Context, cfg *config.Config) (string, bool, error) {
 	b.Attach(ctx, cfg, "", "")
@@ -473,9 +473,9 @@ func (b *Browser) Disconnect(ctx context.Context, cfg *config.Config) (string, b
 		return "", false, err
 	}
 	if variable := b.Holder(cfg); variable != "" {
-		return "Disconnected, but " + variable + " still names a browser, which the agent uses while it is set.", true, nil
+		return "Disconnected, but " + variable + " still sets a browser, which the agent uses while it is set.", true, nil
 	}
-	return "Disconnected. The agent opens a browser of its own again.", false, nil
+	return "Disconnected. The agent opens its own browser again.", false, nil
 }
 
 // Environment variable that names the address of the browser over the settings, empty when none does

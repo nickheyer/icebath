@@ -130,9 +130,9 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return p.FaultAt
 			}, pulse)},
-		{Name: "icebath.cron.scheduler.catch_up", About: "Runs of jobs that came late and were made up", Unit: "{run}",
+		{Name: "icebath.cron.scheduler.catch_up", About: "Late job runs that were caught up", Unit: "{run}",
 			Kind: monitoring.Counter, Labels: labels, Read: counted(func(p server.Pulse) map[string]int { return p.Caught }, pulse)},
-		{Name: "icebath.cron.runs.skipped", About: "Runs of jobs skipped: too late with missed runs not made up, or jobs that could not be read",
+		{Name: "icebath.cron.runs.skipped", About: "Skipped job runs: too late without catch-up, or unreadable jobs",
 			Unit: "{run}", Kind: monitoring.Counter, Labels: []monitoring.Label{profile, {Name: "why", Values: []string{"late", "unread"}}},
 			Read: func(context.Context) []monitoring.Point {
 				p := pulse()
@@ -147,17 +147,17 @@ func (m measures) Metrics() []monitoring.Metric {
 			}},
 		{Name: "icebath.cron.jobs.enabled", About: "Jobs on that run on their own", Unit: "{job}", Kind: monitoring.Gauge, Labels: labels,
 			Read: m.each(func(p profiled) float64 { return float64(p.enabled) })},
-		{Name: "icebath.cron.jobs.running", About: "Jobs with a run going on", Unit: "{job}", Kind: monitoring.Gauge, Labels: labels,
+		{Name: "icebath.cron.jobs.running", About: "Jobs with an active run", Unit: "{job}", Kind: monitoring.Gauge, Labels: labels,
 			Read: m.each(func(p profiled) float64 { return float64(p.running) })},
 		{Name: "icebath.cron.jobs.overdue", About: "Jobs past their time by more than they may be late", Unit: "{job}", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(p profiled) float64 { return float64(p.overdue) })},
-		{Name: "icebath.cron.store.writable", About: "Whether the folder of each profile's jobs takes writes", Unit: "1", Kind: monitoring.Gauge,
+		{Name: "icebath.cron.store.writable", About: "Whether each profile's jobs folder is writable", Unit: "1", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(p profiled) float64 { return flag(p.writable) })},
-		{Name: "icebath.cron.jobs.ended", About: "Runs of jobs that ended, by how they ended", Unit: "{run}", Kind: monitoring.Counter,
+		{Name: "icebath.cron.jobs.ended", About: "Finished job runs, by outcome", Unit: "{run}", Kind: monitoring.Counter,
 			Labels: []monitoring.Label{profile, {Name: "status", Values: statuses}}, From: ended},
-		{Name: "icebath.cron.jobs.duration", About: "How long the runs of jobs took", Unit: "s", Kind: monitoring.Histogram,
+		{Name: "icebath.cron.jobs.duration", About: "Job run duration", Unit: "s", Kind: monitoring.Histogram,
 			Labels: []monitoring.Label{{Name: "status", Values: statuses}}, From: ended, Value: "duration"},
-		{Name: "icebath.cron.incidents.open", About: "Open incidents of jobs that keep failing, by the kind of failure", Unit: "{incident}",
+		{Name: "icebath.cron.incidents.open", About: "Open incidents for repeatedly failing jobs, by failure kind", Unit: "{incident}",
 			Kind: monitoring.Gauge, Labels: []monitoring.Label{profile, {Name: "kind", Values: failureKinds}},
 			Read: func(context.Context) []monitoring.Point {
 				var out []monitoring.Point
@@ -172,10 +172,10 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.cron.incidents.changed", About: "Incidents of jobs that opened, were told, resolved or were acknowledged",
+		{Name: "icebath.cron.incidents.changed", About: "Job incidents opened, reported, resolved or acknowledged",
 			Unit: "{incident}", Kind: monitoring.Counter, Labels: []monitoring.Label{profile, {Name: "state", Values: incidentStates}},
 			From: incident},
-		{Name: "icebath.cron.holds.active", About: "Providers whose limit holds jobs back until it lifts", Unit: "{provider}",
+		{Name: "icebath.cron.delays.active", About: "Providers with a limit that is delaying jobs", Unit: "{provider}",
 			Kind: monitoring.Gauge, Labels: labels, Read: func(context.Context) []monitoring.Point {
 				var out []monitoring.Point
 				for _, name := range m.host.Scheduled() {
@@ -209,9 +209,9 @@ func (m measures) Metrics() []monitoring.Metric {
 func (measures) Happenings() []monitoring.Happening {
 	labels := []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "job", Opaque: true}, {Name: "status", Values: statuses}}
 	return []monitoring.Happening{
-		{Name: ended, About: "A run of a scheduled job ended", Severity: monitoring.Info, Labels: labels, Values: []string{"duration"}},
-		{Name: failed, About: "A run of a scheduled job failed", Severity: monitoring.Error, Labels: labels, Values: []string{"duration"}},
-		{Name: incident, About: "An incident of a job that keeps failing opened, was told, resolved or was acknowledged",
+		{Name: ended, About: "A scheduled job run finished", Severity: monitoring.Info, Labels: labels, Values: []string{"duration"}},
+		{Name: failed, About: "A scheduled job run failed", Severity: monitoring.Error, Labels: labels, Values: []string{"duration"}},
+		{Name: incident, About: "An incident for a repeatedly failing job was opened, reported, resolved or acknowledged",
 			Severity: monitoring.Warning, Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "job", Opaque: true},
 				{Name: "state", Values: incidentStates}, {Name: "kind", Values: failureKinds}}},
 	}

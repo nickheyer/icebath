@@ -27,7 +27,7 @@ const impeccableSkill = packs.Impeccable + ":impeccable"
 // /design and Hallmark's install commands always; /impeccable while Impeccable is on, its words as the skill's source gives them
 func (c commands) Commands(cfg *config.Config) []slash.Command {
 	out := []slash.Command{
-		{Name: server.Command, Usage: "[status|on|off|engine …]", Help: "See and switch the design skill packs", Run: c.run(server.Command)},
+		{Name: server.Command, Usage: "[status|on|off|engine ...]", Help: "See and switch the design skill packs", Run: c.run(server.Command)},
 		{Name: server.Install, Usage: "[--dry-run] [--force] [--remove]", Help: "Switch Hallmark on after checking every theme and reference",
 			Run: c.run(server.Install)},
 		{Name: server.InstallHook, Usage: "[--global] [--print] [--remove]", Help: "Lint what the agent writes against Hallmark",

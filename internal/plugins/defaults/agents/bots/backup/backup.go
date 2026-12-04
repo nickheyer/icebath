@@ -22,7 +22,7 @@ func Register(registry *backup.Registry, store *mail.Store) {
 }
 
 func (kept) Keeps(*config.Config) []backup.Kept {
-	return []backup.Kept{{Path: file, Shared: true, Kind: backup.State, Database: true, Title: "Messages of the bots"}}
+	return []backup.Kept{{Path: file, Shared: true, Kind: backup.State, Database: true, Title: "Bot messages"}}
 }
 
 // Why the file at the path can't be used as the file of the bots, empty when it can
@@ -41,7 +41,7 @@ func (k kept) Release(scope backup.Scope) error {
 	return k.store.Release()
 }
 
-// Opens the file of the bots anew the next time it is needed, once a restore wrote over it
+// Opens the file of the bots again the next time it is needed, once a restore wrote over it
 func (k kept) Restored(scope backup.Scope) error {
 	if !scope.Shared {
 		return nil

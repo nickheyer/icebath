@@ -46,11 +46,11 @@ type Install struct {
 	// Name for a skill at a URL that has none
 	Name string
 	// Installs over an installed copy and despite a verdict the trust of its source does not let pass, a dangerous one of a community or
-	// trusted source excepted; asks nothing
+	// trusted source excepted. Asks nothing
 	Force bool
 	// Asks nothing
 	Yes bool
-	// Source the identifier is pinned to, as an update pins the one a skill came from; any when empty
+	// Source the identifier is pinned to, as an update pins the one a skill came from. Any when empty
 	Source string
 	// Installs over an installed copy, the scan's verdict still deciding
 	Reinstall bool
@@ -71,7 +71,7 @@ type Pending struct {
 	Source string
 	// Whether the skill is an official one of icebath, which ships with it
 	Official bool
-	// Whether to ask for a category, with those the skills folder has; a skill at a URL installed without one
+	// Whether to ask for a category, with those the skills folder has. A skill at a URL installed without one
 	AskCategory bool
 	Categories  []string
 	// Category it goes in unless the user gives one
@@ -120,8 +120,8 @@ func (h *Hub) expire(r *run) {
 	}
 }
 
-// Fetches a skill, quarantines and scans it, and installs it when asked to go ahead without asking; else leaves it staged for Commit.
-// A name of a skill icebath ships is restored from its own copy; a skill at a URL with no usable name waits for one
+// Fetches a skill, quarantines and scans it, and installs it when asked to go ahead without asking. Else leaves it staged for Commit.
+// A name of a skill icebath ships is restored from its own copy. A skill at a URL with no usable name waits for one
 func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say Say) (Attempt, error) {
 	failed := Attempt{Outcome: Failed}
 	r := h.run(scope, say)
@@ -152,7 +152,7 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 		return failed, nil
 	}
 	r.line(Plain, "")
-	r.line(Heading, "Downloading %s…", identifier)
+	r.line(Heading, "Downloading %s...", identifier)
 	meta, bundle, matched := r.resolve(ctx, identifier, sources)
 	if bundle == nil {
 		r.fetchFailure(identifier, meta != nil, matched)
@@ -192,7 +192,7 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 	st := &staged{home: scope.Home(), dir: dir, holder: filepath.Join(r.quarantine(), id), bundle: bundle, category: category, at: time.Now()}
 	rel, _ := filepath.Rel(scope.Dir(), dir)
 	r.line(Dim, "Set it aside in %s until it is checked.", filepath.ToSlash(rel))
-	r.line(Heading, "Scanning it for risks…")
+	r.line(Heading, "Scanning it for risks...")
 	source := bundle.Identifier
 	switch {
 	case bundle.Source == "official":
@@ -274,7 +274,7 @@ func (h *Hub) Commit(ctx context.Context, scope *skills.Scope, id, category stri
 	return h.commit(ctx, r, st, category), nil
 }
 
-// Drops a skill Stage left waiting in the profile of the scope, with its quarantined files; one staged in another profile stays
+// Drops a skill Stage left waiting in the profile of the scope, with its quarantined files. One staged in another profile stays
 func (h *Hub) Discard(scope *skills.Scope, id string) {
 	if st := h.take(scope, id); st != nil {
 		os.RemoveAll(st.holder)
@@ -319,7 +319,7 @@ func (h *Hub) commit(ctx context.Context, r *run, st *staged, category string) O
 	return Installed
 }
 
-// Says an install was refused for an unsafe path or folder, and records it; an error that is no refusal of the install is returned
+// Says an install was refused for an unsafe path or folder, and records it. An error that is no refusal of the install is returned
 func (r *run) blocked(bundle *Bundle, err error) error {
 	refusal, ok := errors.AsType[*refused](err)
 	if !ok {
@@ -341,7 +341,7 @@ func refuse(format string, args ...any) error {
 	return &refused{fmt.Sprintf(format, args...)}
 }
 
-// Names a skill at a URL that has none, from the name asked for; Installed to go on, NeedsName to ask the user, Failed when it can't be
+// Names a skill at a URL that has none, from the name asked for. Installed to go on, NeedsName to ask the user, Failed when it can't be
 // named
 func (r *run) name(bundle *Bundle, meta *Meta, identifier string, req Install) (Outcome, *Pending) {
 	waiting, _ := bundle.Metadata["awaiting_name"].(bool)
@@ -399,12 +399,12 @@ func (r *run) restore(ctx context.Context, name string) Outcome {
 	return Installed
 }
 
-// An identifier as given when it names a path, else the one a short name resolves to through a search; empty when none or several do
+// An identifier as given when it names a path, otherwise the one a short name resolves to through a search. Empty when none or several do
 func (r *run) full(ctx context.Context, identifier string, sources []Source) string {
 	if strings.Contains(identifier, "/") {
 		return identifier
 	}
-	r.line(Dim, "Looking up %s…", identifier)
+	r.line(Dim, "Looking up %s...", identifier)
 	results := r.unified(ctx, sources, identifier, "all", 20)
 	exact := exactHits(results, identifier)
 	switch {
@@ -458,7 +458,7 @@ func slugKey(text string) string {
 	}, strings.ToLower(text))
 }
 
-// Results named as the name is, else whose name or identifier's last part is the name once punctuation is dropped
+// Results named as the name is, otherwise whose name or identifier's last part is the name once punctuation is dropped
 func exactHits(results []Meta, name string) []Meta {
 	query := strings.ToLower(strings.TrimSpace(name))
 	var hits []Meta
@@ -482,7 +482,7 @@ func exactHits(results []Meta, name string) []Meta {
 	return hits
 }
 
-// What a source says of the skill and its files, from the first source that delivers them; else what the first that knows it says
+// What a source says of the skill and its files, from the first source that delivers them. Else what the first that knows it says
 func (r *run) resolve(ctx context.Context, identifier string, sources []Source) (*Meta, *Bundle, Source) {
 	var first *Meta
 	var from Source
@@ -525,7 +525,7 @@ func (r *run) fetchFailure(identifier string, listed bool, source Source) {
 	r.line(Plain, "Check the name %s with a search in /skills, and check your internet connection.", identifier[strings.LastIndex(identifier, "/")+1:])
 }
 
-// Address a person can read a bundle at: what its metadata names, its GitHub folder, else its identifier
+// Address a user can read a bundle at: what its metadata names, its GitHub folder, otherwise its identifier
 func sourceURL(b *Bundle) string {
 	for _, key := range []string{"source_url", "url"} {
 		if v, ok := b.Metadata[key]; ok && config.Truthy(v) {
@@ -710,7 +710,7 @@ func (r *run) categories() []string {
 	})
 }
 
-// Offers an installed skill's blueprint to the scheduler as a job to schedule; never schedules it
+// Offers an installed skill's blueprint to the scheduler as a job to schedule. Never schedules it
 func (r *run) announce(ctx context.Context, name string) {
 	blueprint, err := r.scope.Blueprint(name)
 	if err != nil {

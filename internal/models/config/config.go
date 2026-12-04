@@ -15,7 +15,7 @@ const (
 // Online model catalog: the curated lists the pickers start from
 const (
 	CatalogKey = Key + ".catalog"
-	// Whether the catalog is fetched; the one shipped with icebath stands in when not
+	// Whether the catalog is fetched. The one shipped with icebath stands in when not
 	CatalogEnabled = CatalogKey + ".enabled"
 	// Address of the catalog
 	CatalogURL = CatalogKey + ".url"

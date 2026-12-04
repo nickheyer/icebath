@@ -60,7 +60,7 @@ type approvedCommand struct {
 	description string
 	// Entry the allowlist could hold for it: a glob, or the class it was flagged as
 	pattern, kind string
-	// The command as a person is shown it, shortened
+	// The command as a user is shown it, shortened
 	example string
 }
 
@@ -123,7 +123,7 @@ func databaseOf(store sessions.Store) string {
 	return store.Database()
 }
 
-// Id of the last message each listed session stores, asked of the store in one call; nil when it failed to tell them, and a session
+// Id of the last message each listed session stores, asked of the store in one call. nil when it failed to tell them, and a session
 // missing from it stores no message
 func headsOf(ctx context.Context, store sessions.Store, list []*sessionsv1.Session) map[string]int64 {
 	if len(list) == 0 {
@@ -261,9 +261,9 @@ func lowest(value *atomic.Int64, n int64) {
 }
 
 // What the session proposes within the window, and what to keep of it: what was mined of it before while the same reader judged it and both
-// its record and its last message, the head, 0 when the store did not tell it, stand as they stood, else what its transcript holds, read
-// from the store. A head the store did not tell leaves the record alone to say so, as it does for a store that never tells one. Each call in
-// the window is judged once, what it proposes kept with it
+// its record and its last message, the head, 0 when the store did not tell it, stand as they stood, otherwise what its transcript holds,
+// read from the store. A head the store did not tell leaves the record alone to say so, as it does for a store that never tells one. Each
+// call in the window is judged once, what it proposes kept with it
 func settle(ctx context.Context, store sessions.Store, session *sessionsv1.Session, head int64, kept *mined, r *reader, key string,
 	since time.Time) (*mined, []approvedCommand, error) {
 	m, mark := kept, stampOf(session)
@@ -420,7 +420,7 @@ func (r *reader) plain(command string) string {
 	return strs.Line(command)
 }
 
-// Narrow glob for a simple command: the program, or the program and its subcommand, then anything; empty for a compound or risky one
+// Narrow glob for a simple command: the program, or the program and its subcommand, then anything. Empty for a compound or risky one
 func derive(command string) string {
 	words := strings.Fields(command)
 	if compound(command) || len(words) == 0 || unsafeRoot(words[0]) {
@@ -443,7 +443,7 @@ func unsafeRoot(word string) bool {
 	return unsafeRoots[name] || strings.HasPrefix(name, "mkfs")
 }
 
-// Proposals from the approval history of the profile's sessions active in the last days, the most approved first; entries the allowlist
+// Proposals from the approval history of the profile's sessions active in the last days, the most approved first. Entries the allowlist
 // holds already, as written or as an entry that refers to a variable reads, risky classes and patterns approved fewer than min times are
 // left out. The store is the one of the name, what was read of it kept under that name
 func (a *Approvals) Suggest(ctx context.Context, cfg *config.Config, store sessions.Store, name string, days, least, limit int) ([]Proposal, error) {

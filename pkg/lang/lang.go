@@ -1,4 +1,4 @@
-// Package lang says icebath's texts in a person's language: messages named by their English and said where they reach the person, the
+// Package lang says icebath's texts in a user's language: messages named by their English and said where they reach the user, the
 // catalogs that hold a language's words for them, the plural rules, number, date and list forms of each language, and which way it is
 // written. It keeps no language of its own: each request, window and chat app carries the one it speaks in its context
 package lang
@@ -33,7 +33,7 @@ type Language struct {
 // English as the sites write it, with no catalog
 var English = New(Known{ID: "en", Endonym: "English", English: "English"})
 
-// The language with its catalogs, the first layer's words winning; what no layer holds is said in the English of its site
+// The language with its catalogs, the first layer's words winning. What no layer holds is said in the English of its site
 func New(known Known, layers ...Catalog) *Language {
 	l := &Language{known: known, tag: tagOf(known.ID), layers: layers, templates: map[string][]string{}}
 	for _, layer := range layers {
@@ -57,7 +57,7 @@ func (l *Language) Endonym() string { return l.known.Endonym }
 // What English calls the language
 func (l *Language) EnglishName() string { return l.known.English }
 
-// The language as a person picks it
+// The language as a user picks it
 func (l *Language) Known() Known { return l.known }
 
 // Tag of the language for the language data of the program
@@ -88,7 +88,7 @@ func (l *Language) Has(key string) bool {
 // The text in the language
 func (l *Language) Say(t Text) string { return t.in(l) }
 
-// A message said in the language at once, for a text made for the person who asked
+// A message said in the language at once, for a text made for the user who asked
 func (l *Language) T(english string, args ...any) string { return T(english, args...).in(l) }
 
 // A message whose words follow a count, said in the language at once
@@ -101,7 +101,7 @@ func (l *Language) As(context, english string, args ...any) string {
 	return As(context, english, args...).in(l)
 }
 
-// The error as a person reads it in the language: every message of its chain said in it, what is no message as it is written
+// The error as a user reads it in the language: every message of its chain said in it, what is no message as it is written
 func (l *Language) Error(err error) string {
 	if err == nil {
 		return ""
@@ -122,7 +122,7 @@ func (l *Language) Error(err error) string {
 
 // Registry copy in the language, such as the title of a setting: the words of its structural name where a layer has them, then those
 // of its English, then, for copy made from data, the words of the template its English was made from with the data in its holes (a
-// structural name with * for the data's part saying it differently there), else the English
+// structural name with * for the data's part saying it differently there), otherwise the English
 func (l *Language) Copy(name, english string) string {
 	if english == "" || len(l.layers) == 0 {
 		return english
@@ -284,7 +284,7 @@ func stringly(format string) string {
 	})
 }
 
-// First word of a text, up to a space or a hole; empty for a text that starts with a hole
+// First word of a text, up to a space or a hole. Empty for a text that starts with a hole
 func firstWord(text string) string {
 	end := strings.IndexFunc(text, func(r rune) bool { return r == '%' || unicode.IsSpace(r) })
 	if end < 0 {

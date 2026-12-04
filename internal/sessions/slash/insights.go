@@ -26,10 +26,10 @@ const insightsDays = 30
 var dashed = regexp.MustCompile(`[\x{2012}\x{2013}\x{2014}\x{2015}](days|source)\b`)
 
 // What /insights says when asked what it takes
-const insightsGuide = "/insights shows what your sessions came to lately: sessions, messages, tokens and their cost by model, the places they " +
-	"came from, the tools and skills the agent used, and when you were busiest.\n" +
-	"/insights 7 reads the last 7 days (30 when no number is given), /insights telegram the sessions of one place alone, and both go together " +
-	"as /insights 7 telegram. --days and --source say the same."
+const insightsGuide = "/insights summarizes recent sessions: sessions, messages, tokens and cost by model, their " +
+	"sources, the tools and skills the agent used, and your busiest times.\n" +
+	"/insights 7 covers the last 7 days (30 by default), /insights telegram covers one source, and both combine " +
+	"as /insights 7 telegram. --days and --source do the same."
 
 // /insights in a chat app: what the sessions of the profile came to over the last days, those of one place alone when a word names it,
 // as a short report a session reads
@@ -64,7 +64,7 @@ func (c commands) insighted(ctx context.Context, call *slash.Call) (string, erro
 			continue
 		}
 		if source != "" {
-			return "", given.Wrong("Name one place, such as telegram.")
+			return "", given.Wrong("Give one source, such as telegram.")
 		}
 		source = word
 	}

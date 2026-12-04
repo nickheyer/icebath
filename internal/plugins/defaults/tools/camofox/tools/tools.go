@@ -156,7 +156,7 @@ func (s *scope) snapshot(ss *session) (string, any, error) {
 	}
 	snapshot, ok := redactAny(raw).(string)
 	if !ok {
-		return "", nil, errors.New("the snapshot reply carries no snapshot text")
+		return "", nil, errors.New("the snapshot reply has no snapshot text")
 	}
 	if limit := s.threshold(); int64(utf8.RuneCountInString(snapshot)) > limit {
 		snapshot = s.truncate(snapshot, limit)
@@ -206,7 +206,7 @@ func (s *scope) onTab(ss *session, body tabBody, readOnly bool) (string, error) 
 	if ss.tab() == tracked {
 		return "", err
 	}
-	log.Info().Msgf("Camofox tab %s was gone, so the session goes on in live tab %s", text(tracked), text(ss.tab()))
+	log.Info().Msgf("Camofox tab %s was gone, so the session continues in live tab %s", text(tracked), text(ss.tab()))
 	if !readOnly {
 		place := "another page"
 		if u := s.tabURL(ss); u != "" {
@@ -283,7 +283,7 @@ func (s *scope) tabAction(task, suffix string, body map[string]any, result func(
 	}, false)
 }
 
-// Title of the navigate reply, else of the task's tab in /tabs, empty when that fails
+// Title of the navigate reply, otherwise of the task's tab in /tabs, empty when that fails
 func (s *scope) navigateTitle(ss *session, data any) (string, error) {
 	got, err := field(data, "title", nil)
 	if err != nil {
@@ -700,8 +700,8 @@ func (s *scope) cookieFile(path string, suffix *string) ([]map[string]any, error
 // Imports a cookies.txt into the task's Camofox user
 func (s *scope) importCookies(path string, suffix *string, task string) string {
 	if s.setting(camofoxconfig.APIKey) == "" {
-		return fail("The Camofox API key is not set. Cookie import works only with the key the Camofox server was started with set as API key on " +
-			"the Camofox page of /browser. Ask the user to set it there.")
+		return fail("The Camofox API key is not set. Cookie import needs the Camofox server's startup key set as API key on " +
+			"the Camofox page in /browser. Ask the user to set it there.")
 	}
 	cookies, err := s.cookieFile(path, suffix)
 	if err != nil {
@@ -892,7 +892,7 @@ func (r *registrant) Tools() []tools.Def {
 			"content). Returns a compact page snapshot with interactive elements and ref IDs, so there is no need to call browser_snapshot separately after "+
 			"navigating.", map[string]any{"url": stringParam("The URL to navigate to (e.g., 'https://example.com')")}, "url"), configured,
 			r.handler(func(s *scope, a map[string]any, task string) string { return s.navigate(arg(a, "url", ""), task) })),
-		def(Snapshot, "Read page", "Read the text and buttons of the open page", tools.IconRead, "", tools.ReadOnly, schema("Get a text-based snapshot of the current page's "+
+		def(Snapshot, "Read page", "Read the open page's text and buttons", tools.IconRead, "", tools.ReadOnly, schema("Get a text-based snapshot of the current page's "+
 			"accessibility tree. Returns interactive elements with ref IDs (like @e1, @e2) for browser_click and browser_type. Snapshots over 15000 "+
 			"chars are truncated, and then the complete snapshot is saved to a file and the output includes its path so you can page "+
 			"through the rest with read_file. Requires browser_navigate first. Note: browser_navigate already returns a snapshot, so use this to "+
@@ -949,7 +949,7 @@ func (r *registrant) Tools() []tools.Def {
 			})),
 		def(Cookies, "Import cookies", "Sign in to sites with cookies from a file", tools.IconWrite, "cookies_path", tools.Mutates, schema("Import cookies from a "+
 			"Netscape-format cookies.txt file into the current browser session. Use to authenticate to sites without interactive login. Files must "+
-			"live in the Cookies folder of the Camofox page in /browser (default ~/.camofox/cookies/). Requires CAMOFOX_API_KEY for bearer-token "+
+			"live in the Cookies folder set on the Camofox page in /browser (default ~/.camofox/cookies/). Requires CAMOFOX_API_KEY for bearer-token "+
 			"authentication.",
 			map[string]any{
 				"cookies_path":  stringParam("Path to the Netscape cookies.txt file, relative to the Cookies folder (e.g., 'linkedin.txt')"),

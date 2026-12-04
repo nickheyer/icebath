@@ -82,7 +82,7 @@ func (r registrant) Tools() []tools.Def {
 				"type":             property("string", "One kind to search for, in place of types."),
 				"limit":            property("integer", fmt.Sprintf("Results of each kind, at most %d. Use offset for more.", account.SearchMost)),
 				"offset":           property("integer", "Index of the first result, for the next page."),
-				"market":           property("string", "Country code of the market, such as US, or from_token for the account's own."),
+				"market":           property("string", "Market country code, such as US, or from_token for the account's market."),
 				"include_external": property("string", "audio to include audio hosted outside Spotify among the results."),
 			}), tools.Bind(r.search))
 	search.Subject = "query"
@@ -93,11 +93,11 @@ func (r registrant) Tools() []tools.Def {
 					"action": choice("What to do. get_state when none.", "get_state", "get_currently_playing", "play", "pause", "next", "previous", "seek",
 						"set_repeat", "set_shuffle", "set_volume", "recently_played"),
 					"device_id":   property("string", "Device to act on, the active one when none. spotify_devices lists the devices."),
-					"market":      property("string", "Country code of the market, such as US, or from_token."),
+					"market":      property("string", "Market country code, such as US, or from_token."),
 					"context_uri": property("string", "For play: album, playlist, artist or show to play, as a URI, address or id."),
 					"uris":        list("For play: tracks or episodes to play. Tracks alone play in their album, the rest queued after the first."),
 					"offset": map[string]any{"type": "object", "description": "For play with context_uri: where to start, " +
-						"{\"position\": 2} or {\"uri\": \"spotify:track:…\"}."},
+						"{\"position\": 2} or {\"uri\": \"spotify:track:...\"}."},
 					"position_ms": property("integer", "For seek: where to go in the item. For play: where to start in the first item."),
 					"state": map[string]any{"description": "For set_repeat use track/context/off. For set_shuffle use boolean-like true/false.",
 						"oneOf": []any{map[string]any{"type": "string"}, map[string]any{"type": "boolean"}}},
@@ -106,7 +106,7 @@ func (r registrant) Tools() []tools.Def {
 					"after":          property("integer", "For recently_played: Unix ms cursor (after this timestamp)"),
 					"before":         property("integer", "For recently_played: Unix ms cursor (before this timestamp)"),
 				}), tools.Bind(r.playback)),
-		def(Devices, "Spotify devices", "List the Spotify devices of the account and move playback to one", tools.IconFetch, tools.MayChange,
+		def(Devices, "Spotify devices", "List the account's Spotify devices and move playback to one", tools.IconFetch, tools.MayChange,
 			tools.Schema("List Spotify Connect devices or transfer playback to a different device.", []string{"action"}, map[string]any{
 				"action":    choice("What to do. list when none.", "list", "transfer"),
 				"device_id": property("string", "For transfer: the device to move playback to."),
@@ -124,7 +124,7 @@ func (r registrant) Tools() []tools.Def {
 				"action": choice("What to do. list when none.", "list", "get", "items", "create", "add_items", "remove_items", "update_details",
 					"reorder", "replace_items"),
 				"playlist_id": property("string", "The playlist, as an id, URI or address."),
-				"market":      property("string", "Country code of the market, such as US, or from_token."),
+				"market":      property("string", "Market country code, such as US, or from_token."),
 				"limit":       property("integer", "For list and items: page size (max 50). get always returns the first 100 items"),
 				"offset":      property("integer", "For list and items: index of the first entry. Use items to page past 100 tracks"),
 				"name":        property("string", "For create and update_details: the name of the playlist."),
@@ -140,12 +140,12 @@ func (r registrant) Tools() []tools.Def {
 				"insert_before": property("integer", "For reorder: index the items are moved before."),
 				"range_length":  property("integer", "For reorder: how many items to move, one when none."),
 			}), tools.Bind(r.playlists)),
-		def(Albums, "Spotify albums", "Read an album of Spotify and the tracks on it", tools.IconFetch, tools.ReadOnly,
+		def(Albums, "Spotify albums", "Read a Spotify album and its tracks", tools.IconFetch, tools.ReadOnly,
 			tools.Schema("Fetch Spotify album metadata or album tracks.", []string{"action"}, map[string]any{
 				"action":   choice("What to do. get when none.", "get", "tracks"),
 				"album_id": property("string", "The album, as an id, URI or address."),
 				"id":       property("string", "The album, in place of album_id."),
-				"market":   property("string", "Country code of the market, such as US, or from_token."),
+				"market":   property("string", "Market country code, such as US, or from_token."),
 				"limit":    property("integer", "For tracks: page size (max 50)."),
 				"offset":   property("integer", "For tracks: index of the first track."),
 			}), tools.Bind(r.albums)),
@@ -156,9 +156,9 @@ func (r registrant) Tools() []tools.Def {
 				"action": choice("What to do.", "list", "save", "remove", "contains"),
 				"limit":  property("integer", "For list: page size (max 50)."),
 				"offset": property("integer", "For list: index of the first item."),
-				"market": property("string", "For list: country code of the market, such as US, or from_token."),
-				"uris":   list("For save, remove and contains: the items, as URIs, addresses or ids of the kind."),
-				"ids":    list("Ids of the kind, in place of uris."),
+				"market": property("string", "For list: market country code, such as US, or from_token."),
+				"uris":   list("For save, remove and contains: the items, as URIs, addresses or ids for that kind."),
+				"ids":    list("Ids for that kind, in place of uris."),
 				"items":  list("Items, in place of uris."),
 			}), tools.Bind(r.library)),
 	}
@@ -179,12 +179,12 @@ func (r registrant) Unwritable(cfg *config.Config, path string) string {
 	return guarded(cfg, path, "changed")
 }
 
-// Refusal of a read of the Spotify sign-in of any profile by any tool: the tokens it holds play and change the person's account
+// Refusal of a read of the Spotify sign-in of any profile by any tool: the tokens it holds play and change the user's account
 func (r registrant) Unreadable(cfg *config.Config, path string) string {
 	return guarded(cfg, path, "read")
 }
 
-// Refusal of a path inside the Spotify folder of a profile, links followed; empty for any other
+// Refusal of a path inside the Spotify folder of a profile, links followed. Empty for any other
 func guarded(cfg *config.Config, path, what string) string {
 	place := fsx.ExpandHome(strings.TrimSpace(path))
 	if abs, err := filepath.Abs(place); err == nil {
@@ -764,7 +764,7 @@ func (r registrant) library(ctx context.Context, call *tools.Call, args libraryA
 		if action == "contains" {
 			var saved []bool
 			if err := json.Unmarshal(answer.Body, &saved); err != nil {
-				return "", fmt.Errorf("Spotify answered whether the items are saved with what icebath can't read: %w", err)
+				return "", fmt.Errorf("Spotify's saved-items answer is unreadable: %w", err)
 			}
 			for i, uri := range chunk {
 				found = append(found, map[string]any{"uri": uri, "saved": i < len(saved) && saved[i]})

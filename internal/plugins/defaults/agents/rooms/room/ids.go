@@ -17,11 +17,11 @@ const maxID = 128
 // What an id may be: letters, digits, dots, dashes, underscores and colons, starting with a letter or a digit
 var idShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
 
-// The text as an id of what it names, trimmed; a refusal the person reads when it can't be one
+// The text as an id of what it names, trimmed. A refusal the user reads when it can't be one
 func ident(text, what string) (string, error) {
 	id := strings.TrimSpace(text)
 	if id == "" || utf8.RuneCountInString(id) > maxID || !idShape.MatchString(id) {
-		return "", refuse(causeInvalid, "%s can't be the %s. It has up to %d letters, digits, dots, dashes, underscores and colons, and "+
+		return "", refuse(causeInvalid, "%s is not a valid %s. It has up to %d letters, digits, dots, dashes, underscores and colons, and "+
 			"starts with a letter or a digit.", strconv.Quote(text), what, maxID)
 	}
 	return id, nil
@@ -34,7 +34,7 @@ func exact(text, what string) error {
 		return err
 	}
 	if id != text {
-		return refuse(causeInvalid, "%s can't be the %s, as it has spaces around it.", strconv.Quote(text), what)
+		return refuse(causeInvalid, "%s is not a valid %s: it has leading or trailing spaces.", strconv.Quote(text), what)
 	}
 	return nil
 }
@@ -54,10 +54,10 @@ func Origin(identity Identity, generation int64) string {
 	return identity.Room + "/" + identity.Task + "/" + strconv.FormatInt(generation, 10)
 }
 
-// Id of the event a message of the person is kept under, made from the id its sender gave it, so a message sent again is the same
+// Id of the event a message of the user is kept under, made from the id its sender gave it, so a message sent again is the same
 // event whatever its sender calls it
 func UserEventID(given string) (string, error) {
-	id, err := ident(given, "id of a message")
+	id, err := ident(given, "message id")
 	if err != nil {
 		return "", err
 	}

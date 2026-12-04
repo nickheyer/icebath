@@ -45,8 +45,8 @@ var rules = []secrets.Rule{
 	{Kind: secrets.Network, Words: []string{"network", "connection", "resolve host", "dns"}},
 }
 
-// The op program: the path pinned, used as it is when it is an executable and never looked up instead, else the one on path, the search
-// path of the environment op runs with, as found a moment ago; empty when there is none
+// The op program: the path pinned, used as it is when it is an executable and never looked up instead, otherwise the one on path, the
+// search path of the environment op runs with, as found a moment ago. Empty when there is none
 func Find(pinned, path string) string {
 	found := strings.TrimSpace(pinned)
 	if found == "" {
@@ -118,7 +118,7 @@ func Validate(references, written map[string]string) (map[string]string, []strin
 	return valid, warnings
 }
 
-// Reference of the variable as a person wrote it, the one read where written holds none
+// Reference of the variable as a user wrote it, the one read where written holds none
 func said(written map[string]string, name, read string) string {
 	if text, ok := written[name]; ok {
 		return strings.TrimSpace(text)
@@ -132,7 +132,7 @@ func References(cfg *config.Config) map[string]string {
 	return texts(cfg.Get(onepasswordconfig.References))
 }
 
-// Variables the profile binds to references, each reference as a person wrote it, every ${NAME} kept: what a person is shown of them
+// Variables the profile binds to references, each reference as a user wrote it, every ${NAME} kept: what a user is shown of them
 func WrittenReferences(cfg *config.Config) map[string]string {
 	return texts(cfg.Written(onepasswordconfig.References))
 }
@@ -170,7 +170,7 @@ func bindings(references map[string]string) string {
 	return secrets.Fingerprint(strings.Join(parts, "\n"))
 }
 
-// Value of one reference, which a failure says as shown, the reference as a person wrote it; any failure, an empty value op exits 0 with
+// Value of one reference, which a failure says as shown, the reference as a user wrote it. Any failure, an empty value op exits 0 with
 // included, is an error
 func read(ctx context.Context, op, reference, shown, account, token string, env map[string]string) (string, error) {
 	argv := []string{op, "read"}
@@ -198,7 +198,7 @@ func read(ctx context.Context, op, reference, shown, account, token string, env 
 
 // One resolution of references
 type Pull struct {
-	// References by variable as they read, which op is asked for, and as a person wrote them, which a warning says them as; a variable
+	// References by variable as they read, which op is asked for, and as a user wrote them, which a warning says them as. A variable
 	// Written holds nothing of is said as it reads
 	References, Written map[string]string
 	Account             string
@@ -288,7 +288,7 @@ func (s *Store) Forget() {
 	s.forgotten++
 }
 
-// Values of the valid references by variable, with warnings for the pairs that are not and the reads that failed; only a pull with every
+// Values of the valid references by variable, with warnings for the pairs that are not and the reads that failed. Only a pull with every
 // read working is cached
 func (s *Store) Pull(ctx context.Context, p Pull) (map[string]string, []string, error) {
 	valid, warnings := Validate(p.References, p.Written)
@@ -371,7 +371,7 @@ func Accounts(ctx context.Context, op string, env map[string]string) ([]Account,
 	return accounts, nil
 }
 
-// Who op signs in as, with the token given, else the one of the environment or its signed in session; false when it is not signed in.
+// Who op signs in as, with the token given, otherwise the one of the environment or its signed in session. false when it is not signed in.
 // op sees the allowed variables of the environment alone, as every op call does
 func Whoami(ctx context.Context, op, account, token string, env map[string]string) (string, bool) {
 	argv := []string{op, "whoami"}

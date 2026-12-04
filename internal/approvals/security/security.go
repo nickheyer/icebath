@@ -48,14 +48,14 @@ func transport(_ context.Context, cfg *config.Config) ([]security.Finding, error
 		out = append(out, security.Finding{Key: "lasting", Severity: security.Medium,
 			Title: "Answers through the approval channel can allow commands for good",
 			About: "The channel " + written + " may answer Always allow, which adds a command to Allowed for good. icebath can't tell whether " +
-				"a person or the channel itself gave that answer, so what it allows runs unasked from then on.",
-			Fix:     "Turn Lasting answers off in the advanced settings of /approvals.",
+				"a human or the channel itself gave that answer, and the command then runs without asking.",
+			Fix:     "Turn Lasting answers off under Advanced in /approvals.",
 			Repairs: "Turns Lasting answers off.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(approvalsconfig.TransportLasting, false); err != nil {
 					return "", err
 				}
-				return "Answers through the channel go for that one time alone now.", nil
+				return "Channel answers now apply once only.", nil
 			}})
 	}
 	// Unattended places that ask the channel ignore Session too.
@@ -66,7 +66,7 @@ func transport(_ context.Context, cfg *config.Config) ([]security.Finding, error
 		out = append(out, security.Finding{Key: "code", Severity: security.Medium,
 			Title:   "The approval channel decides whether code runs",
 			About:   "The channel " + written + " decides whether code runs in any given scenario.",
-			Fix:     "Take Code out of Through the channel in the advanced settings of /approvals.",
+			Fix:     "Remove Code from Through the channel under Advanced in /approvals.",
 			Repairs: "Takes Code out of Through the channel.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(approvalsconfig.TransportKinds, rest); err != nil {
@@ -84,8 +84,8 @@ func (c checks) mode(_ context.Context, cfg *config.Config) ([]security.Finding,
 		return nil, nil
 	}
 	finding := security.Finding{Severity: security.High, Title: "The agent runs every risky command without asking",
-		About: "Mode of the approvals is Never, so a prompt that tricks the agent, such as a web page or a file it reads, runs whatever " +
-			"it says on this computer, and so does anyone let in on a chat app.",
+		About: "Approval mode is Never, so a prompt injection, such as from a web page or a file the agent reads, can run any command " +
+			"on this computer. So can anyone with chat app access.",
 		Fix: "Set Mode to Always or Smart in /approvals."}
 	_, setting, _ := cfg.Setting(approvalsconfig.Mode)
 	if source, variable := cfg.Source(setting); source == config.FromFile || source == config.FromDefault {
@@ -109,7 +109,7 @@ func (c checks) launch(context.Context, *config.Config) ([]security.Finding, err
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.High, Title: "Every session runs risky commands without asking",
-		About: "icebath started with ICEBATH_YOLO_MODE set, so no session of any profile asks before a risky command until icebath " +
+		About: "icebath started with ICEBATH_YOLO_MODE set, so no session in any profile asks before a risky command until icebath " +
 			"starts again.",
 		Fix: "Start icebath again without ICEBATH_YOLO_MODE, and skip asking in one session at a time with /yolo when you need to."}}, nil
 }
@@ -129,9 +129,9 @@ func unattended(_ context.Context, cfg *config.Config) ([]security.Finding, erro
 		key := place.key
 		out = append(out, security.Finding{Key: strings.TrimPrefix(place.key, approvalsconfig.Key+"."), Severity: security.Medium,
 			Title: "Risky commands run unasked in " + place.where,
-			About: "Nobody watches these runs, so a command the agent was tricked into, such as by what a webhook posts or a page a job " +
+			About: "These runs are unattended, so a command injected through a webhook payload or a page that a job " +
 				"reads, runs as you with nobody to stop it.",
-			Fix:     "Set " + place.title + " to Deny in the advanced settings of Approvals.",
+			Fix:     "Set " + place.title + " to Deny in the advanced Approvals settings.",
 			Repairs: "Sets " + place.title + " to Deny.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(key, approvalsconfig.Refuse); err != nil {
@@ -178,7 +178,7 @@ func (c checks) allowlist(_ context.Context, cfg *config.Config) ([]security.Fin
 		quoted[i] = "“" + entry + "”"
 	}
 	return []security.Finding{{Severity: security.Medium, Title: "The allowlist lets any command through without asking",
-		About: fmt.Sprintf("Allowed holds %s, which %s any command, so the approvals ask about nothing a tricked agent runs that way.",
+		About: fmt.Sprintf("Allowed contains %s, which %s any command, so a prompt injection can run anything that way without asking.",
 			strings.Join(quoted, ", "), plural(len(wide), "matches", "match")),
 		Fix:     "Take those patterns out of Allowed in /approvals, and allow the commands you mean one by one.",
 		Repairs: "Takes " + strings.Join(quoted, ", ") + " out of Allowed.",

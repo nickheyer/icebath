@@ -34,7 +34,7 @@ func Register(cfg *config.Config) {
 		About:  "Play and find music on your Spotify account",
 		Order:  125,
 		Settings: []config.Setting{
-			{Key: ClientID, Title: "Client ID", About: "Client ID of your Spotify app.",
+			{Key: ClientID, Title: "Client ID", About: "Your Spotify app's Client ID.",
 				Help:    "Create an app at developer.spotify.com/dashboard. Enable Web API, add the Redirect address below, and copy the Client ID.",
 				Default: "", Env: []string{ClientIDEnv, "SPOTIFY_CLIENT_ID"}},
 			{Key: Redirect, Title: "Redirect address", About: "Callback URL after Spotify authorization.",

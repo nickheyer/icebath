@@ -38,7 +38,7 @@ type keys struct {
 	log    *zerolog.Logger
 
 	mu sync.Mutex
-	// What opens the account's backup of the keys of encrypted rooms, and the version of the backup it opens; none without a recovery
+	// What opens the account's backup of the keys of encrypted rooms, and the version of the backup it opens. None without a recovery
 	// key that opens one
 	opener  *backup.MegolmBackupKey
 	version id.KeyBackupVersion
@@ -55,7 +55,7 @@ type rooms struct {
 	plain map[id.RoomID]bool
 }
 
-// How a room is encrypted: as the sync told, else as the homeserver tells, which is kept; nil for a room that is not encrypted
+// How a room is encrypted: as the sync told, otherwise as the homeserver tells, which is kept. nil for a room that is not encrypted
 func (r *rooms) GetEncryptionEvent(ctx context.Context, room id.RoomID) (*event.EncryptionEventContent, error) {
 	known, err := r.SQLStateStore.GetEncryptionEvent(ctx, room)
 	if err != nil || known != nil {
@@ -91,7 +91,7 @@ func (r *rooms) IsEncrypted(ctx context.Context, room id.RoomID) (bool, error) {
 }
 
 // Sets the keys up on the database: signs the account in when a sign-in is given, on the device the profile names or else the one the
-// database knows, starts the device anew where its keys kept here are of another device, loads the device's keys and has the sync feed
+// database knows, starts the device again where its keys kept here are of another device, loads the device's keys and has the sync feed
 // them. The account's keys must be the ones the homeserver holds for the device, since a device whose keys changed can read nothing sent
 // to the old ones
 func (a *account) setup(ctx context.Context, db *dbutil.Database, login *mautrix.ReqLogin) error {
@@ -100,13 +100,13 @@ func (a *account) setup(ctx context.Context, db *dbutil.Database, login *mautrix
 	k.state = &rooms{SQLStateStore: sqlstatestore.NewSQLStateStore(db, dbutil.NoopLogger, false), client: client,
 		plain: map[id.RoomID]bool{}}
 	if err := k.state.Upgrade(ctx); err != nil {
-		return fmt.Errorf("the store of the rooms could not be made: %w", err)
+		return fmt.Errorf("the room store could not be created: %w", err)
 	}
 	client.StateStore = k.state
 	user := string(client.UserID)
 	store := crypto.NewSQLCryptoStore(db, dbutil.NoopLogger, user, client.DeviceID, []byte(user+":icebath"))
 	if err := store.DB.Upgrade(ctx); err != nil {
-		return fmt.Errorf("the store of the keys could not be made: %w", err)
+		return fmt.Errorf("the key store could not be created: %w", err)
 	}
 	// Where the last sync left off is kept with the keys
 	client.Store = store
@@ -122,16 +122,16 @@ func (a *account) setup(ctx context.Context, db *dbutil.Database, login *mautrix
 		}
 	}
 	if client.DeviceID == "" || client.UserID == "" {
-		return errors.New("the homeserver named no device for the account. Name it in Device in /settings matrix")
+		return errors.New("the homeserver did not return a device for the account. Set Device in /settings matrix")
 	}
 	// Keys kept for another device than the one signed in now, such as the device of an earlier access token, can't be this device's:
 	// it starts with keys of its own, and what was read with the old ones stays readable
 	if known != "" && known != client.DeviceID {
 		if err := renew(ctx, store); err != nil {
-			return fmt.Errorf("the keys of the device %s could not be let go of: %w", known, err)
+			return fmt.Errorf("the keys for the device %s could not be removed: %w", known, err)
 		}
 		k.log.Warn().Stringer("was", known).Stringer("now", client.DeviceID).
-			Msg("The keys kept here were of another device of the account, so this device starts with keys of its own")
+			Msg("The stored keys belonged to another device on the account, so this device starts with new keys")
 	}
 	store.DeviceID = client.DeviceID
 	quiet := zerolog.Nop()
@@ -177,15 +177,15 @@ func (k *keys) published(ctx context.Context) error {
 	switch {
 	case !ok || len(device.Keys) == 0:
 		if shared {
-			return errors.New("the homeserver lost the keys of this device. Sign in again with the password for a device of its own")
+			return errors.New("the homeserver lost this device's keys. Sign in again with the password to get a new device")
 		}
 		return k.mach.ShareKeys(ctx, -1)
 	case !shared:
-		return errors.New("the device of the access token has keys that were made elsewhere. Use a token made for icebath alone, or " +
+		return errors.New("the access token's device has keys that were created elsewhere. Use a token created only for icebath, or " +
 			"sign in with the password")
 	case own.SigningKey != device.Keys.GetEd25519(k.client.DeviceID):
-		return errors.New("the keys kept here are not the ones the homeserver holds for the device. Sign in again with the password " +
-			"for a device of its own")
+		return errors.New("the stored keys do not match the homeserver's keys for the device. Sign in again with the password " +
+			"to get a new device")
 	}
 	return nil
 }
@@ -202,14 +202,14 @@ func (k *keys) trust(ctx context.Context) {
 		k.log.Warn().Err(err).Msg("The device could not be verified with the recovery key")
 	}
 	if err := k.unlock(ctx, recovery); err != nil {
-		k.log.Warn().Err(err).Msg("The backup of the keys of encrypted rooms could not be opened with the recovery key")
+		k.log.Warn().Err(err).Msg("The encrypted room key backup could not be opened with the recovery key")
 	}
 }
 
 // Gives an account that has no keys to sign its devices with new ones, as an app of Matrix does as it is first set up: they are kept on
 // the homeserver under a new recovery key, which is kept in the profile's settings, and this device is signed with them. The homeserver
 // may ask for the password to take them, which is given where the profile has one. An account that keeps secrets under a recovery key
-// already has the person asked for that key instead
+// already has the user asked for that key instead
 func (k *keys) establish(ctx context.Context) {
 	present, err := k.mach.GetOwnCrossSigningPublicKeys(ctx)
 	if err != nil {
@@ -291,7 +291,7 @@ func (k *keys) unlock(ctx context.Context, recovery string) error {
 	return nil
 }
 
-// Takes the key of a message from the account's backup, where the recovery key opened one; false when the backup holds none
+// Takes the key of a message from the account's backup, where the recovery key opened one. false when the backup holds none
 func (k *keys) restore(ctx context.Context, room id.RoomID, session id.SessionID) bool {
 	k.mu.Lock()
 	opener, version := k.opener, k.version
@@ -302,17 +302,17 @@ func (k *keys) restore(ctx context.Context, room id.RoomID, session id.SessionID
 	kept, err := k.client.GetKeyBackupForRoomAndSession(ctx, version, room, session)
 	if err != nil {
 		if !errors.Is(err, mautrix.MNotFound) {
-			k.log.Warn().Stringer("room", room).Err(err).Msg("The backup of the keys of encrypted rooms could not be read")
+			k.log.Warn().Stringer("room", room).Err(err).Msg("The encrypted room key backup could not be read")
 		}
 		return false
 	}
 	data, err := kept.SessionData.Decrypt(opener)
 	if err != nil {
-		k.log.Warn().Stringer("room", room).Err(err).Msg("A key of the backup could not be decrypted")
+		k.log.Warn().Stringer("room", room).Err(err).Msg("A backup key could not be decrypted")
 		return false
 	}
 	if _, err := k.mach.ImportRoomKeyFromBackup(ctx, version, room, session, data); err != nil {
-		k.log.Warn().Stringer("room", room).Err(err).Msg("A key of the backup could not be taken")
+		k.log.Warn().Stringer("room", room).Err(err).Msg("A backup key could not be imported")
 		return false
 	}
 	return true
@@ -328,7 +328,7 @@ func (k *keys) encrypted(ctx context.Context, evt *event.Event) {
 		return
 	}
 	if err != nil {
-		k.log.Warn().Stringer("room", evt.RoomID).Err(err).Msg("A message of an encrypted room could not be read")
+		k.log.Warn().Stringer("room", evt.RoomID).Err(err).Msg("An encrypted room message could not be read")
 		return
 	}
 	k.dispatch(ctx, decrypted)
@@ -350,14 +350,14 @@ func (k *keys) late(ctx context.Context, evt *event.Event) {
 		if !k.mach.WaitForSession(ctx, evt.RoomID, content.SenderKey, content.SessionID, keyWaitLong) {
 			if ctx.Err() == nil {
 				k.log.Warn().Stringer("room", evt.RoomID).Stringer("sender", evt.Sender).
-					Msg("A message of an encrypted room could not be read, as its key never came")
+					Msg("An encrypted room message could not be read because its key never arrived")
 			}
 			return
 		}
 	}
 	decrypted, err := k.mach.DecryptMegolmEvent(ctx, evt)
 	if err != nil {
-		k.log.Warn().Stringer("room", evt.RoomID).Err(err).Msg("A message of an encrypted room could not be read")
+		k.log.Warn().Stringer("room", evt.RoomID).Err(err).Msg("An encrypted room message could not be read")
 		return
 	}
 	k.dispatch(ctx, decrypted)
@@ -373,10 +373,10 @@ func (k *keys) Encrypt(ctx context.Context, room id.RoomID, kind event.Type, con
 	}
 	people, err := k.state.GetRoomJoinedOrInvitedMembers(ctx, room)
 	if err != nil {
-		return nil, fmt.Errorf("the people of the room could not be read to share its key: %w", err)
+		return nil, fmt.Errorf("the room's members could not be read to share its key: %w", err)
 	}
 	if err := k.mach.ShareGroupSession(ctx, room, people); err != nil {
-		return nil, fmt.Errorf("the key of the room could not be shared: %w", err)
+		return nil, fmt.Errorf("the room's key could not be shared: %w", err)
 	}
 	return k.mach.EncryptMegolmEvent(ctx, room, kind, content)
 }
@@ -397,7 +397,7 @@ func (k *keys) RequestSession(ctx context.Context, room id.RoomID, sender id.Sen
 	}
 	err := k.mach.SendRoomKeyRequest(ctx, room, sender, session, "", map[id.UserID][]id.DeviceID{user: {device}, k.client.UserID: {"*"}})
 	if err != nil {
-		k.log.Warn().Stringer("room", room).Err(err).Msg("The key of a message could not be asked for")
+		k.log.Warn().Stringer("room", room).Err(err).Msg("A message's key could not be requested")
 	}
 }
 

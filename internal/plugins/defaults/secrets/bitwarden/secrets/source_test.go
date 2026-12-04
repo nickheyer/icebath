@@ -42,7 +42,7 @@ func TestTokenIsNamedAsWritten(t *testing.T) {
 	if err := cfg.Set("other.kept", 1); err != nil {
 		t.Fatal(err)
 	}
-	// The token is looked for in the variable the setting reads as, and a person is told of the variable as the setting is written
+	// The token is looked for in the variable the setting reads as, and a user is told of the variable as the setting is written
 	if got := store.TokenEnv(cfg); got != "BW_TEST_UNSET_TOKEN" {
 		t.Fatalf("the token is read from %s", got)
 	}

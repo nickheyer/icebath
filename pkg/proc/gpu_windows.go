@@ -54,7 +54,7 @@ func (o *comObject) call(slot int, args ...uintptr) int32 {
 var displayClass = windows.GUID{Data1: 0x4d36e968, Data2: 0xe325, Data3: 0x11ce, Data4: [8]byte{0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}}
 
 // Graphics processors of this computer: those DXGI enumerates, each given the version and the maker of its driver from the display class
-// of the registry; the registry's alone, without their memory, where DXGI answers nothing, as alpha reads them
+// of the registry. The registry's alone, without their memory, where DXGI answers nothing, as alpha reads them
 func systemGPUs() []GPU {
 	listed := displayAdapters(displayRows())
 	found := dxgiGPUs()
@@ -72,7 +72,7 @@ func systemGPUs() []GPU {
 
 // The display adapters present, at most 16 as alpha reads them, each with the values of its software key Microsoft names
 // (MatchingDeviceId, DriverDesc, DriverVersion, ProviderName), the key opened through SetupDiOpenDevRegKey with DIREG_DRV as Microsoft asks
-// rather than by its place in the registry, which may change; none when the class can't be listed, an adapter whose key can't be opened
+// rather than by its place in the registry, which may change. None when the class can't be listed, an adapter whose key can't be opened
 // left out
 func displayRows() []displayRow {
 	set, err := windows.SetupDiGetClassDevsEx(&displayClass, "", 0, windows.DIGCF_PRESENT, 0, "")

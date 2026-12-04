@@ -61,7 +61,7 @@ type spawnDock struct {
 // is drawn again only as it moves on
 func spawnTick(now time.Time) int64 { return now.UnixMilli() / 100 }
 
-// Moves one subagent by its lifecycle event; the tree finished, when the event completes a subagent of a tree already kept, so it is saved
+// Moves one subagent by its lifecycle event. The tree finished, when the event completes a subagent of a tree already kept, so it is saved
 // again
 func (s *spawnState) apply(event *agentv1.Subagent) *agentv1.SpawnTree {
 	id := cmp.Or(event.GetId(), fmt.Sprintf("%s:%d", event.GetDelegationId(), event.GetTaskIndex()))
@@ -203,7 +203,7 @@ func merged(base, event *agentv1.Subagent) *agentv1.Subagent {
 	return next
 }
 
-// The fan-out of the turn that ended kept as a finished tree, newest first; nil when it started no subagent
+// The fan-out of the turn that ended kept as a finished tree, newest first. nil when it started no subagent
 func (s *spawnState) finish(session string) *agentv1.SpawnTree {
 	if len(s.agents) == 0 {
 		return nil
@@ -221,7 +221,7 @@ func (s *spawnState) finish(session string) *agentv1.SpawnTree {
 	return tree
 }
 
-// Label of a fan-out: its first two goals at the top, else how many agents it ran
+// Label of a fan-out: its first two goals at the top, otherwise how many agents it ran
 func spawnLabel(agents []*agentProgress) string {
 	known := map[string]bool{}
 	for _, a := range agents {
@@ -642,7 +642,7 @@ func (c *chat) spawnRows(w int) []row {
 	return rows
 }
 
-// Rows of the subagents of the session, drawn anew
+// Rows of the subagents of the session, drawn again
 func (c *chat) spawnDrawn(agents []*agentv1.Subagent, w int, open bool) []row {
 	t := c.kit.Env.Theme
 	tree := spawnTree(agents)
@@ -724,7 +724,7 @@ func (c *chat) agentDock(w, limit int) []string {
 	return key.rows
 }
 
-// Dock rows of the subagents working now, drawn anew
+// Dock rows of the subagents working now, drawn again
 func (c *chat) agentDrawn(agents []*agentv1.Subagent, w, limit int, now time.Time) []string {
 	t := c.kit.Env.Theme
 	var working []*agentv1.Subagent

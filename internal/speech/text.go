@@ -34,14 +34,14 @@ var (
 	linkAddress = pattern(`\]\([^\s)]*\)?`)
 	inlineCode  = pattern("`((?:(?!\\n[ \\t]*\\n)[^`])+)`")
 	bold        = pattern(`(?s)\*\*` + span + `\*\*`)
-	// Emphasis of single markers opens before a character that is no space and closes after one; an underscore inside a word, as in
+	// Emphasis of single markers opens before a character that is no space and closes after one. An underscore inside a word, as in
 	// snake_case, never does
 	underscoreBold   = pattern(`(?s)__` + span + `__`)
 	italic           = pattern(`(?s)(?<!\*)\*(?![\s*])` + span + `(?<![\s*])\*(?!\*)`)
 	underscoreItalic = pattern(`(?s)(?<![\w_])_(?![\s_])` + span + `(?<![\s_])_(?![\w_])`)
 	strike           = pattern(`(?s)~~` + span + `~~`)
 	// The one rule of a star that is no markup: a star or a times sign between two numbers, or standing apart with a word or number on
-	// each side, is multiplication and said as times; every other star is markup or a footnote mark and is dropped
+	// each side, is multiplication and said as times. Every other star is markup or a footnote mark and is dropped
 	arithmetic = pattern(`(?<=\d)[ \t]*[*\u00d7][ \t]*(?=\d)|(?<=[\w)])[ \t]+[*\u00d7][ \t]+(?=[\w(])`)
 	// A footnote's mark, where it is cited and where it is given
 	footnote    = pattern(`\[\^[^\]\s]+\]:?`)

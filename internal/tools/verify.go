@@ -33,7 +33,7 @@ type Evidence struct {
 // Registrant that keeps evidence that the code a session changes was checked: told of each command it runs in the foreground, and asked
 // before a turn that changed files ends whether the agent must check them first
 type Verifier interface {
-	// Records the run when it checks the session's workspace, giving what it proved; nil for a run that checks nothing
+	// Records the run when it checks the session's workspace, giving what it proved. nil for a run that checks nothing
 	Verified(env *Env, run Run) *Evidence
 	// Message that sends the agent back to check the files the turn changed before it finishes, empty when nothing is due
 	Unverified(env *Env, session string, changed []string) string

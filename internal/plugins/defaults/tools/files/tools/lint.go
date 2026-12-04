@@ -46,7 +46,7 @@ var projectToolchain = strs.Set(".ts", ".rs")
 
 // Lower case output fragments saying a check's program is there but could not run
 var unusable = map[string][]string{
-	"npx":     {"this is not the tsc command you are looking for", "could not determine executable to run", "not found in npm registry"},
+	"npx":     {"this is not the tsc command", "could not determine executable to run", "not found in npm registry"},
 	"rustfmt": {"no input filename given", "error: not a workspace"},
 	"go":      {"cannot find package", "go: cannot find main module"},
 }
@@ -93,7 +93,7 @@ func plainConstants(text string) string {
 	return string(out)
 }
 
-// JSON verdict at any depth and number length, NaN and Infinity taken as values; the error names the mistake with its line and column
+// JSON verdict at any depth and number length, NaN and Infinity taken as values. The error names the mistake with its line and column
 func lintJSON(content string) (bool, string) {
 	if strings.HasPrefix(content, utf8BOM) {
 		return false, "invalid JSON: unexpected byte order mark (U+FEFF) at the start of the text (line 1, column 1)"
@@ -153,7 +153,7 @@ func lintTOML(content string) (bool, string) {
 	return false, err.Error()
 }
 
-// Python source parsed by the Python where commands run, the error giving its kind, message and position; skipped where there is none
+// Python source parsed by the Python where commands run, the error giving its kind, message and position. Skipped where there is none
 func (o *ops) lintPython(content string) (bool, string) {
 	code := "import sys, ast\n" +
 		"src = sys.stdin.buffer.read()\n" +
@@ -191,7 +191,7 @@ func (o *ops) lintPython(content string) (bool, string) {
 	return false, verdict
 }
 
-// What the Python check printed run by this machine's Python 3.8 or newer, else icebath's own, installed when the profile allows it;
+// What the Python check printed run by this machine's Python 3.8 or newer, otherwise icebath's own, installed when the profile allows it;
 // empty when there is none
 func (o *ops) lintHere(code, content string) string {
 	env := o.r.terminal.ChildEnv(o.cfg, nil)
@@ -264,7 +264,7 @@ func refuseUnparsed(path, content string) string {
 		"created or modified. Fix the content and retry."
 }
 
-// Syntax check of the content of a path, through the check run in this process for its extension, else one run where commands run
+// Syntax check of the content of a path, through the check run in this process for its extension, otherwise one run where commands run
 func (o *ops) lint(path string, content *string) *lintResult {
 	extension := ext(path)
 	check := parsers[extension]
@@ -330,7 +330,7 @@ func (o *ops) lint(path string, content *string) *lintResult {
 	return &lintResult{ok: result.code == 0, output: strings.TrimSpace(result.output)}
 }
 
-// Runs a check on this machine under the package manager's Node, never installing it; false when that Node is not installed
+// Runs a check on this machine under the package manager's Node, never installing it. false when that Node is not installed
 func (o *ops) managedLint(spec []string, path string) (run, bool) {
 	executable := packages.Which(spec[0], o.r.packages.EnvFor([]string{packages.NPM}, map[string]string{"PATH": ""})["PATH"])
 	if executable == "" {

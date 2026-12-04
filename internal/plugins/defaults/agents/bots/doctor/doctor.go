@@ -31,9 +31,9 @@ func Register(registry *doctor.Registry, store *mail.Store, bots *roster.Roster,
 
 func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
-		{Name: "bots.messages", Title: "Messages of the bots", Area: doctor.AreaChats, Order: 50, Run: c.messages},
+		{Name: "bots.messages", Title: "Bot messages", Area: doctor.AreaChats, Order: 50, Run: c.messages},
 		{Name: "bots.chat", Title: "Bot Session", Area: doctor.AreaChats, Order: 51, Run: c.chat},
-		{Name: "bots.peers", Title: "Bots of the peers", Area: doctor.AreaChats, Order: 52, Reach: doctor.Online, Run: c.peers},
+		{Name: "bots.peers", Title: "Peer bots", Area: doctor.AreaChats, Order: 52, Reach: doctor.Online, Run: c.peers},
 	}
 }
 
@@ -41,11 +41,11 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 func (c checks) messages(ctx context.Context, _ *config.Config) ([]doctor.Finding, error) {
 	kept, err := c.store.Count(ctx)
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The messages of the bots can't be read", Detail: doctor.Said(err),
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The bot messages can't be read", Detail: doctor.Said(err),
 			Fix: "Check that the folder " + c.store.Folder() + " can be read and written by your user, and that its disk has room.",
 			Key: "unreadable"}}, nil
 	}
-	findings := []doctor.Finding{{Status: doctor.Good, Text: "The messages of the bots read", Detail: strs.Count(int(kept), "message") +
+	findings := []doctor.Finding{{Status: doctor.Good, Text: "The bot messages are readable", Detail: strs.Count(int(kept), "message") +
 		" kept in " + c.store.Path(), Key: "read"}}
 	going, err := c.store.List(ctx, mail.Filter{Statuses: []string{mail.Queued, mail.Running}, Limit: 500})
 	if err != nil {
@@ -59,7 +59,7 @@ func (c checks) messages(ctx context.Context, _ *config.Config) ([]doctor.Findin
 		}
 	}
 	if stuck > 0 {
-		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Messages of the bots wait with no icebath taking them up",
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Bot messages are waiting and no icebath is processing them",
 			Detail: strs.Count(stuck, "message"),
 			Fix:    "Start icebath server, or open icebath, so they are delivered. /bots messages lists them.", Key: "unattended"})
 	}
@@ -74,9 +74,9 @@ func (c checks) messages(ctx context.Context, _ *config.Config) ([]doctor.Findin
 		}
 	}
 	if recent > 0 {
-		findings = append(findings, doctor.Finding{Status: doctor.Note, Text: "Messages of the bots ended in the last day with what came of " +
-			"them not known", Detail: strs.Count(recent, "message"), Fix: "/bots messages lists them; each says why. Send one again only " +
-			"once its Bot Session shows it got no answer.", Key: "unknown"})
+		findings = append(findings, doctor.Finding{Status: doctor.Note, Text: "Some bot messages from the last day have an unknown " +
+			"outcome", Detail: strs.Count(recent, "message"), Fix: "/bots messages lists them with the reasons. Only resend a message " +
+			"after its Bot Session shows that it was not answered.", Key: "unknown"})
 	}
 	return findings, nil
 }
@@ -91,7 +91,7 @@ func (c checks) chat(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 	chat, err := c.relay.Chat(ctx, name, false)
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The Bot Session of @" + bot.Handle + " can't be read", Detail: doctor.Said(err),
-			Fix: "Check the session storage of the profile in /doctor sessions.", Key: "unreadable"}}, nil
+			Fix: "Check the profile's session storage in /doctor sessions.", Key: "unreadable"}}, nil
 	}
 	if chat == nil {
 		return []doctor.Finding{{Status: doctor.Note, Text: "@" + bot.Handle + " has no Bot Session yet",
@@ -118,13 +118,13 @@ func (c checks) chat(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 	}
 	if !standing.Paused.IsZero() {
 		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The loop guard of @" + bot.Handle +
-			" refuses the messages of bots", Detail: "until " + standing.Paused.Local().Format("15:04"),
+			" is refusing messages from bots", Detail: "until " + standing.Paused.Local().Format("15:04"),
 			Fix: "Say in its Bot Session what the bots should do, or lift the pause with /bots unpause " + bot.Handle + ".", Key: "paused",
 			Repair: func(ctx context.Context) (string, error) {
 				if _, err := c.store.Unpause(ctx, name); err != nil {
 					return "", err
 				}
-				return "The loop guard lets the messages of bots in again.", nil
+				return "The loop guard accepts messages from bots again.", nil
 			}})
 	}
 	return findings, nil
@@ -138,7 +138,7 @@ func (c checks) peers(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 	abroad, unreached := c.bots.Abroad(ctx, cfg)
 	var findings []doctor.Finding
 	for _, peer := range unreached {
-		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The bots of the peer " + peer.Peer + " can't be read",
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The bots on the peer " + peer.Peer + " can't be read",
 			Detail: strs.Line(peer.Why), Fix: "Check its address and key in /peers, and that it runs a version of icebath with bots.",
 			Key: peer.Peer})
 	}

@@ -24,7 +24,7 @@ type Voice struct {
 	Gender       string
 }
 
-// Voices Edge offers now, as its read aloud lists them, read through the proxy and with the authorities of the environment; a refusal for
+// Voices Edge offers now, as its read aloud lists them, read through the proxy and with the authorities of the environment. A refusal for
 // a clock that drifted is asked again once with the clock of the service
 func (c *Client) Voices(ctx context.Context, env httpx.Env) ([]Voice, error) {
 	for attempt := 0; ; attempt++ {

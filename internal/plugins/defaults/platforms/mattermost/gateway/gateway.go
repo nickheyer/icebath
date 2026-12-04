@@ -23,7 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a post holds on a server that has not said, which every server takes; most files one post carries; and most buttons a question
+// Most a post holds on a server that has not said, which every server takes. Most files one post carries. And most buttons a question
 // is offered with, past which its choices are a menu, as the server draws a row of buttons of the width of the post
 const (
 	safeLimit    = 4000
@@ -40,7 +40,7 @@ func render(markdown string) string {
 	return markup.Render(picture.ReplaceAllString(markdown, "$2"), markup.Native)
 }
 
-// Longest a call of the server may take, and how long what it tells of a person is remembered
+// Longest a call of the server may take, and how long what it tells of a user is remembered
 const (
 	callLimit = 30 * time.Second
 	knownFor  = 30 * time.Minute
@@ -56,7 +56,7 @@ const (
 )
 
 const hint = "You are on Mattermost. Markdown renders in full: bold, italic, struck text, headings, lists, quotes, links, tables, code " +
-	"and blocks of code with a language for highlighting. To send a file, put MEDIA:/absolute/path on a line of its own, and it is " +
+	"and blocks of code with a language for highlighting. To send a file, put MEDIA:/absolute/path on its own line, and it is " +
 	"attached to the post."
 
 // Most a post holds on each server, by its address, as the server said when a bot of a profile last connected to it
@@ -90,7 +90,7 @@ func server(cfg *config.Config) string {
 }
 
 // Whether the profile's prompts and questions have buttons and menus, which only a profile whose server posts their presses to icebath
-// has; every other answers by reactions, keycaps and words
+// has. Every other answers by reactions, keycaps and words
 func choicesOf(cfg *config.Config) (bool, int, bool) {
 	pressable := actionsOf(cfg) != ""
 	return pressable, mostButtons, pressable
@@ -183,7 +183,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 			return nil, errors.New("The Mattermost server does not take the bot's token. Copy it again into Token in /settings mattermost.")
 		}
 		if wait, limited := throttled(err); limited {
-			return nil, &gateway.Later{Err: fmt.Errorf("The Mattermost server at %s takes no more calls of the bot for %s.", b.base,
+			return nil, &gateway.Later{Err: fmt.Errorf("The Mattermost server at %s is rate limiting the bot for %s.", b.base,
 				strs.Span(wait)), Until: time.Now().Add(wait)}
 		}
 		return nil, fmt.Errorf("The Mattermost server at %s could not be reached: %w", b.base, err)
@@ -206,7 +206,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	b.learn(ctx)
 	conn, err := b.open(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("The socket of the Mattermost server could not be opened: %w", err)
+		return nil, fmt.Errorf("The Mattermost server socket could not be opened: %w", err)
 	}
 	running, stop := context.WithCancel(link.Context())
 	b.stop = stop
@@ -221,7 +221,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 			}
 			return b.open(ctx)
 		}, b.listen, func(err error, wait time.Duration) {
-			link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("The socket of the Mattermost server fell")
+			link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("The Mattermost server socket dropped")
 		})
 		if err != nil {
 			link.Lost(err)
@@ -234,7 +234,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 func (b *bot) configured(ctx context.Context) {
 	var told map[string]string
 	if err := b.call(ctx, http.MethodGet, "/config/client?format=old", nil, &told); err != nil {
-		b.link.Log().Debug().Err(err).Msg("The Mattermost server did not tell how long a post may be")
+		b.link.Log().Debug().Err(err).Msg("The Mattermost server did not return its post length limit")
 		return
 	}
 	if most, err := strconv.Atoi(strings.TrimSpace(told["MaxPostSize"])); err == nil && most > 0 {
@@ -312,7 +312,7 @@ func (b *bot) listen(_ context.Context, conn *websocket.Conn) error {
 	}
 }
 
-// The chat of a channel as the server tells it, else one of several people, where nothing answers a post that does not name the bot
+// The chat of a channel as the server tells it, otherwise one of several people, where nothing answers a post that does not name the bot
 func (b *bot) place(ctx context.Context, channel string) gateway.Chat {
 	place, err := b.Describe(ctx, channel)
 	if err != nil {
@@ -391,7 +391,7 @@ func (b *bot) arrived(p post, kind, title string, mentions []string, edited bool
 			out.Others = true
 		}
 	}
-	// The name that calls the bot is no part of what the person asks, nor is the comma or colon that follows it at the start
+	// The name that calls the bot is no part of what the user asks, nor is the comma or colon that follows it at the start
 	out.Text = strings.TrimLeft(called.ReplaceAllStringFunc(p.Message, func(mention string) string {
 		if name := called.FindStringSubmatch(mention)[2]; strings.EqualFold(strings.TrimRight(name, "."), b.username) {
 			out.Mentioned = true
@@ -421,7 +421,7 @@ func (b *bot) arrived(p post, kind, title string, mentions []string, edited bool
 	b.link.Receive(out)
 }
 
-// The person of the id as the server knows them
+// The user of the id as the server knows them
 func (b *bot) person(id string) gateway.Person {
 	b.mu.Lock()
 	found, ok := b.people[id]
@@ -487,7 +487,7 @@ func throttled(err error) (time.Duration, bool) {
 // and says how long the server asks to be left alone for a call it turned away for coming too often
 func settled(err error) error {
 	if wait, limited := throttled(err); limited {
-		return fmt.Errorf("The Mattermost server takes no more calls of the bot for %s: %w", strs.Span(wait), err)
+		return fmt.Errorf("The Mattermost server is rate limiting the bot for %s: %w", strs.Span(wait), err)
 	}
 	if failed, ok := errors.AsType[*wire.Error](err); ok && (failed.Status == http.StatusForbidden || failed.Status == http.StatusNotFound) {
 		var said struct {

@@ -77,14 +77,14 @@ type Spec struct {
 	Session, Creator string
 	CreatedBy        string
 	Role             string
-	// Project to link it to, by its id, slug or name; the one of the worker's task that makes it, else the board's, when empty
+	// Project to link it to, by its id, slug or name. The one of the worker's task that makes it, otherwise the board's, when empty
 	Project string
 	// Linked to no project, the worker's and the board's left out
 	Unlinked bool
 	// Writable lists the folders its worker changes without asking, besides the session's folder.
 	Writable []string
 	// Repository the worktree of a task of a project is made under .worktrees of, and the slug its branch starts with, once its id is
-	// drawn; set as the project is found
+	// drawn. Set as the project is found
 	repo, slug string
 }
 
@@ -95,9 +95,9 @@ type Created struct {
 	Gated    string
 }
 
-// Makes the task of the spec in triage, blocked, in todo while a parent is open, else ready; it follows what its parents and the worker
-// that makes it follow, and is linked to the project it names, its worker's or its board's. A key a task not archived holds gives that task
-// back rather than a second one
+// Makes the task of the spec in triage, blocked, in todo while a parent is open, otherwise ready. It follows what its parents and the
+// worker that makes it follow, and is linked to the project it names, its worker's or its board's. A key a task not archived holds gives
+// that task back rather than a second one
 func (s *Store) Create(ctx context.Context, spec Spec) (Created, error) {
 	linked, err := s.projectFor(ctx, spec)
 	if err != nil {
@@ -116,7 +116,7 @@ func (s *Store) Create(ctx context.Context, spec Spec) (Created, error) {
 	return created, err
 }
 
-// Task not archived that holds the key, the newest of them; false for none, for no key, or while the board can't be read
+// Task not archived that holds the key, the newest of them. false for none, for no key, or while the board can't be read
 func (s *Store) keyed(ctx context.Context, key string) (Task, bool) {
 	if key = strings.TrimSpace(key); key == "" {
 		return Task{}, false
@@ -131,7 +131,7 @@ func (s *Store) keyed(ctx context.Context, key string) (Task, bool) {
 	return task, err == nil
 }
 
-// Fields of a task to change, nil keeping them; a result only on a done task, with the summary and metadata of its last completion
+// Fields of a task to change, nil keeping them. A result only on a done task, with the summary and metadata of its last completion
 type Edit struct {
 	Title, Body *string
 	Priority    *int
@@ -142,7 +142,7 @@ type Edit struct {
 	Writable *[]string
 }
 
-// Changes the fields the edit sets; a result rewrites the summary and metadata of the task's last completion, or records one, the secrets
+// Changes the fields the edit sets. A result rewrites the summary and metadata of the task's last completion, or records one, the secrets
 // in them masked as a completion masks them
 func (s *Store) Edit(ctx context.Context, id string, edit Edit, actor string) (Landed, error) {
 	switch {
@@ -198,7 +198,7 @@ func (s *Store) Edit(ctx context.Context, id string, edit Edit, actor string) (L
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s changed while it was edited; look at it again, then edit it", id)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s changed while it was being edited. Reload it, then edit it", id)}
 		}
 		if edit.Priority != nil {
 			if err := t.event(id, 0, EventReprioritized, map[string]any{"priority": *edit.Priority, "actor": actor}); err != nil {
@@ -239,7 +239,7 @@ func (s *Store) Edit(ctx context.Context, id string, edit Edit, actor string) (L
 	return landed, err
 }
 
-// Gives the task to the profile, to nobody for an empty one, the profile named as profiles are, in lower case; source names what gave it
+// Gives the task to the profile, to nobody for an empty one, the profile named as profiles are, in lower case. Source names what gave it
 // on its own, such as the default profile setting, which gives only a task nobody was given, so what a person chose meanwhile stays
 func (s *Store) Assign(ctx context.Context, id, profile, actor, source string) (Landed, error) {
 	profile = strings.ToLower(strings.TrimSpace(profile))
@@ -251,7 +251,7 @@ func (s *Store) Assign(ctx context.Context, id, profile, actor, source string) (
 			return err
 		}
 		if task.Status == Running {
-			return &Refusal{Kind: RefusedLive, Message: fmt.Sprintf("a worker is running the task %s, so it stays with %s; stop the worker first "+
+			return &Refusal{Kind: RefusedLive, Message: fmt.Sprintf("a worker is running the task %s, so it stays with %s. Stop the worker first "+
 				"with /kanban reclaim %s", id, task.Assignee, id)}
 		}
 		if source != "" && task.Assignee != "" && task.Assignee != profile {
@@ -267,7 +267,7 @@ func (s *Store) Assign(ctx context.Context, id, profile, actor, source string) (
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s changed while it was given to %s; look at it again, then give it",
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s changed while it was being assigned to %s. Reload it, then assign it",
 				id, cmp.Or(profile, "nobody"))}
 		}
 		payload := map[string]any{"assignee": profile, "from": task.Assignee, "actor": actor}
@@ -287,12 +287,12 @@ func (s *Store) Assign(ctx context.Context, id, profile, actor, source string) (
 	return landed, err
 }
 
-// Holds the worker of the task to the model, its provider and the reasoning effort from its next run on; an empty model leaves the worker
+// Holds the worker of the task to the model, its provider and the reasoning effort from its next run on. An empty model leaves the worker
 // on the profile's own model and provider
 func (s *Store) SetModel(ctx context.Context, id, model, provider, effort, actor string) (Landed, error) {
 	model, provider, effort = strings.TrimSpace(model), strings.TrimSpace(provider), strings.ToLower(strings.TrimSpace(effort))
 	if provider != "" && model == "" {
-		return Landed{}, errors.New("A provider goes with a model: name the model of the provider too.")
+		return Landed{}, errors.New("A provider needs a model. Give the provider's model too.")
 	}
 	var landed Landed
 	err := s.write(ctx, func(t *tx) error {
@@ -302,8 +302,8 @@ func (s *Store) SetModel(ctx context.Context, id, model, provider, effort, actor
 			return err
 		}
 		if task.Status == Archived {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s is archived, so its model is left as it is; /kanban reopen %s "+
-				"brings it back first", id, id)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s is archived, so its model was not changed. /kanban reopen %s "+
+				"restores it first", id, id)}
 		}
 		result, err := t.Exec(`UPDATE tasks SET model = ?, provider = ?, effort = ? WHERE id = ? AND status = ?`, model, provider, effort, id,
 			task.Status)
@@ -311,7 +311,7 @@ func (s *Store) SetModel(ctx context.Context, id, model, provider, effort, actor
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s changed while its model was set; look at it again, then set it", id)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s changed while its model was being set. Reload it, then set it", id)}
 		}
 		if err := t.event(id, 0, EventModel, map[string]any{"model": model, "provider": provider, "effort": effort, "actor": actor}); err != nil {
 			return err
@@ -346,7 +346,7 @@ func (s *Store) Rehome(ctx context.Context, id string, workspace Workspace, acto
 		return Landed{}, refusal
 	}
 	spec := Spec{Title: task.Title, Assignee: task.Assignee, Workspace: workspace, Contract: task.Contract, Unlinked: true}
-	// The task's project decides where its tree goes while that project is here and not archived; else it works as one of no project
+	// The task's project decides where its tree goes while that project is here and not archived. Else it works as one of no project
 	if task.Project != "" {
 		if place, ok, err := s.boards.placed(task.Project); err == nil && ok && !place.Archived {
 			spec.Project, spec.Unlinked = place.ID, false
@@ -394,7 +394,7 @@ func (s *Store) Rehome(ctx context.Context, id string, workspace Workspace, acto
 		t.fire(now.Assignee, id, hooks.BoardTaskUpdated{Board: t.about(now), Assignee: now.Assignee, Run: now.Run,
 			Changed: []string{"workspace"}})
 		if before := strings.TrimSpace(now.Workspace.Path); before != "" && before != pointed.Path && fsx.IsDir(fsx.ExpandHome(before)) {
-			landed.Note = fmt.Sprintf("The folder it worked in before, %s, is left as it was.", before)
+			landed.Note = fmt.Sprintf("Its previous folder, %s, was not changed.", before)
 		}
 		return nil
 	})
@@ -409,13 +409,13 @@ func rehomable(task Task) *Refusal {
 		return &Refusal{Kind: RefusedLive, Message: fmt.Sprintf("a worker is running the task %s in its workspace, so the workspace stays; "+
 			"stop the worker first with /kanban reclaim %s", task.ID, task.ID)}
 	case Done, Archived:
-		return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s is %s, so no worker works in a workspace of it again; "+
-			"/kanban reopen %s brings it back first", task.ID, task.Status, task.ID)}
+		return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s is %s, so it no longer uses a workspace. "+
+			"/kanban reopen %s restores it first", task.ID, task.Status, task.ID)}
 	}
 	return nil
 }
 
-// Adds the author's comment to the task; its id. A comment the worker of the task writes in a turn of its own is kept as of its run, so
+// Adds the author's comment to the task. Its id. A comment the worker of the task writes in a turn of its own is kept as of its run, so
 // the worker is never told its own words as a note from someone else
 func (s *Store) Comment(ctx context.Context, id, author, body string) (int64, error) {
 	run := int64(0)
@@ -578,20 +578,20 @@ func (s *Store) shape(spec Spec) (Spec, error) {
 	case workspace.Kind != Scratch && workspace.Kind != Dir && workspace.Kind != Worktree:
 		return Spec{}, fmt.Errorf("A workspace is scratch, dir or worktree, not %s.", workspace.Kind)
 	case workspace.Branch != "" && workspace.Kind != Worktree:
-		return Spec{}, errors.New("A branch is only for a worktree workspace: make the task's workspace a worktree to name one.")
+		return Spec{}, errors.New("A branch needs a worktree workspace. Make the task's workspace a worktree to set a branch.")
 	case workspace.Branch != "" && !git.BranchName(workspace.Branch):
-		return Spec{}, fmt.Errorf("git can't name a branch %q. A branch name has no space, control character, two dots in a row, @{ or any "+
+		return Spec{}, fmt.Errorf("%q is not a valid git branch name. A branch name has no space, control character, two dots in a row, @{ or any "+
 			"of ~^:?*[\\, is not @ or HEAD alone, does not start with a dash or end with a dot, has no slash at either end or two in a row, "+
-			"and has no part between slashes that starts with a dot or ends with .lock. Name another.", workspace.Branch)
+			"and has no part between slashes that starts with a dot or ends with .lock. Use another name.", workspace.Branch)
 	case spec.Provider != "" && spec.Model == "":
-		return Spec{}, errors.New("A provider goes with a model: name the model of the provider too.")
+		return Spec{}, errors.New("A provider needs a model. Give the provider's model too.")
 	case spec.MaxRuntime < 0 || spec.MaxRetries < 0 || spec.GoalTurns < 0:
-		return Spec{}, errors.New("The limits of a task can't be below zero.")
+		return Spec{}, errors.New("A task's limits can't be below zero.")
 	}
 	if workspace.Path != "" {
 		workspace.Path = filepath.Clean(fsx.ExpandHome(workspace.Path))
 		if !filepath.IsAbs(workspace.Path) {
-			return Spec{}, fmt.Errorf("The folder of a workspace is a full path, such as ~/projects/site, not %s.", spec.Workspace.Path)
+			return Spec{}, fmt.Errorf("A workspace folder must be an absolute path such as ~/projects/site, not %s.", spec.Workspace.Path)
 		}
 	}
 	if workspace.Path == "" && workspace.Kind == Dir {
@@ -600,7 +600,7 @@ func (s *Store) shape(spec Spec) (Spec, error) {
 			return Spec{}, err
 		}
 		if workspace.Path = board.Workdir; workspace.Path == "" {
-			return Spec{}, fmt.Errorf("A dir workspace needs a folder: name one for the task, or give the board one with /kanban boards "+
+			return Spec{}, fmt.Errorf("A dir workspace needs a folder. Set one for the task, or set a board default with /kanban boards "+
 				"workdir %s <path>.", s.Slug())
 		}
 	}
@@ -630,7 +630,7 @@ func (t *tx) unused() (string, error) {
 }
 
 // Rewrites the summary, and the metadata when given, of the last completed run of a done task to the result's, or records a completed run
-// with them when it has none; the run
+// with them when it has none. The run
 func (t *tx) rewrite(task Task, result string, summary *string, metadata map[string]any) (int64, error) {
 	text := result
 	if summary != nil {
@@ -656,7 +656,7 @@ func (t *tx) rewrite(task Task, result string, summary *string, metadata map[str
 	return run, nil
 }
 
-// Closes the run with how it ended at the time of the transaction while it is still open; whether it was
+// Closes the run with how it ended at the time of the transaction while it is still open. Whether it was
 func (t *tx) end(run int64, outcome, summary, failure string, metadata map[string]any) (bool, error) {
 	if run == 0 {
 		return false, nil
@@ -671,7 +671,7 @@ func (t *tx) end(run int64, outcome, summary, failure string, metadata map[strin
 }
 
 // Records a run that began and ended at the time of the transaction, for a change that closed no open run, such as a person completing a task
-// nobody claimed; its id
+// nobody claimed. Its id
 func (t *tx) synthesize(task Task, lane, outcome, summary string, metadata map[string]any) (int64, error) {
 	result, err := t.Exec(`INSERT INTO task_runs (task_id, profile, lane, claim, max_runtime, started_at, ended_at, outcome, summary, `+
 		`metadata) VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?)`, task.ID, task.Assignee, lane, int64(task.MaxRuntime/time.Second), epoch(t.now),
@@ -698,14 +698,14 @@ func (s *Store) busy(task Task, run int64, force bool) error {
 	if run != 0 || force || task.Status != Running || !s.Alive(task.ID) {
 		return nil
 	}
-	return &Refusal{Kind: RefusedLive, Message: fmt.Sprintf("a worker is running the task %s now, so it was left as it is; wait for the "+
-		"worker to hand it back, or stop it first with /kanban reclaim %s", task.ID, task.ID)}
+	return &Refusal{Kind: RefusedLive, Message: fmt.Sprintf("a worker is running the task %s now, so it was not changed. Wait for the "+
+		"worker to finish, or stop it first with /kanban reclaim %s", task.ID, task.ID)}
 }
 
 // Refusal of a change the task's status or open run no longer allows
 func moved(task Task, run int64, what string) *Refusal {
 	if run != 0 && task.Run != run {
-		return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the run %d is no longer the open run of the task %s, which is %s now, so it "+
+		return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the run %d is no longer the open run for the task %s, which is %s now, so it "+
 			"can't %s", run, task.ID, task.Status, what)}
 	}
 	return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s is %s, so it can't %s", task.ID, task.Status, what)}
@@ -717,7 +717,7 @@ func waiting(task string, open []Task) *Refusal {
 	for i, parent := range open {
 		parts[i] = parent.ID + " (" + parent.Status + ")"
 	}
-	return &Refusal{Kind: RefusedParents, Message: fmt.Sprintf("unsatisfied parent dependencies: %s; complete the parents first, or "+
+	return &Refusal{Kind: RefusedParents, Message: fmt.Sprintf("unsatisfied parent dependencies: %s. Complete the parents first, or "+
 		"/kanban unlink <parent> %s", strings.Join(parts, ", "), task)}
 }
 
@@ -729,7 +729,7 @@ func orNull(run int64) any {
 	return run
 }
 
-// First line of the text that is not blank, at most n characters; empty for none
+// First line of the text that is not blank, at most n characters. Empty for none
 func headline(text string, n int) string {
 	for line := range strings.SplitSeq(text, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
@@ -739,7 +739,7 @@ func headline(text string, n int) string {
 	return ""
 }
 
-// The words trimmed, blank ones left out, each once in the order given; never nil
+// The words trimmed, blank ones left out, each once in the order given. Never nil
 func trimmed(words []string) []string {
 	out := []string{}
 	for _, word := range words {

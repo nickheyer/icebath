@@ -52,7 +52,7 @@ func TestInstancesOfOneKind(t *testing.T) {
 	if got, _ := p.Instance(cfg, "acme"); got.Spec.BaseURL != "https://acme.test/v1" || got.Spec.DefaultModel != "a1" {
 		t.Fatalf("the first lost its defaults: %+v", got.Spec)
 	}
-	// An alias typed at input finds the first of its kind; a stored name is an id alone, so an alias there finds nothing
+	// An alias typed at input finds the first of its kind. A stored name is an id alone, so an alias there finds nothing
 	if got, ok := p.Named(cfg, "acme-ai"); !ok || got.ID != "acme" {
 		t.Fatal("an alias doesn't find the first of its kind")
 	}

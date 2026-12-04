@@ -54,7 +54,7 @@ var readDenied = []struct{ dir, folder, file string }{
 		"is an icebath Webapp sign-in file (the browser credential or its sign-in records) and cannot be read directly."},
 }
 
-const defenseInDepth = " (A defense in depth, not a security boundary, as the terminal tool can still get around it.)"
+const defenseInDepth = " (A defense in depth, not a security boundary, because the terminal tool can still get around it.)"
 
 // Path prefixes and exact paths writes to which are refused as system paths
 var (
@@ -101,7 +101,7 @@ func blockedDevice(p string) bool {
 	return false
 }
 
-// Whether the path, any link it goes through, or where it ends up is a blocked device; links followed on this machine only
+// Whether the path, any link it goes through, or where it ends up is a blocked device. Links followed on this machine only
 func (o *ops) device(raw string) bool {
 	text := o.hostTilde(raw)
 	if !o.host {
@@ -203,7 +203,7 @@ func (o *ops) readBlock(raw, resolved string) string {
 	return "Access denied: " + raw + " " + reason
 }
 
-// Why the file tools may not read the resolved path: their own refusal, else, for a file of this machine, that of another plugin that
+// Why the file tools may not read the resolved path: their own refusal, otherwise, for a file of this machine, that of another plugin that
 // guards paths, such as the file of a task board
 func (o *ops) unreadable(raw, resolved string) string {
 	if block := o.readBlock(raw, resolved); block != "" || !o.host {
@@ -212,8 +212,8 @@ func (o *ops) unreadable(raw, resolved string) string {
 	return o.r.checkers.Guarded(o.r, o.cfg, resolved, false)
 }
 
-// Why the file tools may not write, delete or move the path: their own refusal, else, for a file of this machine, that of another plugin
-// that guards paths, such as the file of a task board
+// Why the file tools may not write, delete or move the path: their own refusal, otherwise, for a file of this machine, that of another
+// plugin that guards paths, such as the file of a task board
 func (o *ops) unwritable(p, verb string, entry bool) string {
 	if denied := o.denied(p, verb, entry); denied != "" || !o.host {
 		return denied
@@ -491,7 +491,7 @@ func (o *ops) sensitive(raw, resolved string) string {
 	return ""
 }
 
-// Why a write may not land in a skill the user locked, or in the record that keeps the locks; empty when no skill is locked
+// Why a write may not land in a skill the user locked, or in the record that keeps the locks. Empty when no skill is locked
 func (o *ops) skillLock(paths []string) string {
 	scope := o.r.skills.Scope(o.cfg, o.call.Env.Cwd)
 	locked, err := scope.LockedDirs()
@@ -517,7 +517,7 @@ func (o *ops) skillLock(paths []string) string {
 	return ""
 }
 
-// Label of a file that steers agents the path names, by what was written or where it resolves; empty for any other or one inside icebath
+// Label of a file that steers agents the path names, by what was written or where it resolves. Empty for any other or one inside icebath
 func (o *ops) instructionFile(raw, resolved string) string {
 	if !o.cfg.GetBool(filesconfig.ProtectInstructions) {
 		return ""
@@ -570,7 +570,7 @@ func blocked(what, targets string, err error, after string) string {
 	return "BLOCKED: write to " + what + " (" + targets + ") " + why + after
 }
 
-// Asks once before a write that touches a file that steers agents, every such path of the call in the one prompt; empty when approved
+// Asks once before a write that touches a file that steers agents, every such path of the call in the one prompt. Empty when approved
 func (o *ops) approveInstructions(raws, resolved []string) string {
 	var labels []string
 	for i, raw := range raws {
@@ -596,7 +596,7 @@ func (o *ops) approveInstructions(raws, resolved []string) string {
 	return ""
 }
 
-// Asks before a write to the SSH client config, whose directives can run commands; empty when approved or none is written
+// Asks before a write to the SSH client config, whose directives can run commands. Empty when approved or none is written
 func (o *ops) approveSSHConfig(raws, resolved []string) string {
 	var targets []string
 	for i, raw := range raws {
@@ -623,9 +623,9 @@ func (o *ops) approveSSHConfig(raws, resolved []string) string {
 
 const mirrorWarning = "Sandbox-mirror write blocked by soft guard: %s sits under '%s', which is %s Use the host-side tool for authoritative state " +
 	"(e.g. ``memory`` for memories), or address the host path directly. To bypass %s with ``cross_profile=True``. (A defense in depth, not a " +
-	"security boundary, as the terminal tool can still get around it.)"
+	"security boundary, because the terminal tool can still get around it.)"
 
-// Soft refusal of a write that lands on a sandbox's copy of icebath's folder, which icebath never reads back; empty for any other path
+// Soft refusal of a write that lands on a sandbox's copy of icebath's folder, which icebath never reads back. Empty for any other path
 func (o *ops) mirror(resolved string) string {
 	if o.host {
 		target := o.canonical(resolved)

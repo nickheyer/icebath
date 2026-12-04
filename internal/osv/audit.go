@@ -46,7 +46,7 @@ type Advisory struct {
 	Malware bool `json:"malware,omitempty"`
 }
 
-// Page of the advisory a person reads
+// Page of the advisory a user reads
 func Page(id string) string {
 	return "https://osv.dev/vulnerability/" + url.PathEscape(id)
 }
@@ -71,7 +71,7 @@ func base(cfg *config.Config) string {
 
 // Advisories OSV holds of each package at its version, by the place of the package in the list, a package of none left out: asked in
 // batches through the proxy and authorities of the profile's environment, each advisory read at most once and kept in the profile's cache
-// for as long as the answers of the malware check are. An advisory whose record could not be read is told by its id alone; a batch that
+// for as long as the answers of the malware check are. An advisory whose record could not be read is told by its id alone. A batch that
 // could not be asked fails the whole
 func Audit(ctx context.Context, cfg *config.Config, packages []Package) (map[int][]Advisory, error) {
 	ids := map[int][]string{}
@@ -193,7 +193,7 @@ func ask(ctx context.Context, cfg *config.Config, method, address string, body [
 		return fmt.Errorf("The answer of OSV could not be read: %w.", err)
 	}
 	if err := json.Unmarshal(raw, into); err != nil {
-		return errors.New("OSV answered with something that is not the JSON of its API.")
+		return errors.New("OSV returned a response that does not match its API.")
 	}
 	return nil
 }
@@ -223,8 +223,8 @@ func loadRecords(path string) map[string]shelved {
 	return disk.Entries
 }
 
-// The advisories of the ids, each read from the profile's cache while it is kept there and else from OSV, eight at a time, those read
-// kept for the lifetime of the answers of the malware check; one whose record could not be read stands as its id alone
+// The advisories of the ids, each read from the profile's cache while it is kept there and otherwise from OSV, eight at a time, those read
+// kept for the lifetime of the answers of the malware check. One whose record could not be read stands as its id alone
 func recorded(ctx context.Context, cfg *config.Config, ids []string) map[string]Advisory {
 	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
 	out := map[string]Advisory{}
@@ -256,7 +256,7 @@ func recorded(ctx context.Context, cfg *config.Config, ids []string) map[string]
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				log.Debug().Str("advisory", id).Err(err).Msg("An OSV advisory could not be read, so it is told by its id alone")
+				log.Debug().Str("advisory", id).Err(err).Msg("An OSV advisory could not be read, so only its id is shown")
 				out[id] = Advisory{ID: id, Malware: strings.HasPrefix(id, "MAL-")}
 				return
 			}
@@ -352,7 +352,7 @@ func record(ctx context.Context, cfg *config.Config, id string) (Advisory, error
 var grades = []string{"CRITICAL", "HIGH", "MODERATE", "MEDIUM", "LOW"}
 
 // How serious the record grades the advisory: the grade of its database, then the one of an ecosystem it affects, then the grade the
-// base score of its CVSS 3 vector comes to; MEDIUM written as MODERATE, empty when nothing grades it
+// base score of its CVSS 3 vector comes to. MEDIUM written as MODERATE, empty when nothing grades it
 func graded(r osvRecord) string {
 	candidates := []any{r.DatabaseSpecific["severity"]}
 	for _, a := range r.Affected {
@@ -418,7 +418,7 @@ var weights = map[string]map[string]float64{
 	"A":  {"H": 0.56, "L": 0.22, "N": 0},
 }
 
-// Base score of a CVSS 3.0 or 3.1 vector, as the specification computes it; false for a vector that is not one
+// Base score of a CVSS 3.0 or 3.1 vector, as the specification computes it. false for a vector that is not one
 func cvss3(vector string) (float64, bool) {
 	parts := strings.Split(strings.TrimSpace(vector), "/")
 	if len(parts) == 0 || !strings.HasPrefix(parts[0], "CVSS:3") {

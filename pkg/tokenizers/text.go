@@ -45,7 +45,7 @@ func (t text) origin() int {
 	return t.align[0].a
 }
 
-// The range of the input bytes a to b of the text came from; an empty range at where a stands
+// The range of the input bytes a to b of the text came from. An empty range at where a stands
 func (t text) spanOf(a, b int) span {
 	if len(t.align) == 0 {
 		return span{}

@@ -73,8 +73,8 @@ func shortID(id string) string {
 	return string(out)
 }
 
-// Reasoning fields the route reads back: the kind's, else those of the kind claiming its address, else reasoning_content, with reasoning too
-// for a server on this network; reasoning_details as well for a kind whose replies carry its own detail entries
+// Reasoning fields the route reads back: the kind's, otherwise those of the kind claiming its address, otherwise reasoning_content, with
+// reasoning too for a server on this network. reasoning_details as well for a kind whose replies carry its own detail entries
 func (c *client) carriers(p *prepared) []string {
 	set := p.spec.Carriers
 	if set == nil {

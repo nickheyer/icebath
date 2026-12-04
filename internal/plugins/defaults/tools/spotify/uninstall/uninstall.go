@@ -20,7 +20,7 @@ func Register(registry *uninstall.Registry, accounts *account.Accounts) {
 }
 
 // The access each signed in profile gave the Spotify app of its Client ID, which Spotify keeps after the sign-in goes with the profile's
-// folder, until the person takes it back on the page of their account
+// folder, until the user takes it back on the page of their account
 func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {

@@ -89,7 +89,7 @@ func lintFrontmatter(fm Frontmatter, dir string) []Finding {
 	var out []Finding
 	name := strings.TrimSpace(fm.Name(""))
 	if name != "" && !lintName.MatchString(name) {
-		out = append(out, Finding{"error", "name-format", fmt.Sprintf("The name %s may hold only lowercase letters, digits, hyphens and underscores.", name)})
+		out = append(out, Finding{"error", "name-format", fmt.Sprintf("The name %s can only contain lowercase letters, digits, hyphens and underscores.", name)})
 	}
 	if dir != "" && name != "" && name != filepath.Base(dir) {
 		out = append(out, Finding{"error", "name-dir-mismatch", fmt.Sprintf("The name %s differs from the name of its folder, %s. They must be the same.", name, filepath.Base(dir))})
@@ -145,7 +145,7 @@ func lintFrontmatter(fm Frontmatter, dir string) []Finding {
 			}
 		}
 		if len(bad) > 0 {
-			out = append(out, Finding{"warning", "platforms-value", fmt.Sprintf("The platforms list holds %s, which icebath doesn't know. Use only darwin, linux, macos and windows.", quoted(bad))})
+			out = append(out, Finding{"warning", "platforms-value", fmt.Sprintf("The platforms list has %s, which icebath doesn't recognize. Use only darwin, linux, macos and windows.", quoted(bad))})
 		}
 	}
 	return out
@@ -154,12 +154,12 @@ func lintFrontmatter(fm Frontmatter, dir string) []Finding {
 func lintBody(body, dir string) []Finding {
 	var out []Finding
 	if n := utf8.RuneCountInString(body); n > bodyBudget {
-		out = append(out, Finding{"warning", "oversized-body", fmt.Sprintf("The body of SKILL.md has %s, about %s, and all of it stays in the context of the agent for the rest of the session. Keep only the rules that always apply here, about 200 lines, and move the depth of each topic into references/<topic>.md, linked from the body.", strs.Count(n, "character"), strs.Count(n/4, "token"))})
+		out = append(out, Finding{"warning", "oversized-body", fmt.Sprintf("The SKILL.md body has %s, about %s, and it all stays in the agent's context for the rest of the session. Keep only the rules that always apply here, about 200 lines, and move per-topic detail into references/<topic>.md, linked from the body.", strs.Count(n, "character"), strs.Count(n/4, "token"))})
 	}
 	prose := codeBlock.ReplaceAllString(body, "")
 	for _, pair := range shellTools {
 		if strings.Contains(prose, "`"+pair[0]+"`") {
-			out = append(out, Finding{"warning", "shell-utility-reference", fmt.Sprintf("The text names %s. Name the tool %s of the agent instead.", pair[0], pair[1])})
+			out = append(out, Finding{"warning", "shell-utility-reference", fmt.Sprintf("The text mentions %s. Refer to the agent's %s tool instead.", pair[0], pair[1])})
 		}
 	}
 	if !whenToUse.MatchString(body) {
@@ -170,7 +170,7 @@ func lintBody(body, dir string) []Finding {
 		refs++
 	}
 	if length := max(1, utf8.RuneCountInString(prose)); refs >= incidentMin && float64(refs)/float64(length)*1000 >= incidentPerKChar {
-		out = append(out, Finding{"warning", "incident-log-shape", fmt.Sprintf("The text cites %s. Write the general rule and why it holds, and drop the numbers, because the rule must stand without the story.", strs.Count(refs, "pull request or issue number"))})
+		out = append(out, Finding{"warning", "incident-log-shape", fmt.Sprintf("The text cites %s. Write the general rule and its reason, and drop the numbers, because the rule has to make sense without the backstory.", strs.Count(refs, "pull request or issue number"))})
 	}
 	if dir == "" {
 		return out
@@ -182,7 +182,7 @@ func lintBody(body, dir string) []Finding {
 		}
 		seen[rel] = true
 		if !fsx.Exists(filepath.Join(dir, filepath.FromSlash(rel))) {
-			out = append(out, Finding{"warning", "dangling-reference", fmt.Sprintf("The body links %s, and the folder of the skill has no such file.", rel)})
+			out = append(out, Finding{"warning", "dangling-reference", fmt.Sprintf("The body links %s, but the skill's folder has no such file.", rel)})
 		}
 	}
 	return out
@@ -230,7 +230,7 @@ func lintFiles(fm Frontmatter, dir string) []Finding {
 	}
 	for _, name := range forbiddenFiles {
 		if fsx.Exists(filepath.Join(dir, name)) {
-			out = append(out, Finding{"warning", "forbidden-file", fmt.Sprintf("The skill ships %s. A skill should hold no files of build tools or settings.", name)})
+			out = append(out, Finding{"warning", "forbidden-file", fmt.Sprintf("The skill ships %s. A skill should not include build tool or settings files.", name)})
 		}
 	}
 	if refs := filepath.Join(dir, "references"); fsx.IsDir(refs) {
@@ -249,7 +249,7 @@ func lintFiles(fm Frontmatter, dir string) []Finding {
 			}
 		}
 		if n > maxReferences {
-			out = append(out, Finding{"warning", "references-sprawl", fmt.Sprintf("The references folder holds %s, which reads like a log of sessions, not depth on topics. Merge the files of each topic into one set of rules and drop the stories of incidents.", strs.Count(n, "file"))})
+			out = append(out, Finding{"warning", "references-sprawl", fmt.Sprintf("The references folder has %s, which looks like a session log rather than topic references. Merge each topic's files into one set of rules and drop the incident stories.", strs.Count(n, "file"))})
 		}
 	}
 	return out

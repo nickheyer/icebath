@@ -45,7 +45,7 @@ func Register(host *monitoring.Monitoring, cfg *config.Config, graph *msgraph.Gr
 
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.msgraph.subscriptions", About: "Subscriptions of Microsoft Graph each profile keeps, by how they stand",
+		{Name: "icebath.msgraph.subscriptions", About: "Microsoft Graph subscriptions per profile, by status",
 			Unit: "{subscription}", Kind: monitoring.Gauge,
 			Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "state", Values: states}},
 			Read: func(context.Context) []monitoring.Point {
@@ -74,9 +74,9 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.msgraph.notifications", About: "Notifications Microsoft Graph posted, by what became of each", Unit: "{notification}",
+		{Name: "icebath.msgraph.notifications", About: "Notifications posted by Microsoft Graph, by outcome", Unit: "{notification}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "outcome", Values: outcomes}}, From: notification},
-		{Name: "icebath.msgraph.upkeep", About: "Subscriptions of Microsoft Graph made, renewed, let go of or refused", Unit: "{subscription}",
+		{Name: "icebath.msgraph.upkeep", About: "Microsoft Graph subscriptions created, renewed, deleted or refused", Unit: "{subscription}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "action", Values: actions}}, From: subscription},
 	}
 }
@@ -85,7 +85,7 @@ func (measures) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
 		{Name: notification, About: "Microsoft Graph posted a notification", Severity: monitoring.Info,
 			Labels: []monitoring.Label{{Name: "outcome", Values: outcomes}}},
-		{Name: subscription, About: "The keeper made, renewed, let go of or failed to keep a subscription of Microsoft Graph",
+		{Name: subscription, About: "The keeper created, renewed, deleted or failed to keep a Microsoft Graph subscription",
 			Severity: monitoring.Info, Labels: []monitoring.Label{{Name: "action", Values: actions}}},
 	}
 }

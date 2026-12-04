@@ -12,7 +12,7 @@ import (
 	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
 )
 
-// The listener takes the address its variable names, while every address a person is told of it, of the listener and of each webhook,
+// The listener takes the address its variable names, while every address a user is told of it, of the listener and of each webhook,
 // is the one the settings write, ${NAME} and all
 func TestTheListenerIsToldAsWritten(t *testing.T) {
 	dir := t.TempDir()

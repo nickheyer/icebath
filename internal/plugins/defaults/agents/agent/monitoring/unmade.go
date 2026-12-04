@@ -23,7 +23,7 @@ func footing(registry *monitoring.Registry, agent *server.Agent) {
 
 func (unmade) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.agent.edits.unmade", About: "Replies that ended with edits of files that failed and were never made good", Unit: "{reply}",
+		{Name: "icebath.agent.edits.unmade", About: "Replies that ended with failed file edits that were never fixed", Unit: "{reply}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "profile", Opaque: true}}, From: footed},
 		{Name: "icebath.agent.edits.unmade.files", About: "Files whose edits failed in a reply and were never made good", Unit: "{file}",
 			Kind: monitoring.Histogram, From: footed, Value: "files", Bounds: []float64{1, 2, 3, 5, 10, 20}},
@@ -32,7 +32,7 @@ func (unmade) Metrics() []monitoring.Metric {
 
 func (unmade) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
-		{Name: footed, About: "A reply ended with edits of files that failed and were never made good", Severity: monitoring.Warning,
+		{Name: footed, About: "A reply ended with failed file edits that were never fixed", Severity: monitoring.Warning,
 			Labels: []monitoring.Label{{Name: "profile", Opaque: true}}, Values: []string{"files"}},
 	}
 }

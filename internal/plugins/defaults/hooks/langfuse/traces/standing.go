@@ -32,7 +32,7 @@ func (t *Traces) Standing(cfg *config.Config) Standing {
 	return out
 }
 
-// What the traces carry of what sessions say, in words a person reads
+// What the traces carry of what sessions say, in words a user reads
 func Carried(mode string) string {
 	switch mode {
 	case langfuseconfig.CaptureMetadata:
@@ -80,7 +80,7 @@ func Switch(cfg *config.Config, on bool) (string, error) {
 		words = append(words, "Only some of the messages answered are traced, as Share traced says.")
 	}
 	if target.EndUser {
-		words = append(words, "The traces of chat apps name the person who wrote, by the id the app gives them.")
+		words = append(words, "The traces of chat apps name the user who wrote, by the id the app gives them.")
 	}
 	return strings.Join(words, " "), nil
 }

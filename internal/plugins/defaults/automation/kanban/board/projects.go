@@ -23,10 +23,10 @@ func (b *Boards) Projects() *projects.Projects {
 	return b.projects
 }
 
-// Project not archived the text names by its id, slug or name: an error the person reads when none does
+// Project not archived the text names by its id, slug or name: an error the user reads when none does
 func (b *Boards) Project(text string) (projects.Project, error) {
 	if b.projects == nil {
-		return projects.Project{}, errors.New("This icebath keeps no projects, so nothing can be linked to one. Leave the project out.")
+		return projects.Project{}, errors.New("This icebath has no project support, so tasks can't be linked to a project. Leave the project out.")
 	}
 	place, err := b.projects.Get(text)
 	if unknown, ok := errors.AsType[*projects.Unknown](err); ok {
@@ -42,7 +42,7 @@ func (b *Boards) Project(text string) (projects.Project, error) {
 	return place, nil
 }
 
-// Title of the project of the id as a person reads it, the id itself when the project is gone; empty for none
+// Title of the project of the id as a user reads it, the id itself when the project is gone. Empty for none
 func (b *Boards) ProjectName(id string) string {
 	if id = strings.TrimSpace(id); id == "" {
 		return ""
@@ -54,7 +54,7 @@ func (b *Boards) ProjectName(id string) string {
 }
 
 // Id of the project a filter of tasks names by its id, slug or name, archived ones too, or the id of one gone from this computer as it was
-// typed: an error the person reads when the text names none
+// typed: an error the user reads when the text names none
 func (b *Boards) ProjectID(text string) (string, error) {
 	text = strings.TrimSpace(text)
 	// An id names its own project alone, archived or gone, in any case, and never one whose name reads like it
@@ -65,11 +65,11 @@ func (b *Boards) ProjectID(text string) (string, error) {
 		return id, nil
 	}
 	if b.projects == nil {
-		return "", errors.New("This icebath keeps no projects, so no task is linked to one. Leave the project out.")
+		return "", errors.New("This icebath has no project support, so tasks have no projects. Leave the project out.")
 	}
 	place, err := b.projects.Get(text)
 	if unknown, ok := errors.AsType[*projects.Unknown](err); ok {
-		return "", errors.New(unknown.Error() + " Leave the project out to list the tasks of every project.")
+		return "", errors.New(unknown.Error() + " Leave the project out to list tasks for every project.")
 	}
 	if err != nil {
 		return "", err
@@ -92,7 +92,7 @@ func (b *Boards) placed(id string) (projects.Project, bool, error) {
 }
 
 // The projects as one read of them found them, which names the projects of every task and board of a list and offers those a board or a
-// task can be linked to, so a list reads the projects once; for the one request that made it
+// task can be linked to, so a list reads the projects once. For the one request that made it
 type Names struct {
 	// This icebath keeps projects, and they read as kept, or why they could not be read
 	keeps bool
@@ -111,8 +111,8 @@ func (b *Boards) Names() *Names {
 	return names
 }
 
-// Title of the project of the id as ProjectName gives it: as a person reads it, the id itself when the project is gone or the projects can't
-// be read; empty for none
+// Title of the project of the id as ProjectName gives it: as a user reads it, the id itself when the project is gone or the projects can't
+// be read. Empty for none
 func (n *Names) Title(id string) string {
 	if id = strings.TrimSpace(id); id == "" {
 		return ""
@@ -128,7 +128,7 @@ func (n *Names) Title(id string) string {
 	return title
 }
 
-// Projects not archived, oldest first, each a copy of its own; false where this icebath keeps no projects, and why they can't be read
+// Projects not archived, oldest first, each a copy of its own. false where this icebath keeps no projects, and why they can't be read
 func (n *Names) Open() ([]projects.Project, bool, error) {
 	switch {
 	case !n.keeps:
@@ -141,11 +141,11 @@ func (n *Names) Open() ([]projects.Project, bool, error) {
 
 // Takes the board back from the project it was just written bound to when that project, read again after the write, is archived or gone:
 // asked, as one archived or deleted by another window or icebath between its check and the write is, the board is written again bound to
-// the project it was bound to before, while that one is not archived either, else to none, and the refusal is answered; brought back from
-// its archive bound to a project archived or gone since, it is written again bound to none and nothing is refused. Only while board.json
-// still names that project, so a binding another window made since stays. A project archived before this read is let go of here, and one
-// archived after it is archived after the write, so its archiving finds the board bound to it and unbinds it. Called holding the lock of
-// the boards
+// the project it was bound to before, while that one is not archived either, otherwise to none, and the refusal is answered. Brought back
+// from its archive bound to a project archived or gone since, it is written again bound to none and nothing is refused. Only while
+// board.json still names that project, so a binding another window made since stays. A project archived before this read is let go of here,
+// and one archived after it is archived after the write, so its archiving finds the board bound to it and unbinds it. Called holding the
+// lock of the boards
 func (b *Boards) unbound(board *Board, was string, asked bool) error {
 	if board.Project == "" {
 		return nil
@@ -161,13 +161,13 @@ func (b *Boards) unbound(board *Board, was string, asked bool) error {
 	case err != nil:
 		refused = err
 	case !ok:
-		refused = fmt.Errorf("There is no project %s any longer: it was deleted as the board %s was bound to it. /projects list shows the "+
-			"projects there are.", board.Project, board.Slug)
+		refused = fmt.Errorf("The project %s no longer exists. It was deleted while the board %s was bound to it. /projects list shows the "+
+			"current projects.", board.Project, board.Slug)
 	default:
 		refused = fmt.Errorf("The project %s is archived. Restore it with /projects restore %s, or leave the project out.", place.Title(),
 			place.Slug)
 	}
-	// Asked, the board goes back to the project it was bound to before while that one is still there and not archived, else to none
+	// Asked, the board goes back to the project it was bound to before while that one is still there and not archived, otherwise to none
 	back := ""
 	if asked && was != "" && !strings.EqualFold(was, board.Project) {
 		if before, ok, err := b.placed(was); err == nil && ok && !before.Archived {
@@ -223,7 +223,7 @@ func NoProject(text string) bool {
 	return false
 }
 
-// Id of the project a board is bound to as typed: none for nothing, none or -, else the project not archived the text names by its id,
+// Id of the project a board is bound to as typed: none for nothing, none or -, otherwise the project not archived the text names by its id,
 // slug or name
 func (b *Boards) projectOf(text string) (string, error) {
 	if text = strings.TrimSpace(text); text == "" || NoProject(text) {
@@ -236,10 +236,10 @@ func (b *Boards) projectOf(text string) (string, error) {
 	return place.ID, nil
 }
 
-// The spec linked to its project before its task is made: none when it is unlinked, else the project it names, the one of the task of the
-// worker that makes it, or the one the board is bound to. A task of a project works, unless it names another kind, in a worktree of the
-// repository of the project's main folder, else in the main folder itself; a worktree with no path of its own is put under .worktrees of
-// that repository and a worktree with no branch of its own is on a branch of the project, both named once the task's id is drawn
+// The spec linked to its project before its task is made: none when it is unlinked, otherwise the project it names, the one of the task of
+// the worker that makes it, or the one the board is bound to. A task of a project works, unless it names another kind, in a worktree of the
+// repository of the project's main folder, otherwise in the main folder itself. A worktree with no path of its own is put under .worktrees
+// of that repository and a worktree with no branch of its own is on a branch of the project, both named once the task's id is drawn
 func (s *Store) projectFor(ctx context.Context, spec Spec) (Spec, error) {
 	if spec.Unlinked {
 		spec.Project = ""
@@ -280,11 +280,11 @@ func (s *Store) projectFor(ctx context.Context, spec Spec) (Spec, error) {
 				return Spec{}, err
 			case !ok:
 				return Spec{}, fmt.Errorf("The board %s is bound to the project %s, which is no longer on this computer. Bind the board to "+
-					"another with /kanban boards project %s <project>, or make the task with none for its project.", s.slug, bound.Project,
+					"another with /kanban boards project %s <project>, or create the task with the project set to none.", s.slug, bound.Project,
 					s.slug)
 			case own.Archived:
 				return Spec{}, fmt.Errorf("The board %s is bound to the archived project %s. Restore it with /projects restore %s, bind the "+
-					"board to another with /kanban boards project %s <project>, or make the task with none for its project.", s.slug,
+					"board to another with /kanban boards project %s <project>, or create the task with the project set to none.", s.slug,
 					own.Title(), own.Slug, s.slug)
 			}
 			place = own
@@ -313,8 +313,8 @@ func (s *Store) projectFor(ctx context.Context, spec Spec) (Spec, error) {
 	spec.Workspace.Kind = kind
 	switch {
 	case kind == Worktree && path == "" && repo == "":
-		return Spec{}, fmt.Errorf("The main folder %s of the project %s is in no git repository, so a task of it can't work in a worktree of "+
-			"it. Make it a dir task, or name the worktree's path.", fsx.Tilde(main), place.Title())
+		return Spec{}, fmt.Errorf("The main folder %s for the project %s is not in a git repository, so its tasks can't use a "+
+			"worktree. Make it a dir task, or give the worktree's path.", fsx.Tilde(main), place.Title())
 	case kind == Worktree && path == "":
 		if err := s.rooted(ctx, cfg, repo, place); err != nil {
 			return Spec{}, err
@@ -326,8 +326,8 @@ func (s *Store) projectFor(ctx context.Context, spec Spec) (Spec, error) {
 	if kind == Worktree && strings.TrimSpace(spec.Workspace.Branch) == "" {
 		// git makes no branch inside the name of another, so a branch named the slug leaves the project's tasks no branch of their own
 		if spec.repo != "" && s.hasBranch(ctx, cfg, spec.repo, place.Slug) {
-			return Spec{}, fmt.Errorf("The repository %s has a branch %s, so git can't make the branches of the tasks of the project %s, "+
-				"which start %s/. Rename that branch, or make the task with /kanban create --branch <another branch>.", fsx.Tilde(repo),
+			return Spec{}, fmt.Errorf("The repository %s has a branch %s, so git can't create task branches for the project %s, "+
+				"which start with %s/. Rename that branch, or create the task with /kanban create --branch <another branch>.", fsx.Tilde(repo),
 				place.Slug, place.Title(), place.Slug)
 		}
 		spec.slug = place.Slug
@@ -339,22 +339,22 @@ func (s *Store) projectFor(ctx context.Context, spec Spec) (Spec, error) {
 func mainGone(place projects.Project) error {
 	main := place.Main()
 	if fsx.Exists(main) {
-		return fmt.Errorf("The main folder %s of the project %s is no folder any longer. Set another with /projects main %s <folder>, then "+
-			"make the task.", fsx.Tilde(main), place.Title(), place.Slug)
+		return fmt.Errorf("The main folder %s for the project %s is no longer a folder. Set another with /projects main %s <folder>, then "+
+			"create the task.", fsx.Tilde(main), place.Title(), place.Slug)
 	}
-	return fmt.Errorf("The main folder %s of the project %s is gone from this computer. Set another with /projects main %s <folder>, then "+
-		"make the task.", fsx.Tilde(main), place.Title(), place.Slug)
+	return fmt.Errorf("The main folder %s for the project %s is gone from this computer. Set another with /projects main %s <folder>, then "+
+		"create the task.", fsx.Tilde(main), place.Title(), place.Slug)
 }
 
 // Why no worktree of a task of the project can be made under .worktrees of the repository of its main folder: the repository has no commit
-// yet for a tree to start from, or something that is no folder takes the place of .worktrees; nil when one can
+// yet for a tree to start from, or something that is no folder replaces .worktrees. nil when one can
 func (s *Store) rooted(ctx context.Context, cfg *config.Config, repo string, place projects.Project) error {
 	if s.headless(ctx, cfg, repo) {
-		return fmt.Errorf("The repository %s of the project %s has no commit yet, and a worktree of a task starts from one. Commit to it "+
+		return fmt.Errorf("The repository %s for the project %s has no commits yet, and a task worktree needs one. Commit to it "+
 			"first, or make it a dir task.", fsx.Tilde(repo), place.Title())
 	}
 	if trees := filepath.Join(repo, ".worktrees"); fsx.Exists(trees) && !fsx.IsDir(trees) {
-		return fmt.Errorf("The repository %s of the project %s has a file %s where the worktrees of tasks go. Move it, or make it a dir task.",
+		return fmt.Errorf("The repository %s for the project %s has a file %s in the task worktree location. Move it, or make it a dir task.",
 			fsx.Tilde(repo), place.Title(), fsx.Tilde(trees))
 	}
 	return nil
@@ -363,7 +363,7 @@ func (s *Store) rooted(ctx context.Context, cfg *config.Config, repo string, pla
 // Project the tasks a split of the root makes take, the root's while it is not archived: its id, and for a root that works in a worktree
 // the repository of the project's main folder each child's worktree is made under and the slug its branch starts with, empty while that
 // repository can't be told or takes no tree of a task, the children's trees then made, or refused in words, as they start. The root's id
-// alone while the projects can't be read; all empty for a root of no project, or one archived or gone, and an error when the root can't be
+// alone while the projects can't be read. All empty for a root of no project, or one archived or gone, and an error when the root can't be
 // read
 func (s *Store) childProject(ctx context.Context, root string) (string, string, string, error) {
 	task, err := s.Task(ctx, root)
@@ -391,9 +391,9 @@ func (s *Store) childProject(ctx context.Context, root string) (string, string, 
 }
 
 // Repository under whose .worktrees a task of a project that names no worktree path, such as a task of a split made while that repository
-// could not be told, has its tree made as it starts, and the branch of the tree: the task's own, else one of the project. Empty for a task
-// of a project gone from this computer, whose tree is made where that of any task naming no path is; an error the person reads for a main
-// folder gone, in no repository, or of a repository no tree can be made in
+// could not be told, has its tree made as it starts, and the branch of the tree: the task's own, otherwise one of the project. Empty for a
+// task of a project gone from this computer, whose tree is made where that of any task naming no path is. An error the user reads for a
+// main folder gone, in no repository, or of a repository no tree can be made in
 func (s *Store) projectTree(ctx context.Context, cfg *config.Config, task Task) (string, string, error) {
 	place, ok, err := s.boards.placed(task.Project)
 	if err != nil || !ok {
@@ -401,12 +401,12 @@ func (s *Store) projectTree(ctx context.Context, cfg *config.Config, task Task) 
 	}
 	main := place.Main()
 	if !fsx.IsDir(main) {
-		return "", "", fmt.Errorf("The task %s works in a worktree of the project %s, whose main folder %s is gone from this computer or is no "+
-			"folder any longer. Set another with /projects main %s <folder>.", task.ID, place.Title(), fsx.Tilde(main), place.Slug)
+		return "", "", fmt.Errorf("The task %s uses a worktree in the project %s, but its main folder %s is gone from this computer or is no longer "+
+			"a folder. Set another with /projects main %s <folder>.", task.ID, place.Title(), fsx.Tilde(main), place.Slug)
 	}
 	repo := s.repoOf(ctx, cfg, main)
 	if repo == "" {
-		return "", "", fmt.Errorf("The task %s works in a worktree of the project %s, whose main folder %s is in no git repository. Set one "+
+		return "", "", fmt.Errorf("The task %s uses a worktree in the project %s, but its main folder %s is not in a git repository. Set one "+
 			"in a repository with /projects main %s <folder>, or make the task work in that folder with /kanban workspace %s dir.", task.ID,
 			place.Title(), fsx.Tilde(main), place.Slug, task.ID)
 	}
@@ -417,7 +417,7 @@ func (s *Store) projectTree(ctx context.Context, cfg *config.Config, task Task) 
 }
 
 // Repository the worktrees of tasks of the folder are made under: the top of the checkout it lies in, or of the main checkout of a linked
-// worktree, so no tree of a task is made inside another tree; empty outside a repository
+// worktree, so no tree of a task is made inside another tree. Empty outside a repository
 func (s *Store) repoOf(ctx context.Context, cfg *config.Config, folder string) string {
 	at := s.checkoutOf(ctx, cfg, folder)
 	if at.linked() && filepath.Base(at.common) == ".git" {

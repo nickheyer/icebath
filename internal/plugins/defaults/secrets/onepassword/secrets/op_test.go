@@ -82,7 +82,7 @@ func TestSettingsAreReadAndShown(t *testing.T) {
 	if got := WrittenReferences(cfg); !reflect.DeepEqual(got, map[string]string{"API_KEY": "op://${OP_TEST_VAULT}/OpenAI/credential"}) {
 		t.Fatalf("the references are shown as %v", got)
 	}
-	// The program is looked for where the setting reads, and a person is told of it as the setting is written
+	// The program is looked for where the setting reads, and a user is told of it as the setting is written
 	if read, written := Pinned(cfg); read != filepath.Join(dir, "no-such-op") || written != "${OP_TEST_PROGRAM}" {
 		t.Fatalf("the program pinned reads %q and is written %q", read, written)
 	}

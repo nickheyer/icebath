@@ -21,7 +21,7 @@ func Register(registry *uninstall.Registry, host *terminal.Terminal) {
 }
 
 // What icebath left on the container runtimes of the profiles: each container of a sandbox is stopped when the program goes and removed,
-// with the files in it, when the data of its profile goes; the helpers that hand files back go with either; and the image icebath builds
+// with the files in it, when the data of its profile goes. The helpers that hand files back go with either. And the image icebath builds
 // goes with the program unless a container that stays runs it
 func (l left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)

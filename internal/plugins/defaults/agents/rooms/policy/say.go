@@ -9,8 +9,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The event of a message of the person: under room.UserEventID(client), so a message sent again under its client id is the same event;
-// on Thread when it names none; its text trimmed, within MaxTextBytes, and not empty unless files come with it. Written by the person,
+// The event of a message of the user: under room.UserEventID(client), so a message sent again under its client id is the same event;
+// on Thread when it names none. Its text trimmed, within MaxTextBytes, and not empty unless files come with it. Written by the user,
 // as the actor given says who
 func Say(found room.Room, client string, from room.Actor, thread, text string, files []room.File) (room.Draft, error) {
 	id, err := room.UserEventID(client)
@@ -21,7 +21,7 @@ func Say(found room.Room, client string, from room.Actor, thread, text string, f
 		thread = Thread
 	}
 	if !shaped(thread) {
-		return room.Draft{}, refused("%s can't be the thread of a message. A thread is named by up to %d letters, digits, dots, dashes, "+
+		return room.Draft{}, refused("%s is not a valid message thread. A thread name has up to %d letters, digits, dots, dashes, "+
 			"underscores and colons, starting with a letter or a digit.", strconv.Quote(thread), maxID)
 	}
 	text = strings.TrimSpace(text)

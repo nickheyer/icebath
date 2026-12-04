@@ -11,7 +11,7 @@ import (
 
 // The bots as profiles come and go: a renamed profile keeps its messages under its new name, which is its handle from then on, a deleted
 // one takes its messages and its loop guard with it, and the teammates of every bot hear of the change from their next message. The
-// messages are shared by every profile, so none of this lies in the profile's folder; the Bot Session of a bot is a session of its profile,
+// messages are shared by every profile, so none of this lies in the profile's folder. The Bot Session of a bot is a session of its profile,
 // which the session store moves and deletes with it, and its messages being answered stop through the runner host
 type registrant struct {
 	store *mail.Store
@@ -26,7 +26,7 @@ func Register(registry *profile.Registry, store *mail.Store, messages *relay.Rel
 func (r registrant) Delete(name string) error {
 	defer r.relay.Changed()
 	if _, err := r.store.Drop(context.Background(), name); err != nil {
-		return &profile.StoreError{Store: "the messages of the bots", Err: err}
+		return &profile.StoreError{Store: "the bot messages", Err: err}
 	}
 	return nil
 }
@@ -36,7 +36,7 @@ func (r registrant) Move(old, renamed string) ([]string, error) {
 	defer r.relay.Changed()
 	moved, err := r.store.Rekey(context.Background(), old, renamed)
 	if err != nil {
-		return nil, &profile.StoreError{Store: "the messages of the bots", Err: err}
+		return nil, &profile.StoreError{Store: "the bot messages", Err: err}
 	}
 	if moved == 0 {
 		return nil, nil

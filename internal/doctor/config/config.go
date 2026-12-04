@@ -10,6 +10,6 @@ const (
 	RepairTimeout = Key + ".repair_timeout"
 	// Most checks that run at once
 	Parallel = Key + ".parallel"
-	// Findings the person accepts as they are, each the name of its check and its own after a slash, which no report counts again
+	// Findings the user accepts as they are, each the name of its check and its own after a slash, which no report counts again
 	Dismissed = Key + ".dismissed"
 )

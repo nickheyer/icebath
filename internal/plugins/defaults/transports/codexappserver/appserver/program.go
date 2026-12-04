@@ -161,7 +161,7 @@ func (p *Program) listen(r io.ReadCloser, read chan struct{}) {
 	}
 }
 
-// Asks the program and waits for its answer, read into result unless that is nil; a refusal is an *acp.Error
+// Asks the program and waits for its answer, read into result unless that is nil. A refusal is an *acp.Error
 func (p *Program) Call(ctx context.Context, method string, params, result any) error {
 	err := p.conn.Call(ctx, method, params, result)
 	if err == nil || ctx.Err() != nil {
@@ -203,8 +203,8 @@ func (p *Program) PID() int {
 	return p.proc.Pid()
 }
 
-// Why the program ended, as far as it said: the end of what it wrote to its standard error, else the code it ended with; empty while it
-// runs and said nothing
+// Why the program ended, as far as it said: the end of what it wrote to its standard error, otherwise the code it ended with. Empty while
+// it runs and said nothing
 func (p *Program) Said() string {
 	select {
 	case <-p.done:
@@ -248,7 +248,7 @@ func (p *Program) failed(doing string, err error) error {
 // The program ended before it answered
 type Ended struct {
 	Doing string
-	// The end of what it wrote to its standard error, else how it ended
+	// The end of what it wrote to its standard error, otherwise how it ended
 	Said string
 }
 

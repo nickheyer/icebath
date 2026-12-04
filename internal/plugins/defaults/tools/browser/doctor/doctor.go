@@ -48,7 +48,7 @@ func (c checks) place(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The browser setting names " + unknown.Name + ", which no plugin brings", Key: "unknown",
 			Fix: "Pick a browser in /browser, or install the plugin of " + unknown.Name + ".",
 			Repair: func(context.Context) (string, error) {
-				return "Pages open in the Chromium of this computer", cfg.Set(browserconfig.CloudProvider, browserconfig.Local)
+				return "Pages open in this computer's Chromium", cfg.Set(browserconfig.CloudProvider, browserconfig.Local)
 			}}}, nil
 	}
 	if err != nil {
@@ -69,7 +69,7 @@ func (c checks) place(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 		return []doctor.Finding{{Status: doctor.Good, Text: "Pages open in the browser attached at " + shown}}, nil
 	}
 	if found := c.browser.Resolved(cfg); found != "" {
-		return []doctor.Finding{{Status: doctor.Good, Text: "Pages open in the Chromium of this computer", Detail: found}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: "Pages open in this computer's Chromium", Detail: found}}, nil
 	}
 	finding := doctor.Finding{Status: doctor.Warn, Text: "Chromium is not installed, so the browser tools can't open pages",
 		Fix: strs.Full(c.browser.MissingHint(cfg)), Key: "chromium"}

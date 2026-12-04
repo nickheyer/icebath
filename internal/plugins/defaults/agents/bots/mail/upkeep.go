@@ -17,7 +17,7 @@ const (
 )
 
 // Removes the deliveries that ended more than the time kept ago, and those of a profile past the newest it keeps, the pauses that are
-// over and the ids of icebaths no longer told; how many deliveries went
+// over and the ids of icebaths no longer told. How many deliveries went
 func (s *Store) Prune(ctx context.Context) (int, error) {
 	var removed int
 	err := s.write(ctx, func(t *tx) error {
@@ -47,7 +47,7 @@ func (s *Store) Prune(ctx context.Context) (int, error) {
 }
 
 // Gives the new name of a renamed profile to its deliveries, to it and from it, to the pause of its loop guard and to the ids its peers
-// told; how many deliveries it had
+// told. How many deliveries it had
 func (s *Store) Rekey(ctx context.Context, old, renamed string) (int, error) {
 	var moved int
 	err := s.write(ctx, func(t *tx) error {
@@ -72,7 +72,7 @@ func (s *Store) Rekey(ctx context.Context, old, renamed string) (int, error) {
 }
 
 // Removes what is kept of a deleted profile: the deliveries to it and those it sent to the bots of its peers, the pause of its loop guard
-// and the ids its peers told. What it sent to the bots of this icebath stays with them, with nothing to go back to; how many went
+// and the ids its peers told. What it sent to the bots of this icebath stays with them, with nothing to go back to. How many went
 func (s *Store) Drop(ctx context.Context, profile string) (int, error) {
 	var removed int
 	err := s.write(ctx, func(t *tx) error {
@@ -110,7 +110,7 @@ func readOnly(path string) (*sql.DB, error) {
 }
 
 // Why the file at the path, the file of the bots or a copy of it, can't be used as one: another program's, or of a layout the bots can't
-// bring into theirs; empty when it can
+// bring into theirs. Empty when it can
 func Inspect(ctx context.Context, path string) string {
 	db, err := readOnly(path)
 	if err != nil {
@@ -119,17 +119,17 @@ func Inspect(ctx context.Context, path string) string {
 	defer db.Close()
 	var id int64
 	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&id); err != nil {
-		return "It does not read as a database: " + strs.Full(err.Error())
+		return "It is not a valid database: " + strs.Full(err.Error())
 	}
 	if id != application {
-		return "It is not the file of the messages of icebath's bots."
+		return "It is not icebath's bot message file."
 	}
 	want, err := sqlitex.Declare(ctx, schema)
 	if err != nil {
 		return strs.Full(err.Error())
 	}
 	if _, err := sqlitex.Inspect(ctx, db, want); err != nil {
-		return "Its tables are of another layout: " + strs.Full(err.Error())
+		return "Its tables have another layout: " + strs.Full(err.Error())
 	}
 	return ""
 }

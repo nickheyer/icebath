@@ -64,7 +64,7 @@ func (g *Gateway) talking(profile, session string) (app string, chat Chat, user 
 }
 
 // A command of a chat typed in a session no chat talks to in this icebath
-var ErrNoChat = errors.New("That is done in a chat of a chat app, and no chat talks to this session here.")
+var ErrNoChat = errors.New("That only works in a chat app, and this session is not linked to a chat.")
 
 // The chat a session of the profile talks to and the connection it is answered through in this icebath, false for a session no chat talks
 // to here
@@ -103,7 +103,7 @@ func (g *Gateway) KeyOf(profile, session string) (string, bool) {
 	return r.Key, true
 }
 
-// Whether the profile lets the person talk to the agent in the chat, with nothing kept, counted or said: what a feature that writes to
+// Whether the profile lets the user talk to the agent in the chat, with nothing kept, counted or said: what a feature that writes to
 // someone on its own asks before it does, such as a tool the agent sends a person a message with
 func (g *Gateway) Lets(profile, name string, chat Chat, person Person) bool {
 	cfg := g.settings(profile)
@@ -114,7 +114,7 @@ func (g *Gateway) Lets(profile, name string, chat Chat, person Person) bool {
 	return g.access.Trusts(cfg, trusting(platform, chat, person))
 }
 
-// Whether the profile lets the person talk to the agent in the chat of the connection's app, as the engine that decides who may write
+// Whether the profile lets the user talk to the agent in the chat of the connection's app, as the engine that decides who may write
 // weighs a message of theirs there, with nothing kept, counted or said: what a connection asks before it does something for a person
 // outside a message, such as picking whom to listen to in a room or taking up an invitation into a room. False for a connection no host
 // keeps

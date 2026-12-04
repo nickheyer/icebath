@@ -119,8 +119,8 @@ func (b *Backup) key() (ed25519.PrivateKey, error) {
 	if err == nil {
 		seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(data)))
 		if err != nil || len(seed) != ed25519.SeedSize {
-			return nil, fmt.Errorf("The signing key of backups at %s does not read. Move it away, and icebath makes a new one; archives it "+
-				"signed then restore as those of another installation.", path)
+			return nil, fmt.Errorf("The backup signing key at %s is unreadable. Move it away and icebath creates a new one. Archives signed "+
+				"with the old key then restore as if another installation made them.", path)
 		}
 		return ed25519.NewKeyFromSeed(seed), nil
 	}
@@ -180,7 +180,7 @@ const (
 	Own
 )
 
-// Words of who signed a backup, as a person reads them
+// Words of who signed a backup, as a user reads them
 func (s Signer) String() string {
 	switch s {
 	case Own:
@@ -190,7 +190,7 @@ func (s Signer) String() string {
 	case Stranger:
 		return "signed by another installation"
 	case Forged:
-		return "its signature does not hold"
+		return "its signature is invalid"
 	}
 	return "not signed"
 }
@@ -199,10 +199,10 @@ func (s Signer) String() string {
 func (b *Backup) unseal(data, signature []byte) (*Manifest, Signer, error) {
 	var m Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, Unsigned, fmt.Errorf("The manifest of the backup does not read: %s.", strings.TrimSuffix(err.Error(), "."))
+		return nil, Unsigned, fmt.Errorf("The backup manifest is unreadable: %s.", strings.TrimSuffix(err.Error(), "."))
 	}
 	if m.Format > format {
-		return nil, Unsigned, fmt.Errorf("The backup was made by a newer icebath (%s) in a layout this one does not read. Update icebath "+
+		return nil, Unsigned, fmt.Errorf("The backup was made by a newer icebath (%s) in a layout that this version can't read. Update icebath "+
 			"and try again.", m.Version)
 	}
 	if len(signature) == 0 || m.Key == "" {

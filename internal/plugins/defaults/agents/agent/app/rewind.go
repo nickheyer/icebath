@@ -37,7 +37,8 @@ type rewinding struct {
 	number int
 }
 
-// Esc on the empty prompt of an idle session: cancels an edit picked, else the first press primes and the second opens the rewind picker
+// Esc on the empty prompt of an idle session: cancels an edit picked, otherwise the first press primes and the second opens the rewind
+// picker
 func (c *chat) escape() tea.Cmd {
 	if c.editing != nil {
 		c.unedit()
@@ -62,7 +63,7 @@ func (c *chat) unedit() {
 	c.composer.Hint = c.hint()
 }
 
-// Reads the session's prompts, newest first, and hands them on, the transcript saying it reads them meanwhile; says so when there is none
+// Reads the session's prompts, newest first, and hands them on, the transcript saying it reads them meanwhile. Says so when there is none
 func (c *chat) prompts(then func(prompts []*sessionsv1.Prompt) tea.Cmd) tea.Cmd {
 	id, epoch, on := c.id, c.epoch, c.on()
 	read := c.await("Reading your earlier messages...")
@@ -87,7 +88,7 @@ func (c *chat) prompts(then func(prompts []*sessionsv1.Prompt) tea.Cmd) tea.Cmd 
 }
 
 // What /rewind and the rewind list say when the session holds no message of yours
-const noRewind = "This session has no message of yours to go back to."
+const noRewind = "This session has no user message to rewind to."
 
 // What /rewind says when it is typed wrong: how it is typed and what each form does
 const rewindHelp = "Usage: /rewind " + rewindUsage + ". A number goes back to that message, counting your first as 1. clone clones the session from before it."
@@ -271,7 +272,7 @@ func (c *chat) arm(prompt *sessionsv1.Prompt, number int) tea.Cmd {
 	return tea.Batch(c.kit.WM.Focus(c), c.composer.SetValue(text))
 }
 
-// Sends the line in place of the prompt picked, which goes back with all after it; the line comes back to the prompt when that fails
+// Sends the line in place of the prompt picked, which goes back with all after it. The line comes back to the prompt when that fails
 func (c *chat) resend(text string) tea.Cmd {
 	if c.readOnly() {
 		return nil
@@ -280,7 +281,7 @@ func (c *chat) resend(text string) tea.Cmd {
 	c.unedit()
 	c.quiet = true
 	c.follow = true
-	// The text sent in the prompt's place tells the model when the person cut a spoken reply off before it, as every message does
+	// The text sent in the prompt's place tells the model when the user cut a spoken reply off before it, as every message does
 	interrupted := c.desk.voice.cut()
 	sent := c.await(fmt.Sprintf("Going back to message %d...", picked.number))
 	return tui.Async(func() func() tea.Cmd {

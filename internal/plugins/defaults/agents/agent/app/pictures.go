@@ -19,7 +19,7 @@ func (d *drawer) pictureOf(p *toolsapp.Picture) *gfx.Picture {
 }
 
 // Rows of a picture under the indent of a result, as large as a transcript lets a picture be, drawn as the terminal draws pictures and
-// Images asks; a part that drew rows standing in for it while it is laid out is drawn again once it came ready. Whether it drew any
+// Images asks. A part that drew rows standing in for it while it is laid out is drawn again once it came ready. Whether it drew any
 func (d *drawer) picture(p *gfx.Picture) bool {
 	if p == nil || d.look.Plain {
 		return false
@@ -35,7 +35,7 @@ func (d *drawer) picture(p *gfx.Picture) bool {
 	return len(lines) > 0
 }
 
-// Rows of the images a message of the person handed the model, each drawn as a picture; whether any was drawn
+// Rows of the images a message of the user handed the model, each drawn as a picture. Whether any was drawn
 func (d *drawer) media(message *sessionsv1.Message) bool {
 	g := d.c.kit.Env.Graphics
 	drawn := false

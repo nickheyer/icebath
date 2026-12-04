@@ -38,7 +38,7 @@ message StatusResponse {
   // Permissions the sign-in holds, and those the tools use that it does not
   repeated string scopes = 4;
   repeated string missing = 5;
-  // When its access token expires; it renews by itself while renewing holds
+  // When its access token expires. It renews by itself while renewing holds
   google.protobuf.Timestamp expires = 6;
   bool renews = 7;
   // Why Spotify refused to renew it for good, empty while it renews
@@ -109,7 +109,7 @@ message ControlRequest {
   string verb = 2;
   // What the verb takes: a volume, on or off, a way to repeat, a time to seek to, or what to play
   string value = 3;
-  // Device to act on, the active one when empty; the device to move to for transfer
+  // Device to act on, the active one when empty. The device to move to for transfer
   string device = 4;
 }
 

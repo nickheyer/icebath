@@ -49,7 +49,7 @@ func (r registrant) Backends() []terminal.Backend {
 	}}
 }
 
-// Daytona account of a profile, from its own settings and environment: its API key, else a JWT with the organization it acts for
+// Daytona account of a profile, from its own settings and environment: its API key, otherwise a JWT with the organization it acts for
 type account struct {
 	key, jwt, organization string
 }
@@ -117,7 +117,7 @@ func unready(cfg *config.Config, signed bool) error {
 	return err
 }
 
-// The API key, the size of a disk, and whether sandbox files are kept; and why Daytona can't run as check says it, from the same look at
+// The API key, the size of a disk, and whether sandbox files are kept. And why Daytona can't run as check says it, from the same look at
 // the account
 func doctor(cfg *config.Config, _ string, _ bool) ([]terminal.Check, error) {
 	signed := accountOf(cfg).signed()
@@ -149,7 +149,7 @@ func prepare(ctx context.Context, cfg *config.Config, _ string, say func(string)
 		return fmt.Errorf("Could not set up the Daytona client: %w", err)
 	}
 	defer client.Close(context.Background())
-	say("Checking the Daytona API key…")
+	say("Checking the Daytona API key...")
 	limit := 1
 	sandboxes := client.List(ctx, &daytona.ListSandboxesQuery{Limit: &limit})
 	sandboxes.Next()

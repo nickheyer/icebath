@@ -16,7 +16,7 @@ import (
 	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
 )
 
-// A store that fills named variables from keeper:// references, with a credential whose variable its section names; it is never fetched
+// A store that fills named variables from keeper:// references, with a credential whose variable its section names. It is never fetched
 type keeper struct{}
 
 func (keeper) Spec() Spec {
@@ -36,7 +36,7 @@ var keeperSection = config.Section{Key: secretsconfig.Section("keeper"), Parent:
 	}}
 
 // The stores of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes only what it
-// writes; the stores, the settings and the path of the file
+// writes. The stores, the settings and the path of the file
 func stores(t *testing.T, text string) (*Secrets, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -85,7 +85,7 @@ func TestStoresAreShownAsWritten(t *testing.T) {
 	t.Setenv("REAL_TOKEN", "a-token-never-shown")
 	h, cfg, _ := stores(t, keeping)
 	spec := keeper{}.Spec()
-	// What a fetch reads stands for the variables, what a person is shown keeps them
+	// What a fetch reads stands for the variables, what a user is shown keeps them
 	if got := h.Bindings(cfg, "keeper"); !reflect.DeepEqual(got, map[string]string{"API_KEY": "keeper://prod/api",
 		"OTHER": "keeper://plain/other"}) {
 		t.Fatalf("the bindings read as %v", got)
@@ -143,7 +143,7 @@ func TestBindKeepsWhatIsWritten(t *testing.T) {
 	}
 	want := strings.Replace(before, "OTHER: keeper://plain/other", "OTHER: keeper://${KEEPER_VAULT}/other", 1)
 	if got := file(t, path); got != want {
-		t.Fatalf("bound anew, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("bound again, the file reads\n%s\nrather than\n%s", got, want)
 	}
 	// A reference is judged as it reads: one that reads as a reference of the store is taken, one that reads as anything else is refused,
 	// said as it is written

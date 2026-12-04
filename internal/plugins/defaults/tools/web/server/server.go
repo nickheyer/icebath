@@ -21,7 +21,7 @@ type service struct {
 
 func Register(registry *server.Registry, cfg *config.Config, backends *web.Registry) {
 	registry.Register(&service{config: cfg, backends: backends})
-	// Every write a person asks for of a choice of service chooses it as the page of Web search does, clearing what it replaces
+	// Every write a user asks for of a choice of service chooses it as the page of Web search does, clearing what it replaces
 	for key, use := range map[string]web.Use{webconfig.Backend: web.Both, webconfig.SearchBackend: web.Searches, webconfig.ExtractBackend: web.Pages} {
 		cfg.Guard(key, config.Guard{Write: func(cfg *config.Config, key string, value any) (bool, error) {
 			return choose(cfg, backends, key, use, value)
@@ -29,7 +29,7 @@ func Register(registry *server.Registry, cfg *config.Config, backends *web.Regis
 	}
 }
 
-// Chooses the service a write of the choice names as the page of Web search does, true once it did; nothing for a write of no name, which
+// Chooses the service a write of the choice names as the page of Web search does, true once it did. Nothing for a write of no name, which
 // the generic write makes. A name written as a reference to a variable chooses the service the variable names, and is kept as it is written
 func choose(cfg *config.Config, backends *web.Registry, key string, use web.Use, value any) (bool, error) {
 	name, ok := value.(string)
@@ -98,7 +98,7 @@ func (s *service) List(ctx context.Context, request *webv1.ListRequest) (*webv1.
 			}
 		}
 		for _, plan := range backend.Plans {
-			// What the plan asks for is told by the setting it fills: a secret is an API key, any other the address of a server; a plan
+			// What the plan asks for is told by the setting it fills: a secret is an API key, any other the address of a server. A plan
 			// that fills none and still asks is a sign-in
 			needs := webv1.Needs_NEEDS_NOTHING
 			switch _, setting, known := cfg.Setting(plan.Key); {

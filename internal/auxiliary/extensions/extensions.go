@@ -51,8 +51,8 @@ func Register(host *extensions.Extensions, ax *auxiliary.Auxiliary, providers *p
 	ax.Register(tasks{})
 	h := helpers{tasks: &ax.Registry, providers: providers, transports: transports, credentials: accounts, models: catalog, sessions: stores}
 	host.Register(extensions.Parts{Serve: []extensions.Answer{{Request: &protocolv1.Complete{}, Name: "complete", Grant: "models",
-		Noun:   "answers of your helper models",
-		Trust:  "Asks the profile's helper models questions, which spend the tokens of the providers they run on.",
+		Noun:   "helper model answers",
+		Trust:  "Asks the profile's helper models questions. This spends provider tokens.",
 		Starts: true, Most: 10 * time.Minute, Often: 60, Together: 4, Serve: h.complete}}})
 }
 
@@ -118,10 +118,10 @@ func (h helpers) complete(ctx context.Context, asker extensions.Asker, request p
 	if call.Format != nil {
 		var value any
 		if err := json.Unmarshal([]byte(answer.Text), &value); err != nil {
-			return nil, fmt.Errorf("The answer of the helper model is not the JSON asked for: %s", strs.Full(err.Error()))
+			return nil, fmt.Errorf("The helper model's answer is not the requested JSON: %s", strs.Full(err.Error()))
 		}
 		if out.Json, err = structpb.NewValue(value); err != nil {
-			return nil, fmt.Errorf("The answer of the helper model can't be handed over as JSON: %s", strs.Full(err.Error()))
+			return nil, fmt.Errorf("The helper model's answer can't be encoded as JSON: %s", strs.Full(err.Error()))
 		}
 	}
 	row := &sessionsv1.Usage{Input: used.Input, Output: used.Output, CacheRead: used.CacheRead, CacheWrite: used.CacheWrite,
@@ -177,9 +177,9 @@ func pictures(asker extensions.Asker, given []*protocolv1.CompleteImage) ([]auxi
 		case err != nil:
 			return nil, fmt.Errorf("Picture %d of the question, %s, can't be read: %s", i+1, path, strs.Full(err.Error()))
 		case !info.Mode().IsRegular():
-			return nil, fmt.Errorf("Picture %d of the question, %s, is no file.", i+1, path)
+			return nil, fmt.Errorf("Picture %d, %s, is not a file.", i+1, path)
 		case info.Size() > auxiliary.MostImageBytes:
-			return nil, fmt.Errorf("Picture %d of the question, %s, is larger than %d MB, the most one call hands the model.", i+1, path,
+			return nil, fmt.Errorf("Picture %d, %s, is larger than the %d MB limit per call.", i+1, path,
 				auxiliary.MostImageBytes>>20)
 		}
 		data, err := os.ReadFile(readable)
@@ -192,7 +192,7 @@ func pictures(asker extensions.Asker, given []*protocolv1.CompleteImage) ([]auxi
 }
 
 // Refusal of a question about images no helper model of the profile can see, in words: no route for the task of them, or a model it
-// takes that is known not to see images; nil when one may see them
+// takes that is known not to see images. nil when one may see them
 func seeing(ctx context.Context, client *auxiliary.Client) error {
 	route, err := client.Route(ctx, imagesTask)
 	if err != nil {

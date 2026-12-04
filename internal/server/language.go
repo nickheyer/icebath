@@ -23,7 +23,7 @@ func (s *Server) Accepting(accept func(cfg *config.Config, accept string) *lang.
 	s.accept = accept
 }
 
-// Carries in the context of each request the language it speaks: the one its window names, else what the profile it works on speaks
+// Carries in the context of each request the language it speaks: the one its window names, otherwise what the profile it works on speaks
 func (s *Server) spoken(next connect.ServerFunc) connect.ServerFunc {
 	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 		info, ok := connect.CallInfoForServerContext(ctx)
@@ -37,12 +37,12 @@ func (s *Server) spoken(next connect.ServerFunc) connect.ServerFunc {
 }
 
 // A refusal whose message is the error's, which the request's language says where the error holds messages: what a handler returns for
-// an error a person reads
+// an error a user reads
 func Refuse(code connect.Code, err error) *connect.Error {
 	return connect.NewError(code, err.Error()).WithCause(err)
 }
 
-// The refusal with its message said in the language of the request, where its cause holds what it says; a refusal of a peer as it came
+// The refusal with its message said in the language of the request, where its cause holds what it says. A refusal of a peer as it came
 func said(ctx context.Context, refused *connect.Error) *connect.Error {
 	cause := refused.Unwrap()
 	if cause == nil || refused.IsRemote() {

@@ -23,7 +23,7 @@ func modes() []config.Option {
 func routes() []config.Option {
 	return []config.Option{
 		{Value: Auto, Title: "Automatic", About: "Use an available audio device, otherwise browser audio"},
-		{Value: Page, Title: "Browser", About: "Send audio through the browser; no extra installation"},
+		{Value: Page, Title: "Browser", About: "Send audio through the browser, with nothing extra to install"},
 		{Value: Device, Title: "Audio device", About: "Virtual microphone using PulseAudio on Linux or BlackHole on macOS"},
 	}
 }

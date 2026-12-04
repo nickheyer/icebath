@@ -31,7 +31,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "browser",
 		GroupID: cli.GroupAbilities,
 		Short:   "Manage access to your browser",
-		Long: "connect lets the agent browse in a browser of yours with remote debugging on, kept for every session until you disconnect. When " +
+		Long: "connect lets the agent browse in your browser with remote debugging on, kept for every session until you disconnect. When " +
 			"the agent browses with your own browser profile, icebath copies your sign-ins from that profile. Your browser locks the profile " +
 			"while it runs, so it must be closed first, which close-profile does.",
 		Args: cobra.NoArgs,
@@ -79,7 +79,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	disconnect := &cobra.Command{
 		Use:   "disconnect",
 		Short: "Disconnect the agent from your own browser",
-		Long:  "Disconnects the agent from your browser and forgets its address, so the agent opens a browser of its own again.",
+		Long:  "Disconnects the agent from your browser and forgets its address, so the agent opens its own browser again.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			reply, err := service.Disconnect(cmd.Context(), &browserv1.DisconnectRequest{Profile: named(cmd, profile)})
@@ -110,7 +110,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			case reply.GetConnected():
 				fmt.Fprintln(cmd.OutOrStdout(), "Connected to your browser at "+reply.GetUrl()+".")
 			default:
-				fmt.Fprintln(cmd.OutOrStdout(), "Not connected. The agent opens a browser of its own.")
+				fmt.Fprintln(cmd.OutOrStdout(), "Not connected. The agent opens its own browser.")
 			}
 			return nil
 		},
@@ -153,7 +153,7 @@ func connectTo(cmd *cobra.Command, service browserv1connect.BrowserServiceClient
 	}
 }
 
-// Profile a command acts for: the one its --profile names, else none, which the server takes as the profile of the window the command
+// Profile a command acts for: the one its --profile names, otherwise none, which the server takes as the profile of the window the command
 // comes from, the one -p picked
 func named(_ *cobra.Command, flag string) string {
 	return flag

@@ -32,7 +32,7 @@ type pulse struct {
 	// Runs of jobs that ended, the newest last, each numbered
 	ends []JobEnd
 	seq  int
-	// Why a tick last failed to read jobs and when, cleared by a tick that read every profile's; and whether the open files ran out in the
+	// Why a tick last failed to read jobs and when, cleared by a tick that read every profile's. And whether the open files ran out in the
 	// tick going on, which lengthens the wait for the next (ticker.go)
 	fault     string
 	faultAt   time.Time
@@ -55,7 +55,7 @@ type JobEnd struct {
 
 // How the scheduler's work went in this process, as it stands now
 type Pulse struct {
-	// When a tick last began, and when one last read the jobs of every profile without failing; zero before one did
+	// When a tick last began, and when one last read the jobs of every profile without failing. Zero before one did
 	Beat, Good time.Time
 	// Next is when the scheduler plans its next look, zero while only a jobs change wakes it.
 	Next time.Time
@@ -114,7 +114,7 @@ func (p *pulse) lateRun(profile string, caught bool) {
 	bump(&p.late, profile)
 }
 
-// Notes a tick that could not read the jobs of the profile, and why, as the last error of the ticks; whether the open files ran out in it
+// Notes a tick that could not read the jobs of the profile, and why, as the last error of the ticks. Whether the open files ran out in it
 func (p *pulse) failed(profile string, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

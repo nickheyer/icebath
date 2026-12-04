@@ -94,7 +94,7 @@ func (p *page) hookView(event, command string) *cards.List {
 }
 
 // Puts the page of a hook under the command it was given in the place of the page it was changed on, whose title and rows are of the
-// command it had; a page that is no longer on top closes instead
+// command it had. A page that is no longer on top closes instead
 func (p *page) moved(old *cards.List, event, command string) tea.Cmd {
 	if p.hub.Top() != wm.Card(old) {
 		return p.hub.Close(old)
@@ -102,7 +102,8 @@ func (p *page) moved(old *cards.List, event, command string) tea.Cmd {
 	return p.hub.Swap(p.hookView(event, command))
 }
 
-// The state of a hook as a sentence, then what its event is; for one whose script changed since it was allowed, in the warm colour what to do
+// The state of a hook as a sentence, then what its event is. For one whose script changed since it was allowed, in the warm colour what to
+// do
 func (p *page) hookState(hook *hooksv1.Hook) []string {
 	t := p.kit.Env.Theme
 	var lines []string
@@ -160,7 +161,7 @@ func (p *page) hookLines(event string, at *string) []line {
 		run: func(l *cards.List) tea.Cmd { return p.removeHook(l, p.hook(event, *at)) }}})
 }
 
-// Cells of a row of a hook's page: an act by its name; a field by its name, the mark of a value changed from its default and its value
+// Cells of a row of a hook's page: an act by its name. A field by its name, the mark of a value changed from its default and its value
 func (p *page) lineCells(event, command string, l line) []string {
 	t := p.kit.Env.Theme
 	if l.act != nil {
@@ -279,7 +280,7 @@ func (p *page) changeField(view *cards.List, event string, at *string, field str
 		})
 	case shellconfig.Matcher:
 		return p.tools.open(p.kit, p.hub, tui.Ask{Title: "Tools", Intro: []string{"The tools " + hook.GetCommand() + " runs for."},
-			Values: map[string]string{"": strconv.Quote(hook.GetMatcher())}, First: []tui.Choice{{Title: "Every tool"}}, Profile: p.profile,
+			Values: map[string]string{"": strconv.Quote(hook.GetMatcher())}, Profile: p.profile,
 			Done: func(values map[string]string) tea.Cmd {
 				var pattern string
 				yaml.Unmarshal([]byte(values[""]), &pattern)

@@ -6,7 +6,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// DeepSeek models sent DeepSeek's own reasoning controls, as the deepseek kind shapes them for the id without its vendor; other families none
+// DeepSeek models sent DeepSeek's own reasoning controls, as the deepseek kind shapes them for the id without its vendor. Other families
+// none
 func shape(call *provider.Call) (map[string]any, map[string]any) {
 	model := strings.TrimSpace(call.Model)
 	vendor, bare, ok := strings.Cut(model, "/")

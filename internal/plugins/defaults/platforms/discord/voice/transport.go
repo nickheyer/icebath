@@ -33,7 +33,7 @@ func pick(offered []string) (string, error) {
 			return mode, nil
 		}
 	}
-	return "", fmt.Errorf("Discord offers no way of encrypting voice that icebath knows, only %v", offered)
+	return "", fmt.Errorf("Discord does not offer a voice encryption mode that icebath supports, only %v", offered)
 }
 
 // Cipher of a way of encrypting, keyed with the secret of the call
@@ -231,7 +231,7 @@ func (r *reader) run() {
 			func() {
 				defer func() {
 					if failure := recover(); failure != nil {
-						r.log.Error().Str("failure", fmt.Sprint(failure)).Msg("A listener of the voice socket failed")
+						r.log.Error().Str("failure", fmt.Sprint(failure)).Msg("A voice socket listener failed")
 					}
 				}()
 				l.take(data)

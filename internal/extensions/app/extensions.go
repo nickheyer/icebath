@@ -210,12 +210,12 @@ func (s *extensions) order() []row {
 	rows = append(rows, row{act: &step{"Packs", "Install a pack of extensions, see what one would do, or export yours as one.", "open",
 		func(*cards.List) tea.Cmd { return s.packsPage() }}})
 	if len(s.rows) > 0 {
-		rows = append(rows, row{act: &step{"Doctor", "Checks how the extensions you use stand and repairs what can be repaired.", "check",
+		rows = append(rows, row{act: &step{"Doctor", "Checks your extensions and repairs what can be repaired.", "check",
 			func(*cards.List) tea.Cmd { return s.doctorPage() }}})
 	}
-	rows = append(rows, row{act: &step{"Validate", "Checks an extension or a pack you write against all an install refuses or warns of.",
+	rows = append(rows, row{act: &step{"Validate", "Checks an extension or pack you are writing against every install rule.",
 		"validate", func(*cards.List) tea.Cmd { return s.askValidate() }}})
-	rows = append(rows, row{act: &step{"Extensions of projects", "Those the project of this window keeps, and what you said of others: " +
+	rows = append(rows, row{act: &step{"Project extensions", "Extensions in this window's project, and your decisions for other projects: " +
 		"allow, turn on or off, forget.", "open", func(*cards.List) tea.Cmd { return s.projectsPage() }}})
 	shown, advanced := s.section(extensionsconfig.Key)
 	for _, setting := range shown {
@@ -283,7 +283,7 @@ func (s *extensions) explain(r row, cut bool) []string {
 	case r.extension != nil:
 		return s.detail(r.extension, cut)
 	case r.install:
-		return []string{"From the catalog, GitHub, a git address or a folder of this computer. You see what it may do first."}
+		return []string{"From the catalog, GitHub, a git URL or a local folder. You review its permissions first."}
 	case r.act != nil:
 		return []string{r.act.about}
 	case r.setting != nil:
@@ -541,7 +541,7 @@ func (s *extensions) take(response *extensionsv1.ListResponse, err error) tea.Cm
 	return cmd
 }
 
-// Follows the extensions of the profile until the page leaves the screen, each change of how they stand drawn as it comes; a watch the
+// Follows the extensions of the profile until the page leaves the screen, each change of how they stand drawn as it comes. A watch the
 // server ended, such as one a restart of it cut, taken up again a moment later so the page never shows a state gone stale. One watch goes on
 // at a time
 func (s *extensions) follow() {
@@ -636,7 +636,7 @@ func (s *extensions) verify(e *extensionsv1.Extension) tea.Cmd {
 		if !r.GetOk() {
 			return s.hub.Fail(title + ": " + strs.Full(r.GetReason()) + " Update it to install its files again.")
 		}
-		return s.hub.Done(title + " has the files it was installed with.")
+		return s.hub.Done(title + " matches its installed files.")
 	})
 }
 
@@ -716,7 +716,7 @@ func (s *extensions) remove(e *extensionsv1.Extension) tea.Cmd {
 	})
 }
 
-// Lets go of what the page started as it leaves the screen: the watch of the extensions, and the reviews the person left without installing
+// Lets go of what the page started as it leaves the screen: the watch of the extensions, and the reviews the user left without installing
 // or turning down. A review let go of can no longer be installed, so the page comes back at its first view
 func (s *extensions) letGo() tea.Cmd {
 	s.unfollow()
@@ -733,7 +733,7 @@ func (s *extensions) letGo() tea.Cmd {
 	return tea.Batch(popped, packs, tui.Async(func() func() tea.Cmd {
 		for _, token := range tokens {
 			if _, err := service.Cancel(ctx, &extensionsv1.CancelRequest{Profile: name, Token: token}); err != nil {
-				log.Warn().Err(err).Msg("A review of an extension was not let go of")
+				log.Warn().Err(err).Msg("An extension review was not released")
 			}
 		}
 		return func() tea.Cmd { return nil }

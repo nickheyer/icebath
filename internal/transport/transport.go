@@ -66,7 +66,7 @@ type Holder interface {
 	Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (string, error)
 }
 
-// Registrant that keeps the messages of the route's sessions, those of the registries nested in this one included; nil when none does,
+// Registrant that keeps the messages of the route's sessions, those of the registries nested in this one included. nil when none does,
 // and for no registry
 func (r *Registry) holder(route provider.Route) Holder {
 	if r == nil {
@@ -91,7 +91,7 @@ func (r *Registry) Holds(route provider.Route) bool {
 	return r.holder(route) != nil
 }
 
-// Compacts the messages the route's provider keeps for the session, saying what came of it; false when no registrant keeps it
+// Compacts the messages the route's provider keeps for the session, saying what came of it. false when no registrant keeps it
 func (r *Registry) Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (string, bool, error) {
 	found := r.holder(route)
 	if found == nil {
@@ -202,7 +202,7 @@ func (t *Transport) Scaffold(prefix string) {
 	t.shared().scaffolds.add(prefix)
 }
 
-// Kinds of provider the host's clients name in what they tell the person, such as the provider whose credential was renewed
+// Kinds of provider the host's clients name in what they tell the user, such as the provider whose credential was renewed
 func (t *Transport) Describe(providers *provider.Registry) {
 	t.host.providers = providers
 }

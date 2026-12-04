@@ -95,7 +95,7 @@ func TestPieceAfterCancelDropped(t *testing.T) {
 	p.Put(ctx, 2, []byte{3})
 	got, err := read(t, p.PCM(), 1)
 	if err != nil || len(got) != 1 || !bytes.Equal(got[0], []byte{1}) {
-		t.Fatalf("read %v, %v before the person cut the speech", got, err)
+		t.Fatalf("read %v, %v before the user cut the speech", got, err)
 	}
 	if p.Put(ctx, 1, []byte{2}) {
 		t.Fatal("a piece that came after the reader stopped was taken")

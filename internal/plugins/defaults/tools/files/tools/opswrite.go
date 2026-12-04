@@ -119,7 +119,7 @@ func nativeWrite(target string, data []byte) string {
 	return ""
 }
 
-// Writes the content atomically: directly on this machine's files, else through a script that writes a temp file beside the target and
+// Writes the content atomically: directly on this machine's files, otherwise through a script that writes a temp file beside the target and
 // moves it over it
 func (o *ops) atomicWrite(path, content string) run {
 	if o.native {
@@ -209,7 +209,7 @@ func (o *ops) probeTarget(path string, before *string, wantBefore bool) (bool, *
 	case "sample":
 		command = "head -c 4096 " + arg + " 2>/dev/null"
 	}
-	reply := o.exec("if [ -f "+arg+" ]; then head -c 3 "+arg+" 2>/dev/null | base64 2>/dev/null; echo "+mark+"; "+command+"; else echo "+missingMark+"; fi", "", 0)
+	reply := o.exec("if [ -f "+arg+" ];then head -c 3 "+arg+" 2>/dev/null | base64 2>/dev/null;echo "+mark+";"+command+";else echo "+missingMark+";fi", "", 0)
 	if !strings.Contains(reply.output, mark) {
 		if strings.TrimSpace(clean(reply.output)) == missingMark {
 			ending := ""
@@ -335,7 +335,7 @@ func (o *ops) writeFile(path, content string, before *string) *writeResult {
 		sha256: digest(data)}
 }
 
-// Result of a replace that found nothing: a success with no change when the edit already landed, else the error with the closest lines
+// Result of a replace that found nothing: a success with no change when the edit already landed, otherwise the error with the closest lines
 func noMatch(path, content, old, new string, count int, reason string) *patchResult {
 	if fuzzy.Applied(content, old, new) {
 		return &patchResult{Success: true, NoChange: true, Note: "File already contains the target text, so the edit appears to be already applied " +
@@ -402,7 +402,7 @@ func (o *ops) patchReplace(path, old, new string, all bool) *patchResult {
 		return broken
 	}
 	var notes []string
-	for _, note := range []string{replaced.Note, fuzzy.BoundaryNote([]string{replaced.Strategy}, "old_string's", "")} {
+	for _, note := range []string{replaced.Note, fuzzy.BoundaryNote([]string{replaced.Strategy}, "old_string", "")} {
 		if note != "" {
 			notes = append(notes, note)
 		}
@@ -439,7 +439,7 @@ func pure(p string) string {
 	return "."
 }
 
-// Deletes one file, never a folder: directly on this machine's files, else through Python where commands run
+// Deletes one file, never a folder: directly on this machine's files, otherwise through Python where commands run
 func (o *ops) remove(target string) string {
 	target = o.expand(target)
 	if denied := o.unwritable(target, "Delete", true); denied != "" {

@@ -5,7 +5,7 @@ import (
 )
 
 // Tokens a model call took as Langfuse counts them: the input not read from a cache, the output with the reasoning taken out so the parts
-// add up to the whole, the input read from and written to the cache, and the reasoning; nil when the provider said nothing of them
+// add up to the whole, the input read from and written to the cache, and the reasoning. nil when the provider said nothing of them
 func usageOf(u *hooks.Usage) map[string]int64 {
 	if u == nil {
 		return nil

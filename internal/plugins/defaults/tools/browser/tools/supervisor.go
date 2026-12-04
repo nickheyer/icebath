@@ -315,7 +315,7 @@ func (s *supervisor) failStart(err error) bool {
 	}
 }
 
-// Connects, attaches and watches until stopped; drops reconnect with backoff, a failure before the first attach ending it for start
+// Connects, attaches and watches until stopped. Drops reconnect with backoff, a failure before the first attach ending it for start
 func (s *supervisor) run(gone func(*supervisor)) {
 	defer close(s.done)
 	attached := false
@@ -642,7 +642,7 @@ func (s *supervisor) paused(p map[string]any, session string) {
 	s.admit(cmp.Or(query["kind"], "alert"), query["message"], query["default_prompt"], session, p["frameId"], request)
 }
 
-// A dialog under the policy: answered at once by an auto policy, else kept pending under a watchdog that dismisses it in time
+// A dialog under the policy: answered at once by an auto policy, otherwise kept pending under a watchdog that dismisses it in time
 func (s *supervisor) admit(kind, message, prompt, session string, frame any, bridge string) {
 	s.mu.Lock()
 	s.seq++
@@ -1089,7 +1089,7 @@ func (r *supervisors) stopAll() {
 	}
 }
 
-// Starts the supervisor of the key's session on the attached endpoint, else on the session's own; a failure only logged
+// Starts the supervisor of the key's session on the attached endpoint, otherwise on the session's own. A failure only logged
 func (r *registrant) ensureSupervisor(ctx context.Context, cfg *config.Config, key string) {
 	endpoint := r.override(ctx, cfg)
 	if endpoint == "" {

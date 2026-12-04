@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A send the app refused for good, such as to a chat that is gone or by a bot the person blocked: trying it again changes nothing
+// A send the app refused for good, such as to a chat that is gone or by a bot the user blocked: trying it again changes nothing
 type Refusal struct {
 	Err error
 }
@@ -50,7 +50,7 @@ const (
 // What ends a path named bare that is punctuation of the sentence around it rather than part of the path
 const trailing = ".,;:!?)]}>*_"
 
-// Puts what replace gives in the place of each file a reply names for the person: it is handed the MEDIA: tag as written, the path or
+// Puts what replace gives in the place of each file a reply names for the user: it is handed the MEDIA: tag as written, the path or
 // address the tag names, and that name without the punctuation of the sentence a bare name may run into, which is the name itself where
 // it stood in quotes or backticks or ends in none
 func MediaTags(markdown string, replace func(tag, named, cut string) string) string {
@@ -122,7 +122,7 @@ func (g *Gateway) media(cfg *config.Config, markdown string) (string, []File) {
 		}
 		switch refusal := g.unreadable(cfg, path); {
 		case !filepath.IsAbs(path):
-			refuse(fmt.Sprintf("%s was not sent: a file is named for a chat by its whole path.", named))
+			refuse(fmt.Sprintf("%s was not sent: files sent to a chat need an absolute path.", named))
 		case !fsx.IsFile(path):
 			refuse(fmt.Sprintf("%s was not sent: there is no such file.", named))
 		case refusal != "":
@@ -170,7 +170,7 @@ func (g *Gateway) unreadable(cfg *config.Config, path string) string {
 }
 
 // Posts a reply in the chat as the app shows it: its text in as many messages as the app's limit asks for, the first answering the message
-// named, then each file it names; without a sound when quiet
+// named, then each file it names. Without a sound when quiet
 func (g *Gateway) post(ctx context.Context, link *Link, chat Chat, markdown, reply string, quiet bool, spoken ...File) (Sent, error) {
 	sent, _, err := g.posts(ctx, link, chat, markdown, sending{reply: reply, quiet: quiet}, spoken...)
 	return sent, err
@@ -209,7 +209,7 @@ type progress struct {
 // one, or something told beside the reply, and carrying the people its words call. What reached the chat in an earlier try is left out,
 // and how far this one got is given back, so a post that fails partway goes on later where it stopped. The messages after the first
 // quote the message answered as the app's quoting setting says, and a post that starts a thread, such as one in a forum, goes on in it.
-// Each file of this computer goes as the copy of its bytes that was checked (sealFiles), never the file itself; the copies go once the post
+// Each file of this computer goes as the copy of its bytes that was checked (sealFiles), never the file itself. The copies go once the post
 // is done or failed for good, and a post an earlier try of which is taken up again keeps them for its next try
 func (g *Gateway) posts(ctx context.Context, link *Link, chat Chat, markdown string, how sending, spoken ...File) (Sent, progress, error) {
 	text, named := g.media(link.Config, markdown)
@@ -271,7 +271,7 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 		return nil
 	}
 	// A reply read aloud goes as the voice message with its text beside it where the text is one message nothing of which was posted
-	// yet, which an app with captions shows as one; a longer reply is heard first and read after
+	// yet, which an app with captions shows as one. A longer reply is heard first and read after
 	if len(spoken) > 0 {
 		was := quoted
 		lead := Outgoing{Files: spoken[:1], Reply: quote()}
@@ -351,7 +351,7 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 		notice := Outgoing{Text: link.Platform.render(fmt.Sprintf("%s could not be sent here: %s", whence(file, files, named),
 			strs.Full(err.Error()))), Silent: how.quiet, Private: how.private, To: how.to}
 		if _, err := conn.Send(ctx, chat, notice); err != nil {
-			link.Log().Warn().Str("chat", chat.ID).Err(link.sayErr(err)).Msg("A chat was not told that a file of a reply could not be sent")
+			link.Log().Warn().Str("chat", chat.ID).Err(link.sayErr(err)).Msg("A chat was not notified about a reply file that failed to send")
 		}
 	}
 	// The files that reached the chat, as the reply named them
@@ -387,7 +387,7 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 	if len(sent.IDs) == 0 && len(failed) > 0 {
 		return sent, made, errors.Join(failed...)
 	}
-	// The chat has the files now, which an answer there that names one bare does not send again while it is as it was; one person alone
+	// The chat has the files now, which an answer there that names one bare does not send again while it is as it was. One person alone
 	// having them is not the chat
 	if !how.private {
 		g.remember(ctx, link, place, before.reached(delivered))
@@ -399,7 +399,7 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 var fence = regexp.MustCompile("(?m)^(```+|~~~+)([^\\n`]*)$")
 
 // The Markdown in the parts one message of the app holds for the profile, each of several ending with its place among them, such as
-// (2/3), so a person who reads one knows more go with it. Room for that is made before the text is cut again, and a part that ends a
+// (2/3), so a user who reads one knows more go with it. Room for that is made before the text is cut again, and a part that ends a
 // block of code has it on a line of its own, where it can't spoil the fence
 func (l *Link) split(markdown string) []string {
 	limit, render, measure := l.Platform.limit(l.Config), l.Platform.render, l.Platform.measure
@@ -423,8 +423,8 @@ func (l *Link) split(markdown string) []string {
 }
 
 // Cuts Markdown into parts that each fit the limit once rendered the way the app shows them, as measure counts them: at a blank line where
-// one is near, else at the end of a line, else at a space. A block of code cut in two is closed in the part it starts in and opened again
-// in the next. No limit, or text within it, gives the text rendered whole; empty text gives nothing
+// one is near, otherwise at the end of a line, otherwise at a space. A block of code cut in two is closed in the part it starts in and
+// opened again in the next. No limit, or text within it, gives the text rendered whole. Empty text gives nothing
 func Split(markdown string, limit int, render func(string) string, measure func(string) int) []string {
 	markdown = strings.TrimSpace(markdown)
 	if markdown == "" {
@@ -469,8 +469,8 @@ func closing(text string) string {
 	return text
 }
 
-// Where to cut within the first so many characters: after the last blank line in their second half, else after the last line end there,
-// else after the last space, else right at the limit
+// Where to cut within the first so many characters: after the last blank line in their second half, otherwise after the last line end
+// there, otherwise after the last space, otherwise right at the limit
 func boundary(text []rune, most int) int {
 	if most >= len(text) {
 		return len(text)
@@ -530,12 +530,12 @@ func (g *Gateway) Targets(cfg *config.Config) []runner.Target {
 	return out
 }
 
-// The chat an address of the app names: the home chat for none, else the chat with the thread after its colon
+// The chat an address of the app names: the home chat for none, otherwise the chat with the thread after its colon
 func (g *Gateway) address(cfg *config.Config, platform Platform, rest string) (Chat, error) {
 	rest = strings.TrimSpace(rest)
 	if rest == "" {
 		if rest = strings.TrimSpace(cfg.GetString(gatewayconfig.Home(platform.Name))); rest == "" {
-			return Chat{}, fmt.Errorf("%s has no home chat to deliver to. Set Home chat in /settings chat apps, or name a chat as %s:<chat>.",
+			return Chat{}, fmt.Errorf("%s has no home chat for deliveries. Set Home chat in /settings chat apps, or address a chat as %s:<chat>.",
 				platform.Title, platform.Name)
 		}
 	}

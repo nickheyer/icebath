@@ -111,12 +111,12 @@ func suggest(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&apply, "apply", "", "Numbers of the proposals that run without asking from now on, such as 1,3")
+	cmd.Flags().StringVar(&apply, "apply", "", "Proposal numbers to allow without asking, such as 1,3")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the result as JSON")
 	cmd.Flags().IntVar(&days, "days", 90, "How many days of history to read, 0 reads all of it")
 	cmd.Flags().IntVar(&least, "min-count", 2, "How many approvals a command needs before it is proposed")
 	cmd.Flags().IntVar(&limit, "limit", 20, "Largest number of proposals to show")
-	cmd.Flags().StringVar(&store, "db", "", "Session store to read, by name, instead of this profile's")
+	cmd.Flags().StringVar(&store, "db", "", "Name of the session store to read instead of the profile's own store")
 	return cmd
 }
 
@@ -139,7 +139,7 @@ func selection(spec string, total int) ([]int, error) {
 		}
 	}
 	if len(indices) == 0 {
-		return nil, errors.New("--apply names no proposal. Give their numbers, such as 1,3.")
+		return nil, errors.New("--apply needs proposal numbers, such as 1,3.")
 	}
 	return indices, nil
 }
@@ -153,8 +153,8 @@ func window(days int) string {
 
 func render(out io.Writer, proposals []*approvalsv1.Proposal, days int) {
 	if len(proposals) == 0 {
-		fmt.Fprintf(out, "There are no commands to propose. Commands you approved at least as often as --min-count in %s show here, unless they "+
-			"are of a kind that is never proposed, for safety.\nTo see more, lower --min-count or raise --days.\n", window(days))
+		fmt.Fprintf(out, "There are no commands to propose. Commands you approved at least --min-count times in %s show here. Some kinds "+
+			"are never proposed, for safety.\nTo see more, lower --min-count or raise --days.\n", window(days))
 		return
 	}
 	fmt.Fprintf(out, "Commands you approved often in %s, which could run without asking:\n\n", window(days))
@@ -270,7 +270,7 @@ func test(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 				words = words[1:]
 			}
 			if len(words) == 0 {
-				fmt.Fprintln(out, "Name the command to test after --.\nUsage: icebath approvals test [--env-type TYPE] [--json] -- <command...>")
+				fmt.Fprintln(out, "Put the command to test after --.\nUsage: icebath approvals test [--env-type TYPE] [--json] -- <command...>")
 				return exit(1)
 			}
 			v, err := service.Test(cmd.Context(), &approvalsv1.TestRequest{Command: strings.Join(words, " "), Backend: backend})

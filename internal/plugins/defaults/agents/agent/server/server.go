@@ -128,15 +128,15 @@ func (s *service) Mount(services *connect.Server) {
 	agentv1connect.RegisterAgentServiceHandler(services, s)
 }
 
-// Refusal of a session that does not run on the profile a request names, else on its window's, else on the one in use: not found, the same
-// as an id of no session, so a request never learns that it is there
+// Refusal of a session that does not run on the profile a request names, otherwise on its window's, otherwise on the one in use: not found,
+// the same as an id of no session, so a request never learns that it is there
 func (a *Agent) scoped(ctx context.Context, profile, id string) error {
 	_, err := a.inScope(ctx, profile, id)
 	return err
 }
 
-// Record of the session of the id when it runs on the profile a request names, else on its window's, else on the one in use, refused as
-// scoped refuses it
+// Record of the session of the id when it runs on the profile a request names, otherwise on its window's, otherwise on the one in use,
+// refused as scoped refuses it
 func (a *Agent) inScope(ctx context.Context, profile, id string) (*sessionsv1.Session, error) {
 	settings, err := server.Profile(ctx, a.config, profile)
 	if err != nil {
@@ -156,9 +156,9 @@ func (a *Agent) inScope(ctx context.Context, profile, id string) (*sessionsv1.Se
 	return session, nil
 }
 
-// Run to read the session of the id by, when it runs on the profile a request names, else on its window's, else on the one in use; a
-// session of another profile is not found. The run this process has of it, else one made from its record that nothing keeps, owns or
-// writes through, so a look at a session never takes it
+// Run to read the session of the id by, when it runs on the profile a request names, otherwise on its window's, otherwise on the one in
+// use; a session of another profile is not found. The run this process has of it, otherwise one made from its record that nothing keeps,
+// owns or writes through, so a look at a session never takes it
 func (a *Agent) look(ctx context.Context, profile, id string) (*run, error) {
 	session, err := a.inScope(ctx, profile, id)
 	if err != nil {
@@ -204,7 +204,7 @@ func (a *Agent) seated(ctx context.Context, profile, provider string) (map[strin
 	return counts, nil
 }
 
-// Name of the profile a request names, else of its window's, else of the one in use
+// Name of the profile a request names, otherwise of its window's, otherwise of the one in use
 func (a *Agent) profileOf(ctx context.Context, profile string) (string, error) {
 	settings, err := server.Profile(ctx, a.config, profile)
 	if err != nil {
@@ -225,7 +225,7 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 	if err != nil {
 		return nil, err
 	}
-	// The session the window leaves for this one ends only when it is of the same profile; one of another profile is left as it is
+	// The session the window leaves for this one ends only when it is of the same profile. One of another profile is left as it is
 	left := request.GetLeft()
 	if left == request.GetSessionId() || left != "" && (s.agent.scoped(ctx, request.GetProfile(), left) != nil || !s.mayEnd(ctx, left)) {
 		left = ""
@@ -257,7 +257,7 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 }
 
 func (s *service) Finalize(ctx context.Context, request *agentv1.FinalizeRequest) (*agentv1.FinalizeResponse, error) {
-	// Only sessions of the profile end, and only those the window may write; one of another profile or another window is left as it is
+	// Only sessions of the profile end, and only those the window may write. One of another profile or another window is left as it is
 	var ids []string
 	for _, id := range request.GetSessionIds() {
 		if s.agent.scoped(ctx, request.GetProfile(), id) == nil && s.mayEnd(ctx, id) {
@@ -268,7 +268,7 @@ func (s *service) Finalize(ctx context.Context, request *agentv1.FinalizeRequest
 }
 
 // Whether the window of the request may end the session, as the gate would let it write it, without taking it: a session run here only
-// when the window may write its run; one run nowhere here is left to the store's owner check
+// when the window may write its run. One run nowhere here is left to the store's owner check
 func (s *service) mayEnd(ctx context.Context, id string) bool {
 	r := s.agent.here(id)
 	if r == nil {

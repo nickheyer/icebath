@@ -121,8 +121,8 @@ func Base64(text string) ([]byte, error) {
 	return base64.RawStdEncoding.DecodeString(strings.TrimRight(text, "="))
 }
 
-// Picture an images API answered with kept in the cache: its base64, else its URL downloaded, the URL itself when the download fails; a
-// failure of the call when it carried neither or the base64 could not be saved. Label names the service in what the model reads
+// Picture an images API answered with kept in the cache: its base64, otherwise its URL downloaded, the URL itself when the download fails;
+// a failure of the call when it carried neither or the base64 could not be saved. Label names the service in what the model reads
 func (j *Job) Picture(ctx context.Context, call Call, b64, address, prefix, label, origin string) (string, *Result) {
 	switch {
 	case b64 != "":
@@ -139,7 +139,7 @@ func (j *Job) Picture(ctx context.Context, call Call, b64, address, prefix, labe
 			return "", &failure
 		}
 		if err != nil {
-			log.Warn().Msgf("%s image URL %s could not be cached (%v); falling back to bare URL.", label, address, err)
+			log.Warn().Msgf("%s image URL %s could not be cached (%v), falling back to bare URL.", label, address, err)
 			return address, nil
 		}
 		return path, nil
@@ -163,7 +163,7 @@ type Fetch struct {
 }
 
 // Streams a URL a service answered with into the cache of the kind, no partial file left behind, every hop checked against the private
-// address rules except one on the service's own endpoint; a data URL is decoded into it
+// address rules except one on the service's own endpoint. A data URL is decoded into it
 func (j *Job) Download(ctx context.Context, kind Kind, raw string, f Fetch) (string, error) {
 	s := stores[kind]
 	if f.Prefix == "" {
@@ -239,7 +239,7 @@ func (j *Job) Download(ctx context.Context, kind Kind, raw string, f Fetch) (str
 	return "", fmt.Errorf("%s download exceeded %d redirects: %s", s.label, maxRedirects, raw)
 }
 
-// Writes the body of a reply into the cache, its extension from the content type else the URL's ending, under the size cap
+// Writes the body of a reply into the cache, its extension from the content type otherwise the URL's ending, under the size cap
 func (j *Job) keep(kind Kind, s store, f Fetch, original, current string, response *http.Response) (string, error) {
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		io.Copy(io.Discard, response.Body)
@@ -315,7 +315,7 @@ func sameOrigin(raw, base string) bool {
 	return ok && a == b
 }
 
-// Scheme, host and port of an http URL, the scheme's own port filled in; false for any other URL or an authority with user info, escapes,
+// Scheme, host and port of an http URL, the scheme's own port filled in. false for any other URL or an authority with user info, escapes,
 // backslashes, spaces or controls in it
 func origin(raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)

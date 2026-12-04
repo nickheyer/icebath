@@ -32,7 +32,7 @@ import (
 // Longest a writer of what the bot is to say waits for the queue
 const queueWait = 5 * time.Second
 
-// A call asked of the bot that is not there, in words a person reads
+// A call asked of the bot that is not there, in words a user reads
 type Missing struct {
 	Text string
 }
@@ -171,16 +171,16 @@ type Invite struct {
 }
 
 // Asks for the call: the profile's call in place of any it had, run by an icebath of this computer as soon as one takes it. How it stands,
-// and words for the person when nothing runs the bot now
+// and words for the user when nothing runs the bot now
 func (m *Meet) Join(cfg *config.Config, joining Invite) (Status, string, error) {
 	address := strings.TrimSpace(joining.URL)
 	if !Allowed(address) {
-		return Status{}, "", errors.New("Only an address of Google Meet can be joined, such as https://meet.google.com/abc-defg-hij. The bot " +
-			"never joins a call by itself.")
+		return Status{}, "", errors.New("Only a Google Meet address can be joined, such as https://meet.google.com/abc-defg-hij. The bot " +
+			"never joins a call on its own.")
 	}
 	mode := cmp.Or(strings.ToLower(strings.TrimSpace(joining.Mode)), cfg.GetString(meetconfig.Mode))
 	if mode != meetconfig.Transcribe && mode != meetconfig.Speak {
-		return Status{}, "", fmt.Errorf("%s is no mode of the bot. Give transcribe or speak.", strs.Typed(mode))
+		return Status{}, "", fmt.Errorf("%s is not a bot mode. Give transcribe or speak.", strs.Typed(mode))
 	}
 	duration := joining.Duration
 	switch {
@@ -235,7 +235,7 @@ func (m *Meet) Ready(cfg *config.Config) bool {
 	return err == nil && len(list) > 0
 }
 
-// Words for the person when no icebath of this computer runs the service that drives calls now, empty when one does
+// Words for the user when no icebath of this computer runs the service that drives calls now, empty when one does
 func (m *Meet) unserved() string {
 	if m.host == nil {
 		return "Nothing in this icebath drives calls."
@@ -245,11 +245,11 @@ func (m *Meet) unserved() string {
 			return ""
 		}
 	}
-	return "No icebath of this computer runs the Google Meet service now, so the bot joins once one does: start icebath server, or bring the " +
-		"service up with /services up meet."
+	return "No icebath on this computer is running the Google Meet service, so the bot joins when one is. Start icebath server, or start the " +
+		"service with /services up meet."
 }
 
-// How the profile's call stands: the one it wants now, else the last it had; false for none
+// How the profile's call stands: the one it wants now, otherwise the last it had. false for none
 func (m *Meet) Status(cfg *config.Config) (Status, bool) {
 	if ask, ok := active(cfg); ok {
 		if st, ok := status(cfg, ask.ID); ok {
@@ -281,7 +281,7 @@ func (m *Meet) Transcript(cfg *config.Config, id string, last int) (Transcript, 
 	if id == "" {
 		st, ok := m.Status(cfg)
 		if !ok {
-			return Transcript{}, &Missing{Text: "The bot has not been in a call of this profile yet."}
+			return Transcript{}, &Missing{Text: "The bot has not been in a call for this profile yet."}
 		}
 		id, live = st.ID, st.State != Left
 	} else if st, ok := status(cfg, id); !ValidID(id) || !ok {
@@ -322,7 +322,7 @@ type queued struct {
 	At   time.Time `json:"at"`
 }
 
-// Queues text for the bot to say in the profile's call, which must speak: what the person is told
+// Queues text for the bot to say in the profile's call, which must speak: what the user is told
 func (m *Meet) Say(ctx context.Context, cfg *config.Config, text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -330,7 +330,7 @@ func (m *Meet) Say(ctx context.Context, cfg *config.Config, text string) (string
 	}
 	ask, ok := active(cfg)
 	if !ok {
-		return "", &Missing{Text: "The bot is in no call of this profile."}
+		return "", &Missing{Text: "The bot is not in a call for this profile."}
 	}
 	if ask.Mode != meetconfig.Speak {
 		return "", errors.New("The bot joined this call to listen, so it can't speak in it. Join again with the mode speak.")
@@ -397,7 +397,7 @@ func nextSay(ctx context.Context, cfg *config.Config, id string) (string, bool) 
 func (m *Meet) Leave(cfg *config.Config) (Status, error) {
 	ask, ok := active(cfg)
 	if !ok {
-		return Status{}, &Missing{Text: "The bot is in no call of this profile."}
+		return Status{}, &Missing{Text: "The bot is not in a call for this profile."}
 	}
 	if err := os.Remove(activePath(cfg)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Status{}, err
@@ -437,22 +437,22 @@ func signedPath(cfg *config.Config) string {
 	return folder(cfg) + string(os.PathSeparator) + "signed.json"
 }
 
-// Key of the browser a person signs in to Google with for the bot
+// Key of the browser a user signs in to Google with for the bot
 func signinKey(cfg *config.Config) string { return "meet-signin-" + cfg.Profile() }
 
-// What a person is told as the browser to sign in with opens
+// What a user is told as the browser to sign in with opens
 const SigningSaid = "A browser opened at Google's sign-in page. Sign in to the account the bot is to join calls as, then say done with " +
 	"/meet signed, or Done on the Google Meet screen."
 
-// What a person is told once the browser to sign in with closed
+// What a user is told once the browser to sign in with closed
 func SignedSaid(signed bool) string {
 	if signed {
-		return "The bot's browser holds a Google sign-in, so the bot joins calls as that account from now on."
+		return "The bot's browser is signed in to Google, so the bot now joins calls with that account."
 	}
-	return "The bot's browser holds no Google sign-in, so the bot joins calls as a guest. Sign in again with /meet signin."
+	return "The bot's browser is not signed in to Google, so the bot joins calls as a guest. Sign in again with /meet signin."
 }
 
-// What a person is told once the sign-in was forgotten
+// What a user is told once the sign-in was forgotten
 const SignedOutSaid = "The bot's Google sign-in is forgotten, and the bot joins calls as a guest from now on."
 
 // Refused while the bot's own browser is in a call of the profile, which holds that browser's folder
@@ -467,7 +467,7 @@ func (m *Meet) busyBrowser(cfg *config.Config) error {
 	return nil
 }
 
-// Opens the bot's own browser, its window shown, at Google's sign-in page for the person to sign in to the account the bot joins as
+// Opens the bot's own browser, its window shown, at Google's sign-in page for the user to sign in to the account the bot joins as
 func (m *Meet) SignIn(ctx context.Context, cfg *config.Config) error {
 	if err := m.busyBrowser(cfg); err != nil {
 		return err
@@ -496,7 +496,7 @@ func (m *Meet) SignIn(ctx context.Context, cfg *config.Config) error {
 	return nil
 }
 
-// Closes the browser a person signed in with and notes whether the bot's browser holds a Google sign-in now: whether it does. With no
+// Closes the browser a user signed in with and notes whether the bot's browser holds a Google sign-in now: whether it does. With no
 // browser open for it, the bot's browser is started unseen to look
 func (m *Meet) SignedIn(ctx context.Context, cfg *config.Config) (bool, error) {
 	m.mu.Lock()
@@ -508,7 +508,7 @@ func (m *Meet) SignedIn(ctx context.Context, cfg *config.Config) (bool, error) {
 			return false, err
 		}
 		if !fsx.IsDir(BrowserFolder(cfg)) {
-			return false, errors.New("The bot has no browser of its own yet. Start with /meet signin.")
+			return false, errors.New("The bot does not have its own browser yet. Start with /meet signin.")
 		}
 		launched, err := m.browser.Launch(ctx, cfg, browser.Launch{Key: signinKey(cfg), Folder: BrowserFolder(cfg), Timeout: startLimit})
 		if err != nil {

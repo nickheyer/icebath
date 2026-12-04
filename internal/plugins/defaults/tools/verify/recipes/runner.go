@@ -29,7 +29,7 @@ const (
 // Characters of a command's output a result keeps, from its end
 const tailChars = 2000
 
-// Phases that run commands, in their order; start runs the app after them
+// Phases that run commands, in their order. Start runs the app after them
 var Phases = []string{"bootstrap", "build", "test"}
 
 // One command of a phase as it ran: its exit code, nil when it timed out, how long it took and the end of its output
@@ -140,10 +140,10 @@ type Options struct {
 	// Process the app's group is owned by, so it dies with icebath however icebath dies, and whose spawn ledger records it
 	Supervisor *terminal.Supervisor
 	Config     *config.Config
-	// Environment every command runs with, the profile's child environment without the credentials commands may not see; none of the
+	// Environment every command runs with, the profile's child environment without the credentials commands may not see. None of the
 	// user's variables when nil
 	Env map[string]string
-	// Told each command as its step starts it, the start command included; nil to tell nothing
+	// Told each command as its step starts it, the start command included. nil to tell nothing
 	Doing func(phase, command string)
 }
 
@@ -155,7 +155,7 @@ func (o Options) environ() map[string]string {
 	return o.Env
 }
 
-// Variable of the environment the readiness probe is asked in: the profile's when the options name it, else the commands' own
+// Variable of the environment the readiness probe is asked in: the profile's when the options name it, otherwise the commands' own
 func (o Options) getenv(name string) string {
 	if o.Config != nil {
 		return o.Config.Getenv(name)
@@ -231,7 +231,7 @@ func runPhase(ctx context.Context, phase, command, root string, o Options) (*Pha
 	select {
 	case output = <-collected:
 	case <-time.After(time.Second):
-		// A descendant that escaped the group keeps the pipe open; what came so far is kept
+		// A descendant that escaped the group keeps the pipe open. What came so far is kept
 		child.Output().Close()
 		output = <-collected
 	}
@@ -352,7 +352,7 @@ func (r *Recipe) commands(phase string) []string {
 	return r.Test
 }
 
-// Runs the chosen phases in order, then starts the app, waits for it to answer and stops it; a compose project with containers running
+// Runs the chosen phases in order, then starts the app, waits for it to answer and stops it. A compose project with containers running
 // is refused before anything that would rebuild them
 func Run(ctx context.Context, root string, recipe *Recipe, o Options) (*Result, error) {
 	selected := o.Phases

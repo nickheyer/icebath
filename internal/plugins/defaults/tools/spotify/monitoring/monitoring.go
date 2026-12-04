@@ -39,7 +39,7 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.spotify.calls", About: "Calls of the Spotify Web API, by how they ended", Unit: "{call}", Kind: monitoring.Counter,
+		{Name: "icebath.spotify.calls", About: "Spotify Web API calls, by outcome", Unit: "{call}", Kind: monitoring.Counter,
 			Labels: []monitoring.Label{profiled, {Name: "outcome", Values: account.Outcomes}}, Read: func(context.Context) []monitoring.Point {
 				var out []monitoring.Point
 				for _, tally := range m.accounts.Tallies() {

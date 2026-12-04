@@ -11,16 +11,16 @@ import (
 
 // What the extension does in a chat of a chat app
 type PlatformAct struct {
-	// The chat: an app alone for its home chat, or app:chat by its id or name, with :thread after it; none for places
+	// The chat: an app alone for its home chat, or app:chat by its id or name, with :thread after it. None for places
 	Place string
 	// abilities, places, post, edit, delete, react, unreact, typing, pin, unpin, thread, rename, topic, describe or history
 	Action string
 	// Message acted on: the one changed, taken back, marked or pinned, the one a thread starts under, the one history reads before; for
-	// react and unreact the last one a person wrote in the chat when empty
+	// react and unreact the last one a user wrote in the chat when empty
 	Message string
 	// Text posted or put in place of a message, the emoji of a mark, the name of a thread or a topic
 	Text string
-	// Files posted, paths the grants of the manifest let the extension read; Voice posts one audio file as a voice message
+	// Files posted, paths the grants of the manifest let the extension read. Voice posts one audio file as a voice message
 	Files []string
 	Voice bool
 	// Messages history reads at most, 50 when zero and 200 at most
@@ -45,7 +45,7 @@ type PlatformActed struct {
 
 // A chat of a chat app
 type PlatformPlace struct {
-	// The app and what a person calls it, what names the chat in a request, its id and thread
+	// The app and what a user calls it, what names the chat in a request, its id and thread
 	App, AppTitle, Place, Chat, Thread string
 	// What the app calls it, and direct, group or channel where it tells
 	Title, Kind string

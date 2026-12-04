@@ -78,11 +78,11 @@ message Usage {
   string cost_source = 10;
   string pricing_version = 11;
   // Faster tier the calls ran at, which bills at its own prices: fast (OpenAI's Priority Processing, Anthropic's fast mode) or ultrafast,
-  // the fastest named for calls counted together; empty where they ran at the usual one
+  // the fastest named for calls counted together. Empty where they ran at the usual one
   string tier = 12;
 }
 
-// Where a session of a messaging gateway talks: the chat and the person
+// Where a session of a messaging gateway talks: the chat and the user
 message Peer {
   string user_id = 1;
   // Key the gateway routes the chat's messages by
@@ -105,7 +105,7 @@ message Session {
   google.protobuf.Timestamp updated = 5;
   // Profile the session runs on: its providers, accounts and settings
   string profile = 6;
-  // Surface that made it, such as "tui", "cli", "cron", "subagent" or a chat app; it never changes
+  // Surface that made it, such as "tui", "cli", "cron", "subagent" or a chat app. It never changes
   string source = 7;
   // Session this one came from, as relation says
   string parent_id = 8;
@@ -140,11 +140,11 @@ message Session {
   bool yolo = 32;
   // The session's own settings, as JSON
   string model_config = 33;
-  // What the calls of each task of the helper models took, which usage counts too; filled by Get
+  // What the calls of each task of the helper models took, which usage counts too. Filled by Get
   map<string, Usage> helpers = 35;
   // Process that runs it now
   Owner owner = 36;
-  // How it came from its parent: continuation, branch, subagent, fork or spawned; empty for none
+  // How it came from its parent: continuation, branch, subagent, fork or spawned. Empty for none
   string relation = 37;
   // Id of the first session of its compression chain, its own id when it continues none
   string conversation_id = 38;
@@ -159,7 +159,7 @@ message Session {
   // Reasoning effort and speed its last model call asked for, empty for the model's own
   string effort = 43;
   string speed = 44;
-  // Why its calls run where model and provider say: fallback, mixture or voice; empty for its own model
+  // Why its calls run where model and provider say: fallback, mixture or voice. Empty for its own model
   string route_from = 45;
 }
 
@@ -192,33 +192,33 @@ message Message {
   bool compacted = 15;
   // Summary of the messages compaction folded away
   bool summary = 16;
-  // How the transcript shows it, such as "hidden" or "steer"; empty for the usual way
+  // How the transcript shows it, such as "hidden" or "steer". Empty for the usual way
   string display = 17;
   // Exact text sent to the model when it differed from text
   string sent = 18;
-  // Uids of the messages a summary took the place of
+  // Uids of the messages a summary replaced
   repeated string absorbed = 19;
   // Id of the message on the messaging platform it came from or went to
   string platform_id = 20;
-  // Of a tool call the model sees, never shown to the person
+  // Of a tool call the model sees, never shown to the user
   bool model_only = 21;
   // Taken back by an undo or a rewind: kept in the store, sent to no model and shown to no one
   bool removed = 22;
-  // What the person is shown of a tool result in place of its text, such as the change a write made, and of a message the person wrote
-  // with long pastes folded into chips, the message as typed; never sent to a model
+  // What the user is shown of a tool result in place of its text, such as the change a write made, and of a message the user wrote
+  // with long pastes folded into chips, the message as typed. Never sent to a model
   string shown = 23;
-  // What each @ reference of a message the person wrote attached for the model, or why it attached nothing, in the order written
+  // What each @ reference of a message the user wrote attached for the model, or why it attached nothing, in the order written
   repeated Attachment attachments = 24;
   // What the model calls of the session's own that led to a reply of the agent took, the tokens and their cost, since the reply before it;
   // unset on every other message. The line that closes a reply sums those of its turn
   Usage spent = 25;
-  // What the scanner of attacks on the agent found in a tool result, which the person is told of beside it; never sent to a model
+  // What the scanner of attacks on the agent found in a tool result, which the user is told of beside it. Never sent to a model
   repeated Injection injections = 26;
 }
 
 // Text that looks like instructions slipped in by someone else, as the scanner found it in what the agent read
 message Injection {
-  // What the text came from as a person reads it, such as the result of Web search
+  // What the text came from as a user reads it, such as the result of Web search
   string from = 1;
   // Ids of the patterns it matched, such as prompt_injection
   repeated string threats = 2;
@@ -234,11 +234,11 @@ message Media {
 
 // What one @ reference of a message attached, such as @file:main.go
 message Attachment {
-  // The reference as the person wrote it
+  // The reference as the user wrote it
   string reference = 1;
   // Tokens of what it attached, 0 for one that attached nothing
   int64 tokens = 2;
-  // Why it attached nothing, a sentence; empty for one that attached
+  // Why it attached nothing, a sentence. Empty for one that attached
   string failure = 3;
 }
 
@@ -255,7 +255,7 @@ message Filter {
   string workspace = 6;
   // Words the id, title or first message holds
   string search = 7;
-  // Profile the sessions run on, the one in use for none: of the terminal a request comes from, else of the server. Ids of sessions of
+  // Profile the sessions run on, the one in use for none: of the terminal a request comes from, otherwise of the server. Ids of sessions of
   // another profile match nothing
   string profile = 8;
   bool include_archived = 9;
@@ -266,7 +266,7 @@ message Filter {
   bool include_empty = 12;
   bool only_pinned = 13;
   bool only_archived = 14;
-  // Sessions a live process runs, for archive; prune never deletes one
+  // Sessions a live process runs, for archive. Prune never deletes one
   bool include_owned = 15;
   bool include_pinned = 16;
   // Last active before or at and after these
@@ -295,7 +295,7 @@ message Filter {
   bool status = 38;
   // Newest first by start rather than by last activity
   bool by_start = 40;
-  // Sessions of these relations alone, such as subagent; every relation for none
+  // Sessions of these relations alone, such as subagent. Every relation for none
   repeated string relations = 41;
   // Sessions a live process runs alone
   bool only_owned = 42;
@@ -309,7 +309,7 @@ message CreateRequest {
   string source = 3;
   string title = 4;
   string parent_id = 5;
-  // How it comes from the parent: fork or spawned; required with parent_id
+  // How it comes from the parent: fork or spawned. Required with parent_id
   string relation = 6;
 }
 
@@ -503,20 +503,20 @@ message ImportResponse {
 message SaveRequest {
   // jsonl, md, qmd, html or trace
   string format = 1;
-  // One session by its id, the unique start of one or its title, else the sessions the filter matches, else every session of the profile
+  // One session by its id, the unique start of one or its title, otherwise the sessions the filter matches, otherwise every session of the profile
   string session = 2;
   Filter filter = 3;
   // Profile whose sessions are saved, the one in use when empty
   string profile = 4;
-  // Only the messages the person wrote, for jsonl and md
+  // Only the messages the user wrote, for jsonl and md
   bool prompts = 5;
   // API keys, tokens and passwords hidden, which a trace does unless raw is set
   bool redact = 6;
   bool raw = 7;
   // With md and qmd, the sessions each one continues written into its file
   bool lineage = 8;
-  // With trace, the newest session asked for sent to the person's Hugging Face dataset instead of a file, public when asked, with the token
-  // given, else the one of the profile
+  // With trace, the newest session asked for sent to the user's Hugging Face dataset instead of a file, public when asked, with the token
+  // given, otherwise the one of the profile
   bool upload = 9;
   bool public = 10;
   string token = 11;
@@ -529,7 +529,7 @@ message SaveRequest {
   // Only lists the sessions it would write
   bool dry_run = 15;
   // Folder an output that is no full path goes under when the one session named works in no folder of its own, such as the folder the
-  // terminal works in; an output of a session that works in a folder goes under that folder
+  // terminal works in. An output of a session that works in a folder goes under that folder
   string base = 16;
 }
 
@@ -595,7 +595,7 @@ message Importable {
   // Folder it worked in
   string directory = 3;
   google.protobuf.Timestamp modified = 4;
-  // Messages between the person and the agent
+  // Messages between the user and the agent
   int32 messages = 5;
 }
 
@@ -620,7 +620,7 @@ message AdoptResponse {
   bool before = 2;
   // Title of the agent that made it
   string title = 3;
-  // Importers the file could be of when its path names none or several, for the person to pick from, nothing imported then
+  // Importers the file could be of when its path names none or several, for the user to pick from, nothing imported then
   repeated Importer choices = 4;
   // Profile the session is of
   string profile = 5;
@@ -753,7 +753,7 @@ message MaintainResponse {
   bool failed = 3;
   // It failed because other processes hold the store, which force goes past
   bool held = 4;
-  // Last message: the task found nothing to do, so running it would change nothing; its line says what it found
+  // Last message: the task found nothing to do, so running it would change nothing. Its line says what it found
   bool unneeded = 6;
 }
 
@@ -850,7 +850,7 @@ message InsightsRequest {
   string profile = 1;
   // Days of the stretch the sessions started in, today one of them, 30 when 0
   int32 days = 2;
-  // Place whose sessions are counted alone, such as telegram or cron, as a session's source or the surface that made it; every place when
+  // Place whose sessions are counted alone, such as telegram or cron, as a session's source or the surface that made it. Every place when
   // empty
   string source = 3;
 }
@@ -861,7 +861,7 @@ message Tally {
   int64 count = 2;
   int64 tokens = 3;
   double cost = 4;
-  // What a person calls it, such as Telegram for telegram, for a place sessions come from; empty for the name itself
+  // What a user calls it, such as Telegram for telegram, for a place sessions come from. Empty for the name itself
   string title = 5;
   int64 messages = 6;
   int64 tool_calls = 7;
@@ -872,7 +872,7 @@ message Tally {
 // What one model of one provider took over the stretch
 message ModelInsight {
   string model = 1;
-  // Provider that billed its calls, as the profile names it; empty for one no record names
+  // Provider that billed its calls, as the profile names it. Empty for one no record names
   string provider = 2;
   // Sessions it ran calls in, and those calls
   int64 sessions = 3;
@@ -988,7 +988,7 @@ message InsightsResponse {
   int64 included_sessions = 27;
   // USD the providers billed, where they said
   double actual = 28;
-  // Messages a person sees by who wrote them
+  // Messages a user sees by who wrote them
   int64 user_messages = 29;
   int64 assistant_messages = 30;
   int64 tool_messages = 31;

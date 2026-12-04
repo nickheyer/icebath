@@ -21,7 +21,7 @@ import (
 type origin int
 
 const (
-	// The person: at the session's own agent and every subagent running under it, or at one subagent
+	// The user: at the session's own agent and every subagent running under it, or at one subagent
 	fromPerson origin = iota
 	// The agent that delegated to the subagent reading it
 	fromParent
@@ -31,28 +31,28 @@ const (
 
 // Guidance for the reply running, read at the next step of the agent it waits at
 type steer struct {
-	// Order among what the person sent, which a steer sent on as the next message keeps, and the id the queue names it by; 0 for one that is
-	// not the person's
+	// Order among what the user sent, which a steer sent on as the next message keeps, and the id the queue names it by; 0 for one that is
+	// not the user's
 	seq  int
 	text string
-	// What the person typed, which the queue and the window show in its place, such as a queued message whose words the model reads otherwise;
-	// the text when empty
+	// What the user typed, which the queue and the window show in its place, such as a queued message whose words the model reads
+	// otherwise; the text when empty
 	display string
 	from    origin
 	// Spoken in voice mode, so sent on as the next message it runs on the voice mode model
 	voice bool
-	// Record of the person's steer in the store until it is read, so a restart sends it on as a message
+	// Record of the user's steer in the store until it is read, so a restart sends it on as a message
 	admission string
-	// Id the chat app the person wrote in knows the steer by, empty for one typed in a window
+	// Id the chat app the user wrote in knows the steer by, empty for one typed in a window
 	platform string
-	// Subagent the person's steer is for, nil for the session's own agent and every subagent under it
+	// Subagent the user's steer is for, nil for the session's own agent and every subagent under it
 	to *child
-	// Subagents the person's steer went to as well, and the names of those that read it
+	// Subagents the user's steer went to as well, and the names of those that read it
 	sent    []*child
 	reached []string
-	// Taken back by the person before every agent it went to read it
+	// Taken back by the user before every agent it went to read it
 	dropped bool
-	// The person's steer at the session's own agent that a subagent's copy stands for, its text read from there; nil for a steer of the
+	// The user's steer at the session's own agent that a subagent's copy stands for, its text read from there. nil for a steer of the
 	// subagent's own
 	of *steer
 }
@@ -60,7 +60,7 @@ type steer struct {
 // Finish reason of an answer kept as interim while the turn goes on to read the guidance that came meanwhile
 const steeredReply = "steered"
 
-// The person's steer as the message it is sent as when no step of the reply reads it, in its place among what they sent
+// The user's steer as the message it is sent as when no step of the reply reads it, in its place among what they sent
 func (s *steer) queued() queued {
 	return queued{text: s.text, display: s.display, voice: s.voice, admission: s.admission, seq: s.seq, platform: s.platform}
 }
@@ -92,18 +92,18 @@ func (r *run) place(q queued) {
 	r.queue = slices.Insert(r.queue, at, q)
 }
 
-// Whether the message may go in its turn: while a hold keeps what the person sent out of line the rest goes on, and while the account the
+// Whether the message may go in its turn: while a hold keeps what the user sent out of line the rest goes on, and while the account the
 // session is held to ran out nothing does, r.mu held
 func (r *run) goes(q queued) bool {
 	return r.held == "" || r.heldOn == "" && !q.mine()
 }
 
-// Whether the session has a turn to run: the turn cut short going on, else a message waiting that may go, r.mu held
+// Whether the session has a turn to run: the turn cut short going on, otherwise a message waiting that may go, r.mu held
 func (r *run) ready() bool {
 	return r.again || slices.ContainsFunc(r.queue, r.goes)
 }
 
-// Whether what the hold keeps still waits: a message the person sent, or anything at all while an account ran out, r.mu held
+// Whether what the hold keeps still waits: a message the user sent, or anything at all while an account ran out, r.mu held
 func (r *run) holding() bool {
 	if r.heldOn != "" {
 		return len(r.queue) > 0
@@ -111,7 +111,7 @@ func (r *run) holding() bool {
 	return slices.ContainsFunc(r.queue, queued.mine)
 }
 
-// Lets go of the hold once nothing it keeps waits any more, such as once the person took out the messages it held, r.mu held
+// Lets go of the hold once nothing it keeps waits any more, such as once the user took out the messages it held, r.mu held
 func (r *run) unhold() {
 	if r.held != "" && !r.holding() {
 		r.held, r.heldOn = "", ""
@@ -126,8 +126,8 @@ func (a *Agent) kick(r *run) error {
 	return a.start(r)
 }
 
-// Holds what waits in the queue out of line for the reason, until the person sends another message or sends them from the queue: what
-// they sent, or everything while the account of the provider given ran out, which a hold of theirs never replaces; nothing when nothing the
+// Holds what waits in the queue out of line for the reason, until the user sends another message or sends them from the queue: what
+// they sent, or everything while the account of the provider given ran out, which a hold of theirs never replaces. Nothing when nothing the
 // hold is for waits, r.mu held
 func (r *run) hold(reason, provider string) {
 	if r.heldOn != "" && provider == "" {
@@ -147,7 +147,7 @@ func (r *run) release() {
 	r.publishQueue()
 }
 
-// Name of the subagent as the person reads it: the first line of its goal, cut short
+// Name of the subagent as the user reads it: the first line of its goal, cut short
 func (c *child) named() string {
 	line, _, _ := strings.Cut(strings.TrimSpace(c.goal), "\n")
 	return strs.Clip(strs.Line(line), 48)
@@ -171,8 +171,8 @@ func (c *child) under(r *run) bool {
 	return false
 }
 
-// Sends the person's guidance to the reply running, read at the next step of the session's own agent and of every subagent running under
-// it; false when no reply runs, the guidance not taken
+// Sends the user's guidance to the reply running, read at the next step of the session's own agent and of every subagent running under
+// it. false when no reply runs, the guidance not taken
 func (a *Agent) steerAll(ctx context.Context, r *run, text string, voice bool, platform string) bool {
 	r.mu.Lock()
 	if !r.busy || r.child != nil {
@@ -185,7 +185,7 @@ func (a *Agent) steerAll(ctx context.Context, r *run, text string, voice bool, p
 	r.yield.Store(true)
 	r.publishQueue()
 	r.mu.Unlock()
-	// The person is at the keyboard, so the window of automatic speed runs its length again
+	// The user is at the keyboard, so the window of automatic speed runs its length again
 	a.heard(r)
 	for _, c := range a.owned(ctx, r.sessionID()) {
 		a.share(r, s, c)
@@ -201,7 +201,7 @@ func steeredNote(text string) string {
 	return steeredLead + "“" + steerPreview(text) + "”."
 }
 
-// Gives the subagent its copy of the person's steer at the session's own agent, once and while the session's agent has not read it yet;
+// Gives the subagent its copy of the user's steer at the session's own agent, once and while the session's agent has not read it yet;
 // whether the subagent took it
 func (a *Agent) share(top *run, s *steer, c *child) bool {
 	top.mu.Lock()
@@ -220,7 +220,7 @@ func (a *Agent) share(top *run, s *steer, c *child) bool {
 	return false
 }
 
-// Gives a subagent that starts while the session's own agent has not read the person's guidance yet its copy of it, so it reads it at its
+// Gives a subagent that starts while the session's own agent has not read the user's guidance yet its copy of it, so it reads it at its
 // first step
 func (c *child) inherit() {
 	top := c.root()
@@ -232,7 +232,7 @@ func (c *child) inherit() {
 	}
 }
 
-// Queues the steer for the subagent, read at its next step; false once it stopped taking guidance
+// Queues the steer for the subagent, read at its next step. false once it stopped taking guidance
 func (c *child) take(s *steer) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -246,8 +246,8 @@ func (c *child) take(s *steer) bool {
 	return true
 }
 
-// Sends the person's guidance to one subagent of the session's spawn tree, read at its next step and shown in the session's queue until
-// then; why it was not taken when it was not
+// Sends the user's guidance to one subagent of the session's spawn tree, read at its next step and shown in the session's queue until
+// then. Why it was not taken when it was not
 func (a *Agent) steerOne(r *run, c *child, text string) (bool, string) {
 	r.mu.Lock()
 	s := &steer{seq: r.next(), text: text, from: fromPerson, to: c, admission: a.admit(r, text)}
@@ -265,8 +265,8 @@ func (a *Agent) steerOne(r *run, c *child, text string) (bool, string) {
 	return false, "“" + c.named() + "” is finishing or has finished, so it takes no more messages."
 }
 
-// Whether guidance waits for the agent's next step that an answer it just gave waits for: at the session's own agent the person's for every
-// agent, at a subagent what the person or the agent that delegated sent and did not take back. A note of icebath's, such as that the idle
+// Whether guidance waits for the agent's next step that an answer it just gave waits for: at the session's own agent the user's for every
+// agent, at a subagent what the user or the agent that delegated sent and did not take back. A note of icebath's, such as that the idle
 // limit nears, never holds an answer back
 func (r *run) guided() bool {
 	r.mu.Lock()
@@ -298,15 +298,15 @@ func (a *Agent) steered(store sessions.Store, r *run) (bool, error) {
 	return err == nil && len(delivered) > 0, err
 }
 
-// Delivers the guidance waiting at the agent as messages where it stands in its session: the person's steers at the session's own agent
-// with the subagents named that got them too; at a subagent what the person sent it, what the agent that delegated to it sent and what
+// Delivers the guidance waiting at the agent as messages where it stands in its session: the user's steers at the session's own agent
+// with the subagents named that got them too. At a subagent what the user sent it, what the agent that delegated to it sent and what
 // icebath notes. The messages it stored, those stored before a failure with it
 func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Message, error) {
 	r.mu.Lock()
 	c := r.child
 	var due []*steer
 	r.steering = slices.DeleteFunc(r.steering, func(s *steer) bool {
-		// The person's steer for one subagent stays in the session's queue until that subagent reads it
+		// The user's steer for one subagent stays in the session's queue until that subagent reads it
 		if c == nil && s.to != nil {
 			return false
 		}
@@ -322,7 +322,7 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 	}
 	var typed, notes, system []string
 	var shared []*child
-	// The steers the message of what was typed delivers, the subagent's copies of the person's among them, and those of icebath's notes
+	// The steers the message of what was typed delivers, the subagent's copies of the user's among them, and those of icebath's notes
 	var said, copies, quiet []*steer
 	top := r
 	if c != nil {
@@ -333,7 +333,7 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 		case s.from == fromSystem:
 			system, quiet = append(system, s.text), append(quiet, s)
 		case s.of != nil:
-			// A copy of the person's guidance reads its text where the person keeps it, the last change of it with it
+			// A copy of the user's guidance reads its text where the user keeps it, the last change of it with it
 			top.mu.Lock()
 			text, dropped, mine := s.of.text, s.of.dropped, s.of.to == c
 			for _, other := range s.of.sent {
@@ -347,9 +347,9 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 			}
 			said, copies = append(said, s), append(copies, s)
 			if mine {
-				typed = append(typed, "The person who started this session sent this to you:\n"+text)
+				typed = append(typed, "The user who started this session sent this to you:\n"+text)
 			} else {
-				typed = append(typed, "The person who started this session sent this to every agent working on it, the agent that delegated to "+
+				typed = append(typed, "The user who started this session sent this to every agent working on it, the agent that delegated to "+
 					"you included:\n"+text)
 			}
 		default:
@@ -379,7 +379,7 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 	if len(typed) > 0 {
 		shown := strings.Join(typed, "\n\n")
 		if c == nil {
-			// The person's own words show in the session, as they typed them
+			// The user's own words show in the session, as they typed them
 			shown = strings.Join(texts(due), "\n\n")
 		}
 		sent := steerMarker(strings.Join(typed, "\n\n"))
@@ -388,8 +388,8 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 		r.mu.Unlock()
 		var attached []*sessionsv1.Attachment
 		if c == nil && refer != nil {
-			// What the @ references of the person's own words attach goes with them as with a message of theirs; guidance whose references
-			// take more of the window than a message may goes without, the person told why
+			// What the @ references of the user's own words attach goes with them as with a message of theirs. Guidance whose references
+			// take more of the window than a message may goes without, the user told why
 			added, kept, err := refer(shown)
 			if err != nil {
 				a.tell(r, "⚠ "+err.Error())
@@ -413,7 +413,7 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 	if len(messages) == 0 {
 		return nil, nil
 	}
-	// What was typed is read: the person's own steers settled in the store, the subagent's copies told to the session as read
+	// What was typed is read: the user's own steers settled in the store, the subagent's copies told to the session as read
 	read := func() {
 		if c == nil {
 			for _, s := range said {
@@ -454,7 +454,7 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 	return messages, nil
 }
 
-// Ids the chat apps know the person's own steers by, one to a line, which the message that delivers them is found by when one of them
+// Ids the chat apps know the user's own steers by, one to a line, which the message that delivers them is found by when one of them
 // is taken back
 func platforms(steers []*steer) string {
 	var out []string
@@ -466,7 +466,7 @@ func platforms(steers []*steer) string {
 	return strings.Join(out, "\n")
 }
 
-// What the person typed of each of their own steers
+// What the user typed of each of their own steers
 func texts(steers []*steer) []string {
 	out := make([]string, 0, len(steers))
 	for _, s := range steers {
@@ -477,7 +477,7 @@ func texts(steers []*steer) []string {
 	return out
 }
 
-// Tells the session the subagent read the person's steer: among those that read it in its queue, and once it is the one the steer was
+// Tells the session the subagent read the user's steer: among those that read it in its queue, and once it is the one the steer was
 // for, out of the queue with a note saying so
 func (c *child) reached(top *run, s *steer) {
 	top.mu.Lock()
@@ -495,8 +495,8 @@ func (c *child) reached(top *run, s *steer) {
 	c.a.notify(top, "“"+c.named()+"” read your message: “"+steerPreview(s.text)+"”.")
 }
 
-// The person's steer for the subagent, which it finished before it read: read by the session's own agent at its next step instead, or sent
-// as the person's next message when no reply runs, and the person told so
+// The user's steer for the subagent, which it finished before it read: read by the session's own agent at its next step instead, or sent
+// as the user's next message when no reply runs, and the user told so
 func (c *child) missed(s *steer) {
 	top := c.root()
 	top.mu.Lock()
@@ -519,7 +519,7 @@ func (c *child) missed(s *steer) {
 	}
 }
 
-// Stops taking guidance and gives back what the agent that delegated sent and the subagent never read, for its entry; the person's
+// Stops taking guidance and gives back what the agent that delegated sent and the subagent never read, for its entry. The user's
 // guidance for it alone goes on to the session's own agent, and their guidance for every agent is read there anyway
 func (c *child) closeSteering() string {
 	c.mu.Lock()
@@ -541,7 +541,7 @@ func (c *child) closeSteering() string {
 	return strings.TrimSpace(strings.Join(late, "\n"))
 }
 
-// Sends the person's guidance the reply ended before the session's own agent read on as the next message, in its place among what the
+// Sends the user's guidance the reply ended before the session's own agent read on as the next message, in its place among what the
 // person sent, and says so; r.mu held
 func (a *Agent) unsteered(r *run) {
 	moved := 0
@@ -569,7 +569,7 @@ func steerMarker(text string) string {
 	return agentprompt.SteerOpen + "\n" + text + "\n" + agentprompt.SteerClose
 }
 
-// The messages the person sent that the agent has not read yet, in the order they go: those steering the reply first, then the queued and
+// The messages the user sent that the agent has not read yet, in the order they go: those steering the reply first, then the queued and
 // held ones, r.mu held
 func (r *run) waitingMessages() []*agentv1.Pending {
 	var out []*agentv1.Pending

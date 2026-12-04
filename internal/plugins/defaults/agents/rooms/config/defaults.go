@@ -29,7 +29,7 @@ func Register(cfg *config.Config) {
 	}})
 }
 
-// Values the setting may take that name the profiles of this computer; none where the profiles can't be listed
+// Values the setting may take that name the profiles of this computer. None where the profiles can't be listed
 func profiles(cfg *config.Config) func() []config.Option {
 	return func() []config.Option {
 		names, err := profile.Names(cfg)

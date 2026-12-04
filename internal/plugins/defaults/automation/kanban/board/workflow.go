@@ -11,7 +11,7 @@ type Column struct {
 var Columns = []Column{{Triage, "Triage"}, {Todo, "Todo"}, {Scheduled, "Scheduled"}, {Ready, "Ready"}, {Running, "Running"},
 	{Blocked, "Blocked"}, {Review, "Review"}, {Done, "Done"}}
 
-// A move a person makes: the verb, the column it leads to, what it means, the statuses it is made from, and whether it asks something
+// A move a user makes: the verb, the column it leads to, what it means, the statuses it is made from, and whether it asks something
 // first, such as why or what was done
 type Move struct {
 	Verb, To, About string
@@ -30,7 +30,7 @@ var Moves = []Move{
 	{Verb: "schedule", To: Scheduled, About: "waiting on a time", From: []string{Todo, Ready, Running, Blocked}, Asks: true},
 	{Verb: "complete", To: Done, About: "done", From: []string{Ready, Running, Blocked, Review}, Asks: true},
 	{Verb: "reopen", To: Ready, About: "back to work", From: []string{Done, Archived}},
-	{Verb: "archive", To: Archived, About: "off the board; it can be reopened",
+	{Verb: "archive", To: Archived, About: "off the board (it can be reopened)",
 		From: []string{Triage, Todo, Scheduled, Ready, Running, Blocked, Review, Done}},
 }
 

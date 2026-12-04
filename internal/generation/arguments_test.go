@@ -48,18 +48,18 @@ func TestArgumentsCheckedAgainstTheSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 3 || got["steps"] != 20 || got["style"] != "ink" || got["seed"] != 7 {
-		t.Fatalf("checked arguments %v, want the person's steps beside the call's style and seed", got)
+		t.Fatalf("checked arguments %v, want the user's steps beside the call's style and seed", got)
 	}
 	if got, err := takes.Checked("Enlarger", map[string]any{"steps": 30}); err != nil || got["steps"] != 30 {
-		t.Fatalf("the call's own steps did not replace the person's: %v, %v", got, err)
+		t.Fatalf("the call's own steps did not replace the user's: %v, %v", got, err)
 	}
 	var refused *Refusal
 	_, err = takes.Checked("Enlarger", map[string]any{"steps": 80})
-	if !errors.As(err, &refused) || !strings.Contains(err.Error(), "steps is 80, more than the most, 50") {
+	if !errors.As(err, &refused) || !strings.Contains(err.Error(), "steps is 80, above the maximum of 50") {
 		t.Fatalf("steps past the schema's most refused as %v", err)
 	}
 	_, err = takes.Checked("Enlarger", map[string]any{"style": "watercolour"})
-	if !errors.As(err, &refused) || !strings.Contains(err.Error(), `style is "watercolour", none of "ink", "oil"`) {
+	if !errors.As(err, &refused) || !strings.Contains(err.Error(), `style is "watercolour", expected one of "ink", "oil"`) {
 		t.Fatalf("a style of none of the schema's refused as %v", err)
 	}
 	_, err = takes.Checked("Enlarger", map[string]any{"guidance": 7.5})

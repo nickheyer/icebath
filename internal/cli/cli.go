@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Groups the root's help lists its commands under, most used first; a command that names none is listed under More
+// Groups the root's help lists its commands under, most used first. A command that names none is listed under More
 const (
 	GroupSessions  = "sessions"
 	GroupModels    = "models"
@@ -53,7 +53,7 @@ const about = `icebath runs AI agents in your terminal. Each session is a window
   icebath server           Run icebath as a server that apps connect to
   icebath <command>        Run one command and exit
 
-Put -p NAME before any command to use that profile for the run, and --yolo to run every command of the run without asking. With -c or -r, add --no-restore-cwd to stay in this folder instead of going to the session's.`
+Put -p NAME before any command to use that profile, and --yolo to run commands without asking. With -c or -r, add --no-restore-cwd to stay in this folder.`
 
 // Help of a command: its description wrapped to the terminal, then its usage
 const helpTemplate = `{{with (or .Long .Short)}}{{wrapped . | trimTrailingWhitespaces}}
@@ -83,13 +83,13 @@ Other commands:{{range $cmds}}{{if (and (eq .GroupID "") (or .IsAvailableCommand
 Flags:
 {{.LocalFlags.FlagUsagesWrapped columns | trimTrailingWhitespaces}}{{end}}{{if .HasAvailableInheritedFlags}}
 
-Flags of every command:
+Global flags:
 {{.InheritedFlags.FlagUsagesWrapped columns | trimTrailingWhitespaces}}{{end}}{{if .HasHelpSubCommands}}
 
 More help topics:{{range .Commands}}{{if .IsAdditionalHelpTopicCommand}}
   {{rpad .CommandPath .CommandPathPadding}} {{.Short}}{{end}}{{end}}{{end}}{{if .HasAvailableSubCommands}}
 
-For the help of one command, run {{.CommandPath}} [command] --help.{{end}}
+Run {{.CommandPath}} [command] --help for details.{{end}}
 `
 
 func init() {
@@ -166,12 +166,12 @@ func Helped(words []string) bool {
 	return false
 }
 
-// Whether the words are a shell asking for completions as the person presses tab, which the completion scripts do
+// Whether the words are a shell asking for completions as the user presses tab, which the completion scripts do
 func Completing(words []string) bool {
 	return len(words) > 0 && (words[0] == cobra.ShellCompRequestCmd || words[0] == cobra.ShellCompNoDescRequestCmd)
 }
 
-// Script that lets a shell complete icebath's commands, flags and arguments as the person presses tab, asking icebath for them, as the
+// Script that lets a shell complete icebath's commands, flags and arguments as the user presses tab, asking icebath for them, as the
 // completion command prints it: for bash (through bash-completion), zsh, fish or powershell
 func Completion(shell string) ([]byte, error) {
 	root := &cobra.Command{Use: "icebath"}
@@ -260,7 +260,7 @@ func arguments(n int) string {
 	return strs.Count(n, "argument")
 }
 
-// Count of arguments a person gave, in words
+// Count of arguments a user gave, in words
 func gave(n int) string {
 	if n == 0 {
 		return "none"
@@ -268,7 +268,7 @@ func gave(n int) string {
 	return strs.Number(float64(n))
 }
 
-// Sentence for a refusal of cobra's own, which counts with "arg(s)" and starts in lower case; any other error as it came
+// Sentence for a refusal of cobra's own, which counts with "arg(s)" and starts in lower case. Any other error as it came
 func refusal(command *cobra.Command, err error) error {
 	if err == nil || command == nil {
 		return err
@@ -380,9 +380,9 @@ func (c *CLI) server() *cobra.Command {
 	return &cobra.Command{
 		Use:   "server",
 		Short: "Run the icebath server",
-		Long: "Runs icebath as a server on the address in /settings under Server, until you stop it. The app and the commands of icebath " +
-			"on another computer reach it after icebath connect, with the server's password. icebath makes a password the first time " +
-			"the server starts, and you find it in /settings under Server too.",
+		Long: "Runs icebath as a server on the address set in /settings under Server. Other computers connect with icebath connect " +
+			"and the server's password. icebath generates the password the first time the server starts and shows it in /settings " +
+			"under Server.",
 		Example: "  icebath server\n  icebath connect http://icebath:PASSWORD@127.0.0.1:7433",
 		GroupID: GroupApp,
 		Args:    cobra.NoArgs,
@@ -400,12 +400,12 @@ func builtins(root *cobra.Command) {
 		switch command.Name() {
 		case "help":
 			command.Short = "Show help for any command"
-			command.Long = "Shows the help of the command you name, such as icebath help sessions. With no command, help shows the list of commands."
+			command.Long = "Shows help for a command, such as icebath help sessions. With no command, it lists the commands."
 			// cobra's own answer to a command that does not exist is "Unknown help topic [`name`]"
 			shown := command.Run
 			command.Run = func(cmd *cobra.Command, args []string) {
 				if found, _, err := cmd.Root().Find(args); found == nil || err != nil {
-					cmd.Printf("icebath has no command “%s”. These are the commands it has:\n\n", strings.Join(args, " "))
+					cmd.Printf("There is no command “%s”. Available commands:\n\n", strings.Join(args, " "))
 					_ = cmd.Root().Usage()
 					return
 				}
@@ -413,8 +413,8 @@ func builtins(root *cobra.Command) {
 			}
 		case "completion":
 			command.Short = "Print a script that completes commands in your shell"
-			command.Long = "Prints a script that lets your shell complete icebath commands, flags and arguments when you press tab. The " +
-				"help of each shell says how to load it."
+			command.Long = "Prints a script that lets your shell complete icebath commands, flags and arguments when you press tab. Each " +
+				"shell's help explains how to load it."
 			for _, shell := range command.Commands() {
 				shell.Short = "Print the completion script for " + shell.Name()
 				shell.Long = strings.Replace(shell.Long, "Generate the autocompletion script for", "Prints the completion script for", 1)
@@ -437,7 +437,7 @@ func help(command *cobra.Command) {
 	}
 }
 
-// Columns help is wrapped to: the terminal's up to 100, else 80
+// Columns help is wrapped to: the terminal's up to 100, otherwise 80
 func columns() int {
 	if !term.IsTerminal(os.Stdout.Fd()) {
 		return 80

@@ -89,7 +89,7 @@ func paramsOf(cfg *config.Config, timeout time.Duration) createParams {
 	return p
 }
 
-// HTTP client of the profile's calls to Vercel, through the proxy and with the authorities of its environment; each call sets its own
+// HTTP client of the profile's calls to Vercel, through the proxy and with the authorities of its environment. Each call sets its own
 // time limit
 func newHTTP(cfg *config.Config) *http.Client { return httpx.Client(cfg.Getenv, 0) }
 
@@ -187,7 +187,7 @@ func (r *runner) current() (*session, string, string, *terminal.FileSync) {
 // Error of a command after the environment was cleaned up
 var cleaned = errors.New("The Vercel sandbox was removed. Run the command again.")
 
-// Makes a session, from the stored snapshot first when there is one and afresh when that fails
+// Makes a session, from the stored snapshot first when there is one and again when that fails
 func (r *runner) make(ctx context.Context) (session, error) {
 	snapshot := ""
 	if r.persistent {
@@ -364,7 +364,7 @@ func (r *runner) Prepare(ctx context.Context) error {
 }
 
 // Runs bash in the sandbox on a goroutine, stdin staged as a sandbox file so it never becomes an argument, the variables handed through
-// the command and the scoped ones unset first; stopping it stops the session, which the next command makes anew
+// the command and the scoped ones unset first. Stopping it stops the session, which the next command makes again
 func (r *runner) Run(_ context.Context, script string, login bool, _ time.Duration, stdin *string) (terminal.Proc, error) {
 	s, root, _, _ := r.current()
 	if s == nil {

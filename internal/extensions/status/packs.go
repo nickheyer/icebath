@@ -21,8 +21,10 @@ func (p packs) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	row := status.Row{Label: "Packs", Value: strs.Count(len(records), "pack") + " installed"}
 	for _, record := range records {
-		item := status.Row{Label: record.Name, Value: strs.Filled(record.Version, "No version") + ", from " + record.Source + ", " +
-			record.Installed.Local().Format(time.DateOnly)}
+		item := status.Row{Label: record.Name, Value: "From " + record.Source + ", " + record.Installed.Local().Format(time.DateOnly)}
+		if record.Version != "" {
+			item.Value = record.Version + ", from " + record.Source + ", " + record.Installed.Local().Format(time.DateOnly)
+		}
 		item.Rows = append(item.Rows, status.Row{Label: "Names", Value: strs.Count(len(record.Parts), "extension")})
 		if len(record.Brought)+len(record.Skills) > 0 {
 			item.Rows = append(item.Rows, status.Row{Label: "Brought", Value: strs.And(append(append([]string{}, record.Brought...),

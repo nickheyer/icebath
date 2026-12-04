@@ -42,7 +42,7 @@ type Ran struct {
 	Took time.Duration `json:"took"`
 	// RanWell, RanFailed or RanLate
 	Outcome string `json:"outcome"`
-	// When it last failed or ran out of time, and why, in a line; empty while it never did
+	// When it last failed or ran out of time, and why, in a line. Empty while it never did
 	FailedAt time.Time `json:"failed_at,omitzero"`
 	Failure  string    `json:"failure,omitempty"`
 	// Runs up to the last that failed, and that ran out of time, each in a row
@@ -155,7 +155,7 @@ func (r *Registrant) ran(cfg *config.Config, key string, run *Run, timeout int, 
 }
 
 // Keeps the runs of the page that changed, laid over those the file holds, which another process may have written since, under the lock of
-// the file; the runs the file holds of other hooks are taken into the page. A profile whose folder is gone gets no file made again
+// the file. The runs the file holds of other hooks are taken into the page. A profile whose folder is gone gets no file made again
 func (b *book) keep(p *page, profile string) {
 	b.mu.Lock()
 	p.timer = nil

@@ -77,7 +77,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 					return pages
 				}
 				for _, row := range listed.GetProfiles() {
-					pages = append(pages, tui.Page{Title: label(row), About: "The page of the profile " + row.GetName(), Words: row.GetDescription(),
+					pages = append(pages, tui.Page{Title: label(row), About: "The " + row.GetName() + " profile page", Words: row.GetDescription(),
 						Argument: atProfile + row.GetName()})
 				}
 				return pages
@@ -88,7 +88,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Short: "Switch the terminal profile; use /profile for a single session",
 			Slash: []string{"profiles"},
 			Usage: "[name]",
-			// The profiles /profiles switches to, as its line is completed, each by its name with what a person calls it
+			// The profiles /profiles switches to, as its line is completed, each by its name with what a user calls it
 			Values: func(kit *tui.Kit, _ string, _ []string) []cards.Offer {
 				listed, err := service.List(kit.Env.Ctx, &profilev1.ListRequest{})
 				if err != nil {
@@ -170,7 +170,7 @@ func elsewhere(row *profilev1.Profile) string {
 }
 
 // The first view: what a profile is, the profiles with the one this terminal uses marked, the row that adds another and the one that
-// describes them all; opened at export, the export of the profile in use opens over it as the job the person came for
+// describes them all. Opened at export, the export of the profile in use opens over it as the job the user came for
 func (p *profiles) open(target string) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
@@ -248,7 +248,7 @@ func (p *profiles) open(target string) tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				// The profiles listed stay while they are read again, a spinner under them until they are; a read that fails says why there
+				// The profiles listed stay while they are read again, a spinner under them until they are. A read that fails says why there
 				p.hub.Busy("Reading the profiles...")
 				return p.load(func() tea.Cmd {
 					if p.hub.Waiting() {
@@ -303,7 +303,7 @@ func (p *profiles) at(i int) *profilev1.Profile {
 	return p.rows[i]
 }
 
-// Which row after the profiles row i of the first view is: the one that adds a profile, else the one that describes them all
+// Which row after the profiles row i of the first view is: the one that adds a profile, otherwise the one that describes them all
 func (p *profiles) extra(i int) string {
 	if i == len(p.rows)+1 {
 		return rowDescribeAll
@@ -328,7 +328,7 @@ func (p *profiles) load(then func() tea.Cmd) tea.Cmd {
 			p.views.Refresh()
 			switch {
 			case err != nil && (len(p.rows) > 0 || p.hub.Top() != p.list):
-				// What was read before stays listed, so why it could not be read again goes under it; the first view with nothing to
+				// What was read before stays listed, so why it could not be read again goes under it. The first view with nothing to
 				// list says why in place of its rows
 				return p.hub.Fail(tui.Reason(err))
 			case err != nil:
@@ -481,7 +481,7 @@ func (p *profiles) startup(row *profilev1.Profile) tea.Cmd {
 	})
 }
 
-// Has the helper model describe every profile without a description a person wrote, one after another on a job page
+// Has the helper model describe every profile without a description a user wrote, one after another on a job page
 func (p *profiles) describeAll() tea.Cmd {
 	var names []string
 	for _, row := range p.rows {

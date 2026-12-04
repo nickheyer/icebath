@@ -20,13 +20,13 @@ const matchTimeout = time.Second
 
 // Tool names a hook or a webhook is for, every tool for an empty one
 type Matcher struct {
-	// Pattern as it is read for use, and as the settings write it, every ${NAME} in its place, which is what a person is shown
+	// Pattern as it is read for use, and as the settings write it, every ${NAME} in its place, which is what a user is shown
 	Text, Written string
 	// Pattern the whole name must match, nil for one that did not compile and is matched as it is written
 	re *regexp2.Regexp
 }
 
-// Matcher of the text, trimmed, with the text as the settings write it; one that is not a valid pattern is warned about once and matched
+// Matcher of the text, trimmed, with the text as the settings write it. One that is not a valid pattern is warned about once and matched
 // literally
 func (r *Registrant) matcher(profile, kind, text, written string) Matcher {
 	m := Matcher{Text: strings.TrimSpace(text), Written: strings.TrimSpace(written)}
@@ -65,7 +65,7 @@ type Spec struct {
 	Event string
 	// Command that runs, as it is read for use, each ${NAME} in it the variable it names: what the consent given to the hook is of
 	Command string
-	// Command as the settings write it, every ${NAME} in its place: what a person is shown and names the hook by
+	// Command as the settings write it, every ${NAME} in its place: what a user is shown and names the hook by
 	Written string
 	Matcher Matcher
 	// Seconds it may take
@@ -137,8 +137,8 @@ func (r *Registrant) specs(profile string, written, raw any) ([]Spec, bool) {
 	return specs, complete
 }
 
-// One entry of an event's list as it is read for use, with the entry as the settings write it, which every value a warning or a person is
-// shown comes from; false with a warning when it is malformed; a field it gets wrong is warned about and its default taken
+// One entry of an event's list as it is read for use, with the entry as the settings write it, which every value a warning or a user is
+// shown comes from. false with a warning when it is malformed. A field it gets wrong is warned about and its default taken
 func (r *Registrant) entry(profile string, point hooks.Point, index int, raw, written any) (Spec, bool) {
 	where := fmt.Sprintf("%s.%s[%d]", shellconfig.Events, point.Name, index)
 	warn := func(text string) { r.warn(profile, where+text) }

@@ -114,7 +114,7 @@ func (s *Supervisor) Own(pgids ...int) { s.update("register", pgids) }
 // Stops covering the groups, icebath having stopped them itself
 func (s *Supervisor) Release(pgids ...int) { s.update("unregister", pgids) }
 
-// Sends register or unregister lines to the shell, starting it when needed; a failure never fails a child
+// Sends register or unregister lines to the shell, starting it when needed. A failure never fails a child
 func (s *Supervisor) update(verb string, pgids []int) {
 	if len(pgids) == 0 {
 		return

@@ -27,7 +27,7 @@ func (c checks) store(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	store := c.vault.Store(cfg)
 	where, err := store.Location()
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "Where the key of the vault is can't be read", Detail: doctor.Said(err),
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The vault key's location can't be read", Detail: doctor.Said(err),
 			Fix: "Open /vault to see the key, or move it again there.", Key: "location"}}, nil
 	}
 	if where.Storage == "none" {
@@ -37,7 +37,7 @@ func (c checks) store(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	if err != nil {
 		fix := "Put the key file back at " + where.Path + ", from a backup of the profile."
 		if where.Storage == "keychain" {
-			fix = "Unlock the keychain of this computer, or put the key back in it under " + where.Service + "."
+			fix = "Unlock this computer's keychain, or put the key back in it under " + where.Service + "."
 		}
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The autofill vault does not open with its key", Detail: doctor.Said(err), Fix: fix,
 			Key: "locked"}}, nil

@@ -16,11 +16,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Rows of output a call shows unfolded; one with more shows them folded under a head ending in its last line
+// Rows of output a call shows unfolded. One with more shows them folded under a head ending in its last line
 const outputOpen = 10
 
 // How the window shows the terminal tools: a command as its line, then how it ended and what it printed, a background process as where it
-// runs; each call on a background process as what it did to which command
+// runs. Each call on a background process as what it did to which command
 type results struct{}
 
 func (results) Views() []toolsapp.View {
@@ -69,7 +69,7 @@ func commandLine(call toolsapp.Call) string {
 	return line
 }
 
-// How the command ended and what it printed, folded when it printed much; a command that never ran says why, one sent to the background
+// How the command ended and what it printed, folded when it printed much. A command that never ran says why, one sent to the background
 // where it runs
 func commandResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r outcome
@@ -137,7 +137,7 @@ func output(head string, rows []string, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// Last row that is not blank, trimmed, such as what a command printed last, found from the end; empty when every row is blank
+// Last row that is not blank, trimmed, such as what a command printed last, found from the end. Empty when every row is blank
 func lastRow(rows []string) string {
 	for _, row := range slices.Backward(rows) {
 		if row = strings.TrimSpace(row); row != "" {
@@ -216,7 +216,7 @@ func processResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sh
 	case "killed":
 		head = render.Warm("Stopped", look)
 	case "handed_off":
-		head = render.Cool("Handed to the parent agent", look)
+		head = render.Cool("Transferred to the parent agent", look)
 	case "ok":
 		head = render.Dim("Done", look)
 		if report.BytesWritten != nil {

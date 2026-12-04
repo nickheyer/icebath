@@ -10,12 +10,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// What runs a line a person types in a window after a mark of its own: what it prints is shown in the window as it comes, and kept with the
+// What runs a line a user types in a window after a mark of its own: what it prints is shown in the window as it comes, and kept with the
 // session
 type Liner struct {
 	// Mark the line starts with
 	Mark string
-	// What the empty prompt says of the mark, such as that it runs a line in the person's shell; empty says nothing
+	// What the empty prompt says of the mark, such as that it runs a line in the user's shell. Empty says nothing
 	Hint func(env *cards.Env) string
 	// Starts the line for a window, telling each change of what it printed and how it ended to told, off the UI loop, until it ends; stop
 	// ends it. A line that prints fast tells as fast, and each telling holds all it printed so far, so a window takes in the newest at most
@@ -34,7 +34,7 @@ type Run struct {
 	// Folder of a window that has no session yet
 	Folder string
 	Line   string
-	// The person's shell, as this app knows it
+	// The user's shell, as this app knows it
 	Shell string
 }
 
@@ -47,7 +47,7 @@ type Ran struct {
 	Cut  bool
 	Done bool
 	Code int
-	// The person stopped it
+	// The user stopped it
 	Stopped bool
 	// Why it could not run, empty when it ran
 	Error string
@@ -55,7 +55,7 @@ type Ran struct {
 	Folder string
 }
 
-// Registrant that runs lines a person types in a window. A registrant that does says so by having this too
+// Registrant that runs lines a user types in a window. A registrant that does says so by having this too
 type Lines interface {
 	Lines(conn *connect.Client) []Liner
 }

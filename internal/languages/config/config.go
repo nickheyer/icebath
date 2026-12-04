@@ -4,7 +4,7 @@ const (
 	Key = "language"
 	// Use is empty for this computer's language.
 	Use = Key + ".use"
-	// The agent is told the person's language
+	// The agent is told the user's language
 	Agent = Key + ".agent"
 	// Folder of catalogs read in place of the bundled ones
 	Folder = Key + ".folder"

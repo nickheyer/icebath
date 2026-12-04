@@ -10,7 +10,7 @@ service TrajectoriesService {
   rpc Files(FilesRequest) returns (FilesResponse);
   // Turns saving each session's trajectory on or off for the profile
   rpc Save(SaveRequest) returns (ChangeResponse);
-  // Sends a file of trajectories to the person's Hugging Face dataset of trajectories, what must not leave this computer masked
+  // Sends a file of trajectories to the user's Hugging Face dataset of trajectories, what must not leave this computer masked
   rpc Upload(UploadRequest) returns (UploadResponse);
   // Starts a compression of a file or a folder of trajectories to the token budget
   rpc Compress(CompressRequest) returns (JobResponse);
@@ -29,7 +29,7 @@ service TrajectoriesService {
 // A file of trajectories, one JSON line each
 message File {
   string path = 1;
-  // What a person calls it
+  // What a user calls it
   string title = 2;
   // What made it: turns and failed for the sessions saved, batch for a batch's, compressed for a compression's
   string kind = 3;
@@ -71,7 +71,7 @@ message UploadRequest {
 }
 
 message UploadResponse {
-  // What a person is told of it, and whether it went
+  // What a user is told of it, and whether it went
   string message = 1;
   bool sent = 2;
 }
@@ -82,16 +82,16 @@ message CompressOptions {
   string input = 1;
   // File or folder the compressed ones go to, beside the input with the name ending of the settings when empty
   string output = 2;
-  // Tokenizer the tokens are counted with, the budget and the size of a summary; the settings' when empty or zero
+  // Tokenizer the tokens are counted with, the budget and the size of a summary. The settings' when empty or zero
   string tokenizer = 3;
   int32 target = 4;
   int32 summary = 5;
-  // Percent of the trajectories compressed, chosen at random with the seed; every one when zero
+  // Percent of the trajectories compressed, chosen at random with the seed. Every one when zero
   double sample = 6;
   int64 seed = 7;
   // Only counts and plans, asking for no summary and writing no trajectory
   bool dry = 8;
-  // Provider and model of the profile, provider:model, every summary is asked of; the helper models of Trajectory summaries when empty
+  // Provider and model of the profile, provider:model, every summary is asked of. The helper models of Trajectory summaries when empty
   string model = 9;
 }
 

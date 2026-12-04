@@ -19,7 +19,7 @@ func (launching) Providers() []browser.Provider { return nil }
 
 func (launching) Pages() []browser.Page { return nil }
 
-// Starts or reuses the Chromium of the key: on the kept folder the launch names, else on a throwaway one, in the environment of the
+// Starts or reuses the Chromium of the key: on the kept folder the launch names, otherwise on a throwaway one, in the environment of the
 // browsers of the tools with the launch's own variables over it
 func (l launching) Launch(ctx context.Context, cfg *config.Config, launch browser.Launch) (*browser.Launched, error) {
 	env := l.r.childEnv(ctx, cfg)

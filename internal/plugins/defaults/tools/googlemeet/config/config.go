@@ -43,7 +43,7 @@ const (
 
 // Ways the bot's voice reaches a call
 const (
-	// The device where this computer has one ready, else the page
+	// The device where this computer has one ready, otherwise the page
 	Auto = "auto"
 	// Fed to the call's microphone inside its page
 	Page = "page"
@@ -55,5 +55,5 @@ const (
 const DefaultName = "icebath notetaker"
 
 // What the bot writes in the call's chat as it is let in when the settings say nothing else; {name} is the name it joined under
-const DefaultAnnouncement = "Hi, I'm {name}, an AI notetaker run with icebath. I'm writing down what is said in this call from its " +
-	"captions, for the person who brought me here. Ask them if you'd rather I left."
+const DefaultAnnouncement = "Hi, I'm {name}, an AI notetaker. I'm taking notes from this call's captions for the user who invited me. " +
+	"Ask them if you want me to leave."

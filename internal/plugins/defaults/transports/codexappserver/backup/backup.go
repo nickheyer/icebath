@@ -13,7 +13,7 @@ func Register(registry *backup.Registry) {
 }
 
 // What the Codex app keeps of the profile: the index of the Codex threads its sessions were bound to, which finds the thread of a session
-// deleted since in Codex's folder, kept with the sessions it speaks of; the threads themselves are Codex's, in Codex's own folder
+// deleted since in Codex's folder, kept with the sessions it speaks of. The threads themselves are Codex's, in Codex's own folder
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: codexappconfig.Kept, Kind: backup.State}}
 }

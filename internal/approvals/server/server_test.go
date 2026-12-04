@@ -21,7 +21,7 @@ import (
 )
 
 // The approvals service of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes only
-// what it writes; the service, the settings and the path of the file
+// what it writes. The service, the settings and the path of the file
 func serving(t *testing.T, text string) (*service, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()

@@ -36,7 +36,7 @@ func (u *Updater) notice(ctx context.Context) {
 	b := install.Running()
 	release, err := fsx.Lock(ctx, u.ranPath()+".lock", ranWait)
 	if err != nil {
-		log.Debug().Err(err).Msg("The record of the builds run with the settings folder could not be locked")
+		log.Debug().Err(err).Msg("The settings folder's build record could not be locked")
 		return
 	}
 	defer release()
@@ -55,7 +55,7 @@ func (u *Updater) notice(ctx context.Context) {
 	builds[id] = ran{Build: b, At: time.Now()}
 	if data, err := json.MarshalIndent(builds, "", "  "); err == nil {
 		if err := fsx.Write(u.ranPath(), data, 0o600); err != nil {
-			log.Debug().Err(err).Msg("The record of the builds run with the settings folder could not be written")
+			log.Debug().Err(err).Msg("The settings folder's build record could not be written")
 		}
 	}
 	if !known || last.Build.Version == b.Version && last.Build.Commit == b.Commit {
@@ -71,7 +71,7 @@ func (u *Updater) notice(ctx context.Context) {
 		log.Warn().Err(err).Msg("What the first start of a new program owes could not be written")
 		return
 	}
-	by := "without an update of icebath"
+	by := "without an icebath update"
 	if in.Steward != "" {
 		by = "by " + in.Steward
 	}

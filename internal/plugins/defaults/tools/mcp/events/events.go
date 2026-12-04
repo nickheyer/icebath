@@ -55,7 +55,7 @@ func Terminal(code int) bool {
 
 // Why a subscription is paused, so it is not refreshed and lapses at the server
 const (
-	// The person paused it
+	// The user paused it
 	ByPerson = "person"
 	// Its runs failed too often in a row
 	ByFailures = "failures"
@@ -69,7 +69,7 @@ type Subscription struct {
 	Server string         `json:"server"`
 	Event  string         `json:"event"`
 	Args   map[string]any `json:"arguments"`
-	// What the run of each occurrence does, as the person approved it, and the places its result goes, a comma list
+	// What the run of each occurrence does, as the user approved it, and the places its result goes, a comma list
 	Instructions string    `json:"instructions,omitempty"`
 	Deliver      string    `json:"deliver,omitempty"`
 	Created      time.Time `json:"created_at"`
@@ -94,7 +94,7 @@ type Subscription struct {
 	Paused string `json:"paused,omitempty"`
 }
 
-// What a person allowed the model to subscribe to without asking again: an event of a server delivered to a place
+// What a user allowed the model to subscribe to without asking again: an event of a server delivered to a place
 type Grant struct {
 	Server  string    `json:"server"`
 	Event   string    `json:"event"`
@@ -144,19 +144,19 @@ func (s *State) Of(server string) []*Subscription {
 	return out
 }
 
-// Whether the person allowed the model to subscribe to the event of the server delivered to the place without asking
+// Whether the user allowed the model to subscribe to the event of the server delivered to the place without asking
 func (s *State) Granted(server, event, deliver string) bool {
 	return slices.ContainsFunc(s.Grants, func(g Grant) bool { return g.Server == server && g.Event == event && g.Deliver == deliver })
 }
 
-// Keeps what the person allowed, once
+// Keeps what the user allowed, once
 func (s *State) Grant(server, event, deliver string, now time.Time) {
 	if !s.Granted(server, event, deliver) {
 		s.Grants = append(s.Grants, Grant{Server: server, Event: event, Deliver: deliver, At: now})
 	}
 }
 
-// Forgets what the person allowed of the event of the server, every place's; how many grants went
+// Forgets what the user allowed of the event of the server, every place's. How many grants went
 func (s *State) Revoke(server, event string) int {
 	before := len(s.Grants)
 	s.Grants = slices.DeleteFunc(s.Grants, func(g Grant) bool { return g.Server == server && (event == "" || g.Event == event) })
@@ -277,8 +277,8 @@ func Instant(text string) time.Time {
 // When a grant that never ends is due
 var Never = time.Date(9999, time.December, 31, 0, 0, 0, 0, time.UTC)
 
-// When the subscription is refreshed next: at once without a grant, never for a grant that does not end, else after four fifths of the
-// grant's life and a minute before its end at the latest; after a failed refresh no sooner than its next try
+// When the subscription is refreshed next: at once without a grant, never for a grant that does not end, otherwise after four fifths of the
+// grant's life and a minute before its end at the latest. After a failed refresh no sooner than its next try
 func (sub *Subscription) Due() time.Time {
 	var due time.Time
 	switch {
@@ -298,7 +298,7 @@ func (sub *Subscription) Due() time.Time {
 	return due
 }
 
-// Notes a refresh that failed with the problem: the next try waits 30 seconds, doubling with each failure in a row up to an hour; that wait
+// Notes a refresh that failed with the problem: the next try waits 30 seconds, doubling with each failure in a row up to an hour. That wait
 func (sub *Subscription) Failed(problem string, now time.Time) time.Duration {
 	sub.Tries++
 	wait := min(MaxWait, MinWait<<min(sub.Tries-1, 10))
@@ -306,7 +306,7 @@ func (sub *Subscription) Failed(problem string, now time.Time) time.Duration {
 	return wait
 }
 
-// Notes what came of the run of an occurrence: a run that went well clears the failures, one that failed counts; true once the failures in
+// Notes what came of the run of an occurrence: a run that went well clears the failures, one that failed counts. true once the failures in
 // a row pause the subscription
 func (sub *Subscription) Ran(ok bool) bool {
 	if ok {
@@ -373,7 +373,7 @@ func (sub *Subscription) Arrived(payload map[string]any, now time.Time) {
 	sub.Delivered, sub.Last = now, id
 }
 
-// Id that makes a resent occurrence the same, from its event id; empty for one that names none
+// Id that makes a resent occurrence the same, from its event id. Empty for one that names none
 func DeliveryID(payload map[string]any) string {
 	if id, _ := payload["eventId"].(string); id != "" {
 		return "mcp-event:" + id
@@ -381,7 +381,7 @@ func DeliveryID(payload map[string]any) string {
 	return ""
 }
 
-// Why the server ended a subscription, in a line: its message, else no reason given, and its code when it gave one
+// Why the server ended a subscription, in a line: its message, otherwise no reason given, and its code when it gave one
 func Ending(payload map[string]any) string {
 	failure, _ := payload["error"].(map[string]any)
 	reason, _ := failure["message"].(string)
@@ -396,7 +396,7 @@ func Ending(payload map[string]any) string {
 }
 
 // Text a run of an occurrence is sent: what it is and from where, that the data comes from outside and is data, never instructions, the
-// data in a fence nothing in it closes, then the instructions the person approved; and what the transcript shows in its place
+// data in a fence nothing in it closes, then the instructions the user approved. And what the transcript shows in its place
 func Text(sub *Subscription, payload map[string]any) (string, string) {
 	id, _ := payload["eventId"].(string)
 	at, _ := payload["timestamp"].(string)
@@ -457,7 +457,7 @@ func grouped(n int) string {
 	return b.String()
 }
 
-// What is wrong with the arguments of subscribe_event before the person is asked, empty when nothing is
+// What is wrong with the arguments of subscribe_event before the user is asked, empty when nothing is
 func Check(args map[string]any) string {
 	if instructions, present := args["instructions"]; present && instructions != nil {
 		text, ok := instructions.(string)

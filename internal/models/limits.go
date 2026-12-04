@@ -69,7 +69,7 @@ var outputPatterns = []*regexp.Regexp{
 var (
 	outputSignals = [][]string{
 		{"range of max_tokens should be"}, {"available_tokens"}, {"available tokens"}, {"in the output", "maximum context length"},
-		{"requested", "output tokens"}, {"should be"}, {"less than or equal"}, {"must be"}, {"exceeds model", "maximum output tokens"},
+		{"requested", "output tokens"}, {"should be"}, {"less than or equal"}, {"must be "}, {"exceeds model", "maximum output tokens"},
 		{"output limit"}, {"maximum allowed number of output tokens"}, {"max_tokens is too large", "supports at most"},
 		{"tokens from the input messages", "tokens for the completion"}, {"limited to"},
 	}

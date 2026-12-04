@@ -29,7 +29,7 @@ func (v *Verbs) List(ctx context.Context, from From, disbanded bool, limit, offs
 	if err != nil {
 		return nil, false, err
 	}
-	// One more than asked tells whether more come, where one list gives that many; else a second read of the one after them does
+	// One more than asked tells whether more come, where one list gives that many. Otherwise a second read of the one after them does
 	asked := min(limit+1, room.PageLimit)
 	listed, err := v.store.List(ctx, disbanded, asked, offset)
 	if err != nil {
@@ -178,7 +178,7 @@ func (v *Verbs) Log(ctx context.Context, from From, id string, after int64, limi
 }
 
 // Makes a room hosted here that seats profiles of this computer, each one Allowed profiles lets sit when it names any, and profiles of
-// other icebaths, each seated at its peer first; the room that is there already and false when it is the same one. A member of another
+// other icebaths, each seated at its peer first. The room that is there already and false when it is the same one. A member of another
 // icebath that can't be seated, or reached at the address its icebath gives, refuses the room, the seats given for it handed back
 func (v *Verbs) Create(ctx context.Context, from From, spec room.Spec) (room.Room, bool, error) {
 	names, err := v.profiles()
@@ -198,8 +198,8 @@ func (v *Verbs) Create(ctx context.Context, from From, spec room.Spec) (room.Roo
 		case !slices.Contains(names, name):
 			return refuse(room.ErrInvalid, "There is no profile named %s. Your profiles are in /profiles.", name)
 		case len(allowed) > 0 && !slices.Contains(allowed, name):
-			return refuse(room.ErrInvalid, "The profile %s may not sit in a room. Allowed profiles in /settings rooms names the ones that "+
-				"may: %s.", name, strs.And(allowed))
+			return refuse(room.ErrInvalid, "The profile %s can't be seated in a room. Allowed profiles in /settings rooms lists the profiles that "+
+				"can: %s.", name, strs.And(allowed))
 		}
 		return nil
 	})
@@ -218,7 +218,7 @@ func (v *Verbs) Create(ctx context.Context, from From, spec room.Spec) (room.Roo
 	return made, fresh, nil
 }
 
-// Gives the room that lives another name under the id of the renaming, one made for it when empty; the room and the event as they are
+// Gives the room that lives another name under the id of the renaming, one made for it when empty. The room and the event as they are
 // when that id renamed it so before, and true. Of a copy, queued for its home, which names the room so once it takes it
 func (v *Verbs) Rename(ctx context.Context, from From, id, name, event string) (room.Room, room.Event, bool, error) {
 	if event = strings.TrimSpace(event); event == "" {
@@ -243,7 +243,7 @@ func (v *Verbs) Rename(ctx context.Context, from From, id, name, event string) (
 }
 
 // Disbands the room for good: its work stopped, the grants of its members of other icebaths handed back, the room disbanded, and every
-// session its members answered in ended in the store of the sessions of its profile; what is left of it and how many replies the stop
+// session its members answered in ended in the store of the sessions of its profile. What is left of it and how many replies the stop
 // reached. A room disbanded before gives what is left of it, its sessions ended again where ending them failed the first time. Of a copy,
 // queued for its home
 func (v *Verbs) Disband(ctx context.Context, from From, id string) (room.Tombstone, int, error) {
@@ -295,13 +295,13 @@ func (v *Verbs) Disband(ctx context.Context, from From, id string) (room.Tombsto
 	return left, stopped, nil
 }
 
-// Ends the session a member of the disbanded room answered in, in the store of the sessions of its profile; a session that is gone
+// Ends the session a member of the disbanded room answered in, in the store of the sessions of its profile. A session that is gone
 // already is left as it is, and one that could not be ended is told in the log
 func (v *Verbs) end(ctx context.Context, found room.Room, seat room.Seat) {
 	member, ok := found.Member(seat.Member)
 	if !ok || member.Remote() {
 		log.Warn().Str("room", found.ID).Str("member", seat.Member).Str("session", seat.Session).
-			Msg("A session of a disbanded room answers for a member the room does not seat here, so it was not ended")
+			Msg("A disbanded room's session answers for a member that is not seated here, so it was not ended")
 		return
 	}
 	kept, err := v.host.Store(v.config.In(member.Profile))

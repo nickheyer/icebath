@@ -87,7 +87,7 @@ func StripBearer(token string) string {
 	return stripped
 }
 
-// Settings of a server as the profile keeps them, as written, every ${NAME} kept as it is; nil when it has none of that name
+// Settings of a server as the profile keeps them, as written, every ${NAME} kept as it is. nil when it has none of that name
 func (m *Manager) Stored(cfg *config.Config, name string) map[string]any {
 	return table(table(m.config.In(cfg.Profile()).Written(mcpconfig.Servers))[name])
 }
@@ -100,7 +100,7 @@ func (m *Manager) StoredNames(cfg *config.Config) []string {
 // Why a server's settings would be refused: a name the settings can't hold, a backdoor shape, or costs that don't parse
 func (m *Manager) Check(name string, settings map[string]any) []string {
 	if !config.Named(name) {
-		return []string{fmt.Sprintf("“%s” cannot name an MCP server. Use lower case letters, digits, dashes and underscores.", name)}
+		return []string{fmt.Sprintf("“%s” is not a valid MCP server name. Use lower case letters, digits, dashes and underscores.", name)}
 	}
 	issues := validate(name, settings)
 	if _, err := parseCosts(name, settings); err != nil {
@@ -113,11 +113,11 @@ func (m *Manager) Check(name string, settings map[string]any) []string {
 // one way a server is saved whole: from its page, icebath mcp, the catalog, a server an extension ships once you change it, and the
 // settings service. The settings may be as the servers are listed, every secret the mask: each part sent as listed stays exactly as the
 // settings file holds it, a secret sent as the mask among them, and only the parts that changed are written, each by its own key, so the
-// comments, the order and the references of the rest stay; a server the file holds nothing of is written whole. A backdoor shape is refused
-// with the issues that refused it; its variables are kept as a table of names and values
+// comments, the order and the references of the rest stay. A server the file holds nothing of is written whole. A backdoor shape is refused
+// with the issues that refused it. Its variables are kept as a table of names and values
 func (m *Manager) Save(cfg *config.Config, name string, settings map[string]any) ([]string, error) {
 	if !config.Named(name) {
-		return nil, fmt.Errorf("“%s” cannot name an MCP server. Use lower case letters, digits, dashes and underscores.", name)
+		return nil, fmt.Errorf("“%s” is not a valid MCP server name. Use lower case letters, digits, dashes and underscores.", name)
 	}
 	own := cfg.In(cfg.Profile())
 	_, servers, _ := own.Setting(mcpconfig.Servers)
@@ -171,8 +171,8 @@ func normal(settings, listed map[string]any) map[string]any {
 	return out
 }
 
-// Settings a server starts from when it is changed, as written: those the profile keeps, else those of the extension that ships it; nil
-// for neither
+// Settings a server starts from when it is changed, as written: those the profile keeps, otherwise those of the extension that ships it;
+// nil for neither
 func (m *Manager) base(cfg *config.Config, name string) map[string]any {
 	if stored := m.Stored(cfg, name); stored != nil {
 		return cloneDeep(stored)
@@ -197,7 +197,7 @@ func cloneDeep(table map[string]any) map[string]any {
 	return out
 }
 
-// Removes a server's settings and its sign in, stopping it; false when the profile has none of that name. A sign in made for a server that
+// Removes a server's settings and its sign in, stopping it. false when the profile has none of that name. A sign in made for a server that
 // was then never kept, as when adding one stops after its sign in, is forgotten all the same
 func (m *Manager) Remove(cfg *config.Config, name string) (bool, error) {
 	if !config.Named(name) {
@@ -225,12 +225,12 @@ func (m *Manager) Remove(cfg *config.Config, name string) (bool, error) {
 	return true, p.store(name).Remove(false)
 }
 
-// Turns a server on or off for new sessions, writing that field alone; a server an extension ships is kept by the profile from then on
+// Turns a server on or off for new sessions, writing that field alone. A server an extension ships is kept by the profile from then on
 func (m *Manager) Enable(cfg *config.Config, name string, enabled bool) error {
 	return m.keepFields(cfg, name, map[string]any{mcpconfig.Enabled: enabled})
 }
 
-// Keeps the tool filter of a server: only the tools of values for include, all but them for exclude; no values drops the filter. The two
+// Keeps the tool filter of a server: only the tools of values for include, all but them for exclude. No values drops the filter. The two
 // fields of the filter are written alone, the rest of the server as the settings file holds it
 func (m *Manager) SetFilter(cfg *config.Config, name, mode string, values []string) error {
 	include, exclude := mcpconfig.Filter+"."+mcpconfig.Include, mcpconfig.Filter+"."+mcpconfig.Exclude
@@ -246,7 +246,7 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // Keeps a value the servers' settings name as ${NAME}, the one way such a value is set or, empty, removed
 func (m *Manager) SetValue(cfg *config.Config, name, value string) error {
 	if !envName.MatchString(name) {
-		return fmt.Errorf("“%s” cannot name a value. Use letters, digits and underscores, and do not start with a digit.", name)
+		return fmt.Errorf("“%s” is not a valid value name. Use letters, digits and underscores, and do not start with a digit.", name)
 	}
 	var kept any = value
 	if value == "" {
@@ -267,7 +267,7 @@ func keptNames(values map[string]any) []string {
 	return names
 }
 
-// Value a server's settings name as ${NAME}: the environment's, else the profile's, empty when neither has one
+// Value a server's settings name as ${NAME}: the environment's, otherwise the profile's, empty when neither has one
 func (m *Manager) Value(cfg *config.Config, name string) string {
 	if v := cfg.Getenv(name); v != "" {
 		return v
@@ -290,7 +290,7 @@ type Holding struct {
 	values  map[string]any
 }
 
-// Servers and values the profile of the settings keeps as they are now; a value an entry asks for is looked for in the variables of the
+// Servers and values the profile of the settings keeps as they are now. A value an entry asks for is looked for in the variables of the
 // settings given before them
 func (m *Manager) Holding(cfg *config.Config) *Holding {
 	own := m.config.In(cfg.Profile())
@@ -325,7 +325,7 @@ func (m *Manager) SaveBearer(cfg *config.Config, name, token string) (map[string
 	return BearerHeaders(name), nil
 }
 
-// Entries of the catalog for the profile; those that can't be installed come with their problem
+// Entries of the catalog for the profile. Those that can't be installed come with their problem
 func (m *Manager) Catalog(cfg *config.Config) []mcp.Entry {
 	entries := m.catalog.Catalog(m.config.In(cfg.Profile()))
 	slices.SortFunc(entries, func(a, b mcp.Entry) int { return strings.Compare(a.Name, b.Name) })
@@ -349,7 +349,7 @@ func (m *Manager) Missing(cfg *config.Config, entry mcp.Entry) []mcp.EnvSpec {
 }
 
 // Settings an entry installs as: its server with the values given that are no secret written in, and the tool filter the profile had for
-// it before, else the manifest's
+// it before, otherwise the manifest's
 func (m *Manager) InstallConfig(cfg *config.Config, entry mcp.Entry, installDir string, values map[string]string) map[string]any {
 	out := entryConfig(entry, installDir)
 	for _, spec := range entry.Auth.Env {
@@ -404,7 +404,7 @@ func replaceRef(v any, name, value string) any {
 var shaRef = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
 // Clones an entry's repository at its pinned ref into the profile's install folder and runs its bootstrap there, its output written as it
-// goes; the folder it was cloned to
+// goes. The folder it was cloned to
 func (m *Manager) GitInstall(ctx context.Context, cfg *config.Config, entry mcp.Entry, out *bytes.Buffer) (string, error) {
 	install := entry.Install
 	if install == nil {
@@ -490,11 +490,11 @@ type InstallError struct {
 
 func (e *InstallError) Error() string { return e.Msg }
 
-// Removes a server installed from the catalog and its cloned files; whether anything was removed. Only a name a server can have names a
+// Removes a server installed from the catalog and its cloned files. Whether anything was removed. Only a name a server can have names a
 // folder of cloned files: any other, such as one with a path in it, removes nothing
 func (m *Manager) Uninstall(cfg *config.Config, name string) (bool, error) {
 	if !config.Named(name) {
-		return false, fmt.Errorf("“%s” cannot name an MCP server. Use lower case letters, digits, dashes and underscores.", name)
+		return false, fmt.Errorf("“%s” is not a valid MCP server name. Use lower case letters, digits, dashes and underscores.", name)
 	}
 	removed, err := m.Remove(cfg, name)
 	if err != nil {

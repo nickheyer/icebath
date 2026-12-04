@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// Wait a Retry-After value asks for: seconds, or an HTTP or mail date to wait until, never less than nothing; false when it asks none
+// Wait a Retry-After value asks for: seconds, or an HTTP or mail date to wait until, never less than nothing. false when it asks none
 func RetryAfter(value string) (time.Duration, bool) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -32,8 +32,8 @@ func RetryAfter(value string) (time.Duration, bool) {
 	return 0, false
 }
 
-// Whether a failed status of an OpenAI style API is worth another try: as its x-should-retry header says, else a timeout, conflict, rate
-// limit or failure of the service
+// Whether a failed status of an OpenAI style API is worth another try: as its x-should-retry header says, otherwise a timeout, conflict,
+// rate limit or failure of the service
 func Retried(status int, h http.Header) bool {
 	switch h.Get("x-should-retry") {
 	case "true":
@@ -44,8 +44,8 @@ func Retried(status int, h http.Header) bool {
 	return status == 408 || status == 409 || status == 429 || status >= 500
 }
 
-// Wait before the next try of an OpenAI style API: what Retry-After asks within a minute, else half a second doubling with each try up to 8
-// seconds, a quarter of it random
+// Wait before the next try of an OpenAI style API: what Retry-After asks within a minute, otherwise half a second doubling with each try up
+// to 8 seconds, a quarter of it random
 func Backoff(attempt int, h http.Header) time.Duration {
 	if h != nil {
 		if ms, err := strconv.ParseFloat(h.Get("retry-after-ms"), 64); err == nil && ms > 0 && ms <= 60000 {
@@ -60,7 +60,7 @@ func Backoff(attempt int, h http.Header) time.Duration {
 }
 
 // Message a JSON error body of an API carries for a person, in the shapes services give it: error.message, error as text, message, detail
-// or error_description; empty when the body holds none
+// or error_description. Empty when the body holds none
 func Message(body any) string {
 	object, ok := body.(map[string]any)
 	if !ok {
@@ -83,7 +83,7 @@ func Message(body any) string {
 }
 
 // What went wrong reaching or listening at an address, without the address or the URL the error repeats: what is said beside the address
-// as a person wrote it, which may name a variable as ${NAME} whose value no message shows
+// as a user wrote it, which may name a variable as ${NAME} whose value no message shows
 func Unaddressed(err error) error {
 	if failed, ok := errors.AsType[*url.Error](err); ok && failed.Err != nil {
 		err = failed.Err
@@ -100,10 +100,10 @@ func Unaddressed(err error) error {
 	return err
 }
 
-// Error with an address said as a person is told it: where a setting writes the start of an address with a reference, as shown, every place
+// Error with an address said as a user is told it: where a setting writes the start of an address with a reference, as shown, every place
 // the text of the error holds the start it comes to, used, holds it as written instead, and a request that failed says what went wrong
-// without the address the network repeats, so no error shows the value of a variable a setting names; any host of the address left in the
-// text is said as the address written. The error itself when the two are the same or either is empty; what it wraps is kept
+// without the address the network repeats, so no error shows the value of a variable a setting names. Any host of the address left in the
+// text is said as the address written. The error itself when the two are the same or either is empty. What it wraps is kept
 func Said(err error, used, shown string) error {
 	if err == nil || used == "" || shown == "" || used == shown {
 		return err

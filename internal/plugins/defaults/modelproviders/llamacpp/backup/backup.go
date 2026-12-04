@@ -17,7 +17,7 @@ func Register(registry *backup.Registry, e *engine.Engine) {
 	registry.Register(kept{engine: e})
 }
 
-// The record of the models downloaded, which builds of which models from where, kept by every backup; the models themselves never, as
+// The record of the models downloaded, which builds of which models from where, kept by every backup. The models themselves never, as
 // they are downloaded again and run to many gigabytes, nor what the server of this computer keeps of itself: its record, key, presets,
 // failures and the catalog read from icebath.app
 func (k kept) Keeps(cfg *config.Config) []backup.Kept {

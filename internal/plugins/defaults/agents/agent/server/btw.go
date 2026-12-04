@@ -20,7 +20,7 @@ import (
 
 // Helper model task a side question is answered on when the session's own request can't carry it, its own provider, model or endpoint
 // unset leaving it on the session's model. The answer never touches the session: it is not streamed into the reply, not stored in the
-// session and never fails the session over; its tokens are counted to the session under this name
+// session and never fails the session over. Its tokens are counted to the session under this name
 const sideTask = "btw"
 
 type sides struct{}
@@ -46,7 +46,7 @@ const forkRules = "The user asked a quick SIDE question with /btw while the main
 const sideRefused = "Tools are disabled for this side question. Answer directly from the conversation, in text."
 
 // Bounds of a side question: characters of one message and of the whole transcript sent over a transcript, the rounds over the session's
-// own request, the tokens of an answer over a transcript, and how long a person's waits
+// own request, the tokens of an answer over a transcript, and how long a user's waits
 const (
 	sidePerMessage = 2000
 	sideTranscript = 24000
@@ -81,7 +81,7 @@ type Side struct {
 // while the agent's own reply goes on
 func (a *Agent) SideQuestion(ctx context.Context, id, question string) (string, error) {
 	if question = strings.TrimSpace(question); question == "" {
-		return "", errors.New("Type the question after /btw, such as /btw what file was that in?")
+		return "", errors.New("Type the question after /btw, such as /btw which file was that?")
 	}
 	r, err := a.run(id)
 	if err != nil {
@@ -106,7 +106,7 @@ func (a *Agent) SideQuestion(ctx context.Context, id, question string) (string, 
 }
 
 // Answers a side question about the session as it stands, without touching it or what waits to be sent to it, its tokens
-// counted to the session as a side question, of the asker when another than the person asks (btw:<asker>): first over the session's own
+// counted to the session as a side question, of the asker when another than the user asks (btw:<asker>): first over the session's own
 // last request with the question after it, which keeps the provider's prompt cache, tool calls refused and at most three rounds; else, or
 // when that gives nothing, by the helper model of side questions over a transcript of it, its answer most tokens long (2048 for none). A
 // session with no messages yet says so as the answer
@@ -131,7 +131,7 @@ func (a *Agent) Aside(ctx context.Context, id, question, asker string, most int)
 		return Side{}, err
 	}
 	if len(history) == 0 {
-		return Side{Text: "This session holds nothing yet to ask about. Send it as a message instead."}, nil
+		return Side{Text: "This session has no history to ask about yet. Send it as a message instead."}, nil
 	}
 	side, err := a.sideFork(ctx, r, question, tag)
 	switch {
@@ -207,7 +207,7 @@ func (a *Agent) sideFork(ctx context.Context, r *run, question, tag string) (Sid
 }
 
 // The messages of a request cut back to the last reply of the model that ended, with no tool call after it, so a question can follow
-// them; those before it kept as they went, which is the prefix the provider's prompt cache holds
+// them. Those before it kept as they went, which is the prefix the provider's prompt cache holds
 func settledPrefix(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	out := slices.Clone(messages)
 	for len(out) > 0 {
@@ -242,7 +242,7 @@ func (a *Agent) sideAnswer(ctx context.Context, r *run, question string, history
 		return "", err
 	}
 	if text = strings.TrimSpace(thinkBlocks.ReplaceAllString(text, "")); text == "" {
-		return "The model gave no answer.", nil
+		return "The model did not answer.", nil
 	}
 	return text, nil
 }

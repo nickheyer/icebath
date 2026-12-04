@@ -7,7 +7,7 @@ import "google/protobuf/timestamp.proto";
 
 service MonitoringService {
   // How the export and the scrape stand: what is sent where, how each signal went last, the events waiting and dropped, what keeps the
-  // export from being whole, what every request says of the process, and the ids what a person named leaves this computer as
+  // export from being whole, what every request says of the process, and the ids what a user named leaves this computer as
   rpc Overview(OverviewRequest) returns (OverviewResponse);
   // The measures of this icebath as they stand now
   rpc Measures(MeasuresRequest) returns (MeasuresResponse);
@@ -23,7 +23,7 @@ service MonitoringService {
 message Signal {
   // metrics, logs or traces
   string name = 1;
-  // Where it goes, as a person reads it, by what protocol and how compressed
+  // Where it goes, as a user reads it, by what protocol and how compressed
   string where = 2;
   string protocol = 3;
   string compression = 4;
@@ -31,7 +31,7 @@ message Signal {
   bool standard = 5;
   // The settings send it
   bool sent = 6;
-  // When the collector last took a send of it, and when one was last tried; unset for none
+  // When the collector last took a send of it, and when one was last tried. Unset for none
   google.protobuf.Timestamp last = 7;
   google.protobuf.Timestamp tried = 8;
   // Why the last try failed, empty once one went
@@ -51,9 +51,9 @@ message Attribute {
   string value = 2;
 }
 
-// The id a thing a person named leaves this computer as
+// The id a thing a user named leaves this computer as
 message Id {
-  // What it is, as a person reads it: "This install", "This process", "Profile work"
+  // What it is, as a user reads it: "This install", "This process", "Profile work"
   string what = 1;
   string id = 2;
 }
@@ -61,7 +61,7 @@ message Id {
 message OverviewRequest {}
 
 message OverviewResponse {
-  // The export is on, else why not
+  // The export is on, otherwise why not
   bool on = 1;
   string off = 2;
   repeated Signal signals = 3;
@@ -77,12 +77,12 @@ message OverviewResponse {
   int64 dropped = 10;
   // What keeps the export from being whole, each a sentence
   repeated string problems = 11;
-  // What every request says of the process, and the labels a person gave that are not sent, each with why
+  // What every request says of the process, and the labels a user gave that are not sent, each with why
   repeated Attribute resource = 12;
   repeated string unsent = 13;
   // The ids of this install, this process and every profile
   repeated Id ids = 14;
-  // /metrics is served, who may read it, and the address it is read at; the token is set
+  // /metrics is served, who may read it, and the address it is read at. The token is set
   bool scrape = 15;
   string access = 16;
   string scrape_at = 17;

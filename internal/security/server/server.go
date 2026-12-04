@@ -27,7 +27,7 @@ func (s *service) Mount(services *connect.Server) {
 	securityv1connect.RegisterSecurityServiceHandler(services, s)
 }
 
-// Severity of a standing finding that makes a report fail, as a request names it, critical when it names none; a request that names
+// Severity of a standing finding that makes a report fail, as a request names it, critical when it names none. A request that names
 // another word is refused, saying the ones it may name
 func Threshold(word string) (security.Severity, error) {
 	if word == "" {

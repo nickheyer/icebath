@@ -24,19 +24,19 @@ func Register(host *security.Security, lg *logs.Logs) {
 
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "logs.readable", Title: "Who can read the logs of the profile", Run: c.profile},
-		{Name: "logs.shared", Title: "Who can read the logs of no profile", Global: true, Run: c.shared},
+		{Name: "logs.readable", Title: "Who can read the profile's logs", Run: c.profile},
+		{Name: "logs.shared", Title: "Who can read the shared logs", Global: true, Run: c.shared},
 	}
 }
 
 // Whether others can read the logs of the profile
 func (c checks) profile(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
-	return readable(cfg, c.logs.FolderOf(cfg.Profile()), "the logs of the profile "+cfg.Profile())
+	return readable(cfg, c.logs.FolderOf(cfg.Profile()), "the logs for the profile "+cfg.Profile())
 }
 
 // Whether others can read the logs of no profile, those of the server and of the process itself
 func (c checks) shared(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
-	return readable(cfg, c.logs.Folder(), "the logs of no profile")
+	return readable(cfg, c.logs.Folder(), "the shared logs")
 }
 
 // Whether others can read the logs in the folder or the folder itself: of Low severity where the icebath folder above already shuts others
@@ -72,9 +72,9 @@ func readable(cfg *config.Config, dir, what string) ([]security.Finding, error) 
 		severity = security.Low
 	}
 	return []security.Finding{{Key: dir, Severity: severity, Title: reach.Subject() + " can read " + what,
-		About: strs.Count(len(open), "file or folder") + " of " + fsx.Tilde(dir) + " let " + strs.Lower(reach.Subject()) + " read them. The " +
-			"logs hold what the agent did, the messages it answered and the ends of keys.",
-		Fix: "Let only you read " + dir + " and what is in it.", Repairs: "Makes " + dir + " and every log in it yours alone.",
+		About: strs.Count(len(open), "file or folder") + " in " + fsx.Tilde(dir) + " can be read by " + strs.Lower(reach.Subject()) + ". The " +
+			"logs contain the agent's actions, the messages it answered and key suffixes.",
+		Fix: "Restrict " + dir + " and its contents to your user.", Repairs: "Makes " + dir + " and every log in it readable only by you.",
 		Repair: func(context.Context) (string, error) {
 			for _, at := range open {
 				if err := security.Private(at); err != nil {

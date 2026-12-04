@@ -15,7 +15,7 @@ import (
 // Sample rate every wake engine hears, 16 kHz mono 16 bit
 const WakeRate = 16000
 
-// An engine that hears a wake word, what a speech plugin registers; it runs where the microphone is
+// An engine that hears a wake word, what a speech plugin registers. It runs where the microphone is
 type Engine struct {
 	// As wake_word.provider names it, and the other names that pick it
 	Name    string
@@ -104,8 +104,8 @@ type Matcher interface {
 	LastMatch() (phrase, profile string, ok bool)
 }
 
-// The wake phrase in effect for the profile, the one every page, message and listener says: its own, else hey and the profile's name while
-// each profile has its own phrase, the profile icebath starts with keeping hey icebath, else hey icebath
+// The wake phrase in effect for the profile, the one every page, message and listener says: its own, otherwise hey and the profile's name
+// while each profile has its own phrase, the profile icebath starts with keeping hey icebath, otherwise hey icebath
 func WakePhrase(cfg *config.Config) string {
 	if own := strings.TrimSpace(cfg.GetString(speechconfig.WakePhrase)); own != "" {
 		return own
@@ -116,9 +116,9 @@ func WakePhrase(cfg *config.Config) string {
 	return speechconfig.DefaultPhrase
 }
 
-// Engine of the profile a wake_word.provider setting resolves to, auto taking the open vocabulary engine this machine has a build of unless a
-// model file is set, else the first by rank this machine has a build of, else the first by rank; false for a name no engine has. The engines
-// are in the fixed order their plugins register them, so the choice is the same on every run
+// Engine of the profile a wake_word.provider setting resolves to, auto taking the open vocabulary engine this machine has a build of unless
+// a model file is set, otherwise the first by rank this machine has a build of, otherwise the first by rank. false for a name no engine
+// has. The engines are in the fixed order their plugins register them, so the choice is the same on every run
 func (r *Registry) WakeEngine(cfg *config.Config, provider string, model bool) (Engine, bool) {
 	if provider != "" && provider != "auto" {
 		return r.Engine(cfg, provider)

@@ -47,7 +47,7 @@ type Codex struct {
 	closed bool
 	// Releases of the programs looked at, by path, with when each was looked at
 	versions map[string]checked
-	// Told of what happens to the app servers, for the measures of the install; nil until they are wired
+	// Told of what happens to the app servers, for the measures of the install. nil until they are wired
 	tell func(event Event)
 	// Sign-ins of Codex's own running, one for each profile
 	signing signings
@@ -69,7 +69,7 @@ type Event struct {
 	Profile string
 	// How a turn ended: completed, interrupted, failed, tools (it waits on tools of icebath's)
 	Outcome string
-	// Seconds a turn that ended took from its start, the waits on icebath's tools within it; zero for one handed to them
+	// Seconds a turn that ended took from its start, the waits on icebath's tools within it. Zero for one handed to them
 	Seconds float64
 	// What went wrong, in words, for a failure
 	Failure string
@@ -272,7 +272,7 @@ func (c *Codex) poke() {
 	}
 }
 
-// Settings a request is read with: its own, else those of the profile in use
+// Settings a request is read with: its own, otherwise those of the profile in use
 func (c *Codex) settings(request *provider.Request) *config.Config {
 	return cmp.Or(request.Config, c.config)
 }

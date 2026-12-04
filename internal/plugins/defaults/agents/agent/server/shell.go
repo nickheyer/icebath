@@ -11,7 +11,7 @@ import (
 )
 
 // The folder of the session is gone from this computer, so a command meant to run in it can't
-var errFolderGone = errors.New("The folder of this session is gone.")
+var errFolderGone = errors.New("This session's folder is gone.")
 
 // Folder of the session's work
 func (a *Agent) sessionDir(ctx context.Context, r *run) (string, error) {

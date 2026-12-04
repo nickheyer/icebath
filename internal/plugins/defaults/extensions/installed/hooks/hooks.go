@@ -27,7 +27,7 @@ func Register(registry *hooks.Registry, kinds *extensions.Registry) {
 	registry.Register(callbacks{host: kinds.Host()})
 }
 
-// Callbacks of the extensions of the profile, each started first, and those of the extensions of projects that run; a callback acts only in
+// Callbacks of the extensions of the profile, each started first, and those of the extensions of projects that run. A callback acts only in
 // a turn of a session it serves, so one of a project only where a session works in that project
 func (c callbacks) Hooks(cfg *config.Config) []hooks.Hook {
 	var out []hooks.Hook

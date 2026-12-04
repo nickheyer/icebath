@@ -42,7 +42,7 @@ type jobSpec struct {
 }
 
 // A job that is not there
-var errNoJob = errors.New("There is no job of that id. The id of each job is in the list of the jobs.")
+var errNoJob = errors.New("There is no job with that id. The job list has each job's id.")
 
 // Longest a job's name and its prompt may be
 const (
@@ -94,11 +94,11 @@ func plain(err error) error {
 }
 
 // Runs a handler of the jobs routes on the id its path names, and answers what it was refused for in plain words, as programs that
-// manage jobs read them; anything else it failed for is answered as every route of the API answers it
+// manage jobs read them. Anything else it failed for is answered as every route of the API answers it
 func (j jobs) answer(handle func(w http.ResponseWriter, r *http.Request, cfg *config.Config, id string) error) api.Handler {
 	return func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 		id := r.PathValue("job_id")
-		var err error = refused(http.StatusBadRequest, "%s is no id of a job. The id of each job is in the list of the jobs.", id)
+		var err error = refused(http.StatusBadRequest, "%s is not a job id. The job list has each job's id.", id)
 		if id == "" || jobID.MatchString(id) {
 			err = handle(w, r, cfg, id)
 		}
@@ -119,7 +119,7 @@ func answered(w http.ResponseWriter, job *server.Job, err error) error {
 	return nil
 }
 
-// What a request sets of a job, each field checked; fields a program may not change of a job are refused when strict
+// What a request sets of a job, each field checked. Fields a program may not change of a job are refused when strict
 func specOf(w http.ResponseWriter, r *http.Request, strict bool) (jobSpec, error) {
 	var body map[string]json.RawMessage
 	if err := api.Decode(w, r, &body); err != nil {
@@ -134,7 +134,7 @@ func specOf(w http.ResponseWriter, r *http.Request, strict bool) (jobSpec, error
 			}
 		}
 		if slices.Sort(unknown); len(unknown) > 0 {
-			return jobSpec{}, refused(http.StatusBadRequest, "A program can't change %s of a job. It changes %s.", strs.And(unknown),
+			return jobSpec{}, refused(http.StatusBadRequest, "A program can't change a job's %s. It can change %s.", strs.And(unknown),
 				strs.And(fields))
 		}
 	}
@@ -145,7 +145,7 @@ func specOf(w http.ResponseWriter, r *http.Request, strict bool) (jobSpec, error
 		}
 		var value string
 		if json.Unmarshal(raw, &value) != nil {
-			return nil, refused(http.StatusBadRequest, "The %s of the request is no text. Send it as text.", name)
+			return nil, refused(http.StatusBadRequest, "The request's %s is not a string. Send it as a string.", name)
 		}
 		return &value, nil
 	}
@@ -158,11 +158,11 @@ func specOf(w http.ResponseWriter, r *http.Request, strict bool) (jobSpec, error
 	}
 	if spec.Name != nil {
 		if *spec.Name = strings.TrimSpace(*spec.Name); utf8.RuneCountInString(*spec.Name) > nameLimit {
-			return jobSpec{}, refused(http.StatusBadRequest, "The name is longer than the %d characters the name of a job may be.", nameLimit)
+			return jobSpec{}, refused(http.StatusBadRequest, "The name is over the %d character limit for job names.", nameLimit)
 		}
 	}
 	if spec.Prompt != nil && utf8.RuneCountInString(*spec.Prompt) > promptLimit {
-		return jobSpec{}, refused(http.StatusBadRequest, "The prompt is longer than the %d characters the prompt of a job may be.", promptLimit)
+		return jobSpec{}, refused(http.StatusBadRequest, "The prompt is over the %d character limit for job prompts.", promptLimit)
 	}
 	// Skills come as a list, or one alone under either name
 	for _, name := range []string{"skills", "skill"} {
@@ -177,7 +177,7 @@ func specOf(w http.ResponseWriter, r *http.Request, strict bool) (jobSpec, error
 		case json.Unmarshal(raw, &one) == nil:
 			many = []string{one}
 		default:
-			return jobSpec{}, refused(http.StatusBadRequest, "The %s of the request is no list of skill names. Send the names as a list.", name)
+			return jobSpec{}, refused(http.StatusBadRequest, "The request's %s is not a list of skill names. Send the names as a list.", name)
 		}
 		spec.Skills = &many
 	}
@@ -185,7 +185,7 @@ func specOf(w http.ResponseWriter, r *http.Request, strict bool) (jobSpec, error
 		var times int
 		if err := json.Unmarshal(raw, &times); err != nil || times < 1 {
 			return jobSpec{}, refused(http.StatusBadRequest,
-				"The repeat of the request is no whole number above zero. Send how many times the job runs.")
+				"The request's repeat is not a whole number above zero. Send the job's run count.")
 		}
 		spec.Repeat = &times
 	}
@@ -196,7 +196,7 @@ func specOf(w http.ResponseWriter, r *http.Request, strict bool) (jobSpec, error
 		}
 		var on bool
 		if json.Unmarshal(raw, &on) != nil {
-			return jobSpec{}, refused(http.StatusBadRequest, "The %s of the request is neither true nor false. Send one of them.", name)
+			return jobSpec{}, refused(http.StatusBadRequest, "The request's %s is not true or false. Send true or false.", name)
 		}
 		if name == "paused" {
 			on = !on
@@ -209,7 +209,7 @@ func specOf(w http.ResponseWriter, r *http.Request, strict bool) (jobSpec, error
 	if raw, ok := body["pinned"]; ok && string(raw) != "null" {
 		var pinned bool
 		if json.Unmarshal(raw, &pinned) != nil {
-			return jobSpec{}, refused(http.StatusBadRequest, "The pinned of the request is neither true nor false. Send one of them.")
+			return jobSpec{}, refused(http.StatusBadRequest, "The request's pinned value is not true or false. Send true or false.")
 		}
 		spec.Pinned = &pinned
 	}
@@ -301,7 +301,7 @@ func (j jobs) running(w http.ResponseWriter, r *http.Request, cfg *config.Config
 		}
 	}
 	if utf8.RuneCountInString(body.Prompt) > promptLimit {
-		return refused(http.StatusBadRequest, "The prompt is longer than the %d characters the prompt of a job may be.", promptLimit)
+		return refused(http.StatusBadRequest, "The prompt is over the %d character limit for job prompts.", promptLimit)
 	}
 	job, err := j.Run(r.Context(), cfg, id, body.Prompt)
 	return answered(w, job, err)

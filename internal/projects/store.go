@@ -42,7 +42,7 @@ func (p *Projects) path() string {
 	return filepath.Join(p.config.Dir(), "projects.json")
 }
 
-// Takes the lock of the projects, waiting for another icebath that holds it: an error the person reads when it held it too long or the lock
+// Takes the lock of the projects, waiting for another icebath that holds it: an error the user reads when it held it too long or the lock
 // can't be taken
 func (p *Projects) lock(ctx context.Context) (func(), error) {
 	path := filepath.Join(p.config.Dir(), ".projects.lock")
@@ -55,7 +55,7 @@ func (p *Projects) lock(ctx context.Context) (func(), error) {
 	case ctx.Err() != nil:
 		return nil, err
 	}
-	return nil, fmt.Errorf("The lock of the projects %s can't be taken: %s. Check that you may write in %s, then try again.", path,
+	return nil, fmt.Errorf("The projects lock %s can't be acquired: %s. Check that you can write in %s, then try again.", path,
 		reason(err), filepath.Dir(path))
 }
 
@@ -103,7 +103,7 @@ func fold(text string) string {
 	return b.String()
 }
 
-// Project of the id, archived ones too, found by its id alone in any case as Get finds it, a copy of its own; false for none
+// Project of the id, archived ones too, found by its id alone in any case as Get finds it, a copy of its own. false for none
 func (s Snapshot) ByID(id string) (Project, bool) {
 	if id = strings.TrimSpace(id); id == "" {
 		return Project{}, false
@@ -153,7 +153,7 @@ func (p *Projects) Snapshot() (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, unreadable(path, reason(err))
 	}
-	// Taken before the file was read, so a change while it was read moves it; kept only while the file is settled
+	// Taken before the file was read, so a change while it was read moves it. Kept only while the file is settled
 	p.kept, p.stamp = snapshot(projects), stamp{}
 	if settled {
 		p.stamp = stamp{version: version}
@@ -217,9 +217,9 @@ func check(projects []Project) error {
 			folder := &project.Folders[j]
 			switch {
 			case !filepath.IsAbs(folder.Path):
-				return fmt.Errorf("the folder %s of the project %s is not a whole path", strconv.Quote(folder.Path), project.Slug)
+				return fmt.Errorf("the folder %s in the project %s is not an absolute path", strconv.Quote(folder.Path), project.Slug)
 			case controls(folder.Label, false):
-				return fmt.Errorf("the folder %s of the project %s has a control character in its label", strconv.Quote(folder.Path),
+				return fmt.Errorf("the folder %s in the project %s has a control character in its label", strconv.Quote(folder.Path),
 					project.Slug)
 			}
 			folder.Path = filepath.Clean(folder.Path)
@@ -227,7 +227,7 @@ func check(projects []Project) error {
 			case held && owner == project.Slug:
 				return fmt.Errorf("the project %s has the folder %s twice", project.Slug, folder.Path)
 			case held:
-				return fmt.Errorf("the folder %s is a folder of both %s and %s", folder.Path, owner, project.Slug)
+				return fmt.Errorf("the folder %s belongs to both %s and %s", folder.Path, owner, project.Slug)
 			}
 			owners[key(folder.Path)] = project.Slug
 		}

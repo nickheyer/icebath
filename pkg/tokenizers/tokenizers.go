@@ -36,7 +36,7 @@ type Stretcher interface {
 
 // How a text is encoded
 type Options struct {
-	// Special tokens written in the text are read as themselves, as a chat template's rendering is; otherwise they are read as text
+	// Special tokens written in the text are read as themselves, as a chat template's rendering is. Otherwise they are read as text
 	Specials bool
 	// What the tokenizer puts around a sequence is added, such as a start token
 	Frame bool
@@ -45,13 +45,13 @@ type Options struct {
 // The ids of a text and what is known of each
 type Encoding struct {
 	IDs []int
-	// Byte range of the text each id stands for; empty at where a token the tokenizer added stands
+	// Byte range of the text each id stands for. Empty at where a token the tokenizer added stands
 	Offsets [][2]int
 	// Whether each id is a special token: one the tokenizer added around the text, or a special token read in it
 	Special []bool
 	// Sequence each id belongs to under a pair template, 0 for the first
 	TypeIDs []int
-	// Whether each id is one the model attends to, 0 for padding; nil when nothing was padded
+	// Whether each id is one the model attends to, 0 for padding. nil when nothing was padded
 	Attention []int
 	// What truncation cut off, each part its own encoding
 	Overflowing []*Encoding

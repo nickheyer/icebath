@@ -56,7 +56,7 @@ type Listed struct {
 	Busy bool
 	// Newest message of its Bot Session on one line, given by a page alone
 	Preview string
-	// The newest session of its profile a person picks from, nil for none and for a bot of a peer
+	// The newest session of its profile a user picks from, nil for none and for a bot of a peer
 	Newest   *sessionsv1.Session
 	Standing mail.Standing
 	// Title of what its profile runs now that nobody types into, empty for nothing
@@ -78,7 +78,7 @@ func refuse(code, format string, args ...any) error {
 	return &Refusal{Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
-// Word of the kind of refusal the error is, as the routes and the service answer it; empty for a failure that is no refusal
+// Word of the kind of refusal the error is, as the routes and the service answer it. Empty for a failure that is no refusal
 func Code(err error) string {
 	switch {
 	case err == nil:
@@ -131,8 +131,8 @@ func (v *Verbs) named(ctx context.Context, from From, words string) (roster.Bot,
 	return found, nil
 }
 
-// The bots of this icebath, then those of the peers of the profile that asks, each with its Bot Session and how its messages stand; the peers
-// whose bots could not be read; and the profiles of this icebath that are no bot
+// The bots of this icebath, then those of the peers of the profile that asks, each with its Bot Session and how its messages stand. The
+// peers whose bots could not be read. And the profiles of this icebath that are no bot
 func (v *Verbs) Roster(ctx context.Context, from From) ([]Listed, []roster.Unreached, []string, error) {
 	local, err := v.bots.Local()
 	if err != nil {
@@ -160,7 +160,7 @@ func (v *Verbs) Roster(ctx context.Context, from From) ([]Listed, []roster.Unrea
 	return out, unreached, others, nil
 }
 
-// The bot with its Bot Session, how its messages stand and what its profile runs now; the newest message of its Bot Session too when asked
+// The bot with its Bot Session, how its messages stand and what its profile runs now. The newest message of its Bot Session too when asked
 func (v *Verbs) listed(ctx context.Context, from From, bot roster.Bot, preview bool) (Listed, error) {
 	out := Listed{Bot: bot, Self: bot.Profile != "" && bot.Profile == v.settings(from).Profile()}
 	if bot.Peer != "" {
@@ -189,7 +189,7 @@ func (v *Verbs) listed(ctx context.Context, from From, bot roster.Bot, preview b
 	return out, nil
 }
 
-// The newest session of the profile a person picks from, nil for none, or when the sessions can't be read
+// The newest session of the profile a user picks from, nil for none, or when the sessions can't be read
 func (v *Verbs) newest(ctx context.Context, name string) *sessionsv1.Session {
 	store, err := v.host.Store(v.config.In(name))
 	if err != nil {
@@ -202,7 +202,7 @@ func (v *Verbs) newest(ctx context.Context, name string) *sessionsv1.Session {
 	return listed[0]
 }
 
-// Newest message of the session a person or the bot wrote, on one line and cut to a preview; empty for none, or one that can't be read
+// Newest message of the session a person or the bot wrote, on one line and cut to a preview. Empty for none, or one that can't be read
 func (v *Verbs) preview(ctx context.Context, name, session string) string {
 	store, err := v.host.Store(v.config.In(name))
 	if err != nil {
@@ -264,7 +264,7 @@ func (v *Verbs) Add(ctx context.Context, from From, name string, title *string) 
 	}
 	bot, ok := v.bots.Here(canon)
 	if !ok {
-		return Listed{}, false, fmt.Errorf("The profile %s was written as a bot, and does not read as one. Check its profile.yaml.", canon)
+		return Listed{}, false, fmt.Errorf("The profile %s was saved as a bot, but its bot settings are invalid. Check its profile.yaml.", canon)
 	}
 	v.relay.Changed()
 	listed, err := v.listed(ctx, from, bot, false)
@@ -295,7 +295,7 @@ func (v *Verbs) Chat(ctx context.Context, from From, words string) (roster.Bot, 
 	return bot, chat, err
 }
 
-// Puts the Bot Session of the bot of this icebath aside, so its next message starts a new one; whether it had one
+// Puts the Bot Session of the bot of this icebath aside, so its next message starts a new one. Whether it had one
 func (v *Verbs) Fresh(ctx context.Context, from From, words string) (roster.Bot, bool, error) {
 	bot, err := v.local(words)
 	if err != nil {
@@ -305,7 +305,7 @@ func (v *Verbs) Fresh(ctx context.Context, from From, words string) (roster.Bot,
 	return bot, had, err
 }
 
-// Sends what the person wrote to the bot, as a message the bot answers in its Bot Session as though it was typed there; under the id given,
+// Sends what the user wrote to the bot, as a message the bot answers in its Bot Session as though it was typed there. Under the id given,
 // whose message is given again when it was sent before. Waits for its answer as long as asked, ten minutes at most
 func (v *Verbs) Send(ctx context.Context, from From, words, text, id string, wait time.Duration) (mail.Delivery, bool, error) {
 	text = strings.TrimSpace(text)
@@ -313,7 +313,7 @@ func (v *Verbs) Send(ctx context.Context, from From, words, text, id string, wai
 		return mail.Delivery{}, false, refuse(relay.CodeInvalid, "Write the message to send after the bot.")
 	}
 	if id != "" && !mail.Shaped(id) {
-		return mail.Delivery{}, false, refuse(relay.CodeInvalid, "The id of a message is 32 to 64 lower case hex digits.")
+		return mail.Delivery{}, false, refuse(relay.CodeInvalid, "A message id is 32 to 64 lower case hex digits.")
 	}
 	bot, err := v.named(ctx, from, words)
 	if err != nil {
@@ -332,7 +332,7 @@ func (v *Verbs) Send(ctx context.Context, from From, words, text, id string, wai
 	return sent, replayed, err
 }
 
-// Messages to and from the bot the words name, or to and from every bot of this icebath for none, newest first; a program of the HTTP API
+// Messages to and from the bot the words name, or to and from every bot of this icebath for none, newest first. A program of the HTTP API
 // lists those of its own profile alone
 func (v *Verbs) Messages(ctx context.Context, from From, words string, statuses []string, limit int, before time.Time) ([]mail.Delivery,
 	error) {
@@ -364,7 +364,7 @@ func (v *Verbs) Message(ctx context.Context, from From, id string, wait time.Dur
 func (v *Verbs) owned(ctx context.Context, from From, id string) (mail.Delivery, error) {
 	id = strings.TrimSpace(id)
 	if !mail.Shaped(id) {
-		return mail.Delivery{}, refuse(relay.CodeInvalid, "The id of a message is 32 to 64 lower case hex digits.")
+		return mail.Delivery{}, refuse(relay.CodeInvalid, "A message id is 32 to 64 lower case hex digits.")
 	}
 	found, err := v.store.Delivery(ctx, id)
 	if err != nil {
@@ -377,7 +377,7 @@ func (v *Verbs) owned(ctx context.Context, from From, id string) (mail.Delivery,
 	return found, nil
 }
 
-// Stops the message of the id, as a person asked
+// Stops the message of the id, as a user asked
 func (v *Verbs) Stop(ctx context.Context, from From, id, why string) (mail.Delivery, error) {
 	found, err := v.owned(ctx, from, id)
 	if err != nil {
@@ -402,7 +402,7 @@ func (v *Verbs) Resend(ctx context.Context, from From, id string) (mail.Delivery
 	return sent, err
 }
 
-// Lets the messages of bots into the Bot Session of the bot of this icebath again before the pause of its loop guard is over; whether one
+// Lets the messages of bots into the Bot Session of the bot of this icebath again before the pause of its loop guard is over. Whether one
 // held
 func (v *Verbs) Unpause(ctx context.Context, from From, words string) (roster.Bot, bool, error) {
 	bot, err := v.local(words)
@@ -436,11 +436,11 @@ func (v *Verbs) Roll(ctx context.Context, from From) (roster.Roll, error) {
 // from named as the profile the key is of names that peer
 func (v *Verbs) letter(ctx context.Context, from From, handle string, letter mail.Letter) (mail.Mail, error) {
 	if !mail.Shaped(letter.ID) {
-		return mail.Mail{}, refuse(relay.CodeInvalid, "The id of a message is 32 to 64 lower case hex digits.")
+		return mail.Mail{}, refuse(relay.CodeInvalid, "A message id is 32 to 64 lower case hex digits.")
 	}
 	sender := strings.ToLower(strings.TrimSpace(letter.From.Handle))
 	if !roster.Handled(sender) {
-		return mail.Mail{}, refuse(relay.CodeInvalid, "A message of a bot names the handle of the bot that sent it.")
+		return mail.Mail{}, refuse(relay.CodeInvalid, "A bot message needs its sender's handle.")
 	}
 	bot, ok := v.bots.Here(mail.ProfileOf(strings.ToLower(strings.TrimSpace(handle))))
 	if !ok {

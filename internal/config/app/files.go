@@ -131,16 +131,16 @@ func (s *settings) fileActions(files *configv1.FilesResponse, keysHere bool) []a
 	own, shared := files.GetOwn(), files.GetShared()
 	managed := files.GetManagedSystem() != ""
 	if !managed && own != "" {
-		out = append(out, action{title: "Settings", about: "Edit this profile's config.yaml; checked when you close the editor", verb: "edit",
+		out = append(out, action{title: "Settings", about: "Edit this profile's config.yaml. It is validated when you close the editor", verb: "edit",
 			run: func() tea.Cmd { return s.editSettings(files, own, files.GetOwnExists()) }})
-		// Offered before the file is there too: the first key a person keeps by hand makes it
+		// Offered before the file is there too: the first key a user keeps by hand makes it
 		if keysHere {
 			out = append(out, action{title: "Keys", about: ".env, where your API keys are kept", verb: "edit",
 				run: func() tea.Cmd { return s.editKeys(files.GetEnv()) }})
 		}
 	}
 	if !managed && shared != "" {
-		out = append(out, action{title: "Shared settings", about: "Edit shared config.yaml; checked when you close the editor",
+		out = append(out, action{title: "Shared settings", about: "Edit the shared config.yaml. It is validated when you close the editor",
 			verb: "edit", run: func() tea.Cmd { return s.editSettings(files, shared, files.GetSharedExists()) }})
 	}
 	// Offered whatever files are there: it says which keys are missing too, and takes away the keys of no setting Remote Config holds
@@ -164,7 +164,7 @@ func (s *settings) local(files *configv1.FilesResponse, path string) bool {
 }
 
 func (s *settings) copy(path, what string) tea.Cmd {
-	return tea.Batch(clip.Copy(path), s.hub.Done("Copied the path of the "+what+"."))
+	return tea.Batch(clip.Copy(path), s.hub.Done("Copied the "+what+" path."))
 }
 
 // Runs the editor on the file with the terminal handed over to it, then runs then once it is back. The hub says the editor is being
@@ -180,7 +180,7 @@ func (s *settings) edit(path string, then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Why the file was not opened in an editor, where it is when none was found so the person can open it themselves
+// Why the file was not opened in an editor, where it is when none was found so the user can open it themselves
 func unedited(path string, err error) string {
 	if errors.Is(err, tui.ErrNoEditor) {
 		return "No editor was found. Set EDITOR, or open the file yourself: " + path
@@ -189,7 +189,7 @@ func unedited(path string, err error) string {
 }
 
 // Opens a config.yaml of the profile, its own or the one every profile shares, in the editor, made first from the example of its scope when
-// it is not there, then checks it: in place on this machine, else a copy saved back through the server
+// it is not there, then checks it: in place on this machine, otherwise a copy saved back through the server
 func (s *settings) editSettings(files *configv1.FilesResponse, path string, exists bool) tea.Cmd {
 	open := func(made bool) tea.Cmd {
 		note := func() tea.Cmd { return nil }

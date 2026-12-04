@@ -184,7 +184,7 @@ func (p *points) named(cfg *config.Config, c hooks.Call, cwd string) []string {
 	return out
 }
 
-// Whose a call is: its task, else its session
+// Whose a call is: its task, otherwise its session
 func owner(c hooks.Call) string {
 	return cmp.Or(c.Task, c.Session, "default")
 }
@@ -215,7 +215,7 @@ func (p *points) before(ctx context.Context, cfg *config.Config, c hooks.Call) {
 	p.calls[call{owner: owner(c), id: c.ID}] = snap
 }
 
-// Tracks what the call made, the paths it named that were not there before it and are now, each of a kind the cleanup tracks; notes again
+// Tracks what the call made, the paths it named that were not there before it and are now, each of a kind the cleanup tracks. Notes again
 // those already tracked that it wrote, so their change counts as the agent's
 func (p *points) after(ctx context.Context, cfg *config.Config, c hooks.Call) {
 	key := call{owner: owner(c), id: c.ID}

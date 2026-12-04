@@ -33,14 +33,14 @@ func (s *settings) entryAdvanced(table, name string) ([]string, func() tea.Cmd, 
 // Opens the advanced fields of one entry over the hub
 func (s *settings) entryBehind(table, name string) tea.Cmd {
 	said := s.thingName(table, name)
-	about := "Settings of " + said + " that few people change"
+	about := "Advanced " + said + " settings"
 	return s.hub.Push(s.list("Advanced", "setting:"+table+":"+name+":advanced", about, func(bool) []row {
 		_, rare := s.fields(table, name)
 		return rare
 	}))
 }
 
-// Name of one entry of a table as a person reads it
+// Name of one entry of a table as a user reads it
 func (s *settings) thingName(table, name string) string {
 	setting := s.find(table)
 	return s.entryName(setting, setting.GetEntry(), name, true)
@@ -64,7 +64,7 @@ func groupTitle(group string) string {
 func (s *settings) groupPage(table, name string, path []string) *cards.List {
 	said := s.thingName(table, name) + " " + s.kit.Env.Theme.Glyphs.Forward + " " + groupTitle(path[len(path)-1])
 	key := "setting:" + table + ":" + name + ":" + strings.Join(path, ".")
-	return s.list(groupTitle(path[len(path)-1]), key, "Settings of "+said, func(bool) []row {
+	return s.list(groupTitle(path[len(path)-1]), key, said+" settings", func(bool) []row {
 		own, rare := s.fields(table, name, path...)
 		return append(own, rare...)
 	})
@@ -134,9 +134,9 @@ func (s *settings) thing(setting *configv1.Setting, name string, moved func(to s
 			case r.setting != nil:
 				return s.detail(row{setting: r.setting}, list.Cut(i, 2))
 			case r.advanced:
-				return []string{"Settings of " + said() + " that few people change"}
+				return []string{"Advanced " + said() + " settings"}
 			case r.group != "":
-				return []string{"Settings of " + said() + " kept together as " + groupTitle(r.group) + "."}
+				return []string{said() + " settings grouped as " + groupTitle(r.group) + "."}
 			case r.rename:
 				return []string{"Give " + said() + " another name."}
 			}
@@ -202,11 +202,11 @@ func (s *settings) renameThing(setting *configv1.Setting, name string, page *car
 }
 
 // Gives an entry of a table, or a value of a group of values under the path inside an entry of a table whose entries are free, another
-// name: one picked from the things a table named after things holds, from the names a table that knows its names may have, else typed, in
-// a table whose names ignore case another spelling of the same name too. The whole table, or the group, is written at once with the entry
-// under its new name in place of the old: the service finds the entry renamed in such a write and gives it its new name in place, so it
-// keeps its place, its comments and all it holds as the settings file holds it, its secrets and the variables it names among them. Closing
-// runs with the write when given, and moved is told the new name once it is kept
+// name: one picked from the things a table named after things holds, from the names a table that knows its names may have, otherwise typed,
+// in a table whose names ignore case another spelling of the same name too. The whole table, or the group, is written at once with the
+// entry under its new name in place of the old: the service finds the entry renamed in such a write and gives it its new name in place, so
+// it keeps its place, its comments and all it holds as the settings file holds it, its secrets and the variables it names among them.
+// Closing runs with the write when given, and moved is told the new name once it is kept
 func (s *settings) renameEntry(setting *configv1.Setting, schema *configv1.Entry, path, name string, held func() map[string]any,
 	closing func() tea.Cmd, moved func(to string)) tea.Cmd {
 	key := setting.GetKey()
@@ -269,7 +269,7 @@ func (s *settings) renameEntry(setting *configv1.Setting, schema *configv1.Entry
 	field := nameField(schema, what, func(typed string) string { return taken(strings.TrimSpace(typed)) })
 	field.Help = "The new name of " + said + "."
 	if schema.GetIgnoreCase() {
-		field.Help += " Names are case-insensitive; you can still change the capitalization."
+		field.Help += " Names are case-insensitive, but you can change the capitalization."
 	}
 	field.Value, field.Select = name, true
 	return s.kit.Ask(s.hub, title, field, "Rename", func(typed string) tea.Cmd { return move(strings.TrimSpace(typed)) })
@@ -277,7 +277,7 @@ func (s *settings) renameEntry(setting *configv1.Setting, schema *configv1.Entry
 
 // Adds a thing to a table as a job: its name, picked from the things the table is named after, from the names it knows, or typed; then
 // only what the thing can't do without: the typed fields in one form, each choice from its list, each field with a picker from that picker.
-// The thing is kept once the last step is answered, and shown is told its name; a name the table holds already opens that thing's page, and
+// The thing is kept once the last step is answered, and shown is told its name. A name the table holds already opens that thing's page, and
 // so does a thing needing a field no step can ask, with that field to set
 func (s *settings) addThing(setting *configv1.Setting, title string, held func() map[string]any, shown func(name string), open func(name string) tea.Cmd) tea.Cmd {
 	schema := setting.GetEntry()
@@ -441,7 +441,7 @@ func optionTitle(setting *configv1.Setting, option *configv1.Option) string {
 	return title(setting, option.GetValue())
 }
 
-// What a thing holds, in a few words for its row: the fields it sets, each by its title and its value in words; empty before its fields
+// What a thing holds, in a few words for its row: the fields it sets, each by its title and its value in words. Empty before its fields
 // were read
 func (s *settings) thingSummary(table, name string) string {
 	every := s.allFields(table, name)
@@ -470,7 +470,7 @@ func (s *settings) cleared(setting *configv1.Setting) string {
 		return "null"
 	}
 	// The key of the field is the table's key, the name of the entry and the field's key with the groups on the way to it, each spelled as
-	// the settings keep it; the name of an entry whose fields are listed holds no dot
+	// the settings keep it. The name of an entry whose fields are listed holds no dot
 	rest, below := strings.CutPrefix(setting.GetKey(), table.GetKey()+".")
 	name, field, ok := strings.Cut(rest, ".")
 	if !below || !ok {

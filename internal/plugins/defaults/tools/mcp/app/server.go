@@ -205,7 +205,7 @@ func (s *servers) lines(name string) []entry {
 	}
 	out = append(out, entry{advanced: true})
 	if server.GetExtension() == "" {
-		out = append(out, entry{act: &step{"Remove", "Remove the server, its sign-in and downloaded files.", "remove",
+		out = append(out, entry{act: &step{"Remove", "Remove the server with its sign-in and downloaded files.", "remove",
 			func(l *cards.List) tea.Cmd { return s.remove(l, server) }}})
 	}
 	return out
@@ -398,7 +398,7 @@ func addressField() cards.Field {
 }
 
 // Saves a server's settings as the page holds them, as listed with what changed, through the one function that checks its name and its
-// shape, which writes only the parts that changed, a secret left as the mask kept as it is; the flow it came from ends once they are kept
+// shape, which writes only the parts that changed, a secret left as the mask kept as it is. The flow it came from ends once they are kept
 func (s *servers) keep(name string, settings map[string]any, told string, f *tui.Flow) tea.Cmd {
 	data, err := json.Marshal(settings)
 	if err != nil {
@@ -427,7 +427,7 @@ func (s *servers) advanced(server *mcpv1.Server) tea.Cmd {
 		_, advanced := s.options.Section(sectionOf(name))
 		return advanced
 	}
-	return s.optionList("Advanced", Screen+":"+name+":advanced", "Settings of "+name+" that few people change.", rare, parts, sectionOf(name))
+	return s.optionList("Advanced", Screen+":"+name+":advanced", "Advanced "+name+" settings.", rare, parts, sectionOf(name))
 }
 
 // List of option rows over the hub, each drawn, explained and changed as Settings does, then a row for each group of fields that opens a

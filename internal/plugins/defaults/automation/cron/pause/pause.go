@@ -30,5 +30,5 @@ func (h held) Holds(cfg *config.Config) []pause.Hold {
 		}
 	}
 	return []pause.Hold{{Title: "Scheduled jobs", Waiting: waiting,
-		Resume: "Jobs due meanwhile run late or are skipped once the stop is lifted, as each job's catch-up and grace say."}}
+		Resume: "Jobs due in the meantime run late or are skipped when the stop is lifted, following each job's catch-up and grace settings."}}
 }

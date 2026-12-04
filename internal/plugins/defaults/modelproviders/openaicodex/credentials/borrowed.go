@@ -37,8 +37,8 @@ type borrowed struct {
 	mu sync.Mutex
 }
 
-// Path of the file Codex CLI keeps its sign-in in: auth.json in the folder CODEX_HOME of the environment names, else in .codex in the home
-// folder
+// Path of the file Codex CLI keeps its sign-in in: auth.json in the folder CODEX_HOME of the environment names, otherwise in .codex in the
+// home folder
 func AuthPath(getenv func(string) string) string {
 	home := cmp.Or(strings.TrimSpace(getenv("CODEX_HOME")), filepath.Join("~", ".codex"))
 	return filepath.Join(fsx.ExpandFrom(home, getenv), "auth.json")

@@ -21,8 +21,8 @@ func Register(cfg *config.Config) {
 				Help: "Failed checks retry within an hour.", Default: 24 * time.Hour, Min: config.Bound(time.Hour),
 				Advanced: true},
 			{Key: Restart, Title: "Restart servers", About: "Restart managed servers after updating.",
-				Help: "systemd, launchd and the service manager of Windows start them again on the new version. A server started by hand is " +
-					"told to start again.", Default: true},
+				Help: "systemd, launchd and the Windows service manager restart them on the new version. A manually started server is " +
+					"signalled to restart.", Default: true},
 			{Key: Programs, Title: "Refresh programs", About: "Update installed programs to the versions required by the new release.",
 				Help:    "Done the first time the new version starts.",
 				Default: false, Advanced: true},
@@ -37,8 +37,8 @@ func Register(cfg *config.Config) {
 			{Key: OtherBranch, Title: "Another branch", About: "How source updates handle a different checked-out branch.",
 				Default: Switch, Options: config.Options(
 					config.Option{Value: Switch, Title: "Switch", About: "Switch to the channel's branch and preserve your branch"},
-					config.Option{Value: InPlace, Title: "Update in place", About: "Merge the channel's commits into your branch"},
-					config.Option{Value: Leave, Title: "Leave it", About: "Skip the update and explain why"},
+					config.Option{Value: InPlace, Title: "Merge", About: "Merge the channel's commits into your branch"},
+					config.Option{Value: Leave, Title: "Skip", About: "Skip the update and explain why"},
 				), Advanced: true},
 			{Key: Repository, Title: "Repository", About: "The GitHub repository the releases of icebath come from.",
 				Help:    "Empty uses the installer's record, or icebath's address.",
@@ -46,7 +46,7 @@ func Register(cfg *config.Config) {
 			{Key: Archive, Title: "Channel archive", About: "Where the channels other than stable and main are published.",
 				Help: "Each channel is a JSON file in this folder, named for the channel.", Default: DefaultArchive,
 				Starts: []string{"https://", "http://"}, Advanced: true},
-			{Key: Installs, Title: "Installs", About: "The channel each install of icebath on this computer follows.", Default: map[string]any{},
+			{Key: Installs, Title: "Installs", About: "The update channel for each icebath install on this computer.", Default: map[string]any{},
 				Internal: true, Entry: &config.Entry{Noun: "install", Fields: []config.Setting{
 					{Key: InstallPath, Title: "Folder", About: "Installation folder.", Default: ""},
 					{Key: InstallChannel, Title: "Channel", About: "The channel the install follows.", Default: ""},

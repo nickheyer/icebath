@@ -111,7 +111,7 @@ message ItemRequest {
   string handle = 2;
 }
 
-// One field of an item as its page shows it: its value when it is no secret, else only whether one is kept
+// One field of an item as its page shows it: its value when it is no secret, otherwise only whether one is kept
 message Value {
   Field field = 1;
   string value = 2;
@@ -127,7 +127,7 @@ message ItemResponse {
 message ChangeRequest {
   string profile = 1;
   string handle = 2;
-  // label for its name, origin for its site, else a field of its kind
+  // label for its name, origin for its site, otherwise a field of its kind
   string field = 3;
   // Empty takes an optional field away
   string value = 4;

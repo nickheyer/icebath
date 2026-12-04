@@ -40,7 +40,7 @@ func ShownWritten(cfg *config.Config, name, leaf string) any {
 	return cfg.Written(own.Key)
 }
 
-// The leaf as Shown has it, of a setting that is on or off; unset where the app has no such setting
+// The leaf as Shown has it, of a setting that is on or off. Unset where the app has no such setting
 func ShownOn(cfg *config.Config, name, leaf string, unset bool) bool {
 	value := Shown(cfg, name, leaf)
 	if value == nil {
@@ -49,12 +49,12 @@ func ShownOn(cfg *config.Config, name, leaf string, unset bool) bool {
 	return cast.ToBool(value)
 }
 
-// The leaf as Shown has it, of a setting of words; empty where the app has no such setting
+// The leaf as Shown has it, of a setting of words. Empty where the app has no such setting
 func ShownText(cfg *config.Config, name, leaf string) string {
 	return cast.ToString(Shown(cfg, name, leaf))
 }
 
-// The leaf as Shown has it, of a setting of a list; none where the app has no such setting
+// The leaf as Shown has it, of a setting of a list. None where the app has no such setting
 func ShownList(cfg *config.Config, name, leaf string) []string {
 	return cast.ToStringSlice(Shown(cfg, name, leaf))
 }

@@ -9,11 +9,11 @@ import (
 
 // The moments of the chat apps the hook points hear of, which the hooks screen and Doctor say of each point
 var Fires = []hooks.Site{
-	{Point: hooks.PreGatewayDispatch, By: "the chat apps", When: "as a message of a chat app arrives, before who wrote it is let in"},
-	{Point: hooks.PostGatewayAdmission, By: "the chat apps", When: "as a message let in, that is no command, is about to start a reply"},
+	{Point: hooks.PreGatewayDispatch, By: "the chat apps", When: "when a chat app message arrives, before the access check"},
+	{Point: hooks.PostGatewayAdmission, By: "the chat apps", When: "when an admitted non-command message is about to start a reply"},
 	{Point: hooks.GatewayPlatformEvent, By: "the chat apps",
-		When: "as an app tells of a reaction, a message changed or taken back, or its connection coming up or falling"},
-	{Point: hooks.GatewayStartup, By: "the chat apps", When: "as the service of the chat apps starts, for each profile it runs"},
+		When: "when an app reports a reaction, an edited or deleted message, or a connection change"},
+	{Point: hooks.GatewayStartup, By: "the chat apps", When: "when the chat app service starts, once per profile"},
 }
 
 // The chat of a message and who wrote it there, as the hooks of the chat apps read them
@@ -22,8 +22,8 @@ func source(link *Link, chat Chat, from Person) hooks.ChatSource {
 		UserName: from.Name, Thread: chat.Thread, Topic: chat.Topic, Scope: chat.Scope, Profile: link.Profile(), Bot: from.Bot}
 }
 
-// What a message carries, as the hooks of the chat apps name it: a command, else the kind of its first file where it has no words, else
-// text
+// What a message carries, as the hooks of the chat apps name it: a command, otherwise the kind of its first file where it has no words,
+// otherwise text
 func carried(message Message) string {
 	if word, _ := command(message.Text); word != "" {
 		return "command"
@@ -58,7 +58,7 @@ func (g *Gateway) dispatched(ctx context.Context, link *Link, message Message) (
 		if message.Spoken {
 			discard(message.Files)
 		}
-		link.Log().Info().Str("chat", message.Chat.ID).Str("reason", said.Reason).Msg("A hook dropped a message of the chat")
+		link.Log().Info().Str("chat", message.Chat.ID).Str("reason", said.Reason).Msg("A hook dropped a chat message")
 		return message, false
 	case said.Rewritten:
 		message.Text = said.Text

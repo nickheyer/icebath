@@ -52,7 +52,7 @@ func (r *registrant) answer(ctx context.Context, call *tools.Call, backend web.B
 	return results, nil
 }
 
-// Search of the backend, once more on the free ring when it fails and rescue applies; rescued says the ring answered
+// Search of the backend, once more on the free ring when it fails and rescue applies. Rescued says the ring answered
 func (r *registrant) call(ctx context.Context, cfg *config.Config, backend web.Backend, query string, limit int) (*web.Results, bool, error) {
 	results, err := r.searchOnce(ctx, cfg, backend, query, limit)
 	if err == nil && results == nil {
@@ -71,7 +71,7 @@ func (r *registrant) call(ctx context.Context, cfg *config.Config, backend web.B
 	return rescued, err == nil, err
 }
 
-// One search of the backend: on its free plan through the ring when its calls go there, else through its own API
+// One search of the backend: on its free plan through the ring when its calls go there, otherwise through its own API
 func (r *registrant) searchOnce(ctx context.Context, cfg *config.Config, backend web.Backend, query string, limit int) (*web.Results, error) {
 	if ctx.Err() != nil {
 		return web.Failed("Interrupted"), nil

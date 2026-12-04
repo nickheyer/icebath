@@ -220,7 +220,7 @@ func (t *thread) renew(ctx context.Context, route provider.Route) (any, error) {
 }
 
 // Leave to run a command: icebath's own rules for commands decide first, as before the agent's own commands, and one they let through
-// that runs beyond Codex's sandbox is asked of the person as the session's approvals ask
+// that runs beyond Codex's sandbox is asked of the user as the session's approvals ask
 func (t *thread) command(ctx context.Context, host *provider.Session, params json.RawMessage) (any, error) {
 	var ask appserver.CommandAsk
 	if err := json.Unmarshal(params, &ask); err != nil {
@@ -262,7 +262,7 @@ func commanded(ctx context.Context, host *provider.Session, ask appserver.Comman
 	return decided(err)
 }
 
-// Answer of leave asked of the person: go ahead unless they or a rule refused
+// Answer of leave asked of the user: go ahead unless they or a rule refused
 func decided(err error) appserver.Decision {
 	if err != nil {
 		return appserver.Decision{Decision: appserver.Decline}
@@ -270,7 +270,7 @@ func decided(err error) appserver.Decision {
 	return appserver.Decision{Decision: appserver.Accept}
 }
 
-// Leave to change files, shown to the person as the changes the files would take
+// Leave to change files, shown to the user as the changes the files would take
 func (t *thread) fileChange(ctx context.Context, host *provider.Session, params json.RawMessage) (any, error) {
 	var ask appserver.FileChangeAsk
 	if err := json.Unmarshal(params, &ask); err != nil {
@@ -294,7 +294,7 @@ func (t *thread) fileChange(ctx context.Context, host *provider.Session, params 
 	return decided(err), nil
 }
 
-// A change of a file as the person is shown it: what the file holds now and what it would hold
+// A change of a file as the user is shown it: what the file holds now and what it would hold
 func edited(change appserver.Change) provider.Edit {
 	edit := provider.Edit{Path: change.Path}
 	text := change.Diff
@@ -371,10 +371,10 @@ func (t *thread) permissions(ctx context.Context, host *provider.Session, params
 	return appserver.PermissionsAnswer{Permissions: ask.Permissions, Scope: "turn"}, nil
 }
 
-// Choice that lets the person type an answer of their own to a question that offers one
+// Choice that lets the user type an answer of their own to a question that offers one
 const otherChoice = "Something else"
 
-// Questions the thread asks the person, asked as the clarify tool asks them; an answer of their own typed in a question of its own
+// Questions the thread asks the user, asked as the clarify tool asks them. An answer of their own typed in a question of its own
 func (t *thread) userInput(ctx context.Context, host *provider.Session, params json.RawMessage) (any, error) {
 	var ask appserver.UserInputAsk
 	if err := json.Unmarshal(params, &ask); err != nil {
@@ -419,7 +419,7 @@ func (t *thread) userInput(ctx context.Context, host *provider.Session, params j
 	return out, nil
 }
 
-// What a server of the thread's MCP servers asks the person: a form asked as questions, an address to open asked as a choice, and a check
+// What a server of the thread's MCP servers asks the user: a form asked as questions, an address to open asked as a choice, and a check
 // of who they are, which icebath can't make, declined
 func (t *thread) elicitation(ctx context.Context, host *provider.Session, params json.RawMessage) (any, error) {
 	var ask appserver.ElicitationAsk
@@ -535,7 +535,7 @@ func (t *thread) v1Command(ctx context.Context, host *provider.Session, params j
 		return nil, acp.InvalidParams(err.Error())
 	}
 	answer := commanded(ctx, host, appserver.CommandAsk{Command: strs.Quote(ask.Command...), Cwd: ask.Cwd, Reason: ask.Reason})
-	return t.v1Decision(answer.Decision == appserver.Accept, "The person or a rule of icebath refused it."), nil
+	return t.v1Decision(answer.Decision == appserver.Accept, "The user or a rule of icebath refused it."), nil
 }
 
 // Leave to change files, as the program's first protocol asks it
@@ -551,7 +551,7 @@ func (t *thread) v1Patch(ctx context.Context, host *provider.Session, params jso
 	}
 	err := host.Approve(ctx, provider.Action{Key: "Codex changes files", Description: cmp.Or(strings.TrimSpace(ask.Reason),
 		"Codex asks to change files beyond its sandbox"), Target: strings.Join(paths, "\n"), Edits: edits})
-	return t.v1Decision(err == nil, "The person or a rule of icebath refused it."), nil
+	return t.v1Decision(err == nil, "The user or a rule of icebath refused it."), nil
 }
 
 // A decision of the program's first protocol, which releases before rust-v0.145.0 take a refusal as a word and later ones with its reason

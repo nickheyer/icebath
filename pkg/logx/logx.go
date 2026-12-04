@@ -26,15 +26,15 @@ import (
 )
 
 // Where every record of the process's log goes: kept, and shown nowhere, until the logs host takes them and Route sends the records
-// where that host writes them, the files and, as far as the settings say the terminal shows the log, the terminal; drawn on the
+// where that host writes them, the files and, as far as the settings say the terminal shows the log, the terminal. Drawn on the
 // terminal that far once the host gave the sink back. A length of time in a record reads as time.Duration writes it
 var Out = start()
 
 // Most records kept before the logs host takes them, the oldest dropped past it
 const heldMost = 2000
 
-// Field a record carries as true when its words were said to the person on the terminal as it was written, such as a notice printed
-// there: the files keep the record and the terminal never shows it, so the person reads the words once
+// Field a record carries as true when its words were said to the user on the terminal as it was written, such as a notice printed
+// there: the files keep the record and the terminal never shows it, so the user reads the words once
 const Told = "told"
 
 // The field as a record that carries it holds it
@@ -135,7 +135,7 @@ func (s *Sink) Mask(rewrite func(text string) string) {
 }
 
 // The records written since the process started, each a line of JSON, given once to the logs host, which writes them to the files and
-// shows the terminal what it shows of them; none are kept after
+// shows the terminal what it shows of them. None are kept after
 func (s *Sink) Held() [][]byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -145,7 +145,7 @@ func (s *Sink) Held() [][]byte {
 }
 
 // Writer of the records nothing else takes: before the logs host took the sink it keeps a copy of each for that host, and shows none,
-// as nothing said yet what the terminal shows; once the host took those kept, as when it gave the sink back as it closed, it draws each
+// as nothing said yet what the terminal shows. Once the host took those kept, as when it gave the sink back as it closed, it draws each
 // on the terminal as far as the terminal shows the log
 type keeper struct {
 	sink     *Sink
@@ -184,8 +184,8 @@ func Show(level zerolog.Level) {
 	Out.global()
 }
 
-// Writer drawing each record on the terminal's error stream as a person reads it, from the level Show last said up and none before Show
-// said one, without the place in the code it was written from, and never a record whose words the person was told there already
+// Writer drawing each record on the terminal's error stream as a user reads it, from the level Show last said up and none before Show
+// said one, without the place in the code it was written from, and never a record whose words the user was told there already
 func Console() zerolog.LevelWriter {
 	return shown{console: zerolog.ConsoleWriter{Out: os.Stderr, NoColor: !term.IsTerminal(os.Stderr.Fd()), TimeFormat: time.DateTime,
 		PartsExclude: []string{zerolog.CallerFieldName}}}
@@ -246,7 +246,7 @@ func caller() string {
 }
 
 // Package path of a function as the runtime names it, such as github.com/nickheyer/icebath/v2/internal/gateway of
-// github.com/nickheyer/icebath/v2/internal/gateway.(*Link).Receive; empty for a name that holds none
+// github.com/nickheyer/icebath/v2/internal/gateway.(*Link).Receive. Empty for a name that holds none
 func packageOf(function string) string {
 	slash := strings.LastIndexByte(function, '/')
 	dot := strings.IndexByte(function[slash+1:], '.')
@@ -296,7 +296,7 @@ func (r rewriter) WriteLevel(level zerolog.Level, record []byte) (int, error) {
 }
 
 // The record with its texts rewritten as Rewritten rewrites them, a line as the one it was handed, and the fields at its top that are
-// text, rewritten too, by name; a record that is no JSON object comes back whole through rewrite, with no fields
+// text, rewritten too, by name. A record that is no JSON object comes back whole through rewrite, with no fields
 func Rewrite(record []byte, rewrite func(text string) string) ([]byte, map[string]string) {
 	read := json.NewDecoder(bytes.NewReader(record))
 	read.UseNumber()

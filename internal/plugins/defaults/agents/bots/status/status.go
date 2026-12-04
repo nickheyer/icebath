@@ -74,7 +74,7 @@ func (r report) messages(ctx context.Context) status.Row {
 	}
 	if n := counts[mail.Ambiguous]; n > 0 {
 		row.Mark = status.Warn
-		row.Notes = append(row.Notes, strs.Count(n, "message")+" ended in the last day with what came of it not known. /bots messages "+
+		row.Notes = append(row.Notes, strs.Count(n, "message")+" from the last day with an unknown outcome. /bots messages "+
 			"lists them.")
 	}
 	return row

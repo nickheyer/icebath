@@ -17,7 +17,7 @@ import (
 
 // What a request of the session carries of the tools it is offered, the one assembly of the tools host: the window of the route's model
 // sizes the share that turns tool search on, the session's counter counts the definitions, and what tool search tells of the tools it
-// finds is kept with the session's other kept texts, so its requests carry the same tools until its prompt is built anew. A run of nil
+// finds is kept with the session's other kept texts, so its requests carry the same tools until its prompt is built again. A run of nil
 // keeps nothing, as for what a new session would be sent
 func (a *Agent) assemble(ctx context.Context, r *run, env *tools.Env, settings *config.Config, route provider.Route,
 	offered []tools.Def) tools.Assembly {
@@ -83,7 +83,7 @@ func entryOf(p *pending, at int) *pending {
 	return one
 }
 
-// The only tool a tool_call runs as a call of its own, which the batch plans by as it would plan a call of that tool; false for any other
+// The only tool a tool_call runs as a call of its own, which the batch plans by as it would plan a call of that tool. false for any other
 // call, and for a tool_call that runs more than one tool or none
 func peeled(p *pending) (*pending, bool) {
 	if len(p.bridged) != 1 || p.bridged[0].Refusal != "" {
@@ -92,7 +92,7 @@ func peeled(p *pending) (*pending, bool) {
 	return entryOf(p, 0), true
 }
 
-// Deadline of a tool_call: what each tool it runs would have alone, together; none when one of them watches its own liveness
+// Deadline of a tool_call: what each tool it runs would have alone, together. None when one of them watches its own liveness
 func (x *executor) allotted(p *pending, base time.Duration) time.Duration {
 	total := time.Duration(0)
 	for _, entry := range p.bridged {
@@ -110,7 +110,7 @@ func (x *executor) allotted(p *pending, base time.Duration) time.Duration {
 
 // Runs each tool a tool_call names as a call of it would run, under its own name and arguments, through the same dispatch: the guardrails,
 // the approvals, the wrappers and hooks of the tools host, the framing of outside content. Their results are joined in order under the
-// call, a tool refused answered with why, and those not started once the reply was stopped skipped; a call of one tool keeps that tool's
+// call, a tool refused answered with why, and those not started once the reply was stopped skipped. A call of one tool keeps that tool's
 // name on its result
 func (x *executor) bridge(ctx context.Context, p *pending, env tools.Env, waits *waiting) ran {
 	names, texts := make([]string, len(p.bridged)), make([]string, len(p.bridged))

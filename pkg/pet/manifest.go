@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// Fields of pet.json this package reads and writes; a pet.json may hold others, which are kept as they are
+// Fields of pet.json this package reads and writes. A pet.json may hold others, which are kept as they are
 const (
 	fieldID          = "id"
 	fieldDisplayName = "displayName"
@@ -44,7 +44,7 @@ func ReadManifest(data []byte) (Manifest, error) {
 	}
 	fields, ok := value.(*jsonx.Object)
 	if !ok {
-		return Manifest{}, errors.New("pet.json holds no JSON object")
+		return Manifest{}, errors.New("pet.json is not a JSON object")
 	}
 	return Manifest{fields: fields}, nil
 }
@@ -72,7 +72,7 @@ func (m Manifest) With(key string, value any) Manifest {
 	return Manifest{fields: fields}
 }
 
-// Copy of the manifest naming the pet, its title, its sheet's file and who made it, whatever it said of them before; a field given empty
+// Copy of the manifest naming the pet, its title, its sheet's file and who made it, whatever it said of them before. A field given empty
 // is left as it was
 func (m Manifest) Named(name, title, sheet, maker string) Manifest {
 	for _, field := range [][2]string{{fieldID, name}, {fieldDisplayName, title}, {fieldSheet, sheet}, {fieldCreatedBy, maker}} {

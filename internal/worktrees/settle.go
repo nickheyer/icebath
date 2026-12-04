@@ -53,7 +53,7 @@ func (w *Worktrees) discard(tree Tree, say func(string)) {
 
 // Archives the tree, then removes it unless something keeps it, saying how it went
 func (w *Worktrees) archive(cfg *config.Config, tree Tree, say func(string), exclude ...int) {
-	say("Archiving " + tree.Path + "… A large worktree takes a while.")
+	say("Archiving " + tree.Path + "... A large worktree takes a while.")
 	removal, err := w.ArchiveThenRemove(cfg, tree.Repo, tree.Path, "session exit", w.Settings(cfg).ArchiveMaxFileMB, true, nil, false, exclude...)
 	if err != nil {
 		say("✗ " + tree.Path + " could not be archived, so it is kept. " + strs.Full(cmp.Or(err.Error(), "The archive was interrupted.")))
@@ -67,8 +67,8 @@ func (w *Worktrees) archive(cfg *config.Config, tree Tree, say func(string), exc
 	say("  Bring it back as " + removal.Ref[strings.LastIndex(removal.Ref, "/")+1:] + " in /worktree.")
 }
 
-// Carries out what the user chose for a tree they are done with, else removes it with its branch when it is clean and pushed and nothing
-// of it would be lost, saying why one is kept. The excluded processes don't count as working in it
+// Carries out what the user chose for a tree they are done with, otherwise removes it with its branch when it is clean and pushed and
+// nothing of it would be lost, saying why one is kept. The excluded processes don't count as working in it
 func (w *Worktrees) Settle(cfg *config.Config, tree Tree, choice string, say func(string), exclude ...int) {
 	if !fsx.Exists(tree.Path) {
 		return
@@ -105,8 +105,8 @@ func (w *Worktrees) Settle(cfg *config.Config, tree Tree, choice string, say fun
 	say("✓ Removed the worktree " + tree.Path + ".")
 }
 
-// What becomes of a launch's own tree as the launch ends, after what the user chose: settled when no session waits to work in it, no
-// other process works in it and nothing else serves it, else kept for the session that worked in it last, saying so. Whether it is gone
+// What becomes of a launch's own tree as the launch ends, after what the user chose: settled when no session waits to work in it, no other
+// process works in it and nothing else serves it, otherwise kept for the session that worked in it last, saying so. Whether it is gone
 func (w *Worktrees) Leave(cfg *config.Config, tree Tree, choice string, say func(string), exclude ...int) bool {
 	if !fsx.IsDir(tree.Path) {
 		return true

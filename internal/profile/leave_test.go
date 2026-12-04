@@ -11,7 +11,7 @@ import (
 )
 
 // A new profile leaves behind what the features name: the settings under each key from its config.yaml, in any case, and the lines of its
-// .env that set their variables, all else kept as written; the titles said are of the features it held anything of. The launch profile's
+// .env that set their variables, all else kept as written. The titles said are of the features it held anything of. The launch profile's
 // .env mirrored into a fresh one leaves those variables out too
 func TestANewProfileLeavesBehindWhatTheFeaturesName(t *testing.T) {
 	dir := t.TempDir()

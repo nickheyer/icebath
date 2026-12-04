@@ -40,8 +40,8 @@ const sttPlace = "Settings › Voice › Speech to text"
 
 // The recognizer the profile turns speech into text with, and whether it can now
 type Recognition struct {
-	// Recognizer in use: the one stt.provider names, its fallback while that one can't and the fallback can, else the first that is ready
-	// of the local engines and then the cloud services; None when none is named and none is ready
+	// Recognizer in use: the one stt.provider names, its fallback while that one can't and the fallback can, otherwise the first that is
+	// ready of the local engines and then the cloud services. None when none is named and none is ready
 	Name string
 	// stt.provider as written, empty for Automatic
 	Chosen string
@@ -117,7 +117,7 @@ func (j *Job) Recognizing(ctx context.Context) string {
 	return None
 }
 
-// Recognizer stt.provider names, empty for Automatic; this machine's engine set by the session's layer alone, over a profile on Automatic,
+// Recognizer stt.provider names, empty for Automatic. This machine's engine set by the session's layer alone, over a profile on Automatic,
 // counts as Automatic too, so a launch asking for it still finds whichever local engine is installed
 func (j *Job) chosenRecognizer() string {
 	chosen := Chosen(j.Config, speechconfig.STTProvider)
@@ -244,7 +244,7 @@ func hinted(value string) *string {
 	return &value
 }
 
-// language returns the recognizer's own language setting, else stt.language.
+// language returns the recognizer's own language setting, otherwise stt.language.
 func (j *Job) language(recognizer Recognizer) string {
 	if recognizer.Language == nil {
 		return j.Text(speechconfig.Language, "")
@@ -252,7 +252,7 @@ func (j *Job) language(recognizer Recognizer) string {
 	return strings.TrimSpace(recognizer.Language(j))
 }
 
-// prompt returns the recognizer's own hint setting, else stt.prompt.
+// prompt returns the recognizer's own hint setting, otherwise stt.prompt.
 func (j *Job) prompt(recognizer Recognizer) string {
 	if recognizer.Prompt == nil {
 		return j.Text(speechconfig.Prompt, "")
@@ -261,7 +261,7 @@ func (j *Job) prompt(recognizer Recognizer) string {
 }
 
 // Model, language and prompt of a transcription: what the pre_transcription hooks set over the call's model, the recognizer's language and
-// its hint text; then the recognizer's model setting under the model, its language under the language, and the prompt cut to what the
+// its hint text. Then the recognizer's model setting under the model, its language under the language, and the prompt cut to what the
 // whisper family reads
 func (j *Job) hints(ctx context.Context, recognizer Recognizer, path, model, source string) Hints {
 	prompt, language := j.prompt(recognizer), j.language(recognizer)
@@ -296,7 +296,7 @@ func sourceFile(path string, capped bool) (Transcript, bool) {
 	case !info.Mode().IsRegular():
 		return Failure(path + " is not a file."), false
 	case capped && info.Size() > UploadCap:
-		return Failure(fmt.Sprintf("The file is %s, and the most a file may be is %s.", strs.Size(float64(info.Size())), strs.Size(UploadCap))), false
+		return Failure(fmt.Sprintf("The file is %s, and the limit is %s.", strs.Size(float64(info.Size())), strs.Size(UploadCap))), false
 	}
 	return Transcript{}, true
 }
@@ -307,7 +307,7 @@ func audioFile(path string) (Transcript, bool) {
 		return failure, false
 	}
 	if ext := filepath.Ext(path); !slices.Contains(audioFormats, strings.ToLower(ext)) {
-		return Failure(fmt.Sprintf("Files of the type %s can't be turned into text. These types can: %s.", cmp.Or(ext, "without an extension"), strings.Join(audioFormats, ", "))), false
+		return Failure(fmt.Sprintf("%s files can't be transcribed. Supported types: %s.", cmp.Or(ext, "without an extension"), strings.Join(audioFormats, ", "))), false
 	}
 	return Transcript{}, true
 }
@@ -352,7 +352,7 @@ func (j *Job) silk(ctx context.Context, path string) (string, string, Transcript
 	decoded := filepath.Join(dir, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))+".wav")
 	err = j.SilkToWAV(ctx, path, decoded, 24000)
 	if info, serr := os.Stat(decoded); err == nil && (serr != nil || !info.Mode().IsRegular() || info.Size() == 0) {
-		err = fmt.Errorf("pilk made no WAV file that can be read")
+		err = fmt.Errorf("pilk did not produce a readable WAV file")
 	}
 	if err != nil {
 		os.RemoveAll(dir)
@@ -422,7 +422,7 @@ const (
 	trimLeastSavings = 0.10
 )
 
-// Copy of a recording with its silence trimmed for a cloud upload, empty to upload the original; its folder is the caller's to remove
+// Copy of a recording with its silence trimmed for a cloud upload, empty to upload the original. Its folder is the caller's to remove
 func (j *Job) trim(ctx context.Context, path string) string {
 	if !j.Config.GetBool(speechconfig.TrimSilence) {
 		return ""
@@ -557,7 +557,7 @@ func cuts(duration, target float64, pauses []float64) []float64 {
 	return out
 }
 
-// Brings a file under the caps by encoding it compactly, else by cutting it at its pauses, and transcribes each piece in turn
+// Brings a file under the caps by encoding it compactly, otherwise by cutting it at its pauses, and transcribes each piece in turn
 func (j *Job) oversized(ctx context.Context, path string, limit Limit, transcribe func(part string) Transcript) Transcript {
 	if j.FFmpeg(ctx) == "" {
 		return tooLarge(path, limit, "ffmpeg was not found")
@@ -650,5 +650,5 @@ func Decoded(data []byte) string {
 
 // Line kept of a log of what a prompt did, the backend ignoring prompts
 func PromptIgnored(label string) {
-	log.Debug().Msg(label + " takes no transcription prompt, so it transcribes without one.")
+	log.Debug().Msg(label + " does not support a transcription prompt, so it transcribes without one.")
 }

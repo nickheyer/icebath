@@ -21,7 +21,7 @@ const handedFolder = "icebath-pictures"
 
 // Pictures a call hands an extension: an address as it is, a picture of this computer or a data URL as a data URL up to pictureLimit, and
 // a larger one copied into the extension's own data folder and handed as that path, which the extension reads without a grant and which
-// is removed once it answered; a picture is never inlined beyond the bound
+// is removed once it answered. A picture is never inlined beyond the bound
 type handing struct {
 	job *generation.Job
 	// The extension's data folder, and the copies made in it
@@ -101,7 +101,7 @@ func ending(kind string) string {
 }
 
 // Keeps a picture an extension made in the profile's cache of pictures: an address downloaded, a data URL decoded, a file of this computer,
-// such as one of the extension's data folder, copied; an address that could not be downloaded handed on as it is
+// such as one of the extension's data folder, copied. An address that could not be downloaded handed on as it is
 func keepPicture(ctx context.Context, job *generation.Job, prefix, image string) (string, error) {
 	image = strings.TrimSpace(image)
 	lower := strings.ToLower(image)

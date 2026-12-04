@@ -74,7 +74,7 @@ func Do(client *http.Client, request *http.Request, out any) error {
 		return nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("the service answered what is no JSON: %w", err)
+		return fmt.Errorf("the service response is not JSON: %w", err)
 	}
 	return nil
 }

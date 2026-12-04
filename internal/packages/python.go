@@ -55,7 +55,7 @@ func extraKey(name string) string {
 	return strings.ToLower(separators.ReplaceAllString(name, "-"))
 }
 
-// Pinned uv and Python, installed first when realize is set; found false when they are not there and realize is not
+// Pinned uv and Python, installed first when realize is set. Found false when they are not there and realize is not
 func (h *Packages) toolchain(ctx context.Context, cfg *config.Config, realize, explicit bool, r Reporter) (string, string, bool, error) {
 	if realize {
 		for _, name := range []string{Python, UV} {
@@ -302,11 +302,11 @@ type uvResult struct {
 	log    string
 }
 
-// Labels of the uv steps a person watches
+// Labels of the uv steps a user watches
 var uvLabels = map[string]string{"sync": "Installing Python dependencies", "lock": "Working out Python dependencies", "pip install": "Installing Python packages",
 	"venv": "Making the Python environment", "cache": "Clearing damaged Python downloads"}
 
-// What the uv steps a person watches say once they succeed
+// What the uv steps a user watches say once they succeed
 var uvDone = map[string]string{"sync": "Installed Python dependencies", "lock": "Worked out Python dependencies", "pip install": "Installed Python packages",
 	"venv": "Made the Python environment", "cache": "Cleared the damaged Python downloads"}
 
@@ -318,7 +318,8 @@ func uvStep(stage string) string {
 	return "Running uv " + stage
 }
 
-// Runs one uv command isolated from the user's uv config, a status naming its step while it runs; all it said is kept in a log when it fails
+// Runs one uv command isolated from the user's uv config, a status naming its step while it runs. All it said is kept in a log when it
+// fails
 func (e *pyenv) run(ctx context.Context, args []string, dir string, timeout time.Duration) (uvResult, error) {
 	env := maps.Clone(e.env)
 	env["UV_PYTHON"], env["UV_PROJECT_ENVIRONMENT"], env["UV_CACHE_DIR"], env["UV_PYTHON_DOWNLOADS"] = e.python, e.dest, e.cache, "never"
@@ -584,7 +585,7 @@ func (e *pyenv) purge(ctx context.Context, names []string) error {
 	if err != nil {
 		if ie, ok := errors.AsType[*InstallError](err); ok {
 			return &InstallError{Package: pythonEnvironment, Cause: "The damaged Python downloads could not be deleted. " + sentenceAbout(ie.Cause, ""),
-				Remedy: "Stop the other installs of icebath, then try again.", Log: ie.Log}
+				Remedy: "Stop other icebath installs, then try again.", Log: ie.Log}
 		}
 		return err
 	}
@@ -785,7 +786,7 @@ type EnvironmentOptions struct {
 	Name string
 	// Bounded requirements to install, such as "pypdf==6.21.2"
 	Requirements []string
-	// A person asked for it, so the lazy install setting does not apply
+	// A user asked for it, so the lazy install setting does not apply
 	Explicit bool
 	// Longest the resolution and install may take, half an hour when zero
 	Timeout time.Duration

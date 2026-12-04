@@ -1,6 +1,6 @@
 // What memory does around each turn: the outside service is told the turn begins and recalls for it, keeps each finished exchange and
 // readies the recall of the next, is told of the work of a subagent, and keeps the session's messages as it closes or its context is
-// compacted; the turns count toward the reviews of the session. Each moment is the memory host's, which these hooks hand it
+// compacted. The turns count toward the reviews of the session. Each moment is the memory host's, which these hooks hand it
 package hooks
 
 import (
@@ -115,7 +115,7 @@ func (h hookset) Hooks(cfg *config.Config) []hooks.Hook {
 	}
 }
 
-// Number of the turn among the session's turns: the messages of the person in the session, the message itself last among them
+// Number of the turn among the session's turns: the messages of the user in the session, the message itself last among them
 func turnNumber(history []map[string]any) int {
 	n := 0
 	for _, message := range history {
@@ -126,7 +126,7 @@ func turnNumber(history []map[string]any) int {
 	return max(n, 1)
 }
 
-// Whether memory keeps the turns of the session: one a person types into, a branch of one or the continuation a compaction made of it
+// Whether memory keeps the turns of the session: one a user types into, a branch of one or the continuation a compaction made of it
 // included, not a subagent's nor one a run of a feature made, such as a review or a scheduled job: alpha's subagents run without the
 // memory of the session that delegated, which hears of their work once they end. A session that can't be looked up is not kept
 func (h hookset) kept(ctx context.Context, cfg *config.Config, session string) bool {

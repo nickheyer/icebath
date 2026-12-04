@@ -83,14 +83,14 @@ func refuseRecord(m *keys.Map, chord string) string {
 	return ""
 }
 
-// Voice of this app: one microphone and one speaker. Voice input records into a window; replies are read aloud by a rule of their own, which
-// needs no window to hold voice input
+// Voice of this app: one microphone and one speaker. Voice input records into a window. Replies are read aloud by a rule of their own,
+// which needs no window to hold voice input
 type voicing struct {
 	desk   *desk
 	mode   *voice.Mode
 	client speechv1connect.SpeechServiceClient
-	// Window recordings go to, the one voice input last recorded in, nil while voice input is off in this terminal; the voice input setting was
-	// on, so the next window focused takes it
+	// Window recordings go to, the one voice input last recorded in, nil while voice input is off in this terminal. The voice input setting
+	// was on, so the next window focused takes it
 	owner *chat
 	adopt bool
 	// Window the last message of this terminal was sent from while the reply to it has not started, the window a spoken message is sent from
@@ -106,7 +106,7 @@ type voicing struct {
 	// listening, transcribing or idle, and the words a live transcription heard so far
 	state   string
 	partial string
-	// The wake word listens here; the person stopped it with /wake off, which keeps it from arming on its own
+	// The wake word listens here. The user stopped it with /wake off, which keeps it from arming on its own
 	listening bool
 	quiet     bool
 	// Profile the voice is kept warm on, empty while it isn't
@@ -292,7 +292,7 @@ func (v *voicing) forget() {
 	v.words.Unlock()
 }
 
-// Runs work on the microphone and the wake word off the app's loop, after the work asked for before it; what it returns runs on the loop.
+// Runs work on the microphone and the wake word off the app's loop, after the work asked for before it. What it returns runs on the loop.
 // A device opening, closing or handing its recording over takes time, and voice input tells the loop what happens while it does, which it
 // could not hear while it waited
 func (v *voicing) device(work func() func() tea.Cmd) {
@@ -309,7 +309,7 @@ func (v *voicing) device(work func() func() tea.Cmd) {
 	})
 }
 
-// Ends a recording off the app's loop, after the work on the devices asked for before: the recording turned into text when asked, else
+// Ends a recording off the app's loop, after the work on the devices asked for before: the recording turned into text when asked, otherwise
 // dropped
 func (v *voicing) stop(transcribe bool) {
 	ctx := v.desk.kit.Env.Ctx
@@ -320,7 +320,7 @@ func (v *voicing) stop(transcribe bool) {
 }
 
 // Silences the reply read aloud, what sounds and what is still to come of it. The speakers are reached only while speech is to say or
-// sounds; else the reply is only cut, which stops nothing that plays and tells the next message nothing
+// sounds. Otherwise the reply is only cut, which stops nothing that plays and tells the next message nothing
 func (v *voicing) silence() {
 	if v.mode.Speaking() {
 		v.mode.Hush()
@@ -336,8 +336,8 @@ func (v *voicing) track() {
 	v.desk.restatus()
 }
 
-// Profile voice reads its settings from: the owner's while a recording runs or transcribes, else the focused window's, else the owner's, else
-// the one in use
+// Profile voice reads its settings from: the owner's while a recording runs or transcribes, otherwise the focused window's, otherwise the
+// owner's, otherwise the one in use
 func (v *voicing) profile() string {
 	if v.owner != nil && (v.mode.Recording() || v.mode.Transcribing()) {
 		return v.owner.on()
@@ -360,7 +360,7 @@ func (d *desk) focused() (*chat, bool) {
 	return c, ok
 }
 
-// Line in the owner's transcript, else the focused window's, else a notice while no window is open
+// Line in the owner's transcript, otherwise the focused window's, otherwise a notice while no window is open
 func (v *voicing) note(text string) tea.Cmd {
 	c := v.owner
 	if c == nil {
@@ -373,7 +373,7 @@ func (v *voicing) note(text string) tea.Cmd {
 	return nil
 }
 
-// Line in the window, else a notice while there is none
+// Line in the window, otherwise a notice while there is none
 func (v *voicing) say(c *chat, text string) tea.Cmd {
 	if c == nil {
 		return toast(v.desk.kit, text)
@@ -387,7 +387,7 @@ func (v *voicing) page(name, target string) tea.Cmd {
 	return v.desk.kit.Open(speechapp.Voice, strings.TrimSpace(profile.Join(name, target)))
 }
 
-// Opens a page of Voice for the profile an argument names, else the focused window's
+// Opens a page of Voice for the profile an argument names, otherwise the focused window's
 func (v *voicing) pageOf(argument, target string) tea.Cmd {
 	named, _ := profile.Split(argument)
 	return v.page(cmp.Or(named, v.profile()), target)
@@ -483,7 +483,7 @@ func (v *voicing) closed(c *chat) tea.Cmd {
 }
 
 // The stop key in a window: the reply of it read aloud stops, what sounds and what is still to come of it, which is all the key does while that
-// reply is no longer written; true when speech was to say or sounding
+// reply is no longer written. true when speech was to say or sounding
 func (v *voicing) hush(c *chat) bool {
 	if v.aloud != c {
 		return false
@@ -520,15 +520,15 @@ func lease(ctx context.Context, client speechv1connect.SpeechServiceClient, name
 		return
 	}
 	if _, err := client.Lease(ctx, &speechv1.LeaseRequest{Profile: named, Lease: voiceLease, Active: active}); err != nil {
-		said := "The voice of the profile could not be kept warm for the replies read aloud"
+		said := "The profile's voice could not be preloaded for spoken replies"
 		if !active {
-			said = "The voice of the profile kept warm for the replies read aloud could not be let go"
+			said = "The profile's preloaded voice could not be unloaded"
 		}
 		log.Debug().Err(err).Str("profile", named).Msg(said)
 	}
 }
 
-// The wake word follows its setting: armed while it is on unless the person stopped it with /wake off, stopped once it is off
+// The wake word follows its setting: armed while it is on unless the user stopped it with /wake off, stopped once it is off
 func (v *voicing) awake() tea.Cmd {
 	enabled := v.mode.Settings().GetWake().GetEnabled()
 	switch {
@@ -580,8 +580,8 @@ func (v *voicing) look(ctx context.Context, name, key string) (*speechv1.VoiceRe
 	return settings, voice.Hears(settings, key), nil
 }
 
-// The record key in a window: stops a recording that runs, else starts one while voice can hear you there. Where voice can't hear you it opens
-// the page of Voice, which says why, and where voice input is off the page on that switch
+// The record key in a window: stops a recording that runs, otherwise starts one while voice can hear you there. Where voice can't hear you
+// it opens the page of Voice, which says why, and where voice input is off the page on that switch
 func (v *voicing) toggle(c *chat) tea.Cmd {
 	ctx := v.desk.kit.Env.Ctx
 	if v.owner == c && v.mode.Recording() {
@@ -612,7 +612,7 @@ func (v *voicing) toggle(c *chat) tea.Cmd {
 }
 
 // Starts a recording in the window that holds voice input, with the settings of its profile: one utterance a press, sent once its speaker
-// falls silent. It starts after the work on the devices asked for before, such as the recording it takes the place of ending
+// falls silent. It starts after the work on the devices asked for before, such as the recording it replaces ending
 func (v *voicing) record(c *chat) tea.Cmd {
 	ctx := v.desk.kit.Env.Ctx
 	v.device(func() func() tea.Cmd {
@@ -678,7 +678,7 @@ func (v *voicing) cut() bool {
 	return v.mode.TakeInterrupted()
 }
 
-// Saves voice settings of the profile, reads the settings again and follows them, then runs after on what they came to; a failure said in
+// Saves voice settings of the profile, reads the settings again and follows them, then runs after on what they came to. A failure said in
 // the window
 func (v *voicing) change(c *chat, name string, values map[string]bool, after func(settings *speechv1.VoiceReply) tea.Cmd) tea.Cmd {
 	v.track()
@@ -711,7 +711,7 @@ func (v *voicing) change(c *chat, name string, values map[string]bool, after fun
 	})
 }
 
-// Voice input off in this window: a recording stopped with nothing sent, listening for talking over a reply ended; a reply being read aloud
+// Voice input off in this window: a recording stopped with nothing sent, listening for talking over a reply ended. A reply being read aloud
 // goes on, since that is Speak. The switch saved off when asked
 func (v *voicing) off(persist bool) tea.Cmd {
 	c := v.owner
@@ -730,7 +730,7 @@ func (v *voicing) off(persist bool) tea.Cmd {
 // that window's own profile, whether voice input is on or off. A reply that starts in a window that is not in front is skipped, not kept to
 // say later: a voice reading another window over the one you are in, or reading a stale reply once you come back to it, is not what a person
 // at the keyboard expects, and the reply waits in its window to be read. Once started, a reply is read to its end unless a new message, the
-// stop key, a recording or talking over it cuts it. A reply starts when the session takes the message, or begins working; a reply nobody
+// stop key, a recording or talking over it cuts it. A reply starts when the session takes the message, or begins working. A reply nobody
 // here sent a message for, such as a subagent's or a background session's, is not read, and one whose window you sent a message in follows
 // this rule with its own profile's Speak. Only the reply's words are read, cleaned for speech: not its reasoning, its tool calls or
 // their output, nor the notes icebath prints
@@ -767,7 +767,7 @@ func (v *voicing) status(c *chat) string {
 }
 
 // Mark of voice on the bar for the focused window, each switch of its profile shown on its own: the mark of voice input dim while it is off,
-// cool while on, warm while transcribing and the live mark while recording into this window; the speech mark after it while Speak is
+// cool while on, warm while transcribing and the live mark while recording into this window. The speech mark after it while Speak is
 // on and a voice can read replies aloud, whether voice input is on or not. A click records while voice input is on
 func (v *voicing) dial(status *wm.Status) {
 	glyphs := v.desk.kit.Env.Theme.Glyphs
@@ -798,7 +798,7 @@ func (v *voicing) dial(status *wm.Status) {
 // What the window says while the last recording is still being turned into text
 const stillHearing = "Your last recording is still being turned into text. Try again in a moment."
 
-// /voice: on, off and tts are shortcuts to the switches Input and Speak, saying what the switch says; anything else opens the
+// /voice: on, off and tts are shortcuts to the switches Input and Speak, saying what the switch says. Anything else opens the
 // page of Voice
 func (v *voicing) command(kit *tui.Kit, argument string) tea.Cmd {
 	named, action := profile.Split(argument)
@@ -819,8 +819,8 @@ func (v *voicing) command(kit *tui.Kit, argument string) tea.Cmd {
 	return v.page(named, "")
 }
 
-// /voice on: Input on and one line saying how to talk, when voice can hear you; else the page of Voice, which says the one thing to do,
-// and nothing changed
+// /voice on: Input on and one line saying how to talk, when voice can hear you. Otherwise the page of Voice, which says the one thing to
+// do, and nothing changed
 func (v *voicing) on(kit *tui.Kit, c *chat, named string) tea.Cmd {
 	ctx, key := kit.Env.Ctx, v.keyLabel()
 	return tui.Async(func() func() tea.Cmd {
@@ -843,7 +843,7 @@ func (v *voicing) on(kit *tui.Kit, c *chat, named string) tea.Cmd {
 	})
 }
 
-// /voice tts: Speak turned the other way, saying what the switch says; turning it on while no voice can read replies aloud opens the
+// /voice tts: Speak turned the other way, saying what the switch says. Turning it on while no voice can read replies aloud opens the
 // page of Voice on Text to speech, which says why, and changes nothing
 func (v *voicing) speak(kit *tui.Kit, c *chat, named string) tea.Cmd {
 	ctx := kit.Env.Ctx
@@ -889,8 +889,8 @@ func (v *voicing) arm() tea.Cmd {
 	return nil
 }
 
-// /wake: on and off are shortcuts to the switch Listen, saying what the switch says; on while the wake word can't listen here
-// opens its page, which says why, and changes nothing; anything else opens its page
+// /wake: on and off are shortcuts to the switch Listen, saying what the switch says. On while the wake word can't listen here
+// opens its page, which says why, and changes nothing. Anything else opens its page
 func (v *voicing) wake(kit *tui.Kit, argument string) tea.Cmd {
 	named, action := profile.Split(argument)
 	if named == "" {
@@ -959,11 +959,11 @@ func (v *voicing) wake(kit *tui.Kit, argument string) tea.Cmd {
 	return v.page(named, speechapp.AtWake)
 }
 
-// The wake phrase was heard, and a recording starts in the window it talks to: the window in front; when the phrases of the profiles are told
-// apart and the phrase named another profile than the window in front is on, the window of that profile that was in front last; with no window
-// in front, the window that was in front last. A new window opens only when New is on, or when no window (of the profile the
-// phrase named) is open. A window that is busy gets the words as it would get them typed: queued, steering or stopping its reply as Busy input
-// says. One line in that window says what happened
+// The wake phrase was heard, and a recording starts in the window it talks to: the window in front. When the phrases of the profiles are
+// told apart and the phrase named another profile than the window in front is on, the window of that profile that was in front last. With
+// no window in front, the window that was in front last. A new window opens only when New is on, or when no window (of the profile the
+// phrase named) is open. A window that is busy gets the words as it would get them typed: queued, steering or stopping its reply as Busy
+// input says. One line in that window says what happened
 func (v *voicing) woke(phrase, owner string, routed, fresh bool) tea.Cmd {
 	named := ""
 	if routed {
@@ -994,8 +994,8 @@ func wokeNote(phrase, what string) string {
 	return "You said “" + strings.Trim(strings.TrimSpace(phrase), ".,!?;: ") + "”, so " + what + "."
 }
 
-// The window the wake phrase talks to: the window in front when it is on the profile named, or none is named; else the open window on that
-// profile that was in front last; nil when none is open
+// The window the wake phrase talks to: the window in front when it is on the profile named, or none is named. Otherwise the open window on
+// that profile that was in front last. nil when none is open
 func (v *voicing) chatFor(named string) *chat {
 	on := func(c *chat) bool { return named == "" || cmp.Or(c.on(), v.home()) == named }
 	if c, ok := v.desk.focused(); ok && on(c) {
@@ -1018,7 +1018,7 @@ func (v *voicing) home() string {
 	return v.homed
 }
 
-// Records in the window after the wake phrase with the settings of its profile, and says in it what happened; where voice can't hear you,
+// Records in the window after the wake phrase with the settings of its profile, and says in it what happened. Where voice can't hear you,
 // the page of Voice opens, which says why. A recording that did not start leaves the wake word listening again. It starts after the work on
 // the devices asked for before, such as the recording of the window that held voice input ending
 func (v *voicing) listen(c *chat, phrase, what string) tea.Cmd {
@@ -1076,7 +1076,7 @@ func (v *voicing) close() {
 	v.leased = ""
 }
 
-// Message the person spoke, sent on the voice mode route as one typed would be
+// Message the user spoke, sent on the voice mode route as one typed would be
 func (c *chat) sendSpoken(text string) tea.Cmd {
 	c.voiced = true
 	defer func() { c.voiced = false }()

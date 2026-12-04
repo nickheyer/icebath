@@ -38,9 +38,9 @@ const (
 type Store struct {
 	// Name of the secret store it is of
 	Source string
-	// Steps that set the store up, run as a flow on its page; nil for a store with nothing to set up
+	// Steps that set the store up, run as a flow on its page. nil for a store with nothing to set up
 	Setup func(p *Page, source *secretsv1.Source) tea.Cmd
-	// Replaces the token the store signs in with, checked before it is kept; nil for a store with no token
+	// Replaces the token the store signs in with, checked before it is kept. nil for a store with no token
 	Token func(p *Page, source *secretsv1.Source) tea.Cmd
 	// Sections of its own under its section, each a row of its page that opens its options
 	Parts []Part
@@ -276,7 +276,7 @@ func (p *page) rows() []row {
 	return rows
 }
 
-// Options every store shares, and the cells of the row of the advanced ones with what it opens; the advanced ones in place while they are
+// Options every store shares, and the cells of the row of the advanced ones with what it opens. The advanced ones in place while they are
 // few
 func (p *page) areaOptions() (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	everyday, rare := p.options.Own(secretsconfig.Key)
@@ -348,8 +348,8 @@ func (p *page) storeAbout(source *secretsv1.Source) []string {
 	return lines
 }
 
-// Goes where the page was opened at: the order of the stores, the variables of a store, the page of a store or of one of its parts, else
-// the stores searched for the words
+// Goes where the page was opened at: the order of the stores, the variables of a store, the page of a store or of one of its parts,
+// otherwise the stores searched for the words
 func (p *page) reach(target string) tea.Cmd {
 	if target = strings.TrimSpace(target); target == "" {
 		return nil
@@ -423,12 +423,12 @@ func (p *page) read(call func() (*secretsv1.SourcesResponse, error), then func()
 			p.refresh()
 			switch {
 			case err != nil && p.hub.Top() != p.root:
-				// The first view says why in place of its rows; a view over it has the reason under it
+				// The first view says why in place of its rows. A view over it has the reason under it
 				return p.hub.Fail(tui.Reason(err))
 			case err != nil:
 				return nil
 			}
-			// The option rows join the stores once they are read; a failure to read them is said under the view by the rows themselves
+			// The option rows join the stores once they are read. A failure to read them is said under the view by the rows themselves
 			return p.options.Load(then)
 		}
 	})

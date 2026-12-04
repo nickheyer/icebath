@@ -17,7 +17,7 @@ type (
 // CP_ACP, the system ANSI code page
 const codePageANSI = 0
 
-// Name bytes that are not UTF-8: the ANSI code page for MME, DirectSound and ASIO, else UTF-8 with the invalid bytes replaced
+// Name bytes that are not UTF-8: the ANSI code page for MME, DirectSound and ASIO, otherwise UTF-8 with the invalid bytes replaced
 func deviceName(raw string, host int32) string {
 	if host == paHostApiTypeIdToHostApiIndex(paMME) || host == paHostApiTypeIdToHostApiIndex(paDirectSound) ||
 		host == paHostApiTypeIdToHostApiIndex(paASIO) {

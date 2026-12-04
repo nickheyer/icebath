@@ -18,11 +18,11 @@ func Register(host *slash.Slash, verbs *migrateserver.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: migrateserver.Command, Usage: migrateserver.Usage,
-		Help: "Bring in the setup of another agent program, such as Claude Code, Codex or OpenClaw", Run: c.run}}
+		Help: "Import a setup from another agent program, such as Claude Code, Codex or OpenClaw", Run: c.run}}
 }
 
 // Runs the words after /migrate on the profile of the session they were typed in: in a chat app only the list answers, since everything
-// else reads the person's files and writes keys, which runs in a session of the terminal app at this computer. A usage error is the answer
+// else reads the user's files and writes keys, which runs in a session of the terminal app at this computer. A usage error is the answer
 // itself
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	here := call.Platform == "tui" || call.Platform == "cli"

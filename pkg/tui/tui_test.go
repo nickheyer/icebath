@@ -125,7 +125,7 @@ func TestRereadDrawsItsCardOnlyWhenItChangedSomething(t *testing.T) {
 	if now := [2]int{one.drawn, other.drawn}; now != before {
 		t.Errorf("a reading that changed nothing had the cards drawn %v times, want none", [2]int{now[0] - before[0], now[1] - before[1]})
 	}
-	m.Update(read("read anew"))
+	m.Update(read("read again"))
 	m.View()
 	if now := [2]int{one.drawn - before[0], other.drawn - before[1]}; now != [2]int{1, 0} {
 		t.Errorf("a reading that changed what its card shows had the cards drawn %v times, want its own once and no other", now)

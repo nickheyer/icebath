@@ -252,7 +252,7 @@ func architecture() string {
 	return "other:" + runtime.GOARCH
 }
 
-// Wait before the next try: the one the server asks for when it is under a minute, else a backoff doubling from half a second up to
+// Wait before the next try: the one the server asks for when it is under a minute, otherwise a backoff doubling from half a second up to
 // eight, less up to a quarter at random
 func delay(retry int, header http.Header) time.Duration {
 	if after, ok := retryAfter(header); ok && after > 0 && after <= 60 {
@@ -271,13 +271,13 @@ func retryAfter(header http.Header) (float64, bool) {
 	return after.Seconds(), ok
 }
 
-// Whether a failed status is tried again: as x-should-retry says, else for a timeout, a conflict, a rate limit or a server error
+// Whether a failed status is tried again: as x-should-retry says, otherwise for a timeout, a conflict, a rate limit or a server error
 func retryable(response *web.Response) bool {
 	return httpx.Retried(response.Status, response.Header)
 }
 
-// Failure of a status the call is not tried again for: the status then a JSON body as sent, a JSON string as its text; any other body
-// alone; the status alone for an empty body
+// Failure of a status the call is not tried again for: the status then a JSON body as sent, a JSON string as its text. Any other body
+// alone. The status alone for an empty body
 func refused(response *web.Response) error {
 	text := strings.TrimSpace(response.Text())
 	var value any
@@ -293,8 +293,8 @@ func refused(response *web.Response) error {
 	return fmt.Errorf("Error code: %d", response.Status)
 }
 
-// Body of a successful answer as the SDK reads it: JSON, told as it is when the answer says JSON and is not, else the text as a JSON string
-// when it is not JSON
+// Body of a successful answer as the SDK reads it: JSON, told as it is when the answer says JSON and is not, otherwise the text as a JSON
+// string when it is not JSON
 func reply(response *web.Response) ([]byte, error) {
 	contentType := response.Header.Get("Content-Type")
 	body := web.Decoded(contentType, response.Body)

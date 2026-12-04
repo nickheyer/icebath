@@ -23,12 +23,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a sign in that runs in the front end talks to the person through: the app's sign in page, or the terminal of a command
+// What a sign in that runs in the front end talks to the user through: the app's sign in page, or the terminal of a command
 type Prompter struct {
 	Ctx context.Context
 	// What the sign in says as it goes
 	Out io.Writer
-	// Asks for a line of text, masked when secret; false once the person gave up
+	// Asks for a line of text, masked when secret. false once the user gave up
 	Ask func(label string, secret bool) (string, bool)
 	// Shows the address to open and the code to type there, the code empty when there is none
 	Show func(link, code string)
@@ -46,9 +46,9 @@ type Prompter struct {
 	// Settings of the provider the account is of, by their names below it, as the front end read them
 	Settings map[string]string
 	// Variables of the computer the sign in runs on as the front end that runs it reads them: what its requests' proxy and authorities
-	// come from and what it reads of that computer; the profile's own values come in Settings
+	// come from and what it reads of that computer. The profile's own values come in Settings
 	Env httpx.Env
-	// Profile the account is of, as the front end names it; the one of its window when empty
+	// Profile the account is of, as the front end names it. The one of its window when empty
 	Profile string
 }
 
@@ -57,7 +57,7 @@ func (p *Prompter) Option(name string) string {
 	return strings.TrimSpace(p.Options[name])
 }
 
-// Timeout of the sign in, else the flow's own
+// Timeout of the sign in, otherwise the flow's own
 func (p *Prompter) Wait(fallback time.Duration) time.Duration {
 	if p.Timeout > 0 {
 		return p.Timeout
@@ -97,7 +97,7 @@ const (
 // Variables that mark a session whose browser runs on another machine, so a sign in can't open one nor be reached by its redirect
 var remote = []string{"SSH_CLIENT", "SSH_TTY", "CLOUD_SHELL", "CODESPACES", "CODESPACE_NAME", "GITPOD_WORKSPACE_ID", "REPL_ID", "STACKBLITZ"}
 
-// Whether this runs where the person's browser is not
+// Whether this runs where the user's browser is not
 func Remote() bool {
 	for _, name := range remote {
 		if os.Getenv(name) != "" {
@@ -115,7 +115,7 @@ func (p *Prompter) Pending(text string) {
 	p.Say("%s", text)
 }
 
-// Tells the person where to go and what code to type there: through Show on a page that shows them itself, else in lines. Then opens the
+// Tells the user where to go and what code to type there: through Show on a page that shows them itself, otherwise in lines. Then opens the
 // address when the sign in may
 func (p *Prompter) Instructions(link, code string) {
 	if p.Show != nil {
@@ -220,7 +220,7 @@ func (c *Callback) Wait(ctx context.Context, timeout time.Duration, state, provi
 	}
 	code := strings.TrimSpace(query.Get("code"))
 	if code == "" {
-		return "", Failed(provider, "no_code", "The browser's answer carried no code. Start the sign-in again.", false, nil)
+		return "", Failed(provider, "no_code", "The browser's response had no code. Start the sign-in again.", false, nil)
 	}
 	return code, nil
 }

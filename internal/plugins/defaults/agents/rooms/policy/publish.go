@@ -11,9 +11,9 @@ import (
 
 // Words the events of the host tell why by
 const (
-	// A reply stopped by a stop of the work of the room, or let go by the person
+	// A reply stopped by a stop of the work of the room, or let go by the user
 	stopped = "stopped"
-	// A reply to a discussion a newer message of the person replaced
+	// A reply to a discussion a newer message of the user replaced
 	superseded = "superseded_by_newer_message"
 	// A reply put off that its task kept no reason for
 	unavailable = "member_unavailable"
@@ -21,7 +21,7 @@ const (
 	prepareFailed = "prepare_failed"
 )
 
-// Most characters of the notice that the members could not be given their replies: one line of the log a person reads at a glance
+// Most characters of the notice that the members could not be given their replies: one line of the log a user reads at a glance
 const maxNotice = 400
 
 // What the log is told of a task that ended or was put off, from store.TaskEvents(task): the reply when it posted one, then the outcome;
@@ -34,11 +34,11 @@ func Publish(found room.Room, task room.Task, events []room.Event) ([]room.Draft
 	member, seated := found.Member(task.Work.Member)
 	switch {
 	case task.Room != found.ID:
-		return nil, broken("The reply %s is of the room %s, not of %s.", task.Task, task.Room, found.ID)
+		return nil, broken("The reply %s belongs to the room %s, not to %s.", task.Task, task.Room, found.ID)
 	case !seated:
-		return nil, broken("The reply %s is of %s, whom the room does not seat.", task.Task, task.Work.Member)
+		return nil, broken("The reply %s belongs to %s, which is not a member in the room.", task.Task, task.Work.Member)
 	case task.Status != room.Settled && task.Status != room.Failed && task.Status != room.Cancelled && task.Status != room.Deferred:
-		return nil, broken("The reply of @%s is %s, so nothing is told of it yet.", member.Handle, task.Status)
+		return nil, broken("The reply from @%s is %s, so it can't be published yet.", member.Handle, task.Status)
 	}
 	at := task.Coordinates()
 	parsed, err := placed(found, at)
@@ -69,7 +69,7 @@ func Publish(found room.Room, task room.Task, events []room.Event) ([]room.Draft
 				continue
 			}
 			if event.ID != reply || said.Coordinates != at {
-				return nil, broken("The log holds a reply of @%s that is not the one its task gives.", member.Handle)
+				return nil, broken("The log has a reply from @%s that does not match its task.", member.Handle)
 			}
 			visible = true
 		case room.Settlement, room.Failure, room.Cancellation:
@@ -79,7 +79,7 @@ func Publish(found room.Room, task room.Task, events []room.Event) ([]room.Draft
 		}
 	}
 	if !answers {
-		return nil, broken("The message the reply of @%s answers is not in the log as its task has it.", member.Handle)
+		return nil, broken("The message answered by the reply from @%s does not match the log.", member.Handle)
 	}
 	// A reply the log holds already is told to its end as it began, whatever message came since
 	if visible {
@@ -114,7 +114,7 @@ func Publish(found room.Room, task room.Task, events []room.Event) ([]room.Draft
 			outcome.Payload = room.Settlement{Coordinates: at, Seen: task.Work.Seen, Reply: reply}
 		}
 	case room.Failed:
-		why := cut(strings.ToValidUTF8(strs.Filled(result.Error, result.Text), string(utf8.RuneError)), MaxTextBytes, "…")
+		why := cut(strings.ToValidUTF8(strs.Filled(result.Error, result.Text), string(utf8.RuneError)), MaxTextBytes, "...")
 		if why == "" {
 			why = "The reply failed without saying why."
 		}
@@ -140,7 +140,7 @@ func Publish(found room.Room, task room.Task, events []room.Event) ([]room.Draft
 	}
 	for _, event := range logged {
 		if event.ID != outcome.ID || event.Kind() != outcome.Payload.Kind() {
-			return nil, broken("The log tells how the reply of @%s ended otherwise than its task ended.", member.Handle)
+			return nil, broken("The log and the task disagree on the outcome for the reply from @%s.", member.Handle)
 		}
 	}
 	return drafts, nil
@@ -153,15 +153,15 @@ func Started(found room.Room, task room.Task) room.Draft {
 		Payload: room.Start{Coordinates: task.Coordinates(), Generation: task.Generation}}
 }
 
-// room.continued of a paused discussion, fenced on pause.Latest; a refusal when it is not paused or used every Continue
+// room.continued of a paused discussion, fenced on pause.Latest. A refusal when it is not paused or used every Continue
 func Continue(found room.Room, pause room.Pause) (room.Draft, error) {
 	switch {
 	case !pause.Paused:
-		return room.Draft{}, refused("This discussion is not paused, so Continue has nothing to let go on.")
+		return room.Draft{}, refused("This discussion is not paused, so there is nothing to continue.")
 	case pause.Grants >= room.MaxContinues:
-		return room.Draft{}, refused("This discussion went on %d times already, as many as Continue lets one go on.", room.MaxContinues)
+		return room.Draft{}, refused("This discussion was already continued %d times, which is the limit.", room.MaxContinues)
 	case !messageShape.MatchString(pause.Discussion) || !shaped(pause.Thread):
-		return room.Draft{}, refused("%s is no discussion of the room. A discussion is named by the id of the message that started it.",
+		return room.Draft{}, refused("%s is not a discussion in the room. A discussion's id is the id from its first message.",
 			pause.Discussion)
 	}
 	grant := pause.Grants + 1
@@ -172,7 +172,7 @@ func Continue(found room.Room, pause room.Pause) (room.Draft, error) {
 // member.unavailable that tells the room its members could not be given their replies, id prepare-stalled:<latest>, the why on one line
 // and within what a notice holds. Written from the reserve, so it lands in a room that is full
 func Outage(found room.Room, latest int64, why string) room.Draft {
-	why = strs.Fit(strs.Line(why), maxNotice, "…")
+	why = strs.Fit(strs.Line(why), maxNotice, "...")
 	if why == "" {
 		why = "The members could not be given their replies."
 	}

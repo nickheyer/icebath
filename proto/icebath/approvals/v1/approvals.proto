@@ -92,7 +92,7 @@ message Entry {
   string value = 1;
   // kind for a kind of risky action, pattern for a pattern of commands, command for one command exactly
   string kind = 2;
-  // How a person reads it
+  // How a user reads it
   string title = 3;
   // What it lets through, in a few words
   string through = 4;
@@ -154,7 +154,7 @@ message ModeResponse {
 message SkipRequest {
   string session = 1;
   bool on = 2;
-  // Profile the session is of, the terminal's when empty, else the one in use
+  // Profile the session is of, the terminal's when empty, otherwise the one in use
   string profile = 3;
 }
 

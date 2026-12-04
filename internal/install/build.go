@@ -99,14 +99,14 @@ func Running() Build {
 	return running()
 }
 
-// Build of a program file, read without running it; an error a person reads for a file that is no program of icebath
+// Build of a program file, read without running it. An error a user reads for a file that is no program of icebath
 func Read(program string) (Build, error) {
 	info, err := buildinfo.ReadFile(program)
 	if err != nil {
-		return Build{}, fmt.Errorf("The file %s is no program icebath can read: %v.", program, err)
+		return Build{}, fmt.Errorf("The file %s is not a readable program: %v.", program, err)
 	}
 	if info.Path != mainPackage || info.Main.Path != mainModule {
-		return Build{}, fmt.Errorf("The file %s is no program of icebath but %s.", program, cmp.Or(info.Path, "a program of another module"))
+		return Build{}, fmt.Errorf("The file %s is not an icebath program. It is %s.", program, cmp.Or(info.Path, "from another module"))
 	}
 	b := fromInfo(info)
 	f, err := os.Open(program)
@@ -160,7 +160,7 @@ func fromInfo(info *debug.BuildInfo) Build {
 }
 
 // What the bytes after the start of the value a build was given hold: the version, the commit and the commit time, each ended by its
-// comma; not ok for bytes that are no such value, such as the start met in other text
+// comma. Not ok for bytes that are no such value, such as the start met in other text
 func givenOf(rest []byte) (given, bool) {
 	var values [3]string
 	for i := range values {
@@ -221,7 +221,7 @@ func markOf(data []byte) marks {
 	return m
 }
 
-// Marks found in the bytes, the first of each kind that reads as one; read a piece at a time with the end of the last piece kept, so a
+// Marks found in the bytes, the first of each kind that reads as one. Read a piece at a time with the end of the last piece kept, so a
 // mark split between two pieces is found
 func scanMarks(r io.Reader) (marks, error) {
 	epoch, builtAt := epochStart(), builtStart()
@@ -283,12 +283,12 @@ func (b Build) Published() bool {
 	return b.Version != "" && !pseudo.MatchString(b.Version) && !b.Modified && semver(b.Version).ok
 }
 
-// Commit cut to the seven digits a person reads, empty when the build names none
+// Commit cut to the seven digits a user reads, empty when the build names none
 func (b Build) Short() string {
 	return b.Commit[:min(len(b.Commit), 7)]
 }
 
-// Version as a person reads it: 1.4.2, 1.5.0-main.4, 1.4.3-dev.abcdef1 for a build of a commit no tag names, dev.abcdef1 for one that
+// Version as a user reads it: 1.4.2, 1.5.0-main.4, 1.4.3-dev.abcdef1 for a build of a commit no tag names, dev.abcdef1 for one that
 // names no version, with +changes for a build of a tree with changes not committed
 func (b Build) Shown() string {
 	shown := strings.TrimPrefix(b.Version, "v")
@@ -324,7 +324,7 @@ type version struct {
 	pre                 []string
 }
 
-// Version of the text, a leading v optional and build metadata after + dropped; not ok for text that is no version
+// Version of the text, a leading v optional and build metadata after + dropped. Not ok for text that is no version
 func semver(text string) version {
 	text = strings.TrimPrefix(strings.TrimSpace(text), "v")
 	text, _, _ = strings.Cut(text, "+")

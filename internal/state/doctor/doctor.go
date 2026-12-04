@@ -21,7 +21,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "state.server", Title: "Server", Area: doctor.AreaNetwork, Order: 10, Reach: doctor.Online, Run: c.server}}
 }
 
-// Checks that the server set for the profile answers and takes its password; nothing for a profile with no server set
+// Checks that the server set for the profile answers and takes its password. Nothing for a profile with no server set
 func (c checks) server(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	backend, err := c.state.Backend(cfg.Profile())
 	if err != nil || backend == "" {

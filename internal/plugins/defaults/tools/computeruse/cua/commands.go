@@ -268,7 +268,7 @@ func granted(say Say, name string, v *bool) {
 	}
 }
 
-// Name of an operating system as a person knows it
+// Name of an operating system as a user knows it
 func system(goos string) string {
 	switch goos {
 	case "darwin":

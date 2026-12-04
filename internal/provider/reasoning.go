@@ -98,7 +98,7 @@ func Rung(effort string) int {
 }
 
 // Nearest weaker effort of those supported, the override of a missing one when supported, the request as it is when supported or off the
-// ladder; the weakest supported when none is weaker
+// ladder. The weakest supported when none is weaker
 func ClampEffort(effort string, supported []string, overrides map[string]string) string {
 	requested := strings.ToLower(strings.TrimSpace(effort))
 	if requested == "" || len(supported) == 0 {
@@ -151,7 +151,7 @@ func (a Ask) Clamped(supported []string) Ask {
 }
 
 // Moonshot or DeepSeek style thinking toggle in the body and the effort at its top: thinking disabled when turned off, the effort clamped onto
-// the vocabulary when one is asked (with thinking enabled too when always is set), else thinking enabled
+// the vocabulary when one is asked (with thinking enabled too when always is set), otherwise thinking enabled
 func ThinkingToggle(a Ask, efforts []string, overrides map[string]string, always bool) (extra, top map[string]any) {
 	if a.Set && a.Off {
 		return map[string]any{"thinking": map[string]any{"type": "disabled"}}, nil
@@ -171,7 +171,7 @@ func ThinkingToggle(a Ask, efforts []string, overrides map[string]string, always
 	return map[string]any{"thinking": map[string]any{"type": "enabled"}}, nil
 }
 
-// Nested reasoning object of a route without a declared shape: nothing unasked, disabled when off, else the effort or medium
+// Nested reasoning object of a route without a declared shape: nothing unasked, disabled when off, otherwise the effort or medium
 func NestedReasoning(a Ask) map[string]any {
 	switch {
 	case !a.Set:

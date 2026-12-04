@@ -37,7 +37,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "checkpoints",
 		GroupID: cli.GroupSafety,
 		Short:   "View and clean up checkpoint storage",
-		Long: "Before the agent changes files, icebath saves a checkpoint of the folder, which /rollback restores. The checkpoints of every " +
+		Long: "Before the agent changes files, icebath saves a folder checkpoint, which /rollback restores. The checkpoints for every " +
 			"project are kept in one store. Use these commands to see how much space they take and to delete old ones. With no subcommand, " +
 			"checkpoints shows the status.",
 		Args: cobra.NoArgs,
@@ -46,7 +46,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	root.Flags().IntVar(&limit, "limit", 20, "Largest number of projects to list")
 	for _, name := range []string{"status", "list"} {
 		limit := 20
-		long := "Shows the size of the checkpoint store, then each project with how many checkpoints it has and when it last changed. " +
+		long := "Shows the checkpoint store's size, then each project with its checkpoint count and last change time. " +
 			"Projects whose folder is gone are marked orphan."
 		if name == "list" {
 			long = "Another name for status. " + long
@@ -60,7 +60,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Folder of a project as a person reads it
+// Folder of a project as a user reads it
 func folder(project *checkpointsv1.Project) string {
 	return cmp.Or(project.GetWorkdir(), "Unknown folder")
 }
@@ -92,7 +92,7 @@ func status(cmd *cobra.Command, service checkpointsv1connect.CheckpointServiceCl
 		for _, project := range projects[:min(limit, len(projects))] {
 			workdir := folder(project)
 			if utf8.RuneCountInString(workdir) > 60 {
-				workdir = "…" + strs.Tail(workdir, 59)
+				workdir = "..." + strs.Tail(workdir, 57)
 			}
 			state := "Orphan"
 			if project.GetExists() {
@@ -135,7 +135,7 @@ func printArchives(c *cli.Console, archives []*checkpointsv1.Archive) {
 	c.Table([]string{"Archive", "Size"}, rows)
 }
 
-// The force flag, or a yes to the question; what was not done said otherwise
+// The force flag, or a yes to the question. What was not done said otherwise
 func confirmed(cmd *cobra.Command, force bool, question string) bool {
 	c := cli.NewConsole(cmd)
 	if force || c.Confirm(question, false) {
@@ -151,9 +151,9 @@ func prune(service checkpointsv1connect.CheckpointServiceClient) *cobra.Command 
 	command := &cobra.Command{
 		Use:   "prune",
 		Short: "Delete old checkpoints to free space",
-		Long: "Deletes the checkpoints of projects whose folder is gone and of projects that have not changed for --retention-days. Then " +
-			"prune deletes the oldest checkpoints of each project until the store is no bigger than --max-size-mb. A folder may only seem " +
-			"gone because a drive or network share is not connected, so prune asks before it deletes those projects.",
+		Long: "Deletes the checkpoints for projects with a missing folder and for projects that have not changed for --retention-days. Then " +
+			"prune deletes checkpoints in each project, oldest first, until the store is within --max-size-mb. A folder can look " +
+			"missing when a drive or network share is not connected, so prune asks before it deletes those projects.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -180,7 +180,7 @@ func prune(service checkpointsv1connect.CheckpointServiceClient) *cobra.Command 
 					c.Blank()
 					c.Say("A folder cannot be found when its project was deleted, or when the drive, network share or VPN it is on is not connected.")
 					c.Say("Pass --keep-orphans to delete only checkpoints that are too old.")
-					if !c.Confirm("Delete the checkpoints of these projects? They cannot be brought back.", false) {
+					if !c.Confirm("Delete the checkpoints for these projects? They cannot be recovered.", false) {
 						c.Say("Nothing was deleted.")
 						return exit(1)
 					}
@@ -215,14 +215,14 @@ func prune(service checkpointsv1connect.CheckpointServiceClient) *cobra.Command 
 				{"Freed", render.Bytes(result.GetFreed())},
 			})
 			if result.GetErrors() > 0 {
-				c.Warning("Some checkpoints could not be deleted. The log of icebath says why.")
+				c.Warning("Some checkpoints could not be deleted. See the icebath log for the reason.")
 			}
 			return nil
 		},
 	}
 	command.Flags().IntVar(&retention, "retention-days", 7, "Days a project may go unchanged before its checkpoints are deleted")
 	command.Flags().IntVar(&megabytes, "max-size-mb", 500, "Most space in MB the store may take once pruned")
-	command.Flags().BoolVar(&keepOrphans, "keep-orphans", false, "Keep the checkpoints of projects whose folder is gone")
+	command.Flags().BoolVar(&keepOrphans, "keep-orphans", false, "Keep the checkpoints for projects with a missing folder")
 	command.Flags().BoolVarP(&force, "force", "f", false, "Go ahead without asking first")
 	return command
 }
@@ -251,7 +251,7 @@ func clearAll(service checkpointsv1connect.CheckpointServiceClient) *cobra.Comma
 				{"Projects", strs.Number(float64(len(info.GetProjects())))},
 				{"Archives", strs.Number(float64(len(info.GetArchives())))},
 			})
-			if !confirmed(cmd, force, "Delete every checkpoint of every folder? /rollback can then restore nothing saved before.") {
+			if !confirmed(cmd, force, "Delete every checkpoint for every folder? /rollback can't restore anything saved before this.") {
 				return exit(1)
 			}
 			result, err := service.Clear(cmd.Context(), &checkpointsv1.ClearRequest{})
@@ -272,7 +272,7 @@ func clearLegacy(service checkpointsv1connect.CheckpointServiceClient) *cobra.Co
 	command := &cobra.Command{
 		Use:   "clear-legacy",
 		Short: "Delete legacy checkpoint archives",
-		Long: "Deletes only the legacy archives. They hold what the checkpoint folder held before icebath kept all checkpoints in one store. " +
+		Long: "Deletes only the legacy archives. They contain the old checkpoint folder from before icebath kept all checkpoints in one store. " +
 			"clear-legacy asks first unless you pass --force.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -293,7 +293,7 @@ func clearLegacy(service checkpointsv1connect.CheckpointServiceClient) *cobra.Co
 			c.Say(strs.Count(len(archives), "archive") + " left from the old checkpoint folder take " + render.Bytes(total) + ":")
 			printArchives(c, archives)
 			c.Blank()
-			c.Say("They hold what the checkpoint folder held before all checkpoints moved into one store.")
+			c.Say("They contain the old checkpoint folder from before all checkpoints moved into one store.")
 			c.Say("Delete them once you are sure you need nothing in them.")
 			if !confirmed(cmd, force, "Delete these archives? They cannot be brought back.") {
 				return exit(1)
@@ -304,7 +304,7 @@ func clearLegacy(service checkpointsv1connect.CheckpointServiceClient) *cobra.Co
 			}
 			c.Success("Deleted " + strs.Count(int(result.GetDeleted()), "archive") + " and freed " + render.Bytes(result.GetFreed()) + ".")
 			if result.GetErrors() > 0 {
-				c.Failure("Could not delete " + strs.Count(int(result.GetErrors()), "archive") + ". The log of icebath says why.")
+				c.Failure("Could not delete " + strs.Count(int(result.GetErrors()), "archive") + ". See the icebath log for the reason.")
 				return exit(2)
 			}
 			return nil

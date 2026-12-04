@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Removes what the folder holds that was last changed longer ago than the age, files and folders alike; nothing for a folder that is not
+// Removes what the folder holds that was last changed longer ago than the age, files and folders alike. Nothing for a folder that is not
 // there
 func Sweep(dir string, age time.Duration) {
 	entries, err := os.ReadDir(dir)

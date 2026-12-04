@@ -308,9 +308,9 @@ func (p *page) serviceDetail(k kind, row serviceRow, cut bool) []string {
 	case row.auto:
 		return []string{"The first service that is ready, those on this computer first."}
 	case row.add:
-		return []string{"A command of your own that " + k.program + "."}
+		return []string{"Your own command that " + k.program + "."}
 	case row.advanced:
-		return []string{"Settings of " + strings.ToLower(k.title) + " that few people change."}
+		return []string{"Advanced " + strings.ToLower(k.title) + " settings."}
 	}
 	s := row.service
 	lines := []string{s.GetAbout() + "."}
@@ -410,7 +410,7 @@ func (p *page) serviceSteps(k kind, name string) []step {
 		_, advanced := options()
 		return advanced
 	}
-	// The advanced ones behind a row while they are many, else in place, last
+	// The advanced ones behind a row while they are many, otherwise in place, last
 	cells, open, apart := p.options.AdvancedOf("voice:"+k.part+":"+name+":advanced", s.GetTitle(), everyday, rare)
 	if !apart {
 		everyday = append(everyday, advanced...)
@@ -463,7 +463,7 @@ func (p *page) servicePage(k kind, name string) tea.Cmd {
 			case st.setting != nil:
 				return p.options.Detail(st.setting, view.Cut(i, 2))
 			case st.advanced:
-				return []string{"Settings of " + s.GetTitle() + " that few people change."}
+				return []string{"Advanced " + s.GetTitle() + " settings."}
 			}
 			return p.stepDetail(k, s, steps[i])
 		},
@@ -497,8 +497,8 @@ func (p *page) servicePage(k kind, name string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// Cells of a row of the page of a service or a listener: an option as Settings draws it, else what it does, the mark of a row that opens a
-// page and what it holds
+// Cells of a row of the page of a service or a listener: an option as Settings draws it, otherwise what it does, the mark of a row that
+// opens a page and what it holds
 func (p *page) stepCells(st step) []string {
 	t := p.kit.Env.Theme
 	if st.setting != nil {
@@ -571,7 +571,7 @@ func (p *page) pickValue(k kind, s *speechv1.Service, c *speechv1.Choice) tea.Cm
 		reply, err := p.service.Values(p.kit.Env.Ctx, &speechv1.ValuesRequest{Profile: p.profile, Kind: k.kind, Service: s.GetName(), Setting: c.GetSetting()})
 		return func() tea.Cmd {
 			p.hub.Quiet()
-			// The person left the page of the service while its list was read, so no list opens over what they went to
+			// The user left the page of the service while its list was read, so no list opens over what they went to
 			if p.hub.Top() != asked {
 				return nil
 			}
@@ -590,7 +590,7 @@ func (p *page) pickValue(k kind, s *speechv1.Service, c *speechv1.Choice) tea.Cm
 			case reply.GetError() != "":
 				why = "The list could not be read. " + strs.Full(reply.GetError())
 			}
-			choices = append(choices, tui.Choice{ID: typeOwn, Title: "Type a name", Detail: cmp.Or(why, "Other")})
+			choices = append(choices, tui.Choice{ID: typeOwn, Title: "Type a name", Detail: why})
 			intro := []string{c.GetAbout()}
 			return p.kit.PickFrom(p.hub, title, intro, "choose", choices, c.GetValue(), func(choice tui.Choice) tea.Cmd {
 				if choice.ID != typeOwn {
@@ -625,7 +625,7 @@ func (p *page) putKey(title, variable, text string) tea.Cmd {
 }
 
 // Installs a Python set of icebath on the computer the server runs on, where the voices and recognizers run, as Programs does, on a job page
-// carried on to its end when the page is closed; the page of Voice is read again once it ends
+// carried on to its end when the page is closed. The page of Voice is read again once it ends
 func (p *page) install(title, extra string) tea.Cmd {
 	terminal := packagesapp.Terminal(p.kit)
 	return p.installJob("Installing "+title, nil, func(out tui.Output) tui.Outcome {
@@ -637,7 +637,7 @@ func (p *page) install(title, extra string) tea.Cmd {
 	})
 }
 
-// Runs an install on a job page over the hub, carried on to its end when the page is closed; the page of Voice is read again once it ends,
+// Runs an install on a job page over the hub, carried on to its end when the page is closed. The page of Voice is read again once it ends,
 // and then runs once it worked
 func (p *page) installJob(title string, then func() tea.Cmd, run func(out tui.Output) tui.Outcome) tea.Cmd {
 	worked := false

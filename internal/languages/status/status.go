@@ -16,13 +16,13 @@ func Register(host *status.Status, l *languages.Languages) {
 	host.Register(report{languages: l})
 }
 
-// The language the profile speaks at every depth; how much of icebath it says and where its words come from in the full report
+// The language the profile speaks at every depth. How much of icebath it says and where its words come from in the full report
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	said, cfg := lang.Of(ctx), ask.Config
 	spoken := r.languages.For(cfg)
 	row := status.Row{Label: said.T("Language"), Value: spoken.Endonym()}
 	if r.languages.Chosen(cfg) == "" {
-		row.Value = said.T("%s, as this computer is set", spoken.Endonym())
+		row.Value = said.T("%s, from this computer's settings", spoken.Endonym())
 	}
 	if ask.Depth != status.Brief {
 		reference := r.languages.Reference(cfg)

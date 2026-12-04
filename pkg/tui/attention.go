@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
-// What happened in a window that may deserve the person's attention: a reply ended, a reply failed, or the agent waits on the person for
+// What happened in a window that may deserve the user's attention: a reply ended, a reply failed, or the agent waits on the user for
 // an approval or an answer
 const (
 	ReplyDone   = "done"
@@ -19,15 +19,15 @@ const (
 	WaitsOnYou  = "waiting"
 )
 
-// Values of Notifications: none, only as the agent waits on the person, or as a reply ends too
+// Values of Notifications: none, only as the agent waits on the user, or as a reply ends too
 const (
 	NotifyOff     = "off"
 	NotifyWaiting = "waiting"
 	NotifyAll     = "all"
 )
 
-// Something that happened, as the one rule of what deserves the person's attention weighs it: its kind, whether the bell of its kind is on,
-// whether the person stopped the reply themselves, and what a notification of the desktop says of it: the title of the session with what
+// Something that happened, as the one rule of what deserves the user's attention weighs it: its kind, whether the bell of its kind is on,
+// whether the user stopped the reply themselves, and what a notification of the desktop says of it: the title of the session with what
 // looks like a secret masked, one line, and for Warp the session and the folder and project it works in
 type Attention struct {
 	Kind    string
@@ -38,10 +38,10 @@ type Attention struct {
 	Session string
 	Folder  string
 	Project string
-	// How long the reply that ended ran, and the shortest whose end rings the bell, 0 for every one; a wait on the person rings whatever
+	// How long the reply that ended ran, and the shortest whose end rings the bell, 0 for every one. A wait on the user rings whatever
 	// they are
 	Took, After time.Duration
-	// The person is typing in the window it happened in: it is in front, the terminal has the focus, and its prompt changed a moment ago
+	// The user is typing in the window it happened in: it is in front, the terminal has the focus, and its prompt changed a moment ago
 	Typing bool
 }
 
@@ -50,9 +50,9 @@ type Heed struct {
 	Bell, Notify bool
 }
 
-// The one rule of what deserves the person's attention: nothing for a reply the person stopped, nor while they type in the window it
-// happened in; the bell where its setting for the kind says so, for a reply that ended or failed only once it ran at least as long as the
-// bell asks; a notification where Notifications covers the kind, the terminal shows them, and the person is not looking at the terminal,
+// The one rule of what deserves the user's attention: nothing for a reply the user stopped, nor while they type in the window it
+// happened in. The bell where its setting for the kind says so, for a reply that ended or failed only once it ran at least as long as the
+// bell asks. A notification where Notifications covers the kind, the terminal shows them, and the user is not looking at the terminal,
 // as far as it reports its focus, a terminal that reports none told every time since it can't be known
 func Weigh(a Attention, notify string, ignores, blurred, reported bool) Heed {
 	if a.Stopped || a.Typing {
@@ -63,7 +63,7 @@ func Weigh(a Attention, notify string, ignores, blurred, reported bool) Heed {
 	return Heed{Bell: a.Bell && long, Notify: covered && !ignores && (blurred || !reported)}
 }
 
-// Tells the person of what happened as Weigh says, through the kit's writer to the terminal: the bell, then the notification in the form
+// Tells the user of what happened as Weigh says, through the kit's writer to the terminal: the bell, then the notification in the form
 // the terminal takes it, wrapped for tmux or screen where one stands between
 func (k *Kit) Attend(a Attention) tea.Cmd {
 	terminal := k.Notifier()

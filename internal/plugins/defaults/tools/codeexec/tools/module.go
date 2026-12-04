@@ -44,10 +44,10 @@ var docs = []struct{ name, doc string }{
 		"    Returns {\"data\": {\"web\": [{\"url\", \"title\", \"description\"}, ...]}}"},
 	{"web_extract", "  web_extract(urls: list[str], char_limit: int = None) -> dict\n" +
 		"    Returns {\"results\": [{\"url\", \"title\", \"content\", \"error\"}, ...]} where content is markdown.\n" +
-		"    No LLM summarization. Pages over char_limit (default 15000) are head+tail truncated; full text stored on disk (path in the content footer)."},
+		"    No LLM summarization. Pages over char_limit (default 15000) are head+tail truncated, with the full text stored on disk (path in the content footer)."},
 	{"read_file", "  read_file(path: str, offset: int = 1, limit: int = 2000) -> dict\n" +
 		"    Lines are 1-indexed. Returns {\"content\": \"...\", \"total_lines\": N}"},
-	{"write_file", "  write_file(path: str, content: str) -> dict\n    Always overwrites the entire file; an existing file must be read_file'd first or the write is refused."},
+	{"write_file", "  write_file(path: str, content: str) -> dict\n    Always overwrites the entire file. An existing file must be read_file'd first or the write is refused."},
 	{"search_files", "  search_files(pattern: str, target=\"content\", path=\".\", file_glob=None, limit=50, order=\"discovery\") -> dict\n" +
 		"    target: \"content\" (search inside files) or \"files\" (find files by name). Returns {\"matches\": [...]}"},
 	{"patch", "  patch(path: str, old_string: str, new_string: str, replace_all: bool = False) -> dict\n" +
@@ -58,33 +58,18 @@ var docs = []struct{ name, doc string }{
 
 // Helpers both transports of the module carry
 const helpers = `
-# ---------------------------------------------------------------------------
-# Convenience helpers (avoid common scripting pitfalls)
-# ---------------------------------------------------------------------------
 
 def json_parse(text: str):
-    """Parse JSON tolerant of control characters and UTF-8 BOM (strict=False).
-    Use this instead of json.loads() when parsing output from terminal()
-    or web_extract() that may contain raw tabs/newlines in strings,
-    or from tools/files that prepend a UTF-8 BOM."""
     if isinstance(text, str) and text.startswith("` + "\ufeff" + `"):
         text = text[1:]
     return json.loads(text, strict=False)
 
 
 def shell_quote(s: str) -> str:
-    """Shell-escape a string for safe interpolation into commands.
-    Use this when inserting dynamic content into terminal() commands:
-        terminal(f"echo {shell_quote(user_input)}")
-    """
     return shlex.quote(s)
 
 
 def retry(fn, max_attempts=3, delay=2):
-    """Retry a function up to max_attempts times with exponential backoff.
-    Use for transient failures (network errors, API rate limits):
-        result = retry(lambda: terminal("gh issue list ..."))
-    """
     last_err = None
     for attempt in range(max_attempts):
         try:
@@ -98,25 +83,12 @@ def retry(fn, max_attempts=3, delay=2):
 `
 
 // Module header calling the tools over the socket of this machine's RPC server
-const socketHeader = `"""Auto-generated Icebath tools RPC stubs."""
-import json, os, socket, shlex, threading, time
+const socketHeader = `import json, os, socket, shlex, threading, time
 
 _sock = None
-# The RPC server handles a single client connection serially and has no
-# request-id in the protocol, so concurrent _call() invocations from multiple
-# threads (e.g. ThreadPoolExecutor) would race on the shared socket and get
-# each other's responses. Serialize the entire send+recv round-trip.
 _call_lock = threading.Lock()
 ` + helpers + `
 def _connect():
-    """Connect to the parent's RPC server via the transport it picked.
-
-    ICEBATH_RPC_SOCKET can be either:
-      - a filesystem path (POSIX Unix domain socket, the default on
-        Linux and macOS)
-      - a string of the form tcp://127.0.0.1:<port> (Windows, where
-        AF_UNIX is unreliable, so the parent listens on loopback TCP)
-    """
     global _sock
     if _sock is None:
         endpoint = os.environ["ICEBATH_RPC_SOCKET"]
@@ -132,15 +104,11 @@ def _connect():
     return _sock
 
 def _call(tool_name, args):
-    """Send a tool call to the parent process and return the parsed result."""
     request = json.dumps({
         "tool": tool_name,
         "args": args,
         "token": os.environ.get("ICEBATH_RPC_TOKEN", ""),
     }) + "\n"
-    # Session kernels outlive the RPC server's 300s idle window, so their
-    # connection can be legitimately gone by the next cell. The server
-    # re-accepts (ICEBATH_RPC_PERSISTENT=1); retry once on a fresh socket.
     _attempts = 2 if os.environ.get("ICEBATH_RPC_PERSISTENT") == "1" else 1
     with _call_lock:
         for _attempt in range(_attempts):
@@ -178,18 +146,13 @@ def _call(tool_name, args):
 `
 
 // Module header calling the tools through request and response files, for a sandbox the host cannot open a socket into
-const fileHeader = `"""Auto-generated Icebath tools RPC stubs (file-based transport)."""
-import json, os, shlex, tempfile, threading, time
+const fileHeader = `import json, os, shlex, tempfile, threading, time
 
 _RPC_DIR = os.environ.get("ICEBATH_RPC_DIR") or os.path.join(tempfile.gettempdir(), "icebath_rpc")
 _seq = 0
-# _seq += 1 is not atomic (read-modify-write), so concurrent _call()
-# invocations from multiple threads could allocate the same sequence number
-# and clobber each other's request files. Guard seq allocation with a lock.
 _seq_lock = threading.Lock()
 ` + helpers + `
 def _call(tool_name, args):
-    """Send a tool call request via file-based RPC and wait for response."""
     global _seq
     with _seq_lock:
         _seq += 1
@@ -198,11 +161,7 @@ def _call(tool_name, args):
     req_file = os.path.join(_RPC_DIR, f"req_{seq_str}")
     res_file = os.path.join(_RPC_DIR, f"res_{seq_str}")
 
-    # Write request atomically (write to .tmp, then rename).
-    # encoding="utf-8" keeps non-ASCII tool args intact under any locale.
     tmp = req_file + ".tmp"
-    # The request carries the RPC token and tool args: owner-only even under a
-    # permissive process umask.
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump({
@@ -213,19 +172,17 @@ def _call(tool_name, args):
         }, f)
     os.rename(tmp, req_file)
 
-    # Wait for response with adaptive polling
-    deadline = time.monotonic() + 300  # 5-minute timeout per tool call
-    poll_interval = 0.05  # Start at 50ms
+    deadline = time.monotonic() + 300
+    poll_interval = 0.05
     while not os.path.exists(res_file):
         if time.monotonic() > deadline:
             raise RuntimeError(f"RPC timeout: no response for {tool_name} after 300s")
         time.sleep(poll_interval)
-        poll_interval = min(poll_interval * 1.2, 0.25)  # Back off to 250ms
+        poll_interval = min(poll_interval * 1.2, 0.25)
 
     with open(res_file, encoding="utf-8") as f:
         raw = f.read()
 
-    # Clean up response file
     try:
         os.unlink(res_file)
     except OSError:
@@ -273,7 +230,6 @@ def _clip(text):
 
 
 def run_cell(request, execution_count):
-    """Exec one cell; returns (response payload, FULL stdout text)."""
     out, err = io.StringIO(), io.StringIO()
     status, trace = "ok", ""
     try:
@@ -294,8 +250,7 @@ def run_cell(request, execution_count):
 `
 
 // Kernel of this machine: one cell per line of stdin, each reply framed by the sentinel on the real stdout
-const kernelSource = `"""Auto-generated Icebath session-kernel runner. One exec cell per request."""
-import contextlib
+const kernelSource = `import contextlib
 import io
 import json
 import os
@@ -311,12 +266,6 @@ _PARENT_PROCESS_HANDLE = os.environ.pop("ICEBATH_KERNEL_PARENT_PROCESS_HANDLE", 
 
 
 def _start_parent_process_watchdog():
-    """Exit when the exact Windows parent process object is signaled.
-
-    The inherited SYNCHRONIZE handle names a process object, not a reusable
-    PID. Missing or invalid handles fail open so watchdog setup can never kill
-    an otherwise healthy kernel.
-    """
     global _PARENT_PROCESS_HANDLE
     raw_handle = _PARENT_PROCESS_HANDLE
     _PARENT_PROCESS_HANDLE = ""
@@ -340,9 +289,6 @@ def _start_parent_process_watchdog():
         kernel32.SetHandleInformation.restype = wintypes.BOOL
         kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
         kernel32.CloseHandle.restype = wintypes.BOOL
-        # This process needs the handle, but user code spawned by a cell must
-        # not pass it any further. If Windows refuses to clear inheritance,
-        # disable the watchdog rather than leak the handle into cell children.
         if not kernel32.SetHandleInformation(handle, 0x00000001, 0):
             kernel32.CloseHandle(handle)
             return
@@ -354,7 +300,7 @@ def _start_parent_process_watchdog():
             result = kernel32.WaitForSingleObject(handle, 0xFFFFFFFF)
         finally:
             kernel32.CloseHandle(handle)
-        if result == 0x00000000:  # WAIT_OBJECT_0: the parent exited
+        if result == 0x00000000:
             os._exit(0)
 
     threading.Thread(target=_wait, name="icebath-parent-watchdog", daemon=True).start()
@@ -367,7 +313,6 @@ _real_stdout = sys.stdout
 ` + cellSource + `
 
 def _spill(text, spill_name):
-    """Best-effort: write the FULL clipped stdout to disk, return its path or ""."""
     if not _SPILL_DIR:
         return ""
     try:
@@ -414,8 +359,7 @@ if __name__ == "__main__":
 `
 
 // Kernel of a sandbox: one cell per request file, each result written beside it, gone by itself after the idle window
-const remoteKernelSource = `"""Auto-generated Icebath REMOTE session-kernel runner (file cell protocol)."""
-import contextlib
+const remoteKernelSource = `import contextlib
 import io
 import json
 import os
@@ -440,7 +384,7 @@ def main():
         )
         if not pending:
             if time.time() - last_activity > IDLE_EXIT_SECONDS:
-                return  # self-reap: nobody is talking to us anymore
+                return
             time.sleep(0.2)
             continue
         for name in pending:
@@ -449,7 +393,6 @@ def main():
                 with open(req_path, "r", encoding="utf-8") as f:
                     request = json.load(f)
             except Exception:
-                # Partially-written request (ship in progress): retry next tick.
                 continue
             os.remove(req_path)
             last_activity = time.time()
@@ -457,8 +400,6 @@ def main():
             payload, _ = run_cell(request, execution_count)
             res_name = name.replace("cell_req_", "cell_res_")
             tmp = os.path.join(CELLS, res_name + ".tmp")
-            # Cell results carry the executed code's output: owner-only, even if
-            # the process umask is permissive.
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(payload, f, ensure_ascii=False)

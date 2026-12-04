@@ -33,10 +33,10 @@ const holdFor = 30 * time.Second
 const knownLeast = 8
 
 // Fewest characters a value a profile keeps as a secret must have for a log to show its first six and last four, three quarters of it still
-// hidden; a shorter one shows as ***
+// hidden. A shorter one shows as ***
 const endsLeast = 40
 
-// Most records of one profile that wait for its secrets to be learned; those past it are left out and counted, never written unmasked
+// Most records of one profile that wait for its secrets to be learned. Those past it are left out and counted, never written unmasked
 const waitingMost = 1000
 
 // Longest Spill waits for the secrets of the profiles with records waiting before it writes those records with everything that reads as a
@@ -57,7 +57,7 @@ type waitingRecord struct {
 }
 
 // Level a setting of the logs names, zerolog.Disabled for off: by its value, or by any word a log calls a level by, in any case, as a
-// variable may hold it, such as DEBUG or warning; false for a value that names none
+// variable may hold it, such as DEBUG or warning. false for a value that names none
 func leastOf(said string) (zerolog.Level, bool) {
 	said = strings.TrimSpace(said)
 	if strings.EqualFold(said, logsconfig.Off) {
@@ -168,8 +168,8 @@ func (m *masks) apply(text string) string {
 	return m.with.Replace(text)
 }
 
-// What a value a profile keeps as a secret shows as in a log: its ends while three quarters of it stay hidden, so a person can tell which
-// key was used, else nothing of it
+// What a value a profile keeps as a secret shows as in a log: its ends while three quarters of it stay hidden, so a user can tell which
+// key was used, otherwise nothing of it
 func hidden(value string) string {
 	if utf8.RuneCountInString(value) >= endsLeast {
 		return redact.Ends(value)
@@ -236,13 +236,13 @@ type router struct {
 	exist map[string]bool
 	// Every profile whose values came into the process or that records were written for: how many times its secrets were asked to be
 	// learned, as it came and as something it reads changed, how many of those the secrets learned answer, and the values learned of it,
-	// every one it had; and how many profiles are behind
+	// every one it had. And how many profiles are behind
 	asked   map[string]int
 	learned map[string]int
 	secrets map[string]*masks
 	behind  int
-	// Records of each profile waiting for its secrets, oldest first, those of no profile under none while any profile is behind; how many
-	// were left out past waitingMost; the profiles whose waiting records are being written; and how many records wait or are being written
+	// Records of each profile waiting for its secrets, oldest first, those of no profile under none while any profile is behind. How many
+	// were left out past waitingMost. The profiles whose waiting records are being written. And how many records wait or are being written
 	waiting  map[string][]waitingRecord
 	dropped  map[string]int
 	flushing map[string]bool
@@ -276,7 +276,7 @@ func (r *router) know(known func(cfg *config.Config) []string) {
 	r.poke()
 }
 
-// Wakes the upkeep; never blocks
+// Wakes the upkeep. Never blocks
 func (r *router) poke() {
 	select {
 	case r.wake <- struct{}{}:
@@ -290,7 +290,7 @@ func (r *router) stir() {
 	r.poke()
 }
 
-// Has the secrets of the profile learned again, those of every profile for none, as something it reads changed; a profile whose values
+// Has the secrets of the profile learned again, those of every profile for none, as something it reads changed. A profile whose values
 // come into the process this way is taken up. Its records wait from now until they are, and while any profile is behind, so do those of no
 // profile. The settings call it before anything reads what changed, holding their own lock, so it takes none but the router's
 func (r *router) freshened(profile string) {
@@ -404,8 +404,8 @@ func (r *router) route(level zerolog.Level, record []byte, shown bool) {
 }
 
 // Holds the record while the secrets of its profile are behind what something it reads changed, or, for a record of no profile, which every
-// profile's mask, while those of any profile are; and while records held before it wait or are being written. True when it is held or left
-// out; never while the logs know no secrets. Past waitingMost records of one profile the newest are left out and counted, never written
+// profile's mask, while those of any profile are. And while records held before it wait or are being written. True when it is held or left
+// out. Never while the logs know no secrets. Past waitingMost records of one profile the newest are left out and counted, never written
 // unmasked. The record is copied, as its writer reuses it
 func (r *router) unlearned(profile string, level zerolog.Level, record []byte, shown bool) bool {
 	if r.known.Load() == nil {
@@ -456,7 +456,7 @@ func (r *router) drain(profile string, waiting []waitingRecord) {
 }
 
 // Writes the records that wait for the secrets of the profile, as many as wait now, oldest first, once the secrets answer every change asked
-// of them; those that come meanwhile wait behind for the next pass, so a busy profile holds up no other. How many were left out is said
+// of them. Those that come meanwhile wait behind for the next pass, so a busy profile holds up no other. How many were left out is said
 // once none wait
 func (r *router) flush(profile string) {
 	r.mu.Lock()
@@ -503,7 +503,7 @@ func (r *router) flushReady() {
 // What is said of the records of the profile left out while its secrets were read, of no profile for none
 func leftOut(profile string) string {
 	if profile == "" {
-		return "Records were left out of the log while the secrets of the profiles were read"
+		return "Records were dropped from the log while profile secrets were loading"
 	}
 	return "Records were left out of the log while the profile's secrets were read"
 }
@@ -550,7 +550,7 @@ func (r *router) catchUp() {
 }
 
 // Learns the secrets of the profile when something it reads changed since they were last learned: every value they had, those its settings
-// and .env give, read through the settings alone so no store is fetched, and those its stores supplied in this process; then has the upkeep
+// and .env give, read through the settings alone so no store is fetched, and those its stores supplied in this process. Then has the upkeep
 // write what waited for them. What reads them may write a record, so no lock is held meanwhile
 func (r *router) learn(known func(cfg *config.Config) []string, profile string) {
 	r.mu.Lock()
@@ -618,7 +618,7 @@ func (r *router) everySecret() *masks {
 }
 
 // Writes the record masked by the patterns, every value the profile keeps as a secret masked too, to the files it belongs to and, when
-// shown, to the terminal; and hands its fields, masked the same, to what hears warnings and errors
+// shown, to the terminal. And hands its fields, masked the same, to what hears warnings and errors
 func (r *router) deliver(level zerolog.Level, masked []byte, top map[string]string, profile string, named, shown bool, s *settings) {
 	caller := top[zerolog.CallerFieldName]
 	masked = r.secret(profile, masked)
@@ -716,7 +716,7 @@ func In(caller, name string) bool {
 }
 
 // Part of icebath a record was written from, by the place in the code its caller names: the plugin, the core host or the package of the
-// program, the package for code of others; empty for a record that names none
+// program, the package for code of others. Empty for a record that names none
 func Component(caller string) string {
 	file, _, _ := strings.Cut(caller, ":")
 	if file == "" {
@@ -770,7 +770,7 @@ func (r *router) secret(profile string, record []byte) []byte {
 }
 
 // The text fields of a record by name with every value the profile keeps as a secret masked as secret masks them in the record, so what
-// hears warnings and errors gets none of them; nil for none
+// hears warnings and errors gets none of them. nil for none
 func (r *router) secretFields(profile string, fields map[string]string) map[string]string {
 	if fields == nil {
 		return nil
@@ -835,7 +835,7 @@ func (r *router) settle(profile string) {
 }
 
 // Learns the secrets of every profile with records waiting and writes them, as the logs close: tried a few times, as something read
-// meanwhile asks for them again; what still waits then is written with everything that reads as a secret masked
+// meanwhile asks for them again. What still waits then is written with everything that reads as a secret masked
 func (r *router) settleAll() {
 	for range 5 {
 		r.catchUp()
@@ -851,7 +851,7 @@ func (r *router) settleAll() {
 }
 
 // Writes every record still waiting at once with everything that reads as a secret masked, each saying so, as the secrets of its profile
-// could not be read in time; then how many were left out
+// could not be read in time. Then how many were left out
 func (r *router) spill() {
 	r.mu.Lock()
 	waiting, dropped := r.waiting, r.dropped
@@ -883,7 +883,7 @@ func (r *router) hold(profile string) {
 }
 
 // The profile moved to its new name, whose files take its records from now on. The new name takes the values learned of the old one and is
-// learned again as its files are read under it, its records waiting for that; the old name keeps them, so a record still written for it is
+// learned again as its files are read under it, its records waiting for that. The old name keeps them, so a record still written for it is
 // masked
 func (r *router) moved(old, renamed string) {
 	r.settle(old)
@@ -901,7 +901,7 @@ func (r *router) moved(old, renamed string) {
 	r.poke()
 }
 
-// The profile went, and its files with it. What waits for its secrets is learned and written first; the values learned of it stay, so a
+// The profile went, and its files with it. What waits for its secrets is learned and written first. The values learned of it stay, so a
 // record still written for it is masked
 func (r *router) forget(profile string) {
 	r.settle(profile)

@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// Where the person reads a tool result the scanner flagged
+// Where the user reads a tool result the scanner flagged
 const flaggedSee = "Open the call's result in the session to read it."
 
 // The notice of each finding of the scanner kept on a tool result, under the result in the color of a warning, as alpha shows a flagged

@@ -33,14 +33,14 @@ type Container struct {
 // What icebath left on the container runtime of a profile: the containers of its sandboxes and their helpers, and whether the image icebath
 // builds is there
 type Left struct {
-	// Runtime as a person is told it, and the key of the daemon it reaches, which tells two runtimes apart
+	// Runtime as a user is told it, and the key of the daemon it reaches, which tells two runtimes apart
 	Program, Daemon string
 	Containers      []Container
 	Image           bool
 	engine          engine
 }
 
-// What icebath left on the runtime of the profile of the settings, its own environment naming the daemon; an error a person reads when the
+// What icebath left on the runtime of the profile of the settings, its own environment naming the daemon. An error a user reads when the
 // runtime does not answer, and nothing for a profile with no runtime
 func LeftOn(ctx context.Context, host *terminal.Terminal, cfg *config.Config) (Left, bool, error) {
 	env := host.ChildEnv(cfg, nil)

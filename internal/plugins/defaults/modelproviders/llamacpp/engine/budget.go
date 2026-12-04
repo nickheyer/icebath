@@ -47,7 +47,7 @@ type listing struct {
 	err     error
 }
 
-// What the engine of the binary runs models on, as its --list-devices says, read in its own folder with its libraries first; kept a
+// What the engine of the binary runs models on, as its --list-devices says, read in its own folder with its libraries first. Kept a
 // minute for each binary. An error says why it could not list any, its own words where it said them
 func Devices(binary string) ([]Device, error) {
 	listed.mu.Lock()
@@ -87,7 +87,7 @@ func Devices(binary string) ([]Device, error) {
 	return devices, err
 }
 
-// Bytes the models leave to other programs of a pool of memory: what the settings say, else the share of it, at least the floor
+// Bytes the models leave to other programs of a pool of memory: what the settings say, otherwise the share of it, at least the floor
 func (e *Engine) margin(pool int64) int64 {
 	if reserve := int64(e.config.GetInt(llamacppconfig.Reserve)); reserve > 0 {
 		return reserve
@@ -95,9 +95,9 @@ func (e *Engine) margin(pool int64) int64 {
 	return max(marginFloor, int64(float64(pool)*marginShare))
 }
 
-// What this computer has to hold models in. Planning, the memory it has in all, which a download is priced against; else the memory free
-// now. The graphics are the device the engine in use lists first, else the first graphics processor the system names; a computer with none,
-// or one whose engine is the CPU's, holds models in its own memory
+// What this computer has to hold models in. Planning, the memory it has in all, which a download is priced against. Otherwise the memory
+// free now. The graphics are the device the engine in use lists first, otherwise the first graphics processor the system names. A computer
+// with none, or one whose engine is the CPU's, holds models in its own memory
 func (e *Engine) Budget(planning bool) Budget {
 	memory, _ := proc.ReadMemory()
 	backend, binary := e.serving()
@@ -154,7 +154,7 @@ func (e *Engine) sharedBudget(total, available int64, planning bool, gpu string)
 	return b
 }
 
-// The first graphics processor the system names, discrete ones first; none on a computer without
+// The first graphics processor the system names, discrete ones first. None on a computer without
 func (e *Engine) firstGPU() proc.GPU {
 	if gpus := proc.ReadGPUs(); len(gpus) > 0 {
 		return gpus[0]
@@ -162,7 +162,7 @@ func (e *Engine) firstGPU() proc.GPU {
 	return proc.GPU{}
 }
 
-// Budget of a launch beside what other programs hold of the graphics now, the model's own bytes counted as free; the capacity budget's
+// Budget of a launch beside what other programs hold of the graphics now, the model's own bytes counted as free. The capacity budget's
 // graphics share capped by it
 func (e *Engine) launchBudget(capacity Budget, own int64) Budget {
 	live := capacity

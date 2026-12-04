@@ -30,7 +30,7 @@ func Register(host *status.Status, service providerv1connect.ProviderServiceHand
 }
 
 // The providers of the profile: those ready in the brief report, and each with how it stands, its accounts and their keys and what it signs
-// in as in the full one; the deep one asks each that is ready for its models and who its sign-in is
+// in as in the full one. The deep one asks each that is ready for its models and who its sign-in is
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	listed, err := r.service.List(ctx, &providerv1.ListRequest{Profile: cfg.Profile()})
@@ -49,7 +49,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	row := status.Row{Label: "Providers", Value: strs.Count(len(listed.GetProviders()), "provider")}
 	if len(listed.GetProviders()) == 0 {
 		row.Value, row.Mark = "None yet", status.Warn
-		row.Notes = []string{"Add one in /providers, or set the API key of one in the .env of the profile."}
+		row.Notes = []string{"Add one in /providers, or put a provider API key in the profile's .env."}
 	}
 	for _, message := range listed.GetProviders() {
 		row.Rows = append(row.Rows, r.provider(ctx, ask, message, instances[message.GetName()], look))
@@ -79,7 +79,7 @@ func brief(providers []*providerv1.Provider) status.Row {
 }
 
 // Row of one provider: how it stands as every screen says it, its address and default model, each account with its key, the credential found
-// outside its accounts, and what it signs in with; at the deep depth whether it lists its models and who its sign-in is
+// outside its accounts, and what it signs in with. At the deep depth whether it lists its models and who its sign-in is
 func (r report) provider(ctx context.Context, ask status.Ask, message *providerv1.Provider, instance provider.Instance,
 	look *credentials.Look) status.Row {
 	row := status.Row{Label: message.GetDisplayName(), Value: message.GetState(), Mark: standing(message)}
@@ -138,7 +138,7 @@ func (r report) provider(ctx context.Context, ask status.Ask, message *providerv
 }
 
 // Speeds the model has on the provider beside the normal one, each with what a million tokens in and out cost at the tier that serves it,
-// as a request the tier served is billed; false where it has none
+// as a request the tier served is billed. false where it has none
 func (r report) speeds(cfg *config.Config, instance provider.Instance, model string) (status.Row, bool) {
 	route := provider.Route{Provider: instance.ID, Spec: instance.Spec.Name, Model: model, BaseURL: instance.Spec.BaseURL}
 	var said []string
@@ -172,7 +172,7 @@ func kept(cfg *config.Config, variable string) (string, []string) {
 	if origin := cfg.EnvOrigin(variable); origin != "" {
 		return variable + " from " + origin, nil
 	}
-	return variable + " in the environment icebath started with", []string{"It is not in the .env of the profile, so an icebath started " +
+	return variable + " in the environment icebath started with", []string{"It is not in the profile's .env, so an icebath started " +
 		"another way, such as by a service, may not have it."}
 }
 

@@ -105,7 +105,7 @@
 "%s line ⟨plural⟩ %s lines":
   one: "%s sor"
   other: "%s sor"
-"%s message put aside ⟨plural⟩ %s messages put aside":
+"%s stashed message ⟨plural⟩ %s stashed messages":
   one: "%s félretett üzenet"
   other: "%s félretett üzenet"
 "just now": "épp most"
@@ -115,13 +115,13 @@
 "%s day ago ⟨plural⟩ %s days ago":
   one: "%s nappal ezelőtt"
   other: "%s nappal ezelőtt"
-"Deleted the message put aside: %s": "A félretett üzenet törölve: %s"
-"No message is put aside.": "Nincs félretett üzenet."
-"Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
+"Deleted the stashed message: %s": "A félretett üzenet törölve: %s"
+"No stashed messages.": "Nincs félretett üzenet."
+"Deleted %s stashed message. ⟨plural⟩ Deleted %s stashed messages.":
   one: "%s félretett üzenet törölve."
   other: "%s félretett üzenet törölve."
 "%s brings back: %s": "A(z) %s visszahozza: %s"
-"%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
+"%[1]s browses %[2]s stashed message ⟨plural⟩ %[1]s browses %[2]s stashed messages":
   one: "A(z) %[1]s végiglapozza a(z) %[2]s félretett üzenetet"
   other: "A(z) %[1]s végiglapozza a(z) %[2]s félretett üzenetet"
 "(images only)": "(csak képek)"
@@ -163,13 +163,13 @@
 "%s is done.": "%s kész."
 "Press %s again to quit.": "A kilépéshez nyomd meg újra ezt: %s."
 "icebath has been suspended. Run `fg` to bring icebath back.": "Az icebath felfüggesztve. Az `fg` paranccsal hozhatod vissza."
-"Replies under way wait until then.": "A folyamatban lévő válaszok addig várnak."
+"Replies in progress wait until then.": "A folyamatban lévő válaszok addig várnak."
 "Suspending to the shell is not supported on Windows.": "A shellbe való felfüggesztés Windowson nem támogatott."
 "%s session ⟨plural⟩ %s sessions":
   one: "%s munkamenet"
   other: "%s munkamenet"
 "The desktop clipboard is unavailable.": "Ebből a terminálból nem érhető el az asztali vágólap."
-"The image is %s; the limit is %s.": "Mérete %s, több, mint egy kép megengedett %s mérete."
+"The image is %s, and the limit is %s.": "Mérete %s, több, mint egy kép megengedett %s mérete."
 "Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "Nem olyan kép, amelyet a modell el tud olvasni, például PNG, JPEG, GIF, WebP, BMP vagy TIFF."
 "The image is %s by %s pixels and exceeds the pixel limit.": "Mérete %s × %s képpont, több, mint amekkora egy kép lehet."
 "Could not read the image.": "Nem sikerült képként beolvasni."

@@ -29,8 +29,8 @@ func (registrant) Importers() []sessions.Importer {
 	return []sessions.Importer{{Name: Name, Title: "Claude Code", Root: root, Files: files, Owns: owns, Parse: parse}}
 }
 
-// Folder of the projects of Claude Code: under the folder CLAUDE_CONFIG_DIR of the profile names, else under .claude in the home folder of
-// the profile
+// Folder of the projects of Claude Code: under the folder CLAUDE_CONFIG_DIR of the profile names, otherwise under .claude in the home
+// folder of the profile
 func root(getenv func(string) string) string {
 	return filepath.Join(fsx.ExpandFrom(cmp.Or(strings.TrimSpace(getenv("CLAUDE_CONFIG_DIR")), "~/.claude"), getenv), "projects")
 }

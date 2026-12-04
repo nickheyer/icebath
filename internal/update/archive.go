@@ -76,12 +76,12 @@ type manifest struct {
 type resolved struct {
 	Asked, Channel string
 	Title, About   string
-	// The build to take, for a channel of releases; the branch to follow, for one of a branch
+	// The build to take, for a channel of releases. The branch to follow, for one of a branch
 	Build  *manifest
 	Branch string
 	// Version the build must be at least, for a channel retired into another
 	Minimum string
-	// Signatures of the records and the manifest were checked against a key this build trusts; false when it carries none
+	// Signatures of the records and the manifest were checked against a key this build trusts. false when it carries none
 	Signed bool
 }
 
@@ -97,12 +97,12 @@ type archive struct {
 	env  httpx.Env
 }
 
-// Reads of the channel archive at the base; an error a person reads for an address that can't be one
+// Reads of the channel archive at the base. An error a user reads for an address that can't be one
 func newArchive(base string, r repo, env httpx.Env) (*archive, error) {
 	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(base), "/"))
 	switch {
 	case err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "":
-		return nil, fmt.Errorf("%q is no address of a channel archive: give one such as https://example.com/releases.", base)
+		return nil, fmt.Errorf("%q is not a channel archive address. Use one such as https://example.com/releases.", base)
 	case u.Scheme != "https" && !(u.Scheme == "http" && httpx.Loopback(u.Hostname())):
 		return nil, fmt.Errorf("The channel archive %s is not reached over https, so its channels are not trusted. Set Channel archive in "+
 			"/update to an https address.", base)
@@ -111,7 +111,7 @@ func newArchive(base string, r repo, env httpx.Env) (*archive, error) {
 }
 
 // Bytes of a file of the archive, matched to its digest when one is pinned, and checked against its signature beside it when this build
-// carries a key; whether the signature was checked
+// carries a key. Whether the signature was checked
 func (a *archive) read(ctx context.Context, key, digest string) ([]byte, bool, error) {
 	body, err := a.fetch(ctx, key)
 	if err != nil {
@@ -120,7 +120,7 @@ func (a *archive) read(ctx context.Context, key, digest string) ([]byte, bool, e
 	if digest != "" {
 		sum := sha256.Sum256(body)
 		if hex.EncodeToString(sum[:]) != digest {
-			return nil, false, fmt.Errorf("The file %s of the channel archive is not the one its channel names, so it was not trusted.", key)
+			return nil, false, fmt.Errorf("The channel archive file %s does not match its channel's record, so it was not trusted.", key)
 		}
 	}
 	if !install.Keyed() {
@@ -131,7 +131,7 @@ func (a *archive) read(ctx context.Context, key, digest string) ([]byte, bool, e
 	var unsigned *missingError
 	switch {
 	case errors.As(err, &unsigned):
-		return nil, false, fmt.Errorf("The file %s of the channel archive carries no signature, so it was not trusted.", key)
+		return nil, false, fmt.Errorf("The channel archive file %s has no signature, so it was not trusted.", key)
 	case err != nil:
 		return nil, false, err
 	}
@@ -144,7 +144,7 @@ func (a *archive) read(ctx context.Context, key, digest string) ([]byte, bool, e
 // Bytes of a file of the archive, refusing a redirect and a file larger than the archive's files may be
 func (a *archive) fetch(ctx context.Context, key string) ([]byte, error) {
 	if strings.Contains(key, "..") || strings.HasPrefix(key, "/") || path.Clean(key) != key {
-		return nil, fmt.Errorf("%q is no file of the channel archive.", key)
+		return nil, fmt.Errorf("%q is not a channel archive file.", key)
 	}
 	address := a.base + "/" + key
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
@@ -173,10 +173,10 @@ func (a *archive) fetch(ctx context.Context, key string) ([]byte, error) {
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, archiveLimit+1))
 	if err != nil {
-		return nil, fmt.Errorf("The file %s of the channel archive could not be read whole (%v).", key, err)
+		return nil, fmt.Errorf("The channel archive file %s could not be read completely (%v).", key, err)
 	}
 	if len(body) > archiveLimit {
-		return nil, fmt.Errorf("The file %s of the channel archive is larger than any file of it may be.", key)
+		return nil, fmt.Errorf("The channel archive file %s is over the size limit.", key)
 	}
 	return body, nil
 }
@@ -212,7 +212,7 @@ func (a *archive) record(ctx context.Context, name string) (*channelRecord, bool
 	if err != nil {
 		var missing *missingError
 		if errors.As(err, &missing) {
-			return nil, false, fmt.Errorf("There is no channel %s. /update channels lists those there are.", name)
+			return nil, false, fmt.Errorf("There is no channel %s. /update channels lists the channels.", name)
 		}
 		return nil, false, err
 	}
@@ -228,24 +228,24 @@ func (a *archive) record(ctx context.Context, name string) (*channelRecord, bool
 func readRecord(body []byte, name, slug string) (*channelRecord, error) {
 	var r channelRecord
 	if err := decodeStrict(body, &r); err != nil {
-		return nil, fmt.Errorf("The record of the channel %s does not read: %v.", name, err)
+		return nil, fmt.Errorf("The record for the channel %s is invalid: %v.", name, err)
 	}
 	switch {
 	case r.Schema != 1:
-		return nil, fmt.Errorf("The record of the channel %s is of a kind this build can't read. Update icebath on the stable channel first.",
+		return nil, fmt.Errorf("The record for the channel %s has a format that this build can't read. Update icebath on the stable channel first.",
 			name)
 	case r.Name != name:
-		return nil, fmt.Errorf("The record of the channel %s names another channel, so it was not trusted.", name)
+		return nil, fmt.Errorf("The record for the channel %s is for another channel, so it was not trusted.", name)
 	case !strings.EqualFold(r.Repository, slug):
-		return nil, fmt.Errorf("The channel %s is of the repository %s, not of %s that this icebath updates from.", name, r.Repository, slug)
+		return nil, fmt.Errorf("The channel %s belongs to the repository %s, not to this icebath's update repository %s.", name, r.Repository, slug)
 	case r.State != "active" && r.State != "retired":
-		return nil, fmt.Errorf("The record of the channel %s says it is %q, which is no state of a channel.", name, r.State)
+		return nil, fmt.Errorf("The record for the channel %s has the state %q, which is not a channel state.", name, r.State)
 	case r.Policy != policyRelease && r.Policy != policyBranch:
-		return nil, fmt.Errorf("The record of the channel %s says it delivers %q, which this build can't follow.", name, r.Policy)
+		return nil, fmt.Errorf("The record for the channel %s has the delivery policy %q, which this build does not support.", name, r.Policy)
 	case r.Policy == policyBranch && (r.Branch == "" || strings.Contains(r.Branch, "..") || strings.HasPrefix(r.Branch, "-")):
-		return nil, fmt.Errorf("The channel %s follows no branch a release can be built from.", name)
+		return nil, fmt.Errorf("The channel %s has no branch to build releases from.", name)
 	case r.Head != nil && !r.Head.valid():
-		return nil, fmt.Errorf("The head of the channel %s does not read.", name)
+		return nil, fmt.Errorf("The head for the channel %s is invalid.", name)
 	case r.State == "retired" && (r.Retired == nil || validChannel(r.Retired.Destination) != nil || r.Retired.Head == nil ||
 		!r.Retired.Head.valid() || r.Retired.Minimum == ""):
 		return nil, fmt.Errorf("The channel %s is retired without saying where its followers go.", name)
@@ -276,25 +276,25 @@ func (a *archive) manifest(ctx context.Context, channel string, h *head) (*manif
 func readManifest(body []byte, channel, slug string, sequence int64) (*manifest, error) {
 	var m manifest
 	if err := decodeStrict(body, &m); err != nil {
-		return nil, fmt.Errorf("The build of the channel %s does not read: %v.", channel, err)
+		return nil, fmt.Errorf("The build for the channel %s is invalid: %v.", channel, err)
 	}
 	switch {
 	case m.Schema != 1:
-		return nil, fmt.Errorf("The build of the channel %s is of a kind this build can't read.", channel)
+		return nil, fmt.Errorf("The build for the channel %s has a format that this build can't read.", channel)
 	case m.Channel != channel || m.Sequence != sequence:
-		return nil, fmt.Errorf("The build the channel %s names is not of that channel, so it was not trusted.", channel)
+		return nil, fmt.Errorf("The build listed by the channel %s belongs to another channel, so it was not trusted.", channel)
 	case !strings.EqualFold(m.Repository, slug):
-		return nil, fmt.Errorf("The build of the channel %s is of another repository, so it was not trusted.", channel)
+		return nil, fmt.Errorf("The build for the channel %s belongs to another repository, so it was not trusted.", channel)
 	case !commitShape.MatchString(m.Commit) || m.Tag == "" || !install.Valid(m.Version):
-		return nil, fmt.Errorf("The build of the channel %s names no commit, tag and version.", channel)
+		return nil, fmt.Errorf("The build for the channel %s is missing its commit, tag or version.", channel)
 	case strings.TrimPrefix(m.Tag, "v") != strings.TrimPrefix(m.Version, "v"):
-		return nil, fmt.Errorf("The build of the channel %s names a tag of another version, so it was not trusted.", channel)
+		return nil, fmt.Errorf("The build for the channel %s has a tag for another version, so it was not trusted.", channel)
 	}
 	return &m, nil
 }
 
 // What a channel comes to, a retired one followed to the channel it sends its followers to, whose head pinned by the retirement must be
-// one the destination published and of a version at least the one the retirement asks; seen is the newest head this install saw of the
+// one the destination published and of a version at least the one the retirement asks. Seen is the newest head this install saw of the
 // channel, an older one refused so an older build is never passed off as the newest
 func (a *archive) resolve(ctx context.Context, name string, seen int64) (resolved, error) {
 	asked, signed, err := a.record(ctx, name)
@@ -321,7 +321,7 @@ func (a *archive) resolve(ctx context.Context, name string, seen int64) (resolve
 		out.Channel, out.Title, out.About, out.Minimum = destination, terminal.Title, terminal.About, asked.Retired.Minimum
 		out.Signed = out.Signed && signed
 	} else if seen > 0 && h != nil && h.Sequence < seen {
-		return resolved{}, fmt.Errorf("The channel %s names an older build than it named before, so it was not trusted.", name)
+		return resolved{}, fmt.Errorf("The channel %s now lists an older build than before, so it was not trusted.", name)
 	}
 	if terminal.Policy == policyBranch {
 		out.Branch = terminal.Branch
@@ -342,14 +342,14 @@ func (a *archive) resolve(ctx context.Context, name string, seen int64) (resolve
 	return out, nil
 }
 
-// One channel a person may pick
+// One channel a user may pick
 type Channel struct {
 	Name, Title, About string
 	// Retired into another, which it names
 	Into string
 }
 
-// Channels the archive lists in its index, besides stable and main, with their titles; none when it lists none
+// Channels the archive lists in its index, besides stable and main, with their titles. None when it lists none
 func (a *archive) index(ctx context.Context) ([]Channel, error) {
 	body, _, err := a.read(ctx, "channels/index.json", "")
 	if err != nil {
@@ -362,7 +362,7 @@ func (a *archive) index(ctx context.Context) ([]Channel, error) {
 	return readIndex(body)
 }
 
-// The list of channels of the archive as its index holds it, a person may pick each but stable and main
+// The list of channels of the archive as its index holds it, a user may pick each but stable and main
 type channelIndex struct {
 	Schema   int          `json:"schema"`
 	Channels []indexEntry `json:"channels"`
@@ -380,7 +380,7 @@ type indexEntry struct {
 func readIndex(body []byte) ([]Channel, error) {
 	var listed channelIndex
 	if err := decodeStrict(body, &listed); err != nil || listed.Schema != 1 {
-		return nil, errors.New("The list of channels of the channel archive does not read.")
+		return nil, errors.New("The channel archive's channel list is invalid.")
 	}
 	var out []Channel
 	for _, c := range listed.Channels {

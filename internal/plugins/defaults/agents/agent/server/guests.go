@@ -17,12 +17,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Why nobody can answer questions in a session, a whole sentence a person reads
+// Why nobody can answer questions in a session, a whole sentence a user reads
 type Unanswerable string
 
 func (u Unanswerable) Error() string { return string(u) }
 
-// Asks the person of the session questions another than the agent puts, such as an extension, as the clarify tool asks them and shown as
+// Asks the user of the session questions another than the agent puts, such as an extension, as the clarify tool asks them and shown as
 // asked by from (the extension Foo) wherever the session is shown: the app, the chat app it talks to, an editor, a run of the HTTP API.
 // Questions the session waits on already are answered first, the wait counting against the context. Refused with an Unanswerable where
 // nobody can answer: a run of one query, a scheduled job or another run nobody attends, a subagent's session, a session nothing shows
@@ -44,7 +44,7 @@ func (a *Agent) Ask(ctx context.Context, id, from string, questions []tools.Ques
 	case r.oneshot:
 		return tools.Reply{}, Unanswerable("The session runs one query and ends, so nobody answers questions in it.")
 	case r.subagent() != nil:
-		return tools.Reply{}, Unanswerable("The session is a subagent's, and nobody answers questions in a subagent's session.")
+		return tools.Reply{}, Unanswerable("The session belongs to a subagent, and questions can't be answered in a subagent session.")
 	case !a.approvals.Answerable(approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load()}):
 		return tools.Reply{}, Unanswerable("The session runs with nobody to answer it, such as a scheduled job, so nobody answers questions in it.")
 	}
@@ -56,7 +56,7 @@ func (a *Agent) Ask(ctx context.Context, id, from string, questions []tools.Ques
 	shown := len(r.watchers) > 0
 	r.mu.Unlock()
 	if !shown {
-		return tools.Reply{}, Unanswerable("Nothing shows the session now, no window, chat app or editor, so nobody would see the questions.")
+		return tools.Reply{}, Unanswerable("The session is not open in any window, chat app or editor, so the questions would not be seen.")
 	}
 	return a.questioned(ctx, r, questions, from, 0)
 }
@@ -73,7 +73,7 @@ func (a *Agent) Tool(ctx context.Context, cfg *config.Config, id, cwd, from, nam
 }
 
 // Environment of a tool another than the agent runs in a session of the profile, such as an extension, as the agent's own call gets it
-// there: the session's folder unless one is named, its approvals and rules deciding what the tool may do and asking the person where they
+// there: the session's folder unless one is named, its approvals and rules deciding what the tool may do and asking the user where they
 // would, its questions shown as asked by from, its helper models. With no session, the folder named under the settings given, where nobody
 // is asked, so what would be asked is refused. Its second answer lets go of what the tools kept for the run, left to the reply of the
 // session where one runs
@@ -134,7 +134,7 @@ func (a *Agent) Bind(ctx context.Context, cfg *config.Config, id, cwd, from stri
 // What another than the agent, such as an extension, asks of a subagent it starts in a session
 type Spawning struct {
 	Goal, Context string
-	// Toolsets it may use, of those the session is offered; every one a subagent may use for none
+	// Toolsets it may use, of those the session is offered. Every one a subagent may use for none
 	Toolsets []string
 	// Provider of the profile and model it runs on, the delegation's own placement for neither
 	Provider, Model string
@@ -142,7 +142,7 @@ type Spawning struct {
 	Role string
 	// JSON Schema its final answer must satisfy, nil for free text
 	Schema map[string]any
-	// Its result goes into the session too, as the agent's own background subagents' results do, so the agent goes on from it; to the one
+	// Its result goes into the session too, as the agent's own background subagents' results do, so the agent goes on from it. To the one
 	// who started it alone otherwise
 	Report bool
 }
@@ -176,7 +176,7 @@ func (c *child) spawned() Spawned {
 }
 
 // No subagent of the id was started by that one in the session, or nothing of it is kept any more
-var ErrNoSubagent = errors.New("No subagent of that id was started in this session by you, or it ended too long ago to be kept.")
+var ErrNoSubagent = errors.New("You did not start a subagent with that id in this session, or it ended too long ago and was removed.")
 
 // Starts a subagent for a session of the profile on behalf of by (the extension foo), its questions and approvals shown as from's, through
 // the delegation's own door: its pause, depth and budget, the placement of its route on the profile's providers, the session's approvals
@@ -188,7 +188,7 @@ func (a *Agent) Spawn(ctx context.Context, cfg *config.Config, session, by, from
 		return Spawned{}, err
 	}
 	if r.subagent() != nil {
-		return Spawned{}, errors.New("The session is a subagent's, and only the agent of a session of its own starts subagents for an extension.")
+		return Spawned{}, errors.New("The session belongs to a subagent, and only a top-level session's agent can start subagents for an extension.")
 	}
 	env, done, err := a.Bind(ctx, cfg, session, "", from)
 	if err != nil {
@@ -230,7 +230,7 @@ func (a *Agent) Spawn(ctx context.Context, cfg *config.Config, session, by, from
 	}
 	if !a.laterResults(b) {
 		release()
-		return Spawned{}, errors.New("The session can't hear of a result that comes later, such as a scheduled job's, so keep the result to " +
+		return Spawned{}, errors.New("The session can't receive a later result, for example in a scheduled job, so keep the result to " +
 			"yourself by not asking it to report.")
 	}
 	b.unit = cmp.Or(b.delegation, "deleg_"+strs.Random(4))
@@ -243,7 +243,7 @@ func (a *Agent) Spawn(ctx context.Context, cfg *config.Config, session, by, from
 			return c.spawned(), nil
 		}
 	}
-	return Spawned{}, errors.New("The delegation started no subagent.")
+	return Spawned{}, errors.New("The delegation did not start a subagent.")
 }
 
 // A subagent by started in the session, as it stands: running, or ended with what it came to as the ledger of delegations keeps it
@@ -297,7 +297,7 @@ func (a *Agent) Await(ctx context.Context, session, by, id string) (Spawned, err
 // How often a wait for a subagent looks whether it ended
 const subagentWait = 500 * time.Millisecond
 
-// Sends guidance to the subagent by started in the session, which it reads at its next step; why it was not taken when it was not
+// Sends guidance to the subagent by started in the session, which it reads at its next step. Why it was not taken when it was not
 func (a *Agent) SteerSubagent(session, by, id, text string) (bool, string) {
 	if text = strings.TrimSpace(text); text == "" {
 		return false, "Write the guidance to send first."
@@ -309,7 +309,7 @@ func (a *Agent) SteerSubagent(session, by, id, text string) (bool, string) {
 	return a.steerOne(c.parent, c, text)
 }
 
-// Stops the subagent by started in the session, what it did so far kept as its result; whether it still ran
+// Stops the subagent by started in the session, what it did so far kept as its result. Whether it still ran
 func (a *Agent) StopSubagent(session, by, from, id string) bool {
 	c := a.tree.find(id)
 	if c == nil || c.by != by || c.parent.sessionID() != session {

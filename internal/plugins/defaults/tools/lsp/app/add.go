@@ -13,7 +13,7 @@ import (
 )
 
 // Adds a server of your own in three steps, each one question: its name, the command that starts it, the file types it checks. Nothing is
-// kept until the last step succeeds; the new server is then in hand and the note says what was made
+// kept until the last step succeeds. The new server is then in hand and the note says what was made
 func (p *page) add() tea.Cmd {
 	f := p.kit.Flow(p.hub, "Add")
 	name := cards.Field{ID: "name", Label: "Name", Help: "A name for this server.", Check: p.free}

@@ -255,7 +255,7 @@ func (r *runner) Prepare(context.Context) error {
 }
 
 // Runs bash on the remote machine, the variables handed by SendEnv from the client's environment, the profile's own, and the scoped
-// ones unset first; the ssh client gets a session of its own so it dies with icebath
+// ones unset first. The ssh client gets a session of its own so it dies with icebath
 func (r *runner) Run(_ context.Context, script string, login bool, _ time.Duration, stdin *string) (terminal.Proc, error) {
 	values, unset := r.forward()
 	shell := []string{"bash", "-c"}

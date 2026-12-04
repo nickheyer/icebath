@@ -64,7 +64,7 @@ func (r *stream) Terminal() (bool, int) {
 	return r.terminal.GetLive(), int(r.terminal.GetWidth())
 }
 
-// Ends a job's stream with how it went, a failure the person can act on said plainly
+// Ends a job's stream with how it went, a failure the user can act on said plainly
 func (s *service) finish(r *stream, ok bool, err error) error {
 	done := &packagesv1.Done{Ok: ok}
 	if err != nil {
@@ -173,7 +173,7 @@ func (s *service) Update(ctx context.Context, request *packagesv1.UpdateRequest,
 
 func (s *service) Pin(ctx context.Context, request *packagesv1.PinRequest, out packagesv1connect.PackageServicePinServerStream) error {
 	if strings.TrimSpace(request.GetName()) == "" {
-		return connect.NewError(connect.CodeInvalidArgument, "Name the program to pin.")
+		return connect.NewError(connect.CodeInvalidArgument, "Give a program to pin.")
 	}
 	return s.run(ctx, request.GetProfile(), request.GetTerminal(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
 		return s.packages.Pin(ctx, cfg, request.GetName(), request.GetVersion(), r)

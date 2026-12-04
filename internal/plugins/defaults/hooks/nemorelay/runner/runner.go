@@ -34,7 +34,7 @@ func (service) Service() runner.Service {
 		Limit: limit, Last: true}
 }
 
-// Looks at the runtimes every few seconds until the context ends, stopping the runtime of a profile that turned Relay off; then ends every
+// Looks at the runtimes every few seconds until the context ends, stopping the runtime of a profile that turned Relay off. Then ends every
 // runtime: its sessions' scopes closed, its plugins flushed and closed
 func (s service) Start(ctx context.Context, _ *runner.Runner) error {
 	err := runner.Every(ctx, func() time.Duration { return look }, func(ctx context.Context) error {

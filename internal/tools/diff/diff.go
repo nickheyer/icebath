@@ -29,7 +29,7 @@ type Matcher[T comparable] struct {
 	opcodes []Opcode
 }
 
-// Matcher over a and b; isjunk may be nil, and autojunk drops elements of b more popular than one percent past 200 of them
+// Matcher over a and b. Isjunk may be nil, and autojunk drops elements of b more popular than one percent past 200 of them
 func New[T comparable](isjunk func(T) bool, a, b []T, autojunk bool) *Matcher[T] {
 	m := &Matcher[T]{a: a, b: b, b2j: map[T][]int{}, junk: map[T]bool{}}
 	for i, elt := range b {
@@ -349,7 +349,7 @@ type File struct {
 type Hunk struct {
 	// Its head as written, empty for a hunk that has none
 	Head string
-	// Where the run starts in the file before and after, counted from one, and how many lines it spans in each; zero starts for a hunk
+	// Where the run starts in the file before and after, counted from one, and how many lines it spans in each. Zero starts for a hunk
 	// whose head gives none
 	OldStart, OldCount, NewStart, NewCount int
 	// Its lines, each with the sign it starts with, a space, a minus or a plus, and the line end the file gives it
@@ -373,7 +373,7 @@ func (h Hunk) Texts() (before, after string) {
 	return old.String(), updated.String()
 }
 
-// Name of the file a part of a diff is about, as the tools write it: the name after the change without its b/, else the one before
+// Name of the file a part of a diff is about, as the tools write it: the name after the change without its b/, otherwise the one before
 // without its a/
 func (f File) Name() string {
 	if f.To != "" && f.To != "/dev/null" {

@@ -33,7 +33,7 @@ func (s *services) route(ctx context.Context, cfg *config.Config) (provider.Rout
 	return route, ok
 }
 
-// Models of the catalog whose surface tags hold the tag; none when it can't be read
+// Models of the catalog whose surface tags hold the tag. None when it can't be read
 func (s *services) tagged(ctx context.Context, cfg *config.Config, tag string) []map[string]any {
 	route, _ := s.creds.KindView(s.providers, cfg, deepinfraprovider.Name)
 	route.BaseURL = strings.TrimRight(strs.Filled(route.BaseURL, deepinfraprovider.BaseURL), "/")

@@ -24,7 +24,7 @@ func (catalog) Models(ctx context.Context, cfg *config.Config, route provider.Ro
 	return models.List(ctx, cfg, route, "")
 }
 
-// Agentic models of OpenAI's own API: the curated ones it lists for the key, with Astra when the key reaches it; the curated ones when it
+// Agentic models of OpenAI's own API: the curated ones it lists for the key, with Astra when the key reaches it. The curated ones when it
 // lists none of them, and all it lists on another host
 func (c catalog) Catalog(ctx context.Context, env *models.Env) (models.Catalog, bool) {
 	route := env.Route

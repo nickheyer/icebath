@@ -33,7 +33,7 @@ heading, in this order:
       obvious; never invent scope creep).
 
 Rules:
-  - Keep the tightened title close in meaning to the original idea — do
+  - Keep the tightened title close in meaning to the original idea. Do
     NOT invent a different project.
   - If the original idea is already detailed, preserve its substance and
     just reformat into the sections above.
@@ -82,7 +82,7 @@ Rules:
     DESCRIPTION (not just the name). When nothing matches well, use null
     and the system will route to the default_assignee.
   - Each child task body is what a fresh worker will read with no other
-    context — be specific about goal, approach, and acceptance criteria.
+    context. Be specific about goal, approach, and acceptance criteria.
 
 When the task is genuinely a single unit of work (no useful decomposition),
 return:
@@ -127,7 +127,7 @@ func clamp(text string, limit int) string {
 	if utf8.RuneCountInString(text) <= limit {
 		return text
 	}
-	return strs.Head(text, limit-1) + "…"
+	return strs.Head(text, limit-3) + "..."
 }
 
 // What the helper model that writes up the task is sent
@@ -147,16 +147,16 @@ type member struct {
 	name, description string
 }
 
-// Lines of the roster for the prompt, one for each profile with what it is described as, one described by nobody marked so; a line that
+// Lines of the roster for the prompt, one for each profile with what it is described as, one described by nobody marked so. A line that
 // says so when there is no profile to route to
 func rosterLines(roster []member) string {
 	if len(roster) == 0 {
-		return "  (no profiles installed — decomposer cannot route work)"
+		return "  (no profiles installed, decomposer cannot route work)"
 	}
 	lines := make([]string, 0, len(roster))
 	for _, m := range roster {
 		if m.description == "" {
-			lines = append(lines, fmt.Sprintf("  - %s ⚠ undescribed: (no description; profile named '%s')", m.name, m.name))
+			lines = append(lines, fmt.Sprintf("  - %s ⚠ undescribed: (no description, profile named '%s')", m.name, m.name))
 			continue
 		}
 		lines = append(lines, fmt.Sprintf("  - %s: %s", m.name, m.description))

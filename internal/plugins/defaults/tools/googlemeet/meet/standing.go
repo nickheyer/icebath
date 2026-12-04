@@ -23,7 +23,7 @@ type Standing struct {
 	Launches bool
 	// What keeps this computer from giving the bot a virtual microphone, empty when nothing does
 	DeviceMissing string
-	// Words for the person when nothing of this computer drives calls now, empty when something does
+	// Words for the user when nothing of this computer drives calls now, empty when something does
 	Unserved string
 	// This icebath drives the profile's call now
 	Driving bool

@@ -5,13 +5,13 @@ package icebath.setup.v1;
 import "google/protobuf/timestamp.proto";
 
 // The first run of icebath: the steps of setting it up that the features offer, what this computer and profile have of each, and how far
-// the person got
+// the user got
 service SetupService {
-  // Every step the features offer with what was found of it, and what the person did of the first run
+  // Every step the features offer with what was found of it, and what the user did of the first run
   rpc Plan(PlanRequest) returns (PlanResponse);
-  // Records what the person did of the first run, and gives the steps and the progress as they stand after it
+  // Records what the user did of the first run, and gives the steps and the progress as they stand after it
   rpc Mark(MarkRequest) returns (PlanResponse);
-  // Tries a step that proves itself, such as the model of new sessions asked for one word, once the person asked
+  // Tries a step that proves itself, such as the model of new sessions asked for one word, once the user asked
   rpc Prove(ProveRequest) returns (ProveResponse);
   // What the blank slate turns off, and turns it off when asked
   rpc Blank(BlankRequest) returns (BlankResponse);
@@ -30,7 +30,7 @@ message Step {
   bool first = 6;
   // Ways through the first run that show it besides the full one
   repeated string ways = 7;
-  // What opens its page: the key of a setting changed with its own control, else a section of the settings menu, else a slash line
+  // What opens its page: the key of a setting changed with its own control, otherwise a section of the settings menu, otherwise a slash line
   string setting = 8;
   string area = 9;
   string slash = 10;
@@ -49,20 +49,20 @@ message Found {
   bool lacks = 2;
   // It does not apply here
   bool absent = 3;
-  // What was found, one line a person reads
+  // What was found, one line a user reads
   string said = 4;
   // What was found that the step can take, each a phrase
   repeated string offers = 5;
 }
 
-// What the person did of the first run of the profile
+// What the user did of the first run of the profile
 message Progress {
-  // Way chosen: quick, full, blank or import; quick when empty
+  // Way chosen: quick, full, blank or import. Quick when empty
   string way = 1;
-  // Step in view when the person last moved
+  // Step in view when the user last moved
   string at = 2;
   repeated string skipped = 3;
-  // Steps whose page the person went through
+  // Steps whose page the user went through
   repeated string gone = 4;
   // Steps whose try worked since they were set up
   repeated string proved = 5;
@@ -83,7 +83,7 @@ message PlanResponse {
 
 message MarkRequest {
   string profile = 1;
-  // What the person did: view, skip, unskip, gone, way, finish or again
+  // What the user did: view, skip, unskip, gone, way, finish or again
   string mark = 2;
   // Id of the step it is about, or the way chosen
   string about = 3;
@@ -97,13 +97,13 @@ message ProveRequest {
 
 message ProveResponse {
   bool worked = 1;
-  // What the try found, a sentence or two a person reads
+  // What the try found, a sentence or two a user reads
   string said = 2;
 }
 
 message BlankRequest {
   string profile = 1;
-  // Turn off what the blank slate turns off; else only say what it would
+  // Turn off what the blank slate turns off. Else only say what it would
   bool apply = 2;
 }
 

@@ -170,7 +170,7 @@ func (p *Program) suspend(line string) bool {
 	return true
 }
 
-// Takes a stop signal, stopping the group in place while a command owns the terminal, else suspending on the event loop
+// Takes a stop signal, stopping the group in place while a command owns the terminal, otherwise suspending on the event loop
 func (p *Program) stopSignal() {
 	if !JobControl() {
 		return
@@ -193,7 +193,7 @@ func (p *Program) stopSignal() {
 	}
 }
 
-// Takes a continue nobody in tty asked for, the terminal taken anew on the event loop unless a command owns it
+// Takes a continue nobody in tty asked for, the terminal taken again on the event loop unless a command owns it
 func (p *Program) contSignal() {
 	p.mu.Lock()
 	own := p.conts > 0

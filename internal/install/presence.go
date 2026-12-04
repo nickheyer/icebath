@@ -49,7 +49,7 @@ type Process struct {
 
 // What a process announces of itself
 type Announce struct {
-	// Key of the record, the same as the key of the process's record in its settings folder; one is made when empty
+	// Key of the record, the same as the key of the process's record in its settings folder. One is made when empty
 	Key      string
 	Purpose  Purpose
 	Settings string
@@ -61,8 +61,8 @@ type Announce struct {
 // askPoll is the pause between looks at the asks while one is in hand, and where the system tells of no changes.
 const askPoll = time.Second
 
-// Folder of what every icebath of this user shares whatever settings folder each uses: the user's cache folder, else one of the system's
-// temporary folder of this user's own
+// Folder of what every icebath of this user shares whatever settings folder each uses: the user's cache folder, otherwise one of the
+// system's temporary folder of this user's own
 func Cache() string {
 	if dir, err := os.UserCacheDir(); err == nil {
 		return filepath.Join(dir, "icebath")
@@ -89,7 +89,7 @@ func (p Process) Live() bool {
 	return held(p.key)
 }
 
-// Whether a process holds the lock of the record of the key; one free is let go again at once
+// Whether a process holds the lock of the record of the key. One free is let go again at once
 func held(key string) bool {
 	release, free, err := fsx.TryLock(lockPath(key))
 	if err != nil {
@@ -175,7 +175,7 @@ type Presence struct {
 }
 
 // Announces this process in the record of the icebath processes of this user for as long as it runs, and answers the asks made of it:
-// busy says what is under way in this process that an ask to end waits for, empty when nothing; end ends this process as a stop signal
+// busy says what is under way in this process that an ask to end waits for, empty when nothing. End ends this process as a stop signal
 // ends it, after which Close says why. Never nil: a record that can't be written leaves the process unseen by the others, which the error
 // says
 func Present(announce Announce, busy func() string, end func()) (*Presence, error) {
@@ -261,7 +261,7 @@ func (p *Presence) End(why string) {
 	}
 }
 
-// Takes this process out of the record and says why it ended when an ask ended it; nothing for a process that never announced itself
+// Takes this process out of the record and says why it ended when an ask ended it. Nothing for a process that never announced itself
 func (p *Presence) Close() error {
 	if p == nil {
 		return nil

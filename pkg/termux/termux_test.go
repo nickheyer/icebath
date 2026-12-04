@@ -125,9 +125,9 @@ X11="https://packages-cf.termux.dev/apt/termux-x11"
 `
 
 // The closure of Termux's programs from the repository's own metadata (testdata: the index of aarch64 and its contents index, fetched on
-// 1 Dec 2026 and trimmed to whole stanzas and lines): which libraries a program needs, read from its ELF files; which Android gives; which
-// the phone's Termux has from a current package; which packages must be fetched, in which order; what the Depends name besides; every
-// refusal in words with the pkg line; then the readers of the release, the phone and the mirrors, and the rewrite of the library path
+// 1 Dec 2026 and trimmed to whole stanzas and lines): which libraries a program needs, read from its ELF files. Which Android gives; which
+// the phone's Termux has from a current package. Which packages must be fetched, in which order. What the Depends name besides; every
+// refusal in words with the pkg line. Then the readers of the release, the phone and the mirrors, and the rewrite of the library path
 func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testing.T) {
 	read := func(name string) *os.File {
 		t.Helper()
@@ -245,7 +245,7 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 	}
 
 	// python on a phone whose Termux has libandroid-support and libbz2 current, ncurses and openssl older than the repository's, no zlib,
-	// and a library of the person's own
+	// and a library of the user's own
 	phone := Device{
 		Installed: map[string]string{"libandroid-support": "29-1", "libbz2": "1.0.8-8", "liblzma": "5.8.4", "libc++": "30",
 			"ncurses": "6.5.20240831-2", "openssl": "1:3.6.4"},
@@ -305,7 +305,7 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 		t.Fatalf("ffmpeg takes %+v, %v", plan, err)
 	}
 
-	// A program naming no library path of its own is stranded; a file of another processor is left aside
+	// A program naming no library path of its own is stranded. A file of another processor is left aside
 	empty := Device{Installed: map[string]string{}, Libraries: map[string]string{}, System: system}
 	scenario["ripgrep"] = append(scenario["ripgrep"], file{"lib/x86_64/helper.so", termuxLib, elf.EM_X86_64, []string{"libnowhere.so.7"}})
 	plan, err = Close(index, contents, empty, "ripgrep", opener)
@@ -314,7 +314,7 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 		t.Fatalf("ripgrep takes %+v, %v", plan, err)
 	}
 
-	// Refusals, each in words with the line a person types instead where Termux's own build would help
+	// Refusals, each in words with the line a user types instead where Termux's own build would help
 	refused := func(name string, err error, words, install string) {
 		t.Helper()
 		var refusal *Refusal
@@ -324,7 +324,7 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 	}
 	scenario["ripgrep"][0].needed = []string{"libnowhere.so.1", "libc.so"}
 	_, err = Close(index, contents, empty, "ripgrep", opener)
-	refused("a library no package ships", err, "libnowhere.so.1, which bin/rg of ripgrep needs, comes in no package", Install("ripgrep"))
+	refused("a library no package ships", err, "libnowhere.so.1, needed by bin/rg in ripgrep, is not in any package", Install("ripgrep"))
 	if Install("ripgrep") != "pkg install -y ripgrep" {
 		t.Fatalf("the line to type is %q", Install("ripgrep"))
 	}
@@ -414,8 +414,8 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 }
 
 // The signed release as apt takes it, two keys made for the test standing for Termux's and a stranger's: Termux's release lines signed by a
-// key of the phone's ring read with their dates; signed by another key, changed after signing, or not signed at all they are refused;
-// keyrings read binary and armored; a release past its Valid-Until, or dated further ahead of the clock than apt allows, can't be taken
+// key of the phone's ring read with their dates. Signed by another key, changed after signing, or not signed at all they are refused;
+// keyrings read binary and armored. A release past its Valid-Until, or dated further ahead of the clock than apt allows, can't be taken
 func TestATermuxReleaseIsTakenOnlyAsAptTakesIt(t *testing.T) {
 	trusted, err := openpgp.NewEntity("Termux", "", "termux@example.org", nil)
 	if err != nil {

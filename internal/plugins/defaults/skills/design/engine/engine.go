@@ -1,5 +1,5 @@
-// The native engine of Impeccable, which its launchers and its hooks run: found where the launchers look for it, else downloaded from the
-// project's releases and checked against the digests the skill pins, kept where the launchers find it again
+// The native engine of Impeccable, which its launchers and its hooks run: found where the launchers look for it, otherwise downloaded from
+// the project's releases and checked against the digests the skill pins, kept where the launchers find it again
 package engine
 
 import (
@@ -36,7 +36,7 @@ const (
 
 // Where an engine was found
 const (
-	// The program a person named in the settings or in IMPECCABLE_BIN
+	// The program a user named in the settings or in IMPECCABLE_BIN
 	Named = "named"
 	// The one the skill ships for this computer
 	Bundled = "bundled"
@@ -57,7 +57,7 @@ type Engine struct {
 	Source  string
 }
 
-// Why no engine can run, in lines a person reads
+// Why no engine can run, in lines a user reads
 type Error struct {
 	Lines []string
 }
@@ -72,7 +72,7 @@ type Resolver struct {
 	Env map[string]string
 	// Program the settings name, IMPECCABLE_BIN's when set
 	Named string
-	// Folder downloads are kept in, IMPECCABLE_HOME's when set, else .impeccable in the home folder
+	// Folder downloads are kept in, IMPECCABLE_HOME's when set, otherwise .impeccable in the home folder
 	Folder string
 	// Operating system and architecture, this computer's when empty
 	GOOS, GOARCH string
@@ -240,7 +240,7 @@ func (r *Resolver) probe(ctx context.Context, program string) (string, bool) {
 	return "", false
 }
 
-// Digest the skill pins for an asset of a version, empty when it pins none; the asset's name read in any case
+// Digest the skill pins for an asset of a version, empty when it pins none. The asset's name read in any case
 func (r *Resolver) digest(version, asset string) string {
 	f, err := os.Open(filepath.Join(r.Scripts, "engine-checksums.txt"))
 	if err != nil {
@@ -327,9 +327,9 @@ func (r *Resolver) seal(path, digest, version string) {
 	_ = os.WriteFile(path+".verified", []byte(digest+" "+version+end), 0o644)
 }
 
-// Whether the cached download is the one the skill pins: its stamp says so for the version the file has now, else its digest does. The
+// Whether the cached download is the one the skill pins: its stamp says so for the version the file has now, otherwise its digest does. The
 // version is taken before the bytes are read and a stamp written only for a file settled then (fsx.Settled), as one changed a moment ago
-// may change again without its version moving; a file put in its place, whatever its time, moves its time of change and is read again
+// may change again without its version moving. A file put in its place, whatever its time, moves its time of change and is read again
 func (r *Resolver) verified(path string) bool {
 	own, x64 := r.digests()
 	version, settled := fsx.Settled(path)
@@ -411,8 +411,8 @@ func engineOf(version string) string {
 	return "The engine " + version + " of Impeccable"
 }
 
-// The engine to run: the one Find finds, else the pinned version downloaded from the releases of Impeccable, checked against the digest
-// the skill pins and kept where its launchers find it again. A download cut short leaves nothing behind
+// The engine to run: the one Find finds, otherwise the pinned version downloaded from the releases of Impeccable, checked against the
+// digest the skill pins and kept where its launchers find it again. A download cut short leaves nothing behind
 func (r *Resolver) Install(ctx context.Context) (Engine, error) {
 	if engine, _, err := r.Find(ctx); err == nil {
 		return engine, nil

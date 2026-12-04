@@ -37,7 +37,7 @@ type serviceRow struct {
 	advanced          bool
 }
 
-// What a service can be used for, as choices, and the one it is chosen for now; none while it is not chosen
+// What a service can be used for, as choices, and the one it is chosen for now. None while it is not chosen
 func (p *page) uses(s *webv1.Backend) ([]tui.Choice, string) {
 	title := s.GetTitle()
 	var choices []tui.Choice
@@ -86,7 +86,7 @@ func needing(s *webv1.Backend) *webv1.Plan {
 	return nil
 }
 
-// Asks what a ready service is used for, from the list of what it can do; a service that is not ready asks its key or address first, in
+// Asks what a ready service is used for, from the list of what it can do. A service that is not ready asks its key or address first, in
 // a job of two steps that writes both only once the second is answered
 func (p *page) useFor(name string) tea.Cmd {
 	s := p.find(name)
@@ -127,13 +127,13 @@ func keyField(s *webv1.Backend, plan *webv1.Plan) cards.Field {
 	if len(help) == 0 && field.Kind == cards.FieldSecret {
 		help = append(help, "Your "+s.GetTitle()+" API key.")
 	} else if len(help) == 0 {
-		help = append(help, "The address of your "+s.GetTitle()+" server, such as http://localhost:8080.")
+		help = append(help, "Your "+s.GetTitle()+" server's address, such as http://localhost:8080.")
 	}
 	field.Help = strings.Join(help, " ")
 	return field
 }
 
-// Keeps the key typed under its setting, then the choice, then ends the job; a refusal of either is said and nothing more is written
+// Keeps the key typed under its setting, then the choice, then ends the job. A refusal of either is said and nothing more is written
 func (p *page) keyed(key, typed string, request *webv1.ChooseRequest, end func() tea.Cmd) tea.Cmd {
 	request.Profile = p.profile
 	p.hub.Busy("Saving...")
@@ -148,7 +148,7 @@ func (p *page) keyed(key, typed string, request *webv1.ChooseRequest, end func()
 	})
 }
 
-// Plans of a service a person picks between: those that pin a tier, while there are two or more
+// Plans of a service a user picks between: those that pin a tier, while there are two or more
 func plans(s *webv1.Backend) []*webv1.Plan {
 	var out []*webv1.Plan
 	for _, plan := range s.GetPlans() {
@@ -172,7 +172,7 @@ func planTitle(s *webv1.Backend) string {
 	return "Automatic"
 }
 
-// Asks the plan of a service; a plan that needs a key the service lacks asks it first, in a job of two steps
+// Asks the plan of a service. A plan that needs a key the service lacks asks it first, in a job of two steps
 func (p *page) planPick(name string) tea.Cmd {
 	s := p.find(name)
 	if s == nil {
@@ -181,7 +181,7 @@ func (p *page) planPick(name string) tea.Cmd {
 	choices := []tui.Choice{{ID: webconfig.Auto, Title: "Automatic", Detail: "The free plan without a key, your own plan with one", Verb: "Save"}}
 	current := webconfig.Auto
 	for _, plan := range plans(s) {
-		// A plan kept at once ends the job; one that needs a key the service lacks asks it next
+		// A plan kept at once ends the job. One that needs a key the service lacks asks it next
 		verb := "Save"
 		if plan.GetKey() != "" && plan.GetTier() != webconfig.Free && !s.GetReady() {
 			verb = ""
@@ -225,7 +225,7 @@ func (p *page) servicePage(name string) tea.Cmd {
 	// A view opened over the page, whose change the service is read again for once it closes
 	opened := false
 	view = cards.NewList(p.kit.Env, cards.ListSpec{
-		// Back on top once a view over it closed, it reads the services again, which an option changed there may have changed; the options
+		// Back on top once a view over it closed, it reads the services again, which an option changed there may have changed. The options
 		// are kept as they were changed, so they are not read again
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !opened || p.hub.Top() != view {
@@ -334,7 +334,7 @@ func (p *page) serviceState(name string) []string {
 	case "Needs an API key":
 		return []string{render.Warm("Needs an API key before it can answer.", t)}
 	case "Needs a server address":
-		return []string{render.Warm("Needs the address of your server before it can answer.", t)}
+		return []string{render.Warm("Needs your server's address.", t)}
 	case "Needs a sign-in":
 		return []string{render.Warm("Needs a sign-in before it can answer.", t)}
 	}
@@ -365,7 +365,7 @@ func (p *page) serviceRows(name string) ([]serviceRow, []string) {
 }
 
 // Options of a service: its key or address first, then the other settings of its own section alone, and the cells of the row of the
-// advanced ones with what it opens; the advanced ones in place, no row, while they are few
+// advanced ones with what it opens. The advanced ones in place, no row, while they are few
 func (p *page) serviceOptions(name string) (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	s := p.find(name)
 	if s == nil {
@@ -430,5 +430,5 @@ func (p *page) serviceDetail(name string, r serviceRow, cut bool) []string {
 	case r.setting != nil:
 		return p.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings of " + s.GetTitle() + " that few people change."}
+	return []string{"Advanced " + s.GetTitle() + " settings."}
 }

@@ -8,9 +8,7 @@ import (
 
 func Register(cfg *config.Config, providers *provider.Registry) {
 	// The providers offered are those of the profile whose settings are read
-	endpoints := func(values *config.Config) []config.Option {
-		return append([]config.Option{{Value: "", Title: "OpenAI"}}, providers.Options(values)()...)
-	}
+	endpoints := func(values *config.Config) []config.Option { return providers.Options(values)() }
 	cfg.Register(config.Sections{{
 		Key:    Key,
 		Parent: generationconfig.ImageKey,
@@ -20,7 +18,8 @@ func Register(cfg *config.Config, providers *provider.Registry) {
 		Settings: []config.Setting{
 			{Key: Model, Title: "Model", About: "OpenAI image model or quality tier.", Help: "You can also enter an OpenAI model ID.",
 				Default: DefaultModel, Env: []string{"OPENAI_IMAGE_MODEL"}, Picks: generationconfig.ImageModelOf(Name)},
-			{Key: Provider, Title: "Provider", About: "Provider for image requests.", Default: "", OptionsOf: endpoints, Advanced: true},
+			{Key: Provider, Title: "Provider", About: "Provider for image requests.", Help: "Leave empty to send image requests to OpenAI.",
+				Default: "", Empty: true, OptionsOf: endpoints, Advanced: true},
 		},
 	}})
 	cfg.Register(config.Sections{{

@@ -18,17 +18,17 @@ import (
 const promptSkills = 60
 
 // What the helper model is told when it describes a profile
-const DescribeSystem = `You describe the profiles of Icebath, an agent.
+const DescribeSystem = `You describe profiles for Icebath, an agent.
 
-A person runs several profiles: separate agent identities, each with its own
+A user runs several profiles: separate agent identities, each with its own
 skills, model and settings. Icebath reads the description of each profile to
 pick the profile that best fits a task. To do that well, every profile needs a
 short, concrete description of what it is good at.
 
-You are given a profile's:
+For each profile you get:
   - Name
   - Model and provider
-  - Names of the skills it has installed, a strong sign of its role and domain
+  - Its installed skill names, which strongly suggest its role and domain
 
 Answer with one JSON object with exactly one key:
 
@@ -45,7 +45,7 @@ Rules:
   - One or two sentences, at most 280 characters in all.
   - Never invent capabilities the skills do not suggest.
   - Never write "Icebath profile" or other words about the description itself.
-  - No code fences, no preamble, no closing remarks. Answer with the JSON alone.
+  - No code fences, no preamble, no closing remarks. Answer with only the JSON.
 `
 
 // Fences a model may wrap its JSON in
@@ -80,7 +80,7 @@ func unset(text string) string {
 }
 
 // Has the helper model write what a profile is good at from its skills and model, through complete, and keeps it as written by the model;
-// a description a person wrote is kept unless overwrite says otherwise. What the model could not do is an outcome that is not ok
+// a description a user wrote is kept unless overwrite says otherwise. What the model could not do is an outcome that is not ok
 func (p *Profiles) Describe(ctx context.Context, name string, overwrite bool, complete func(ctx context.Context, system, user string) (string, error)) (Outcome, error) {
 	canon, err := Normalize(name)
 	if err != nil {
@@ -92,7 +92,7 @@ func (p *Profiles) Describe(ctx context.Context, name string, overwrite bool, co
 	}
 	dir := p.Dir(canon)
 	if meta := ReadMeta(dir); meta.Description != "" && !meta.DescriptionAuto && !overwrite {
-		return fail("The profile has a description you wrote, so the helper model left it as it is.")
+		return fail("The profile has a description you wrote, so the helper model did not change it.")
 	}
 	summary := p.Summarize(p.config.In(canon))
 	skills := slices.Clone(summary.Skills)
@@ -121,14 +121,14 @@ func (p *Profiles) Describe(ctx context.Context, name string, overwrite bool, co
 	if first >= 0 && last > first && json.Unmarshal([]byte(stripped[first:last+1]), &parsed) == nil {
 		value, ok := parsed["description"].(string)
 		if !ok || strings.TrimSpace(value) == "" {
-			return fail("The answer of the helper model held no description.")
+			return fail("The helper model's answer had no description.")
 		}
 		description = strs.Head(strings.TrimSpace(value), 280)
 	} else {
 		if strings.HasPrefix(stripped, "{") {
 			log.Info().Msgf("describe: %s aux response looked JSON-shaped but failed to parse (likely truncated), so the raw fragment is "+
 				"not kept", canon)
-			return fail("The answer of the helper model was cut off or broken, so nothing was kept.")
+			return fail("The helper model's answer was cut off or broken, so nothing was saved.")
 		}
 		paragraph, _, _ := strings.Cut(strings.TrimSpace(raw), "\n\n")
 		if paragraph == "" {
@@ -143,7 +143,7 @@ func (p *Profiles) Describe(ctx context.Context, name string, overwrite bool, co
 	return Outcome{Name: canon, OK: true, Reason: "described", Description: description}, nil
 }
 
-// Profiles that can be described, those without a description a person wrote when missingOnly
+// Profiles that can be described, those without a description a user wrote when missingOnly
 func (p *Profiles) Describable(missingOnly bool) ([]string, error) {
 	names, err := p.List()
 	if err != nil {

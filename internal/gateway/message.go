@@ -23,7 +23,7 @@ const (
 	Audio    = "audio"
 	Video    = "video"
 	Document = "document"
-	// Audio a person recorded to be heard as a message, which the app shows as a voice bubble
+	// Audio a user recorded to be heard as a message, which the app shows as a voice bubble
 	Voice = "voice"
 	// A moving picture without sound that plays on its own
 	Animation = "animation"
@@ -48,22 +48,22 @@ type Chat struct {
 
 // Who wrote a message
 type Person struct {
-	// Id of the person on the app
+	// Id of the user on the app
 	ID string `json:"id"`
-	// What the person is called there
+	// What the user is called there
 	Name string `json:"name,omitempty"`
-	// Other things the app knows the person by, such as a handle, a phone number or an email address
+	// Other things the app knows the user by, such as a handle, a phone number or an email address
 	Aliases []string `json:"aliases,omitempty"`
 	// Another bot wrote it
 	Bot bool `json:"bot,omitempty"`
-	// Roles the person holds in the chat's server, on apps that have them
+	// Roles the user holds in the chat's server, on apps that have them
 	Roles []string `json:"roles,omitempty"`
-	// Language the app says the person uses, as it names it, such as de or pt-BR; empty on apps that say none
+	// Language the app says the user uses, as it names it, such as de or pt-BR. Empty on apps that say none
 	Language string `json:"language,omitempty"`
 }
 
 // A file a message carries. One that arrived names where its bytes come from, an address anyone with the link reads or an id only the
-// connection can fetch; one to send names the file of this computer that holds it
+// connection can fetch. One to send names the file of this computer that holds it
 type File struct {
 	// Image, Audio, Video, Document, Voice, Animation or Sticker
 	Kind string
@@ -92,7 +92,7 @@ type Quote struct {
 	Own bool
 }
 
-// A choice a person picked under a message of the bot
+// A choice a user picked under a message of the bot
 type Press struct {
 	// What the button carries, as it was sent
 	Data string
@@ -102,7 +102,7 @@ type Press struct {
 	Token string
 }
 
-// What arrived on a chat app: a message a person wrote, or a button of the bot's that a person pressed
+// What arrived on a chat app: a message a user wrote, or a button of the bot's that a user pressed
 type Message struct {
 	// Id of the message on the app, which a later copy of the same message carries too
 	ID   string
@@ -121,31 +121,31 @@ type Message struct {
 	Joined bool
 	// Button pressed, nil for a message
 	Press *Press
-	// The person changed a message sent earlier, which carries the same id
+	// The user changed a message sent earlier, which carries the same id
 	Edited bool
-	// The person took back a message sent earlier, which carries the same id and nothing else: what was kept of it goes, and nothing
+	// The user took back a message sent earlier, which carries the same id and nothing else: what was kept of it goes, and nothing
 	// is answered
 	Withdrawn bool
 	// It can wait: where the session is at work it is taken up once that work ended, whatever the session's settings do with a message
 	// that arrives meanwhile, as a hint that something waits elsewhere is no reason to stop or steer what runs. One that says what a
 	// message already waiting says adds nothing to it
 	Waits bool
-	// The person pressed what the app shows to stop the reply being written, such as the button of a draft: it carries nothing else
+	// The user pressed what the app shows to stop the reply being written, such as the button of a draft: it carries nothing else
 	Stop bool
-	// The person said it aloud in a room the bot sits in: its files are recordings of what was said, whose words become its text, and
+	// The user said it aloud in a room the bot sits in: its files are recordings of what was said, whose words become its text, and
 	// nothing comes of one no words are heard in
 	Spoken bool
-	// The person said it over a reply the bot was reading aloud, which the connection stopped for it
+	// The user said it over a reply the bot was reading aloud, which the connection stopped for it
 	Cut bool
 	// It came the way of the app that shows an answer to the one who wrote alone, such as a slash command of Slack: the answer to the
 	// command it is goes back that way, as an Outgoing that is Private and answers its id
 	Private bool
-	// An emoji the person set on a message of the chat or took off it, nil for a message: it carries nothing else
+	// An emoji the user set on a message of the chat or took off it, nil for a message: it carries nothing else
 	Reaction *Reaction
 	// When it was written, the time it arrived when the app does not say
 	Time time.Time
 
-	// The person opened the chat without writing, which readies its session and is answered with nothing (Link.Opened)
+	// The user opened the chat without writing, which readies its session and is answered with nothing (Link.Opened)
 	opening bool
 }
 
@@ -154,11 +154,11 @@ type Reaction struct {
 	// Id of the message it is on
 	Message string
 	Emoji   string
-	// The person took it off
+	// The user took it off
 	Removed bool
 }
 
-// A choice a person can press under a message
+// A choice a user can press under a message
 type Button struct {
 	Label string
 	// What a press of it sends back, kept short as apps bound it
@@ -190,7 +190,7 @@ type Outgoing struct {
 	Files []File
 	// Rows of choices under it
 	Buttons [][]Button
-	// It makes no sound on the person's phone
+	// It makes no sound on the user's phone
 	Silent bool
 	// It is changed as it grows, and a Settler is told once it took its last form: a reply that is still being written, whose Role is
 	// Answer or Interim, or the lines of tool progress, whose Role is Progress
@@ -209,7 +209,7 @@ type Outgoing struct {
 	// the profile has notices go so, such as why their reply failed or what their command did. Nobody for the answer of a command that
 	// came the app's private way, which Reply names
 	To Person
-	// Choices shown as a list a person picks one of, such as a select menu, for an app that has Lists: each a label and what picking it
+	// Choices shown as a list a user picks one of, such as a select menu, for an app that has Lists: each a label and what picking it
 	// sends back, as a button would. Set in place of Buttons where the choices are more than the app's buttons
 	List []Button
 }
@@ -237,7 +237,7 @@ const (
 // Ids of what a send posted, in order, more than one when the app took the message in parts
 type Sent struct {
 	IDs []string
-	// Thread the post started, such as the post of a forum, which the rest of what is posted goes on in; empty for none
+	// Thread the post started, such as the post of a forum, which the rest of what is posted goes on in. Empty for none
 	Thread string
 }
 
@@ -267,7 +267,7 @@ type Deleter interface {
 	Delete(ctx context.Context, chat Chat, id string) error
 }
 
-// Connection that shows the person a reply is being written, for the few seconds the app keeps saying so
+// Connection that shows the user a reply is being written, for the few seconds the app keeps saying so
 type Typer interface {
 	Typing(ctx context.Context, chat Chat) error
 }
@@ -319,8 +319,8 @@ type Threader interface {
 // Connection of an app that shows the Markdown of a whole reply itself where the app's markup would lose some of it, such as a table.
 // With no message named it posts the reply, and with one it puts the reply in the place of that message, which showed the reply being
 // written. What it gives back says which of four things happened: not done and no error, the reply is none of the connection's to show
-// and goes the usual way at once; not done with an error, the app refused or could not take it and nothing of it was posted or changed,
-// so it goes the usual way at once too; done and no error, the app shows it; done with an error, the app may have shown it, as when the
+// and goes the usual way at once. Not done with an error, the app refused or could not take it and nothing of it was posted or changed,
+// so it goes the usual way at once too. Done and no error, the app shows it. Done with an error, the app may have shown it, as when the
 // answer to the post was lost, so the host shows nothing in its place now and posts the whole reply again later rather than twice
 type Richer interface {
 	Rich(ctx context.Context, chat Chat, into, markdown string, out Outgoing) (sent Sent, done bool, err error)
@@ -339,7 +339,7 @@ type DirectThreader interface {
 }
 
 // Connection that gives a thread of a chat another name. From is the name the host last gave the thread, empty when it gave none: a
-// thread a person named since is left as it is, as far as the app tells
+// thread a user named since is left as it is, as far as the app tells
 type Renamer interface {
 	Rename(ctx context.Context, chat Chat, from, to string) error
 }
@@ -356,7 +356,7 @@ type Historian interface {
 }
 
 // Connection that knows the account it is signed in as. Its id is the account's own, the same wherever that account signs in and another
-// for any other account, so the host keeps each account to one profile at a time on this computer; none while the connection does not
+// for any other account, so the host keeps each account to one profile at a time on this computer. None while the connection does not
 // know it yet
 type Identified interface {
 	Identity() Person
@@ -368,7 +368,7 @@ type Finisher interface {
 	Finished(ctx context.Context, chat Chat)
 }
 
-// Connection of an app that shows the person a draft of the reply being written, where the app has drafts of its own: each call shows
+// Connection of an app that shows the user a draft of the reply being written, where the app has drafts of its own: each call shows
 // the reply as it stands, and the draft goes once the reply is posted
 type Drafter interface {
 	Draft(ctx context.Context, chat Chat, text string) error
@@ -381,7 +381,7 @@ type Settler interface {
 }
 
 // Connection of an app that shows the tools a reply runs as a card of tasks, such as the plan of a reply in Slack, where the profile asks
-// for task cards and the person did not turn tool progress off; the card takes the place of the lines of tool progress. Neither is
+// for task cards and the user did not turn tool progress off. The card replaces the lines of tool progress. Neither is
 // called for a reply that may be left out, as the card stays in the chat whatever the reply comes to
 type Tasker interface {
 	// Shows the tasks of the reply under way, the newest few in the order they started, each time a tool call of the reply starts or
@@ -389,13 +389,13 @@ type Tasker interface {
 	// the reply, which then shows its tasks as text in a message the host changes; ErrNoCard, for a chat with no place for a card, does
 	// so only where the profile shows tool progress in the chats of the app
 	Tasks(ctx context.Context, chat Chat, title string, tasks []Task) error
-	// Settles the card of the reply that ended, or that the chat stopped hearing of, its tasks as last shown; called once for a reply
+	// Settles the card of the reply that ended, or that the chat stopped hearing of, its tasks as last shown. Called once for a reply
 	// whose card was shown
 	TasksDone(ctx context.Context, chat Chat)
 }
 
 // Connection of an app with a line of its own that says what the bot does, such as the status of a thread of Slack: each call shows
-// what it does now, such as "is using Read file: main.go…", as the profile's status line asks, and empty text takes the line away once
+// what it does now, such as "is using Read file: main.go...", as the profile's status line asks, and empty text takes the line away once
 // the tool call ends or the reply does
 type StatusLine interface {
 	ShowStatus(ctx context.Context, chat Chat, text string) error
@@ -419,14 +419,14 @@ const (
 )
 
 // Connection that answers commands of its own app, such as one that signs a person in to send files as them. It is asked of every
-// message that starts with a slash from someone the profile lets in, and says whether the message was a command of its own; what it
+// message that starts with a slash from someone the profile lets in, and says whether the message was a command of its own. What it
 // gives is posted in the chat as the answer
 type Commander interface {
 	Command(ctx context.Context, message Message) (reply string, handled bool)
 }
 
 // Connection of an app with a menu of commands of its own, such as Telegram's list under the slash, Discord's slash commands or a slash
-// command of Slack that carries what follows it: handed the commands a person may run in its chats once it is connected, and again
+// command of Slack that carries what follows it: handed the commands a user may run in its chats once it is connected, and again
 // whenever they changed, the commands of the server and those the chats answer themselves among them. A command typed or picked there
 // arrives as a message whose text is the command with its slash
 type Menu interface {
@@ -448,13 +448,13 @@ type Command struct {
 
 // Connection of an app that posts what happens to it over HTTP. The HTTP API of this icebath hands it what arrives for the app at the
 // API's own address, so one port can take the posts of every app of every profile. The request is as it arrived, so a signature over
-// the address it was posted to still holds, and the connection checks that a post is the app's as it does at its own address; one that
+// the address it was posted to still holds, and the connection checks that a post is the app's as it does at its own address. One that
 // takes no posts as it is set up refuses them
 type Webhook interface {
 	Posted(w http.ResponseWriter, r *http.Request)
 }
 
-// Connection of an app where the bot speaks aloud to a chat, which opens what plays the speech of one reply; false while nothing plays
+// Connection of an app where the bot speaks aloud to a chat, which opens what plays the speech of one reply. false while nothing plays
 // speech for the chat, such as when the bot sits in no room of its server
 type Talker interface {
 	Talk(ctx context.Context, chat Chat) (Talk, bool)
@@ -463,7 +463,7 @@ type Talker interface {
 // Connection of an app with rooms people talk in aloud, which the bot joins to listen and to speak. What is said there arrives as
 // messages of the chat the bot was asked from, marked as spoken
 type Caller interface {
-	// Joins the room the person is in, with what is said there going to the chat
+	// Joins the room the user is in, with what is said there going to the chat
 	Join(ctx context.Context, chat Chat, person Person) (Room, error)
 	// Leaves the room of the chat's server, false when the bot was in none
 	Leave(ctx context.Context, chat Chat) (bool, error)

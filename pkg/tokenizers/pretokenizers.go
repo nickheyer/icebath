@@ -179,7 +179,7 @@ func scriptOf(r rune, hint string) string {
 	return name
 }
 
-// Cuts wherever the script changes, a space joining either side; what comes before the first rune of a script is left out
+// Cuts wherever the script changes, a space joining either side. What comes before the first rune of a script is left out
 func unicodeScripts(t text) ([]text, error) {
 	var cuts []int
 	last, seen, hint := "", false, "Latin"

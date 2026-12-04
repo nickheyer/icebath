@@ -20,7 +20,7 @@ const (
 	// Tokens a model is loaded to take in at once, 0 for LM Studio's choice
 	Context = Key + ".context_length"
 	// LM Studio's runtime options of a load: flash attention on or off, where the context is kept, the tokens of a prompt read in one step
-	// and the experts of a mixture of experts model; empty or 0 for LM Studio's choice
+	// and the experts of a mixture of experts model. Empty or 0 for LM Studio's choice
 	FlashAttention = Key + ".flash_attention"
 	KVCache        = Key + ".kv_cache"
 	BatchSize      = Key + ".eval_batch_size"

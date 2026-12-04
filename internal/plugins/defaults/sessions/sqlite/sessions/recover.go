@@ -23,7 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Tables recovery copies, parents first; admissions and the changes of the store are runtime state a new database starts without
+// Tables recovery copies, parents first. Admissions and the changes of the store are runtime state a new database starts without
 var canonical = []string{"system_prompts", "sessions", "messages", "session_model_usage", "gateway_routing", "gateway_hygiene_state",
 	"state_meta"}
 
@@ -190,14 +190,14 @@ func (s *store) recover(ctx context.Context, r *sessionsv1.MaintainRequest, prog
 		details, verdict, good := inspected(inspection)
 		return finishReport(doc, report, progress, details, []toned{verdict}, good)
 	}
-	progress("Rescuing the sessions and messages into a new database…", sessions.ToneSaid)
+	progress("Rescuing the sessions and messages into a new database...", sessions.ToneSaid)
 	recoverable := inspection["recoverable"] == true
 	if !recoverable && !r.GetAllowPartial() {
 		return fmt.Errorf("The tables of sessions and messages can't be read: %s. Rescue again with Partial on to keep every row that can be "+
 			"read. The damaged database is never changed.", strings.Join(inspection["errors"].([]string), ", "))
 	}
 	doc["operation"], doc["output"], doc["inspection"], doc["allow_partial"] = "recover", output, inspection, r.GetAllowPartial()
-	doc["runtime_state"] = map[string]any{"policy": "Transcripts only. Turn leases, compression locks, beats and admissions are left out, and a process using the new database starts them afresh."}
+	doc["runtime_state"] = map[string]any{"policy": "Transcripts only. Turn leases, compression locks, beats and admissions are left out, and a process using the new database starts them again."}
 	tables := inspection["tables"].(map[string]tableReport)
 	from := snapshot
 	bestEffort := false
@@ -290,7 +290,8 @@ func inspected(inspection map[string]any) ([]toned, toned, bool) {
 		sessions.ToneBad}, false
 }
 
-// Tells what the task found, writes the report when it has a path, then tells the verdict; fails with the verdict when the outcome is not good
+// Tells what the task found, writes the report when it has a path, then tells the verdict. Fails with the verdict when the outcome is not
+// good
 func finishReport(doc map[string]any, path string, progress sessions.Progress, details, verdict []toned, good bool) error {
 	for _, line := range details {
 		progress(line.text, line.tone)
@@ -609,8 +610,8 @@ func finalize(ctx context.Context, output string, partial bool) (map[string]int6
 			return nil, err
 		}
 	}
-	// Messages whose times are mended change their sessions, so those move their last activity as a change of their messages does; after the
-	// last activity out of range is cleared, which the move would otherwise keep
+	// Messages whose times are mended change their sessions, so those move their last activity as a change of their messages does. After
+	// the last activity out of range is cleared, which the move would otherwise keep
 	if _, err := db.ExecContext(ctx, `UPDATE sessions SET last_activity_at = MAX(COALESCE(last_activity_at, 0), ?) WHERE id IN
 		(SELECT session_id FROM messages WHERE timestamp NOT BETWEEN 0 AND 4200000000)`, now()); err != nil {
 		return nil, err

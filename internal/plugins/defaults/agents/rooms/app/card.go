@@ -32,7 +32,7 @@ const (
 var standings = []struct{ status, words string }{{queued, "waiting to answer"}, {running, "answering"}, {stopping, "being stopped"},
 	{indeterminate, "not known"}, {deferred, "put off"}, {settled, "answered"}, {failed, "failed"}, {cancelled, "stopped"}}
 
-// The page of a room over its window: what waits on the person, what can be done with the room, what each member does now, the members
+// The page of a room over its window: what waits on the user, what can be done with the room, what each member does now, the members
 // and the files of the log read so far. It shows the room as its window read it last, and again with each read
 type sheet struct {
 	r    *room
@@ -104,7 +104,7 @@ func (r *room) page(at string, ask func(s *sheet) tea.Cmd) tea.Cmd {
 			if r.gone != "" {
 				return r.gone
 			}
-			return tui.Waiting(r.loaded, r.err, "Nothing of this room to show.")
+			return tui.Waiting(r.loaded, r.err, "This room has nothing to show.")
 		},
 		Free:  map[string]bool{"hub.rename": true, "hub.remove": true, "hub.refresh": true, "rooms.stop": true, "rooms.continue": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint { return s.hints(i) },
@@ -239,7 +239,7 @@ func (s *sheet) banner() string {
 	case r.gone != "":
 		return render.Bad(r.gone, t)
 	case r.err != nil:
-		return render.Warm("The room could not be read again, so the page shows it as it was. "+strs.Full(tui.Reason(r.err)), t)
+		return render.Warm("The room could not be refreshed, so the page shows its last known state. "+strs.Full(tui.Reason(r.err)), t)
 	}
 	return ""
 }
@@ -266,7 +266,7 @@ func (s *sheet) hints(i int) []wm.Hint {
 		wm.Hint{Action: "hub.remove", Label: "disband"})
 }
 
-// Rows of the page: what waits on the person, what can be done with the room, what the members do now, the members and the files of the
+// Rows of the page: what waits on the user, what can be done with the room, what the members do now, the members and the files of the
 // log
 func (s *sheet) made() []entry {
 	r := s.r
@@ -289,7 +289,7 @@ func (s *sheet) made() []entry {
 	}
 	if r.live() {
 		entries = append(entries,
-			does("attach", "Attach a file", "Keep a file of this computer in the room for the next message", "attach", func() tea.Cmd {
+			does("attach", "Attach a file", "Attach a local file to the next message", "attach", func() tea.Cmd {
 				return r.choose(s.hub)
 			}))
 		if len(r.attached) > 0 {
@@ -300,13 +300,13 @@ func (s *sheet) made() []entry {
 		}
 	}
 	if len(r.events) > 0 && r.events[0].GetSeq() > 1 {
-		entries = append(entries, does("earlier", "Read earlier messages", "Read the events of the log before those shown, "+
+		entries = append(entries, does("earlier", "Read earlier messages", "Load older log events, "+
 			strconv.Itoa(logPage)+" at a time", "read", r.earlier))
 	}
 	if r.live() {
 		entries = append(entries,
 			does("rename", "Rename", "Give the room another name", "rename", s.rename),
-			does("stop", "Stop the work", "Stop the reply under way, those waiting, and every discussion started so far", "stop", s.stop),
+			does("stop", "Stop the work", "Stop the current reply, the queued replies and every open discussion", "stop", s.stop),
 			does("disband", "Disband", "Its work stops, its log stays readable for a while, and it takes no more messages",
 				"disband", s.disband))
 	}
@@ -326,7 +326,7 @@ func (s *sheet) made() []entry {
 	return entries
 }
 
-// Row of an approval a member asks for: approve once on enter, deny beside it; one answered already waits for the reply to take it up
+// Row of an approval a member asks for: approve once on enter, deny beside it. One answered already waits for the reply to take it up
 func (s *sheet) approval(ask *roomsv1.Approval) entry {
 	r := s.r
 	t := r.d.kit.Env.Theme
@@ -409,16 +409,16 @@ func (s *sheet) paused(pause *roomsv1.Pause) entry {
 	t := r.d.kit.Env.Theme
 	most, grants := int(pause.GetMost()), int(pause.GetGrants())
 	if grants >= most {
-		what := "The discussion paused, and it went on as often as it may"
+		what := "The discussion paused and has reached its continue limit"
 		return entry{key: "wait:pause", group: groupWaiting, cells: []string{render.Warm(t.Glyphs.Warn, t), what, ""},
 			detail: []string{render.Warm(what+".", t), render.Dim("A new message starts another discussion.", t)}}
 	}
-	what := "The discussion paused. Continue lets it go on."
+	what := "The discussion paused. Use Continue to resume it."
 	left := strconv.Itoa(most-grants) + " of " + strconv.Itoa(most) + " left"
 	resume := func() tea.Cmd { return r.resume(s.hub) }
 	return entry{key: "wait:pause", group: groupWaiting, cells: []string{render.Warm(t.Glyphs.Warn, t), what, render.Dim(left, t)},
-		detail: []string{render.Warm(what, t), render.Dim("It may go on "+strs.Count(most-grants, "more time")+", each time for as "+
-			"many rounds and replies as it took before it paused.", t)}, verb: "continue", use: resume}
+		detail: []string{render.Warm(what, t), render.Dim("It can continue "+strs.Count(most-grants, "more time")+", each time with the "+
+			"same round and reply limits.", t)}, verb: "continue", use: resume}
 }
 
 // Row of a reply not over that no one need answer: what its member does now
@@ -460,7 +460,7 @@ func (s *sheet) member(member *roomsv1.Member) entry {
 	detail := []string{called(member, t) + render.Dim(" · answers as the profile "+answers, t)}
 	mark := render.Dim(t.Glyphs.Agent, t)
 	if peer := member.GetPeer(); peer != "" || member.GetInstallation() != "" {
-		answers = cmp.Or(member.GetPeerProfile(), "the server's own") + " of " + cmp.Or(peer, member.GetInstallation())
+		answers = cmp.Or(member.GetPeerProfile(), "the default profile") + " on " + cmp.Or(peer, member.GetInstallation())
 		detail = []string{called(member, t) + render.Dim(" · answers as "+answers, t)}
 		if broken := linked(member); broken != "" {
 			mark = render.Warm(t.Glyphs.Warn, t)
@@ -532,8 +532,8 @@ func (s *sheet) disband() tea.Cmd {
 func (d *desk) stop(hub *cards.Hub, on *cards.List, id, name string, then func() tea.Cmd) tea.Cmd {
 	// One id for this stop, so a stop asked again after its answer was lost changes nothing more
 	cancel := "stop:" + strs.Random(16)
-	question := cards.Question{Text: "Stop the work in " + name + "? The reply under way and those waiting stop, and so does every " +
-		"discussion started so far.", Verb: "Stop"}
+	question := cards.Question{Text: "Stop the work in " + name + "? The current reply, the queued replies and every open " +
+		"discussion are stopped.", Verb: "Stop"}
 	on.Confirm(question, func() tea.Cmd {
 		return act(d, hub, "Stopping the work...", func(ctx context.Context) (*roomsv1.StopResponse, error) {
 			return d.service.Stop(ctx, &roomsv1.StopRequest{Room: id, Id: cancel})

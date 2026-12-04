@@ -24,7 +24,7 @@ func OwnerOf(path string) (int, bool) {
 	return int(stat.Uid), true
 }
 
-// Owner and group ids of the path itself, never what a link at it names; false when they can't be told
+// Owner and group ids of the path itself, never what a link at it names. false when they can't be told
 func ownerIDs(path string) (int, int, bool) {
 	info, err := os.Lstat(path)
 	if err != nil {

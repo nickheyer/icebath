@@ -303,7 +303,7 @@ func (g *GGUF) Tokenizer() (*Snapshot, error) {
 	kind := g.String("tokenizer.ggml.model")
 	tokens := g.list("tokenizer.ggml.tokens")
 	if len(tokens) == 0 {
-		return nil, fmt.Errorf("tokenizers: the GGUF file carries no vocabulary")
+		return nil, fmt.Errorf("tokenizers: the GGUF file has no vocabulary")
 	}
 	texts := make([]string, len(tokens))
 	for i, t := range tokens {
@@ -349,7 +349,7 @@ func (g *GGUF) Tokenizer() (*Snapshot, error) {
 		snapshot.Tokenizer, err = g.wpm(texts, types, idOf("tokenizer.ggml.bos_token_id", 101), idOf("tokenizer.ggml.seperator_token_id", 102),
 			idOf("tokenizer.ggml.unknown_token_id", 100))
 	default:
-		return nil, fmt.Errorf("tokenizers: the GGUF file's tokenizer is of the kind %q, which icebath reads only from the model's own files", kind)
+		return nil, fmt.Errorf("tokenizers: the GGUF file's tokenizer has the kind %q, which icebath only reads from the model's own files", kind)
 	}
 	if err != nil {
 		return nil, err
@@ -442,7 +442,7 @@ type ggufPieces struct {
 	model         *sentencepiece.Processor
 	special       *matcher
 	before, after []int
-	// A space put before the text, and after special tokens unless first is set; whole leaves it to the model's own normalizer
+	// A space put before the text, and after special tokens unless first is set. Whole leaves it to the model's own normalizer
 	prefix, first, whole bool
 	texts                []string
 	types                []int

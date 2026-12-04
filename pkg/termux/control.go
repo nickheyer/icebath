@@ -45,7 +45,7 @@ func Stanzas(r io.Reader) ([]Stanza, error) {
 		default:
 			name, value, ok := strings.Cut(text, ":")
 			if !ok || strings.TrimSpace(name) == "" || strings.ContainsAny(name, " \t") {
-				return nil, fmt.Errorf("Line %d is no field: %s", line, text)
+				return nil, fmt.Errorf("Line %d is not a field: %s", line, text)
 			}
 			last = strings.ToLower(name)
 			current[last] = strings.TrimSpace(value)
@@ -107,7 +107,7 @@ func Either(group []Relation) string {
 }
 
 // Groups of alternatives of a field such as Depends: commas read as and, pipes as or, binding tighter. An architecture qualifier after a
-// colon and the restrictions in brackets or angle brackets are dropped, as Termux builds one architecture per index; the operators < and
+// colon and the restrictions in brackets or angle brackets are dropped, as Termux builds one architecture per index. The operators < and
 // > are read as <= and >=, as dpkg reads them
 func Relations(field string) ([][]Relation, error) {
 	var out [][]Relation
@@ -140,7 +140,7 @@ func relation(text string) (Relation, error) {
 		name = name[:i]
 	}
 	if name == "" || strings.ContainsAny(name, " \t") {
-		return Relation{}, fmt.Errorf("%q names no package.", strings.TrimSpace(text))
+		return Relation{}, fmt.Errorf("%q has no package name.", strings.TrimSpace(text))
 	}
 	r := Relation{Name: name}
 	if !versioned {
@@ -160,10 +160,10 @@ func relation(text string) (Relation, error) {
 		op = ">="
 	case "<<", "<=", "=", ">=", ">>":
 	default:
-		return Relation{}, fmt.Errorf("%q compares with %q, which is no relation of versions.", strings.TrimSpace(text), op)
+		return Relation{}, fmt.Errorf("%q uses %q, which is not a version comparison operator.", strings.TrimSpace(text), op)
 	}
 	if version == "" {
-		return Relation{}, fmt.Errorf("%q names no version.", strings.TrimSpace(text))
+		return Relation{}, fmt.Errorf("%q has no version.", strings.TrimSpace(text))
 	}
 	r.Op, r.Version = op, version
 	return r, nil

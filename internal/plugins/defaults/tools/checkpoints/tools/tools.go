@@ -32,7 +32,7 @@ type command struct {
 	dir, sha string
 }
 
-// Registers the snapshots before tool calls; what forgets a session, once it is done
+// Registers the snapshots before tool calls. What forgets a session, once it is done
 func Register(registry *tools.Registry, host *terminal.Terminal) func(session string) {
 	r := &registrant{tools: registry, terminal: host, taken: map[string]map[string]string{}, commands: map[string]command{},
 		priming: map[string]bool{}}
@@ -78,7 +78,7 @@ func (r *registrant) store(call *tools.Call) *checkpoints.Store {
 	return store
 }
 
-// Folder a path of the call names, read from where the session's commands run: the folder they last ended in, else the session's
+// Folder a path of the call names, read from where the session's commands run: the folder they last ended in, otherwise the session's
 func (r *registrant) resolve(call *tools.Call, path string) string {
 	path = fsx.ExpandHome(strings.TrimSpace(path))
 	if filepath.IsAbs(path) {
@@ -129,7 +129,7 @@ func (r *registrant) prime(store *checkpoints.Store, project string) {
 		return
 	}
 	r.priming[project] = true
-	go store.Take(project, "Before the first change of a session")
+	go store.Take(project, "Before a session's first change")
 }
 
 // A call is about to run: the projects of the files it writes are snapshotted, and the folder of a shell command that changes files

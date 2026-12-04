@@ -46,7 +46,7 @@ func newGate() *gate {
 		skipped: map[gateKey]int{}}
 }
 
-// Admits the call under the token, overdue past the bound, false when the gate is shut; with how many calls are stuck and how many the
+// Admits the call under the token, overdue past the bound, false when the gate is shut. With how many calls are stuck and how many the
 // gate skipped in a row
 func (g *gate) enter(key gateKey, token uint64, bound time.Duration) (bool, int, int) {
 	now := time.Now()
@@ -225,7 +225,7 @@ func (w *worker) work() {
 	}
 }
 
-// Takes no more tasks; those queued still run
+// Takes no more tasks. Those queued still run
 func (w *worker) shut() {
 	w.mu.Lock()
 	w.closed = true
@@ -262,7 +262,7 @@ func (w *worker) tasks() []*task {
 func recovered(work func()) {
 	defer func() {
 		if failure := recover(); failure != nil {
-			log.Warn().Interface("panic", failure).Msg("a call of the memory service panicked")
+			log.Warn().Interface("panic", failure).Msg("a memory service call panicked")
 		}
 	}()
 	work()

@@ -77,7 +77,7 @@ var schema = []string{
 type Ledger struct {
 	mu  sync.Mutex
 	dbs map[string]*sql.DB
-	// Session stores, whose importers say which sessions came from another agent and which tell the person something once, such as a
+	// Session stores, whose importers say which sessions came from another agent and which tell the user something once, such as a
 	// ledger file set aside, where their notices reach them
 	sessions *sessions.Registry
 	// Runner, whose registrants say the sources of the runs they start
@@ -176,7 +176,7 @@ func (l *Ledger) chat(surface string) bool {
 }
 
 // Database of the profile's ledger, opened once in the shape its schema declares. Under the lock of the file's first open, a damaged file or
-// one of another layout is moved aside, the person told where it went, and a new ledger started in its place
+// one of another layout is moved aside, the user told where it went, and a new ledger started in its place
 func (l *Ledger) db(ctx context.Context, cfg *config.Config) (*sql.DB, error) {
 	path := filepath.Join(cfg.ProfileDir(cfg.Profile()), ledgerFile)
 	if db, ok := l.dbs[path]; ok {
@@ -213,14 +213,14 @@ func (l *Ledger) db(ctx context.Context, cfg *config.Config) (*sql.DB, error) {
 	return db, nil
 }
 
-// Told the person once when a ledger file was set aside, by why, with where it went
+// Told the user once when a ledger file was set aside, by why, with where it went
 const (
-	damagedText      = "The record of the checks the agent ran was empty or damaged, so icebath started a new one. The old record is kept at %s."
-	otherVersionText = "The record of the checks the agent ran was made by another version of icebath, so icebath started a new one. The old " +
+	damagedText      = "The agent's check record was empty or damaged, so icebath started a new one. The old record is kept at %s."
+	otherVersionText = "The agent's check record was created by another icebath version, so icebath started a new one. The old " +
 		"record is kept at %s."
 )
 
-// Moves a damaged ledger file of the profile aside, telling the person on the profile where it went
+// Moves a damaged ledger file of the profile aside, telling the user on the profile where it went
 func (l *Ledger) quarantine(profile, path string) error {
 	kind, _, err := sqlitex.Damaged(path)
 	if err != nil || kind == "" {
@@ -229,12 +229,12 @@ func (l *Ledger) quarantine(profile, path string) error {
 	return l.aside(profile, path, kind, damagedText)
 }
 
-// Moves the ledger file of the profile aside as the kind of file it is and tells the person on the profile where it went, so no other
+// Moves the ledger file of the profile aside as the kind of file it is and tells the user on the profile where it went, so no other
 // profile hears of the record of this one
 func (l *Ledger) aside(profile, path, kind, told string) error {
 	backup, err := sqlitex.Aside(path, kind)
 	if err != nil {
-		return fmt.Errorf("The record of the checks the agent ran at %s can't be used, and it could not be moved aside: %s", path,
+		return fmt.Errorf("The agent's check record at %s can't be used, and it could not be moved away: %s", path,
 			strs.Sentence(err.Error()))
 	}
 	l.sessions.TellIn(profile, fmt.Sprintf(told, backup))
@@ -299,7 +299,7 @@ func (l *Ledger) transaction(ctx context.Context, cfg *config.Config, body func(
 	return tx.Commit()
 }
 
-// Records a check and points the session's state of its workspace at it, its changes since cleared; a full passing run of verify points
+// Records a check and points the session's state of its workspace at it, its changes since cleared. A full passing run of verify points
 // every other session's state of the workspace at it too
 func (l *Ledger) insert(ctx context.Context, cfg *config.Config, e event) (event, error) {
 	e.Created = now()
@@ -356,7 +356,7 @@ func prune(ctx context.Context, tx *sql.Tx, session, root string) error {
 	return nil
 }
 
-// Workspace a folder's records are kept under: its project's root, else the folder itself
+// Workspace a folder's records are kept under: its project's root, otherwise the folder itself
 func workspaceOf(dir string) (string, bool) {
 	project, ok := tools.ProjectOf(dir)
 	if !ok {
@@ -366,7 +366,7 @@ func workspaceOf(dir string) (string, bool) {
 }
 
 // Records a command a session ran in the foreground when it is a check of its project: one of the project's own checks whose status the
-// shell proves, or a temporary script the agent wrote for a project with none; a check whose status the shell hid is remembered for the
+// shell proves, or a temporary script the agent wrote for a project with none. A check whose status the shell hid is remembered for the
 // nudge to say so
 func (l *Ledger) recordRun(ctx context.Context, cfg *config.Config, run tools.Run) (*event, error) {
 	if run.Command == "" {
@@ -421,7 +421,7 @@ func (l *Ledger) remember(session, root, command string) {
 	}
 }
 
-// Newest check of the session and workspace that did not count, unless evidence recorded since came after it; empty for none
+// Newest check of the session and workspace that did not count, unless evidence recorded since came after it. Empty for none
 func (l *Ledger) hidden(session, root, since string) string {
 	l.mu.Lock()
 	run, ok := l.unattributed[[2]string{sessionKey(session), root}]
@@ -495,7 +495,7 @@ func decodePaths(raw string) []string {
 }
 
 // What is known of the session's workspace: passed or failed by its newest check, stale when files changed after it, unverified with no
-// check; and the workspace, the newest check and the files changed since
+// check. And the workspace, the newest check and the files changed since
 type status struct {
 	State   string
 	Root    string

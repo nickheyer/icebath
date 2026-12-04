@@ -20,7 +20,7 @@ import (
 )
 
 // OpenRouter's public catalog: every model with its window, its most output and its prices, kept an hour in memory and on disk for each
-// profile; the curated picker list cut down to the models it serves with tools; and the prices it lists for each key. A read of either
+// profile. The curated picker list cut down to the models it serves with tools. And the prices it lists for each key. A read of either
 // catalog that failed is not tried again for a minute, and one read of each runs at a time, those who ask meanwhile taking its answer
 type catalog struct {
 	mu      sync.Mutex
@@ -71,8 +71,8 @@ func (c *catalog) Models(ctx context.Context, cfg *config.Config, route provider
 	return models.List(ctx, cfg, public, openrouterconfig.ModelsURL)
 }
 
-// Public catalog of the profile: held in memory, else on disk while fresh, else fetched; the last copy of either when the fetch fails or
-// failed a moment ago. The lock is held to read and keep what is held alone, never while OpenRouter or the disk is asked
+// Public catalog of the profile: held in memory, otherwise on disk while fresh, otherwise fetched. The last copy of either when the fetch
+// fails or failed a moment ago. The lock is held to read and keep what is held alone, never while OpenRouter or the disk is asked
 func (c *catalog) directory(ctx context.Context, env *models.Env) map[string]models.Row {
 	path := env.Cache(rowsCache)
 	if !env.Refresh {
@@ -104,7 +104,7 @@ func (c *catalog) directory(ctx context.Context, env *models.Env) map[string]mod
 	return c.last(path)
 }
 
-// Last copy of the public catalog while a fresh one can't be read: the one held, else the one on disk, held for a second; none when
+// Last copy of the public catalog while a fresh one can't be read: the one held, otherwise the one on disk, held for a second. None when
 // neither is there
 func (c *catalog) last(path string) map[string]models.Row {
 	c.mu.Lock()
@@ -122,7 +122,7 @@ func (c *catalog) last(path string) map[string]models.Row {
 	return map[string]models.Row{}
 }
 
-// Public catalog as OpenRouter lists it now, held and kept on disk; false when it can't be read, which is remembered a minute
+// Public catalog as OpenRouter lists it now, held and kept on disk. false when it can't be read, which is remembered a minute
 func (c *catalog) fetch(ctx context.Context, env *models.Env, path string) (map[string]models.Row, bool) {
 	data, err := models.Request(ctx, env.Config, "GET", openrouterconfig.ModelsURL, map[string]string{"Accept": "application/json",
 		"User-Agent": provider.UserAgent("icebath-cli")}, nil, 10*time.Second)
@@ -233,8 +233,8 @@ func (c *catalog) ContextLength(ctx context.Context, env *models.Env) (int, bool
 	return r.Context, true
 }
 
-// Prices OpenRouter lists for the key of the route, kept until the catalog is read again, two minutes when it listed none; one read for each
-// key at a time
+// Prices OpenRouter lists for the key of the route, kept until the catalog is read again, two minutes when it listed none. One read for
+// each key at a time
 func (c *catalog) Prices(ctx context.Context, env *models.Env) (map[string]provider.Price, bool) {
 	if env.Route.Spec != openrouterconfig.Name {
 		return nil, false
@@ -278,8 +278,8 @@ func listedPrices(ctx context.Context, env *models.Env) (map[string]provider.Pri
 	return prices, directoryTTL
 }
 
-// Curated picker list of the online catalog, else the fallback models, cut down to the models OpenRouter serves with tools and noting the
-// default, the free ones and the recommended first; kept as long as the online catalog
+// Curated picker list of the online catalog, otherwise the fallback models, cut down to the models OpenRouter serves with tools and noting
+// the default, the free ones and the recommended first. Kept as long as the online catalog
 func (c *catalog) Catalog(ctx context.Context, env *models.Env) (models.Catalog, bool) {
 	if env.Route.Spec != openrouterconfig.Name {
 		return models.Catalog{}, false
@@ -479,7 +479,7 @@ func saveCurated(path string, catalog models.Catalog) {
 // Model families of the catalog that reason, guessed by their ids while the catalog can't be read
 var reasoningFamilies = []string{"deepseek/", "anthropic/", "openai/", "x-ai/", "google/gemini-2", "google/gemma-4", "qwen/qwen3", "tencent/hy", "xiaomi/"}
 
-// Whether the route's model takes reasoning, at which efforts and whether it can't be turned off, as OpenRouter's catalog lists; a guess
+// Whether the route's model takes reasoning, at which efforts and whether it can't be turned off, as OpenRouter's catalog lists. A guess
 // by its family while the catalog can't be read, and nothing at Mistral's address
 func (c *catalog) Thinking(ctx context.Context, env *models.Env) (provider.Thinking, bool) {
 	if env.Route.Spec != openrouterconfig.Name {

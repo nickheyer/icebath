@@ -21,7 +21,7 @@ func (j *job) pause(until time.Time) {
 }
 
 // The look of the scheduler at now: a paused job whose time came resumes by alpha's rule, its schedule's next run from now taken where
-// it keeps none; whether it resumed
+// it keeps none. Whether it resumed
 func (j *job) look(now time.Time, period time.Duration) bool {
 	if j.on || !Due(j.until, now) {
 		return false
@@ -57,7 +57,7 @@ func TestTheStatesOfAJob(t *testing.T) {
 		if j.look(time.Now(), period) || j.on {
 			t.Fatal("a job paused with no end resumed by itself")
 		}
-		// A person resumes it: the run that came while it was paused stays due, for the misfire rule to fire or skip
+		// A user resumes it: the run that came while it was paused stays due, for the misfire rule to fire or skip
 		if !Keeps(j.recurring, j.next, time.Now()) {
 			t.Fatal("the run missed while paused was not kept due")
 		}
@@ -74,7 +74,7 @@ func TestTheStatesOfAJob(t *testing.T) {
 		if !j.look(time.Now(), period) || !j.on || !j.until.IsZero() || !j.next.Equal(missed) || !j.next.Before(time.Now()) {
 			t.Fatalf("at its time: on %v, until %v, next %v; want it on with the missed run %v kept due", j.on, j.until, j.next, missed)
 		}
-		// A run still to come while paused is left to come; a one-time job takes its schedule's run
+		// A run still to come while paused is left to come. A one-time job takes its schedule's run
 		if Keeps(true, time.Now().Add(time.Minute), time.Now()) || Keeps(false, time.Now().Add(-time.Minute), time.Now()) {
 			t.Fatal("a run to come, or a one-time job's, was kept as due")
 		}
@@ -97,7 +97,7 @@ func TestAPinnedModelSurvivesAChangeOfTheMainOne(t *testing.T) {
 	if p, m := Effective("", "", "anthropic", "claude-opus"); p != "anthropic" || m != "claude-opus" {
 		t.Fatalf("a job following the main model runs on %q %q", p, m)
 	}
-	// Pinned again keeps its own; a model named with the pin wins; unpinned follows the main model
+	// Pinned again keeps its own. A model named with the pin wins. Unpinned follows the main model
 	if p, m, _ := Pin(true, false, provider, model, "anthropic", "claude-opus"); p != "openai" || m != "gpt-5" {
 		t.Fatalf("pinned again: %q %q", p, m)
 	}

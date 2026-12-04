@@ -11,7 +11,7 @@ import (
 )
 
 // Renames the program aside, which Windows allows of a running program though it refuses to write over it, then the staged program into
-// its name, each rename written through to the disk; the program is put back when the staged one can't follow
+// its name, each rename written through to the disk. The program is put back when the staged one can't follow
 func replace(staged, program string) (string, error) {
 	if _, err := os.Lstat(program); os.IsNotExist(err) {
 		return "", move(staged, program)

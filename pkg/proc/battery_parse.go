@@ -19,12 +19,12 @@ type cell struct {
 	status                                                                        string
 }
 
-// The batteries of the computer as the kernel's power supplies under root tell them, taken together, as some laptops have two: the
-// battery of a mouse, a keyboard or a pad, which the kernel scopes to that device, and one it says is absent, left out. The charge is
-// their energy summed against their energy when full, else their charge so, else the mean of their capacities; the computer is plugged
-// in while a mains or USB supply is online, which wins over what the batteries say, else when none drains and one charges, is full or
-// holds; how long they last is their energy over the power they give, else their charge over their current, else the longest time the
-// kernel gives. A supply that names no type is taken by its name, as alpha takes BAT0 or AC. False when no battery is there
+// The batteries of the computer as the kernel's power supplies under root tell them, taken together, as some laptops have two: the battery
+// of a mouse, a keyboard or a pad, which the kernel scopes to that device, and one it says is absent, left out. The charge is their energy
+// summed against their energy when full, otherwise their charge so, otherwise the mean of their capacities. The computer is plugged in
+// while a mains or USB supply is online, which wins over what the batteries say, otherwise when none drains and one charges, is full or
+// holds. How long they last is their energy over the power they give, otherwise their charge over their current, otherwise the longest time
+// the kernel gives. A supply that names no type is taken by its name, as alpha takes BAT0 or AC. False when no battery is there
 func powerSupplies(root string) (Battery, bool) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -150,8 +150,8 @@ func chargeOf(cells []cell) int {
 	return rounded(total / float64(counted))
 }
 
-// How long draining batteries last: their energy over the power they give, else their charge over their current, else the longest time
-// one of them gives; zero when none says
+// How long draining batteries last: their energy over the power they give, otherwise their charge over their current, otherwise the longest
+// time one of them gives. Zero when none says
 func leftOf(cells []cell) time.Duration {
 	hours := func(of func(cell) (int64, int64, bool)) (time.Duration, bool) {
 		var stored, rate int64
@@ -202,8 +202,8 @@ func profileSaves(profile string) bool {
 	return strings.TrimSpace(profile) == "low-power"
 }
 
-// The batteries as the ACPI sysctls of FreeBSD tell them, together: life in percent, -1 when not known; the minutes left, -1 when they
-// do not drain; the state's bits, 1 draining and 2 charging; how many batteries there are; the AC line, 1 on the wall, 0 off it. A number
+// The batteries as the ACPI sysctls of FreeBSD tell them, together: life in percent, -1 when not known. The minutes left, -1 when they
+// do not drain. The state's bits, 1 draining and 2 charging. How many batteries there are. The AC line, 1 on the wall, 0 off it. A number
 // the system did not give is passed as -1. False when it counts no battery
 func acpiBattery(life, minutes, state, units, line int) (Battery, bool) {
 	if units == 0 || life < 0 && state < 0 {
@@ -231,7 +231,7 @@ func acpiBattery(life, minutes, state, units, line int) (Battery, bool) {
 }
 
 // The battery as GetSystemPowerStatus of Windows fills SYSTEM_POWER_STATUS: the AC line, 0 off the wall, 1 on it, 255 not known; the
-// battery's flags, 8 charging, 128 none; its percent, 255 not known; the battery saver, 1 on; the seconds left, all bits set when not
+// battery's flags, 8 charging, 128 none. Its percent, 255 not known. The battery saver, 1 on. The seconds left, all bits set when not
 // known. False when the flags say the computer has no battery or can't say
 func systemPower(line, flag, percent, saver uint8, seconds uint32) (Battery, bool) {
 	if flag&128 != 0 {
@@ -265,11 +265,11 @@ var (
 var pmsetStates = []struct {
 	state    string
 	charging bool
-}{{"finishing charge", true}, {"charged", false}, {"charging", true}, {"AC attached; not charging", false}, {"discharging", false}}
+}{{"finishing charge", true}, {"charged", false}, {"charging", true}, {"AC attached", false}, {"discharging", false}}
 
 // The internal batteries as pmset -g batt tells them, read by the shape its source prints them in: the source of power from "Now drawing
-// from '…'", then a line for each power source, " -" and its name, " (id=N)", a tab, "N%; " where it knows the charge, one of its states,
-// "; H:MM remaining" or "; (no estimate)". A source named InternalBattery is the Mac's, as alpha takes it; where none is so named, the
+// from '...'", then a line for each power source, " -" and its name, " (id=N)", a tab, "N%; " where it knows the charge, one of its states,
+// "; H:MM remaining" or "; (no estimate)". A source named InternalBattery is the Mac's, as alpha takes it. Where none is so named, the
 // first source is taken unless a UPS feeds the Mac. A charge it does not print reads as -1. False on a Mac without a battery
 func pmsetBattery(text string) (Battery, bool) {
 	source := ""
@@ -363,7 +363,7 @@ func pmsetSources(text string) (b Battery, has, read bool) {
 	return b, has, read
 }
 
-// The first dictionary of an XML property list, by Apple's DTD: each key with its integer, real, string or truth; a nested dictionary,
+// The first dictionary of an XML property list, by Apple's DTD: each key with its integer, real, string or truth. A nested dictionary,
 // array, date or data left out. False when the text holds no dictionary that reads whole
 func plistDict(doc string) (map[string]any, bool) {
 	d := xml.NewDecoder(strings.NewReader(doc))
@@ -425,7 +425,7 @@ func plistEntries(d *xml.Decoder) (map[string]any, bool) {
 }
 
 // The internal battery as IOKit's power source describes it: its current and its most capacity, the state of its power source, whether
-// it charges, the minutes it lasts, -1 while the system reckons them; false for a battery that is not present
+// it charges, the minutes it lasts, -1 while the system reckons them. false for a battery that is not present
 func powerSource(current, most int, state string, charging bool, minutes int, present bool) (Battery, bool) {
 	if !present {
 		return Battery{}, false
@@ -449,7 +449,7 @@ func powerSource(current, most int, state string, charging bool, minutes int, pr
 	return b, true
 }
 
-// Text of a small file, trimmed; empty when it can't be read
+// Text of a small file, trimmed. Empty when it can't be read
 func fileText(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -458,7 +458,7 @@ func fileText(path string) string {
 	return strings.TrimSpace(string(data))
 }
 
-// Whole number a small file holds; false when it can't be read or holds none
+// Whole number a small file holds. false when it can't be read or holds none
 func fileNumber(path string) (int64, bool) {
 	n, err := strconv.ParseInt(fileText(path), 10, 64)
 	return n, err == nil

@@ -115,7 +115,7 @@ type Installed struct {
 	Binary string
 }
 
-// The entry of an installed package at its current pin, an earlier one when allowed; nil when it is not installed, never installing
+// The entry of an installed package at its current pin, an earlier one when allowed. nil when it is not installed, never installing
 func (h *Packages) Installed(name string, outdated bool) (*Installed, error) {
 	p, err := h.Package(name)
 	if err != nil {
@@ -172,7 +172,7 @@ func (h *Packages) LazyAllowed(cfg *config.Config) bool {
 	return cfg.GetBool(packagesconfig.LazyInstalls)
 }
 
-// Refusal of an install on demand the settings forbid, recorded in the receipt being written; listed when Programs lists what it is about,
+// Refusal of an install on demand the settings forbid, recorded in the receipt being written. Listed when Programs lists what it is about,
 // so it can be installed there by hand
 func refuseLazy(ctx context.Context, name, what string, listed bool) *InstallError {
 	remedy := "Turn on Download when needed in /programs."
@@ -389,7 +389,7 @@ func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *fact
 	return entry, nil
 }
 
-// A failure of an install as the person reads it: an install failure and a paused download as they are, anything else as the package's own
+// A failure of an install as the user reads it: an install failure and a paused download as they are, anything else as the package's own
 // failure with the usual remedy, so one package that fails never stops the install of the others
 func installFailure(p *Package, err error) error {
 	if _, ok := errors.AsType[*InstallError](err); ok || IsDownload(err, Paused) {
@@ -398,7 +398,7 @@ func installFailure(p *Package, err error) error {
 	return &InstallError{Package: p.Name, Cause: "It could not be installed: " + err.Error(), Remedy: usualRemedy, Err: err}
 }
 
-// Fetches, unpacks, merges and stages a pin's archives, the person told of each step with the archive it is on
+// Fetches, unpacks, merges and stages a pin's archives, the user told of each step with the archive it is on
 func (h *Packages) prepare(ctx context.Context, p *Package, s *store, scratch string, artifacts Archives, build *Build, opts realizing) (string, error) {
 	label := func(i int) string {
 		if len(artifacts) > 1 {
@@ -482,7 +482,7 @@ func (h *Packages) publishEntry(p *Package, s *store, staged, entry, previousEnt
 			if h.verify(p, entry, target) != "" || lerr != nil || serr != nil || live != fresh {
 				return err
 			}
-			log.Warn().Msgf("%s entry is in use but already matches the staged bytes; keeping it live", p.Name)
+			log.Warn().Msgf("%s entry is in use but already matches the staged bytes, keeping it live", p.Name)
 			keptLive = true
 		}
 	}
@@ -584,7 +584,7 @@ func (o *operation) close() {
 type Ensuring struct {
 	// Base environment of the runner and of what its install runs, the profile's own as its commands get it when nil
 	Base map[string]string
-	// A person asked for it, so the lazy install setting does not apply and the entries are checked again
+	// A user asked for it, so the lazy install setting does not apply and the entries are checked again
 	Explicit bool
 	// Steps of each package's install as they go
 	Step func(name, stage string, done, total int64, label string)
@@ -914,7 +914,7 @@ func storeAlias(dir string) bool {
 	return len(found) == 0
 }
 
-// Bash of the package manager's Git for Windows, the shell commands run with on Windows; empty elsewhere or when it is not installed
+// Bash of the package manager's Git for Windows, the shell commands run with on Windows. Empty elsewhere or when it is not installed
 func (h *Packages) GitBash() string {
 	if runtime.GOOS != "windows" {
 		return ""

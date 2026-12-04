@@ -32,7 +32,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name of the service, which a person controls it by
+// Name of the service, which a user controls it by
 const Name = "langfuse"
 
 // How often the service looks at what is due, and the longest its stop gives the last sends
@@ -171,8 +171,8 @@ func (t *Traces) send(ctx context.Context, profile string, now bool) (int, error
 	return sent, last
 }
 
-// Writes the observations of the profile that are due into batches: all of them when now or when they fill a batch, else once the oldest
-// waited as long as the profile says. Their content is made ready to leave here, off the turns that made them
+// Writes the observations of the profile that are due into batches: all of them when now or when they fill a batch, otherwise once the
+// oldest waited as long as the profile says. Their content is made ready to leave here, off the turns that made them
 func (t *Traces) write(cfg *config.Config, target Target, profile string, now bool) {
 	size := max(cfg.GetInt(langfuseconfig.Batch), 1)
 	t.mu.Lock()
@@ -205,7 +205,7 @@ func (t *Traces) write(cfg *config.Config, target Target, profile string, now bo
 	t.mu.Unlock()
 }
 
-// The batches of the profile whose wait passed, or all of them when now, taken out to be tried; those tried for longer than the profile
+// The batches of the profile whose wait passed, or all of them when now, taken out to be tried. Those tried for longer than the profile
 // lets are dropped, and so said
 func (t *Traces) due(profile string, now bool) []*batch {
 	retry := t.config.In(profile).GetDuration(langfuseconfig.Retry)
@@ -273,9 +273,9 @@ func (t *Traces) discard(profile string) {
 	}
 }
 
-// Sends one batch and notes how it went: taken, the spans Langfuse refused counted; the keys refused, or the batch refused, dropped; one too
-// large split in two and tried again; one a later try may take put back to wait twice as long as before, unless it was tried for as long as
-// the profile lets. Its media go up once Langfuse took it. How many observations Langfuse took
+// Sends one batch and notes how it went: taken, the spans Langfuse refused counted. The keys refused, or the batch refused, dropped. One
+// too large split in two and tried again. One a later try may take put back to wait twice as long as before, unless it was tried for as
+// long as the profile lets. Its media go up once Langfuse took it. How many observations Langfuse took
 func (t *Traces) post(ctx context.Context, cfg *config.Config, target Target, profile string, b *batch) (int, error) {
 	rejected, err := deliver(ctx, cfg, target, b.spans)
 	spans := len(b.spans)
@@ -563,7 +563,7 @@ func (t *Traces) Reach(ctx context.Context, cfg *config.Config) (time.Duration, 
 	return time.Since(began), err
 }
 
-// Sends one trace of no content to the profile's Langfuse now, as a person asks to see that it takes what is sent: how long it took, or
+// Sends one trace of no content to the profile's Langfuse now, as a user asks to see that it takes what is sent: how long it took, or
 // why it did not take it
 func (t *Traces) Test(ctx context.Context, cfg *config.Config) (time.Duration, error) {
 	target := Of(cfg)

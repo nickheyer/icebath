@@ -117,7 +117,7 @@ func paragraphs(markdown string) []string {
 }
 
 // The messages a part of a reply goes out as. Each line goes apart where the settings ask for it, and so do the lines of a short reply
-// of a few chatty lines, as people write on a phone; anything else goes as one message. A line indented under another stays with it,
+// of a few chatty lines, as people write on a phone. Anything else goes as one message. A line indented under another stays with it,
 // and a block of code stays whole
 func units(text string, apart bool) []string {
 	if !(apart && strings.Contains(text, "\n")) && !chatty(text) {

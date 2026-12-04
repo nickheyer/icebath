@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// OpenAI's responses, which Codex and newer programs speak; the relay keeps no answer, so every request tells the whole conversation
+// OpenAI's responses, which Codex and newer programs speak. The relay keeps no answer, so every request tells the whole conversation
 type responses struct{}
 
 // One item of the input of a request

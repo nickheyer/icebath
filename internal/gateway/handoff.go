@@ -17,8 +17,8 @@ import (
 )
 
 // Hands a session over to a chat app of its profile, where it goes on in the app's home chat: the icebath that holds the profile's
-// connection to the app takes it over within a few seconds. Only a session the person types into on the computer now can go, never one
-// that a chat app or something nobody types into, such as a schedule, has. What the person is told, or why the session can't go there
+// connection to the app takes it over within a few seconds. Only a session the user types into on the computer now can go, never one
+// that a chat app or something nobody types into, such as a schedule, has. What the user is told, or why the session can't go there
 func (g *Gateway) Handoff(ctx context.Context, cfg *config.Config, session, app string) (string, error) {
 	store, err := g.store(cfg)
 	if err != nil {
@@ -29,8 +29,8 @@ func (g *Gateway) Handoff(ctx context.Context, cfg *config.Config, session, app 
 		return "", err
 	}
 	if g.unattended(cfg, sessions.Surface(held)) {
-		return "", errors.New("Only a session you type into on your computer can be handed over. Open icebath there and type /handoff with " +
-			"the name of the chat app.")
+		return "", errors.New("Only a local terminal session can be moved to a chat app. Open icebath on your computer and type /handoff " +
+			"followed by the chat app's name.")
 	}
 	platform, ok := g.Platform(cfg, app)
 	switch {
@@ -42,26 +42,26 @@ func (g *Gateway) Handoff(ctx context.Context, cfg *config.Config, session, app 
 			}
 		}
 		if len(names) == 0 {
-			return "", errors.New("No chat app is set up for this profile. Set one up in /settings chat apps, then name it after /handoff.")
+			return "", errors.New("No chat app is set up for this profile. Set one up in /settings chat apps, then run /handoff <app>.")
 		}
-		return "", fmt.Errorf("Name the chat app the session goes on in after /handoff: %s.", strs.Or(names))
+		return "", fmt.Errorf("Add a chat app after /handoff: %s.", strs.Or(names))
 	case !ok:
 		return "", fmt.Errorf("There is no chat app named %s. Your chat apps are in /settings chat apps.", app)
 	case !g.wanted(cfg, platform):
 		return "", fmt.Errorf("%s is not connected for this profile. Set it up in /settings chat apps first.", platform.Title)
 	}
 	if _, err := g.address(cfg, platform, ""); err != nil {
-		return "", fmt.Errorf("%s has no home chat for the session to go on in. Set Home chat in /settings chat apps first.", platform.Title)
+		return "", fmt.Errorf("%s has no home chat for the session. Set Home chat in /settings chat apps first.", platform.Title)
 	}
 	if err := store.RequestHandoff(ctx, session, platform.Name); err != nil {
 		return "", err
 	}
-	// Only where this icebath holds the connection is it known to be taken over at once; another icebath that holds it takes it over as
+	// Only where this icebath holds the connection is it known to be taken over at once. Another icebath that holds it takes it over as
 	// soon, and with none connected it waits for one
 	if link, held := g.linked(cfg.Profile(), platform.Name); held {
 		if _, err := link.connection(); err == nil {
-			return "Handed over to " + platform.Title + ". The session goes on in your home chat there within a few seconds, and what you " +
-				"write here from now on is not seen there.", nil
+			return "Moved to " + platform.Title + ". The session continues in your home chat there within a few seconds. Messages you " +
+				"write here are no longer sent there.", nil
 		}
 	}
 	// The icebath connected to the app runs the session from then on, which it can only take once this one lets go of it
@@ -70,9 +70,9 @@ func (g *Gateway) Handoff(ctx context.Context, cfg *config.Config, session, app 
 			return "", err
 		}
 	}
-	return "Handed over to " + platform.Title + ". The session goes on in your home chat there as soon as an icebath connected to " +
-		platform.Title + " takes it over: within a few seconds while one runs, else once one connects. What you write here after that is " +
-		"not seen there.", nil
+	return "Moved to " + platform.Title + ". The session continues in your home chat there once an icebath connected to " +
+		platform.Title + " picks it up: within a few seconds if one is running, or when one connects. After that, messages you write here " +
+		"are not sent there.", nil
 }
 
 // Whether the sessions of the source are started by something nobody types into: a chat app of the profile, or a source of the runs,
@@ -94,7 +94,7 @@ func (g *Gateway) SetHome(ctx context.Context, cfg *config.Config, session strin
 	platform := link.Platform
 	address, named := strings.CutPrefix(target(platform, r.chat()), platform.Name+":")
 	if !named || address == "" {
-		return "", fmt.Errorf("%s has no way to name this chat for a delivery, so it can't be the home chat. Set Home chat in /settings "+
+		return "", fmt.Errorf("%s can't address this chat for deliveries, so it can't be the home chat. Set Home chat in /settings "+
 			"chat apps.", platform.Title)
 	}
 	if err := link.Config.Change(gatewayconfig.Home(platform.Name), address); err != nil {
@@ -106,7 +106,7 @@ func (g *Gateway) SetHome(ctx context.Context, cfg *config.Config, session strin
 
 // Takes over the sessions of the connection's profile handed to its app: each goes on in the app's home chat, which is told so with the
 // last thing said. One an icebath claimed and ended before it took it over is taken over here, and one that can't be taken over is said
-// why to the person in icebath
+// why to the user in icebath
 func (g *Gateway) handed(ctx context.Context, link *Link) {
 	if _, err := link.connection(); err != nil {
 		return
@@ -125,15 +125,15 @@ func (g *Gateway) handed(ctx context.Context, link *Link) {
 	if fresh {
 		switch stranded, err := store.ReclaimHandoffs(ctx, link.Profile(), link.Platform.Name); {
 		case err != nil:
-			link.Log().Warn().Err(err).Msg("The sessions an icebath that ended was handing to a chat app could not be put back to waiting")
+			link.Log().Warn().Err(err).Msg("Sessions that a stopped icebath was moving to a chat app could not be requeued")
 		case stranded > 0:
-			link.Log().Info().Int("sessions", stranded).Msg("Sessions an icebath that ended was handing to a chat app are taken over here")
+			link.Log().Info().Int("sessions", stranded).Msg("Sessions that a stopped icebath was moving to a chat app are picked up here")
 		}
 	}
 	// Those of the connection's profile alone are claimed, so one of another profile waits for that profile's connection untouched
 	claimed, err := store.ClaimHandoffs(ctx, link.Profile(), link.Platform.Name)
 	if err != nil {
-		link.Log().Warn().Err(err).Msg("The sessions handed to a chat app could not be read")
+		link.Log().Warn().Err(err).Msg("Sessions waiting to move to a chat app could not be read")
 		return
 	}
 	for _, id := range claimed {
@@ -148,18 +148,18 @@ func (g *Gateway) handed(ctx context.Context, link *Link) {
 			// reply it stops may take, the hand-over waits to be claimed again
 			if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere && link.awaiting(id) {
 				if err := store.ReturnHandoff(ctx, id); err != nil {
-					link.Log().Warn().Str("session", id).Err(err).Msg("A session handed to a chat app could not wait again")
+					link.Log().Warn().Str("session", id).Err(err).Msg("A session moving to a chat app could not be requeued")
 				}
 				continue
 			}
 			link.handedOver(id)
 			if err != nil {
 				failure = strs.Full(err.Error())
-				g.sessions.TellIn(link.Profile(), "The session "+titled(session)+" could not be handed over to "+link.Platform.Title+". "+failure)
+				g.sessions.TellIn(link.Profile(), "The session "+titled(session)+" could not be moved to "+link.Platform.Title+". "+failure)
 			}
 		}
 		if err := store.FinishHandoff(ctx, id, failure); err != nil {
-			link.Log().Warn().Str("session", id).Err(err).Msg("A session handed to a chat app could not be marked as taken")
+			link.Log().Warn().Str("session", id).Err(err).Msg("A session moved to a chat app could not be marked as picked up")
 		}
 	}
 }
@@ -202,7 +202,7 @@ func (link *Link) handedOver(session string) {
 }
 
 // Has the session handed to the connection's app go on in the app's home chat: in a thread started for it there where the app starts
-// threads, so the home chat keeps the session it talks to, else in the home chat itself, which leaves the session it talked to
+// threads, so the home chat keeps the session it talks to, otherwise in the home chat itself, which leaves the session it talked to
 func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, session *sessionsv1.Session) error {
 	chat, err := g.address(link.Config, link.Platform, "")
 	if err != nil {
@@ -212,7 +212,7 @@ func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, s
 	if err != nil {
 		return err
 	}
-	// What the app knows of the home chat says whether it is one person's, and a topic named by what it is called is found or made
+	// What the app knows of the home chat says whether it is one user's, and a topic named by what it is called is found or made
 	if describer, ok := conn.(Describer); ok {
 		if known, err := describer.Describe(ctx, chat.ID); err == nil {
 			// A home chat that is a thread, which an app such as Discord tells as the thread of its channel, stays the thread
@@ -237,7 +237,7 @@ func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, s
 				g.access.Engage(ctx, link.Config, link.Platform.Name, chat.ID, chat.Thread)
 			}
 		} else if err != nil {
-			link.Log().Debug().Err(err).Msg("No thread could be started for a session handed over, so it goes on in the home chat")
+			link.Log().Debug().Err(err).Msg("No thread could be started for a moved session, so it continues in the home chat")
 		}
 	}
 	// A chat that keeps a session for each person has none to give a session nobody there wrote to
@@ -294,7 +294,7 @@ func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, s
 			r.Session = ""
 			r.mu.Unlock()
 			if err := g.save(quiet, link.Config, r); err != nil {
-				link.Log().Warn().Err(err).Msg("A chat could not let go of a session after a failed hand-over")
+				link.Log().Warn().Err(err).Msg("A chat could not release a session after a failed handoff")
 			}
 		}
 		if reopened {
@@ -304,7 +304,7 @@ func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, s
 		}
 		if held && !session.GetOwner().GetHere() {
 			if err := agent.Drop(quiet, id); err != nil {
-				link.Log().Warn().Str("session", id).Err(err).Msg("A session could not be let go of after a failed hand-over")
+				link.Log().Warn().Str("session", id).Err(err).Msg("A session could not be released after a failed handoff")
 			}
 		}
 		return failure
@@ -326,10 +326,10 @@ func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, s
 	}
 	if agent, ok := g.agent(); ok && left != "" && left != session.GetId() {
 		if err := agent.Leave(ctx, left, session.GetId(), sessions.EndSwitch); err != nil && !errors.Is(err, sessions.ErrNotFound) {
-			link.Log().Warn().Str("session", left).Err(err).Msg("The session a chat left did not end cleanly")
+			link.Log().Warn().Str("session", left).Err(err).Msg("A chat's previous session did not end cleanly")
 		}
 	}
 	g.followed(link, r, true)
-	g.tell(ctx, link, r, "This chat goes on in "+titled(session)+", handed over from icebath."+g.recap(ctx, store, session.GetId()))
+	g.tell(ctx, link, r, "This chat continues "+titled(session)+", moved here from icebath."+g.recap(ctx, store, session.GetId()))
 	return nil
 }

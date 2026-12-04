@@ -45,7 +45,7 @@ const HeartbeatHelp = "/heartbeat every <interval> <prompt>, such as /heartbeat 
 // Shortest interval of a heartbeat, below which it would be a busy loop
 const minHeartbeat = time.Minute
 
-// Length of a token that starts with a digit, such as 30s, 5m, 2h or 1h30m; false for words, a bare number or zero
+// Length of a token that starts with a digit, such as 30s, 5m, 2h or 1h30m. false for words, a bare number or zero
 func intervalOf(token string) (time.Duration, bool) {
 	token = strings.TrimSpace(token)
 	if token == "" || !unicode.IsDigit(rune(token[0])) {
@@ -62,7 +62,7 @@ type loopArgs struct {
 	until    string
 }
 
-// Reads the interval, the prompt and the --times and --until flags of /loop; an error the person reads when it can't
+// Reads the interval, the prompt and the --times and --until flags of /loop. An error the user reads when it can't
 func parseLoop(text string) (loopArgs, error) {
 	raw := " " + strings.TrimSpace(text)
 	var out loopArgs
@@ -95,7 +95,7 @@ func parseLoop(text string) (loopArgs, error) {
 	return out, nil
 }
 
-// Interval and prompt of /heartbeat, such as every 10m check CI; an error the person reads below the shortest or without either
+// Interval and prompt of /heartbeat, such as every 10m check CI. An error the user reads below the shortest or without either
 func parseHeartbeat(text string) (time.Duration, string, error) {
 	raw := strings.TrimSpace(text)
 	if word, rest, _ := strings.Cut(raw, " "); strings.EqualFold(word, "every") {
@@ -130,7 +130,7 @@ func digest(reply string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// What the agent is sent at a wakeup; a slash command as it is
+// What the agent is sent at a wakeup. A slash command as it is
 func (l *Loop) wakeup() string {
 	if strings.HasPrefix(strings.TrimLeftFunc(l.Prompt, unicode.IsSpace), "/") {
 		return strings.TrimSpace(l.Prompt)
@@ -140,15 +140,15 @@ func (l *Loop) wakeup() string {
 		cadence = "every " + strs.Span(l.Interval)
 	}
 	stop := "When the task is done, no longer applies, or what you watch has finished, say so and end your reply with " + Complete +
-		" on a line of its own, which ends the loop."
+		" on its own line, which ends the loop."
 	condition := ""
 	if l.Until != "" {
-		condition = "\n\nIt stops once this holds: " + l.Until + ". Show what you found of it."
-		stop = "When that holds, or the task no longer applies, say so and end your reply with " + Complete + " on a line of its own, " +
+		condition = "\n\nIt stops when this is true: " + l.Until + ". Show your evidence for it."
+		stop = "When that is true, or the task no longer applies, say so and end your reply with " + Complete + " on its own line, " +
 			"which ends the loop."
 	}
-	return fmt.Sprintf("Wakeup %d of the loop the user set, which comes back %s.\n\nThe task: %s%s\n\nDo the task now against how things "+
-		"stand at this moment. Check files, processes and services again rather than trusting what earlier wakeups found. Say briefly "+
+	return fmt.Sprintf("Wakeup %d for the user's loop, which repeats %s.\n\nThe task: %s%s\n\nDo the task now against the current "+
+		"state. Check files, processes and services again rather than trusting what earlier wakeups found. Say briefly "+
 		"what you found or did this time. %s", l.Fired, cadence, l.Prompt, condition, stop)
 }
 

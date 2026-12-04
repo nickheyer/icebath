@@ -41,7 +41,7 @@ const (
 // Emoji Telegram marks messages with in place of those the host marks with that Telegram has no mark for
 var nearest = map[string]string{"✅": "👍", "✔️": "👍", "❌": "👎", "🚫": "👎", "⚠️": "🤔", "⏳": "👀", "🤖": "👾"}
 
-// The emoji a bot may mark a message with on Telegram, which has a set of its own; a chat may allow fewer of them
+// The emoji a bot may mark a message with on Telegram, which has a set of its own. A chat may allow fewer of them
 var markable = []string{"👍", "👎", "❤", "🔥", "🥰", "👏", "😁", "🤔", "🤯", "😱", "🤬", "😢", "🎉", "🤩", "🤮", "💩", "🙏", "👌", "🕊", "🤡", "🥱",
 	"🥴", "😍", "🐳", "❤‍🔥", "🌚", "🌭", "💯", "🤣", "⚡", "🍌", "🏆", "💔", "🤨", "😐", "🍓", "🍾", "💋", "🖕", "😈", "😴", "😭", "🤓", "👻",
 	"👨‍💻", "👀", "🎃", "🙈", "😇", "😨", "🤝", "✍", "🤗", "🫡", "🎅", "🎄", "☃", "💅", "🤪", "🗿", "🆒", "💘", "🙉", "🦄", "😘", "💊", "🙊",
@@ -117,7 +117,7 @@ func (b *bot) keyboard(rows [][]gateway.Button) map[string]any {
 	return map[string]any{"inline_keyboard": out}
 }
 
-// What a button carries: the data itself when it fits, else a short word kept for it
+// What a button carries: the data itself when it fits, otherwise a short word kept for it
 func (b *bot) carry(data string) string {
 	if len(data) <= carryLimit {
 		return data
@@ -150,7 +150,7 @@ func unreadable(err error) bool {
 	return ok && refused.Code == 400 && strings.Contains(strings.ToLower(refused.Description), "can't parse entities")
 }
 
-// The HTML as the text it shows, each link with its address after its words, and a mention of a person as the words that call them
+// The HTML as the text it shows, each link with its address after its words, and a mention of a user as the words that call them
 func bare(text string) string {
 	text = anchor.ReplaceAllStringFunc(text, func(found string) string {
 		parts := anchor.FindStringSubmatch(found)
@@ -166,7 +166,7 @@ func bare(text string) string {
 	return html.UnescapeString(tag.ReplaceAllString(text, ""))
 }
 
-// Whether Telegram tells the person a text calls of it only when the words that call them are made a mention: a person of Telegram whom
+// Whether Telegram tells the user a text calls of it only when the words that call them are made a mention: a person of Telegram whom
 // the words do not call by a handle of theirs, which Telegram tells of by itself
 func mentionable(called gateway.Mention) bool {
 	words := strings.TrimSpace(called.Text)
@@ -301,7 +301,7 @@ func settled(err error) error {
 
 // Posts the message in the chat's turn: its text as HTML, as plain text when Telegram could not read the markup, and each of its files by
 // its kind with the text as the caption of the first where it fits. A group that became a supergroup is written to under its new number
-// from then on, and a topic that is gone has the message posted in its chat instead, the topic forgotten so one of its name is made anew
+// from then on, and a topic that is gone has the message posted in its chat instead, the topic forgotten so one of its name is made again
 // when asked for
 func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	var sent gateway.Sent
@@ -427,7 +427,7 @@ func (b *bot) photo(file gateway.File) (gateway.File, func()) {
 	return file, func() { os.Remove(small) }
 }
 
-// Why a file is larger than Telegram takes from bots, which is refused before anything is sent; nil for one it takes
+// Why a file is larger than Telegram takes from bots, which is refused before anything is sent. nil for one it takes
 func (b *bot) oversized(file gateway.File) error {
 	limit := int64(sendLimit)
 	if b.local {
@@ -461,8 +461,8 @@ func form(params map[string]any) map[string]string {
 	return fields
 }
 
-// Posts pictures as one album, the first carrying the caption: each by its address when it has one, else its bytes, a large one as a JPEG
-// of the size of Telegram's photos. An album Telegram refuses goes back to the host, which sends each picture alone
+// Posts pictures as one album, the first carrying the caption: each by its address when it has one, otherwise its bytes, a large one as a
+// JPEG of the size of Telegram's photos. An album Telegram refuses goes back to the host, which sends each picture alone
 func (b *bot) album(ctx context.Context, place gateway.Chat, out gateway.Outgoing, caption string) ([]message, error) {
 	params := b.addressed(place, out)
 	delete(params, "reply_markup")
@@ -523,8 +523,8 @@ func method(kind string) (string, string) {
 	return "sendDocument", "document"
 }
 
-// Posts one file: by its address when it has one, which Telegram reads itself, else its bytes, which it reads too when Telegram could
-// not. A large picture of this computer goes as a JPEG of the size of Telegram's photos; a video says how large its pictures are, how long
+// Posts one file: by its address when it has one, which Telegram reads itself, otherwise its bytes, which it reads too when Telegram could
+// not. A large picture of this computer goes as a JPEG of the size of Telegram's photos. A video says how large its pictures are, how long
 // it lasts and what it shows before it plays, and a recording how long it lasts, as far as the computer reads them. A picture Telegram
 // will not show as a photo, being too large or of a shape it refuses, goes as a document. A file larger than Telegram takes from bots is
 // refused before anything is sent
@@ -670,7 +670,7 @@ func (b *bot) Delete(ctx context.Context, place gateway.Chat, id string) error {
 }
 
 // Shows that the bot is writing, which Telegram keeps showing for five seconds. A chat where that failed lately in a way that passes is
-// shown nothing for a while, and a person's topic of the direct messages of a channel has no typing to show
+// shown nothing for a while, and a user's topic of the direct messages of a channel has no typing to show
 func (b *bot) Typing(ctx context.Context, place gateway.Chat) error {
 	if _, direct := directTopic(place.Thread); direct || b.resting(place.ID) {
 		return nil

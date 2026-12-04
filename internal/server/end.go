@@ -15,7 +15,7 @@ func (s *Server) Adopt() {
 	case err != nil:
 		log.Warn().Err(err).Msg("The server takes up no process orphaned below it, so the system's first process reaps them")
 	case as == proc.First:
-		log.Info().Msg("icebath is the first process of its container: it reaps every process orphaned in it and ends those left as it stops")
+		log.Info().Msg("icebath is PID 1 in its container: it reaps orphaned processes and ends the remaining processes when it stops")
 	case as == proc.Adopting:
 		log.Info().Msg("icebath reaps the processes orphaned below it")
 	}

@@ -19,11 +19,11 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Place the agent's commands run, such as a sandbox service or a machine of another network, which a person picks in /sandbox as one of
+// Place the agent's commands run, such as a sandbox service or a machine of another network, which a user picks in /sandbox as one of
 // icebath's own. icebath runs every command there through a shell of its own: it takes a snapshot of the login shell once, carries the
 // folder and the exports from one command to the next, keeps the profile's files the commands need in the place's home, and runs the
 // background jobs of the agent inside it, so the place only starts bash with a script and hands back what it writes. Running the agent's
-// commands is a matter of trust, so the manifest grants the kind terminal, which the person agrees to as the extension installs:
+// commands is a matter of trust, so the manifest grants the kind terminal, which the user agrees to as the extension installs:
 //
 //	grants:
 //	  kinds: [terminal]
@@ -31,7 +31,7 @@ import (
 //	needs: [BOXES_TOKEN]
 //
 // An extension that stops while a command runs ends the command with words that say so, and an environment it no longer knows once it
-// started again is made anew under its key, which a place that keeps sandboxes between sessions finds its sandbox again by. As the
+// started again is made again under its key, which a place that keeps sandboxes between sessions finds its sandbox again by. As the
 // extension unloads, every environment it still holds is cleaned up and every command it runs is stopped. A whole extension, whose service
 // answers a command once it ended:
 //
@@ -92,14 +92,14 @@ import (
 //
 //	func main() { extensionsdk.Main() }
 type Terminal struct {
-	// Value of the place setting that picks it, in lower case, what a person calls it, and where commands run as the agent is told it,
+	// Value of the place setting that picks it, in lower case, what a user calls it, and where commands run as the agent is told it,
 	// such as "a Kubernetes pod (Linux)"
 	Name  string
 	Title string
 	About string
 	Where string
 	// Commands run off this computer, its files are rooted away from this computer's, and it keeps commands away from this computer, so
-	// the agent's risky commands run there without asking the person: a word the person relies on, given only of a place that holds it
+	// the agent's risky commands run there without asking the user: a word the user relies on, given only of a place that holds it
 	Remote    bool
 	Container bool
 	Isolated  bool
@@ -110,7 +110,7 @@ type Terminal struct {
 	// Variables holding its own credentials, kept from every command of every place, and those it needs set before it can run
 	Secrets []string
 	Needs   []string
-	// Where the place sees the session's folder mounted from this computer, for a place that runs on this computer; empty for none. A
+	// Where the place sees the session's folder mounted from this computer, for a place that runs on this computer. Empty for none. A
 	// place that mounts it keeps commands away from this computer no more, so risky ones need approval again
 	Mount string
 	// The sessions of a profile working in one folder share one environment rather than each having its own
@@ -119,8 +119,8 @@ type Terminal struct {
 	Remaps bool
 	// Key of a setting of the extension naming the image its sandboxes start from, empty for a place of no image
 	Image string
-	// The place can't hand a process its stdin, so icebath puts stdin into the script; and sudo is tried there without a password before
-	// the person is asked for one
+	// The place can't hand a process its stdin, so icebath puts stdin into the script. And sudo is tried there without a password before
+	// the user is asked for one
 	Heredoc bool
 	Sudo    bool
 	// What the environments of the place can do beside running commands, each declared here and implemented by every environment Create
@@ -135,21 +135,21 @@ type Terminal struct {
 	// Makes an environment for the key, finding again the one it keeps for the key where it keeps sandboxes between sessions
 	Create func(ctx context.Context, spec TerminalSpec) (*TerminalMade, error)
 	// Readies the place for the profile ahead of its first command, from the folder a window works in, saying how it goes line by line,
-	// and what it does, a sentence; nil for a place with nothing to ready
+	// and what it does, a sentence. nil for a place with nothing to ready
 	Prepare func(ctx context.Context, dir string, say func(line string)) error
 	Readies string
 	// What was checked of what the place needs, as its page in /sandbox lists it, and why it can't run, from the folder a window works
-	// in; recent lets an answer a few seconds old do. Nil for a place whose needs are all there is to check
+	// in. Recent lets an answer a few seconds old do. Nil for a place whose needs are all there is to check
 	Doctor func(ctx context.Context, dir string, recent bool) ([]TerminalCheck, error)
-	// A default image that changed under sandboxes still running the one before, nil for none waiting; and what keeps them on the image
+	// A default image that changed under sandboxes still running the one before, nil for none waiting. And what keeps them on the image
 	// they run or with approve moves them to the new one, answering the image chosen. Both nil for a place of no image
 	Switch func(ctx context.Context) (*TerminalChange, error)
 	Decide func(ctx context.Context, change TerminalChange, approve bool) (string, error)
-	// What the place left on its service that outlives icebath, for an uninstall, and what stops or removes one of them; both nil for a
+	// What the place left on its service that outlives icebath, for an uninstall, and what stops or removes one of them. Both nil for a
 	// place that leaves nothing. A sandbox that runs and keeps files is two: the one that runs, which Remove stops, and its files
 	Left   func(ctx context.Context) ([]TerminalLeftover, error)
 	Remove func(ctx context.Context, id string) error
-	// Work left as icebath stops, once every environment is gone; nil for none
+	// Work left as icebath stops, once every environment is gone. nil for none
 	Sweep func(ctx context.Context) error
 }
 
@@ -171,7 +171,7 @@ type TerminalSpec struct {
 	Memory     int
 	Disk       int
 	Persistent bool
-	// Image its sandbox starts from as the settings of the run name it, the value of the setting Image names; empty for the place's own
+	// Image its sandbox starts from as the settings of the run name it, the value of the setting Image names. Empty for the place's own
 	Image string
 }
 
@@ -315,7 +315,7 @@ type running struct {
 	nudge chan struct{}
 }
 
-// Keeps a command, reading what it writes behind icebath's reads where the extension runs as a program; a module reads it as icebath asks
+// Keeps a command, reading what it writes behind icebath's reads where the extension runs as a program. A module reads it as icebath asks
 func (t *terminals) keep(process TerminalProcess) string {
 	r := &running{process: process, nudge: make(chan struct{}, 1)}
 	t.mu.Lock()
@@ -512,7 +512,7 @@ func (t Terminal) serve(ctx context.Context, held *terminals, name string, reque
 			return nil, err
 		}
 		if made == nil || made.Environment == nil {
-			return nil, fmt.Errorf("place %s made no environment", name)
+			return nil, fmt.Errorf("place %s did not return an environment", name)
 		}
 		if lacks := t.lacks(made.Environment); lacks != "" {
 			made.Environment.Cleanup(ctx, true)
@@ -536,7 +536,7 @@ func (t Terminal) serve(ctx context.Context, held *terminals, name string, reque
 			return nil, err
 		}
 		if process == nil {
-			return nil, fmt.Errorf("place %s started no command", name)
+			return nil, fmt.Errorf("place %s did not start a command", name)
 		}
 		return &protocolv1.TerminalProcess{Process: held.keep(process)}, nil
 	case *protocolv1.TerminalRead:
@@ -707,7 +707,7 @@ func (t Terminal) serve(ctx context.Context, held *terminals, name string, reque
 	return nil, unserved("place for commands", name, request)
 }
 
-// What the environment lacks of what the place says its environments can do, as words that follow "says its environments"; empty when it
+// What the environment lacks of what the place says its environments can do, as words that follow "says its environments". Empty when it
 // lacks nothing
 func (t Terminal) lacks(environment TerminalEnvironment) string {
 	var lacking []string

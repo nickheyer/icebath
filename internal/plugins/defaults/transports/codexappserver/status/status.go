@@ -21,7 +21,7 @@ func Register(registry *status.Registry, codex *codexapptransport.Codex) {
 }
 
 // The Codex app in the report of the install, while a provider of the profile runs on it: the providers, the program and its release,
-// whose sign-in it uses, and the app servers running for sessions; the deep report reads Codex's own sign-in from Codex
+// whose sign-in it uses, and the app servers running for sessions. The deep report reads Codex's own sign-in from Codex
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	names := r.codex.Providers(cfg)

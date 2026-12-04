@@ -29,14 +29,14 @@ type Answer struct {
 	Request proto.Message
 	// Word of the code naming it in the log and in measures, lower case: ask_user
 	Name string
-	// Word grants.requests of a manifest names for its code to make the request; empty for one every extension makes. Answers of one word
+	// Word grants.requests of a manifest names for its code to make the request. Empty for one every extension makes. Answers of one word
 	// say the same Noun and Trust, the first registered speaking for them
 	Grant string
-	// What a person calls the right, plural, as a list of what an extension asks for says it: "questions to you"
+	// What a user calls the right, plural, as a list of what an extension asks for says it: "questions to you"
 	Noun string
-	// What an extension granted the request may do, one sentence a person reads where it is installed, on its page and in the audit
+	// What an extension granted the request may do, one sentence a user reads where it is installed, on its page and in the audit
 	Trust string
-	// A strong right, such as putting messages into chats as if a person wrote them: said as such where it is granted, audited as high
+	// A strong right, such as putting messages into chats as if a user wrote them: said as such where it is granted, audited as high
 	Strong bool
 	// It starts work, such as a message the agent answers, a subagent or a call of a model or a tool, which an emergency stop over the
 	// extension's profile holds: refused as unavailable, with what the stop says, while one is in force
@@ -44,13 +44,13 @@ type Answer struct {
 	// Time one request gets when the timeout of its message is unset, and the most that timeout may ask: the extension's call limit when
 	// Limit is zero, Limit when Most is
 	Limit, Most time.Duration
-	// Most requests of it one extension makes in a minute, and at once; zero for no bound
+	// Most requests of it one extension makes in a minute, and at once. Zero for no bound
 	Often, Together int
-	// What the person sets for each extension granted the request, such as the MCP servers it may call: the Key of each is the word under
+	// What the user sets for each extension granted the request, such as the MCP servers it may call: the Key of each is the word under
 	// the extension's section Allowed, which Asker.Allowed reads, and its copy is any setting's
 	Allow []config.Setting
 	// Why the request granted to the extension can't be answered as the profile of the settings is set up, such as an allowed MCP server the
-	// profile does not have, a sentence a person reads; empty when it can. Nil when the request has nothing to say of it
+	// profile does not have, a sentence a user reads. Empty when it can. Nil when the request has nothing to say of it
 	Lacks func(cfg *config.Config, e *Extension) string
 	// Serves one request of the extension, the context ending once the extension stops waiting or the time runs out
 	Serve func(ctx context.Context, asker Asker, request proto.Message) (proto.Message, error)
@@ -103,7 +103,7 @@ func (h *Extensions) Granted(m *Manifest) []Answer {
 	return out
 }
 
-// What the person sets for the extension through the requests its manifest grants, each setting once, its key under the extension's
+// What the user sets for the extension through the requests its manifest grants, each setting once, its key under the extension's
 // section Allowed
 func (h *Extensions) Allowances(e *Extension) []config.Setting {
 	if e.Manifest == nil {
@@ -154,12 +154,12 @@ type Asker struct {
 }
 
 // Absolute path of a file the extension names, when the grants of its manifest let it read the file and the profile's guard of the tools
-// allows that, as its own reads are checked; refused in words otherwise
+// allows that, as its own reads are checked. Refused in words otherwise
 func (a Asker) Readable(path string) (string, error) {
 	return a.guest.granted(a.Config, path, false)
 }
 
-// Name a person knows the extension by
+// Name a user knows the extension by
 func (a Asker) Title() string { return a.Extension.Title() }
 
 // Refuses a session that is not one of the profile's, so an extension reaches the sessions of the profile it runs for alone
@@ -167,7 +167,7 @@ func (a Asker) Owned(ctx context.Context, session string) error {
 	return a.host.owned(ctx, a.Config, session)
 }
 
-// What the person allows the extension to reach through the setting of the word an answer brings, the items of its list
+// What the user allows the extension to reach through the setting of the word an answer brings, the items of its list
 func (a Asker) Allowed(word string) []string {
 	return a.Config.GetStringSlice(extensionsconfig.Allow(a.Extension.Name, word))
 }
@@ -176,7 +176,7 @@ func (a Asker) Allowed(word string) []string {
 func (a Asker) Data() string { return a.Extension.DataDir(a.Config) }
 
 // Registrant that gives what an extension runs in a session the session's own environment, as the agent's own calls run there: its folder
-// unless one is named, its approvals and rules asking the person where they would, what it asks shown as the extension's; with no session,
+// unless one is named, its approvals and rules asking the user where they would, what it asks shown as the extension's. With no session,
 // the folder named under the extension's settings, where nobody is asked, so whatever would be asked is refused. Its second answer lets go
 // of what the environment holds once the run ended
 type Binder interface {
@@ -184,7 +184,7 @@ type Binder interface {
 }
 
 // Environment of what the extension runs in the session, or in none, with what lets it go once the run ended: as a registrant binds it,
-// else the folder named, its data folder for none, under its settings alone, where nothing that would ask goes ahead
+// otherwise the folder named, its data folder for none, under its settings alone, where nothing that would ask goes ahead
 func (a Asker) Env(ctx context.Context, session, cwd string) (*tools.Env, func(), error) {
 	if binder, ok := capability[Binder](&a.host.Registry); ok {
 		return binder.Bind(ctx, a, session, cwd)
@@ -228,7 +228,7 @@ var AnswerOutcomes = []string{AnswerServed, AnswerDenied, AnswerUnknown, AnswerL
 // One request an extension made that a feature answers, as it ended
 type Answered struct {
 	Profile, Extension string
-	// Name of the request, as its answer names it; empty for one no registrant answers
+	// Name of the request, as its answer names it. Empty for one no registrant answers
 	Request string
 	Outcome string
 	Took    time.Duration
@@ -240,11 +240,11 @@ type requests struct {
 	mu   sync.Mutex
 	told []func(Answered)
 	of   map[paceKey]*pace
-	// What an emergency stop over the profile says while it holds the profile's work, false when none does; nil while nothing stops work
+	// What an emergency stop over the profile says while it holds the profile's work, false when none does. nil while nothing stops work
 	paused func(profile string) (string, bool)
 }
 
-// Hands over whether an emergency stop holds the work of a profile and what a person is told of it, so the requests of its extensions that
+// Hands over whether an emergency stop holds the work of a profile and what a user is told of it, so the requests of its extensions that
 // start work are refused while it does
 func (h *Extensions) Pausing(paused func(profile string) (string, bool)) {
 	h.requests.mu.Lock()
@@ -324,7 +324,7 @@ func (r *requests) begin(key paceKey, answer Answer, title string) (func(), erro
 	}, nil
 }
 
-// Time the request asks for in the field timeout of its message, a google.protobuf.Duration; zero when it has none or leaves it unset
+// Time the request asks for in the field timeout of its message, a google.protobuf.Duration. Zero when it has none or leaves it unset
 func requested(request proto.Message) time.Duration {
 	message := request.ProtoReflect()
 	field := message.Descriptor().Fields().ByName("timeout")
@@ -338,8 +338,8 @@ func requested(request proto.Message) time.Duration {
 	return asked.AsDuration()
 }
 
-// Time one request gets: what its timeout asks, at least a second and at most what the answer allows, else the answer's own, else the
-// extension's call limit
+// Time one request gets: what its timeout asks, at least a second and at most what the answer allows, otherwise the answer's own, otherwise
+// the extension's call limit
 func (a Answer) limit(asked time.Duration, m *Manifest) time.Duration {
 	limit := cmp.Or(a.Limit, time.Duration(m.Limits.CallSeconds)*time.Second, defaultCallSeconds*time.Second)
 	if asked <= 0 {
@@ -349,7 +349,7 @@ func (a Answer) limit(asked time.Duration, m *Manifest) time.Duration {
 }
 
 // Serves a request a feature answers: the answer of its message's type, under the grant and the bounds of the answer, given the time its
-// timeout asks; the extension's cancel of it ends the context as for any request. How it ended is told to those who hear of requests
+// timeout asks. The extension's cancel of it ends the context as for any request. How it ended is told to those who hear of requests
 func (g *Guest) answered(ctx context.Context, cfg *config.Config, asked *anypb.Any) (proto.Message, error) {
 	e := g.extension
 	name := string(asked.MessageName())
@@ -362,7 +362,7 @@ func (g *Guest) answered(ctx context.Context, cfg *config.Config, asked *anypb.A
 	answer, ok := g.host.answer(name)
 	if !ok {
 		told.Outcome = AnswerUnknown
-		return nil, wire.Unknown("This icebath answers no request %s. Build %s with the extensionsdk of this icebath.", cmp.Or(name, "of no type"),
+		return nil, wire.Unknown("This icebath does not support the request %s. Build %s with this icebath's extensionsdk.", cmp.Or(name, "with no type"),
 			e.Name)
 	}
 	told.Request = answer.Name
@@ -384,7 +384,7 @@ func (g *Guest) answered(ctx context.Context, cfg *config.Config, asked *anypb.A
 	}
 	request := answer.Request.ProtoReflect().New().Interface()
 	if err := asked.UnmarshalTo(request); err != nil {
-		return nil, fmt.Errorf("The request %s does not read: %w", name, err)
+		return nil, fmt.Errorf("The request %s is malformed: %w", name, err)
 	}
 	done, err := g.host.requests.begin(paceKey{g.profile, e.Name, answer.Name}, answer, e.Title())
 	if err != nil {

@@ -238,7 +238,7 @@ func keyCombo(keys string) (string, []string) {
 	return key, modifiers
 }
 
-// Screenshot and its type of an envelope: its image part, else the structured fields
+// Screenshot and its type of an envelope: its image part, otherwise the structured fields
 func imageOf(e *envelope) (string, string) {
 	if len(e.Images) > 0 && e.Images[0] != "" {
 		mime := ""

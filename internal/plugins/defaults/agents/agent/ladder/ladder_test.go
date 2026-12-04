@@ -158,7 +158,7 @@ func TestWaitCountsDown(t *testing.T) {
 			t.Fatalf("the wait took %v, want 30 s", took)
 		}
 		if len(told) != 30 || told[0] != 30*time.Second || told[1] != 29*time.Second || told[29] != time.Second {
-			t.Fatalf("told %v; want 30 s, 29 s, … 1 s", told)
+			t.Fatalf("told %v; want 30 s, 29 s, ... 1 s", told)
 		}
 	})
 }

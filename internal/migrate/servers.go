@@ -22,7 +22,7 @@ func secretValue(name, value string) bool {
 }
 
 // An MCP server of an entry written as most agent programs write one: command, args, env and cwd for a program of this computer, url (or
-// serverUrl, httpUrl) and headers for one reached over HTTP, disabled or enabled, a timeout; each variable and header whose name says it
+// serverUrl, httpUrl) and headers for one reached over HTTP, disabled or enabled, a timeout. Each variable and header whose name says it
 // holds a secret kept apart. False for an entry with neither a command nor an address
 func ServerOf(name string, entry map[string]any) (Server, bool) {
 	server := Server{Name: name}

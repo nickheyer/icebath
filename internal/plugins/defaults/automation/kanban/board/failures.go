@@ -22,7 +22,7 @@ type Ending struct {
 	Outcome string
 	// Words of what happened, kept as the run's error and the task's last failure
 	Error string
-	// The failure counts toward the limit; a trip blocks the task at once and for good until a person unblocks it
+	// The failure counts toward the limit. A trip blocks the task at once and for good until a user unblocks it
 	Counts, Trip bool
 	// The failure came from icebath rather than the worker, never counted
 	Infrastructure bool
@@ -40,7 +40,7 @@ type Settled struct {
 	GaveUp   bool
 }
 
-// Outcomes that never count toward the limit: icebath stopped, a person stopped it, it made no progress, or the provider limited requests
+// Outcomes that never count toward the limit: icebath stopped, a user stopped it, it made no progress, or the provider limited requests
 var uncounted = []string{OutcomeInterrupted, OutcomeReclaimed, OutcomeStale, OutcomeRateLimited}
 
 // Most characters of an ending's words kept
@@ -48,7 +48,7 @@ const failureWords = 500
 
 // Settles the task's open run, which no outcome closed yet, as the breaker counts failures: back to the column it was claimed from, to
 // todo while a parent is open, or blocked for a person once its failures in a row reach its limit or the ending trips, a trip for good
-// until a person unblocks it. An ending with no words keeps the last failure the task had
+// until a user unblocks it. An ending with no words keeps the last failure the task had
 func (s *Store) Settle(ctx context.Context, id string, ending Ending) (Settled, error) {
 	failure := strs.Head(strings.TrimSpace(ending.Error), failureWords)
 	var settled Settled
@@ -142,7 +142,7 @@ func (s *Store) Settle(ctx context.Context, id string, ending Ending) (Settled, 
 	return settled, err
 }
 
-// Column a task goes back to when the run is let go of: review for a run claimed from review, else ready; for no run, where the task's
+// Column a task goes back to when the run is let go of: review for a run claimed from review, otherwise ready. For no run, where the task's
 // newest event says it goes back to
 func retryStatus(t *tx, run Run) string {
 	if run.Lane == Review {
@@ -170,7 +170,7 @@ const (
 	pullWindow    = 24 * time.Hour
 )
 
-// Why a ready or review task should not start now: a cooldown, a recent success or an open pull request; empty when it may
+// Why a ready or review task should not start now: a cooldown, a recent success or an open pull request. Empty when it may
 func (s *Store) Guard(ctx context.Context, id, lane string, cooldown time.Duration) (string, error) {
 	reason := ""
 	err := s.read(ctx, func(q sqlitex.Querier) error {

@@ -103,7 +103,7 @@ func (s *service) Join(ctx context.Context, request *googlemeetv1.JoinRequest) (
 	default:
 		length, ok := runner.Interval(text)
 		if !ok {
-			return nil, server.Refuse(connect.CodeInvalidArgument, errors.New(text+" is no length of time. Give one such as 30m, 2h or 90s."))
+			return nil, server.Refuse(connect.CodeInvalidArgument, errors.New(text+" is not a duration. Give one such as 30m, 2h or 90s."))
 		}
 		joining.Duration = length
 	}

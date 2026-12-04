@@ -24,7 +24,7 @@ type checks struct {
 	shells *shellpath.ShellPath
 }
 
-// Registers the check of the icebath command: whether the shells of the person find it and run this program
+// Registers the check of the icebath command: whether the shells of the user find it and run this program
 func Register(host *doctor.Doctor, sh *shellpath.ShellPath) {
 	host.Register(checks{shells: sh})
 }

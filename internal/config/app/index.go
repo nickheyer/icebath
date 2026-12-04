@@ -14,7 +14,7 @@ import (
 // finding a setting looks it up and never walks every setting: a menu draws its rows on every frame that moves, and there are thousands
 // of settings
 type index struct {
-	// Revision of the listing, moving each time it is worked out anew: everything kept of the settings is kept by it
+	// Revision of the listing, moving each time it is worked out again: everything kept of the settings is kept by it
 	rev uint64
 	// Count of the changes to the screens of the app the listing was worked out at, as the pickers and the pages of areas come from them
 	screensAt uint64
@@ -22,7 +22,7 @@ type index struct {
 	where map[string]int
 	// Keys of the settings its picker keeps beside each setting as one choice, by its key, held for every setting listed
 	besides map[string][]string
-	// Settings a person changes on the page of each section, by the key of the section, in the order the service lists them
+	// Settings a user changes on the page of each section, by the key of the section, in the order the service lists them
 	placed map[string][]*configv1.Setting
 	// Every setting of each section, by the key of the section
 	within map[string][]*configv1.Setting
@@ -155,7 +155,7 @@ func (s *settings) sync() {
 	}
 }
 
-// Area a section belongs to as its place among the sections says, nil for none: the section itself when it is an area, else the area
+// Area a section belongs to as its place among the sections says, nil for none: the section itself when it is an area, otherwise the area
 // above it. No walk goes on past as many steps as there are sections, so sections that name each other as parents end it
 func (s *settings) climb(section *configv1.Section) *configv1.Section {
 	steps := len(s.sections) + 1
@@ -209,7 +209,7 @@ type drawnRow struct {
 }
 
 // What one list drew of its rows. A row's cells, words and detail are made once for the settings as last read, the keys as bound and the
-// theme worn, so a list of the thousands of rows a search finds costs a lookup a row to draw again; and the rows are handed back as the
+// theme worn, so a list of the thousands of rows a search finds costs a lookup a row to draw again. And the rows are handed back as the
 // very rows they were while every one of them is, which the list takes as rows that did not change and does nothing more
 type drawn struct {
 	// Cells of a row as this list shows them
@@ -218,7 +218,8 @@ type drawn struct {
 	keys uint64
 	look theme.ID
 	rows map[rowID]*drawnRow
-	// Revision of the pages the rows of pages are of: those of an older one are let go of, as each reading of the pages makes its rows anew
+	// Revision of the pages the rows of pages are of: those of an older one are let go of, as each reading of the pages makes its rows
+	// again
 	pagesAt uint64
 	last    [][]string
 }

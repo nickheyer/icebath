@@ -17,7 +17,7 @@ func Register(host *status.Status, tj *trajectories.Trajectories) {
 	host.Register(report{trajectories: tj})
 }
 
-// The trajectories of the profile: whether sessions are saved, the files kept and their size at every depth; each file and the
+// The trajectories of the profile: whether sessions are saved, the files kept and their size at every depth. Each file and the
 // compressions going on in the full one
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config

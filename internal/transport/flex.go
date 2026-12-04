@@ -43,7 +43,7 @@ type Slower struct {
 }
 
 // The request to send again after one asking for the slower tier failed, nil where the failure is none of the tier's: no room for it now
-// (429, 503, 529), what the refusal asks waited out once within FlexWait and the request sent again as it was, else at the usual tier;
+// (429, 503, 529), what the refusal asks waited out once within FlexWait and the request sent again as it was, otherwise at the usual tier;
 // the tier not served for the model (400 naming it), at the usual tier at once. The status lines say so, naming the platform and the
 // model. An error only where the context ended while it waited
 func (s *Slower) Again(ctx context.Context, err error, request *provider.Request, platform, model string, fn provider.StreamFunc) (*provider.Request,

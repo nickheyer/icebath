@@ -1,5 +1,5 @@
 // How icebath stands, read from outside in the tools an operator already has: the measures every feature takes of itself and the events
-// it tells of, bounded and free of anything a person or the agent wrote, sent to an OpenTelemetry collector once a person turns the export
+// it tells of, bounded and free of anything a person or the agent wrote, sent to an OpenTelemetry collector once a user turns the export
 // on and served in the Prometheus text format where the server is let. What there is to measure is brought by the features themselves,
 // each registering what it measures and tells of
 package monitoring
@@ -45,7 +45,7 @@ func (k Kind) String() string {
 type Metric struct {
 	// Unique across icebath: icebath and the feature first, lower case words joined by dots, such as icebath.service.up
 	Name string
-	// What it measures, a phrase a person reads, as the scrape and the collector describe it
+	// What it measures, a phrase a user reads, as the scrape and the collector describe it
 	About string
 	// Unit as OpenTelemetry names it: 1 for a flag or a count, s, By, or a word in braces such as {run}
 	Unit   string
@@ -56,11 +56,11 @@ type Metric struct {
 	Read  func(ctx context.Context) []Point
 	From  string
 	Value string
-	// Upper bounds of the buckets of a histogram, lowest first; seconds from a tenth to an hour when nil
+	// Upper bounds of the buckets of a histogram, lowest first. Seconds from a tenth to an hour when nil
 	Bounds []float64
 }
 
-// A label of a measure or an event. Its values are words of the code, never what a person wrote: a value outside Values is kept as other;
+// A label of a measure or an event. Its values are words of the code, never what a user wrote: a value outside Values is kept as other;
 // with Values nil a value must be lower case letters, digits, dots, dashes and underscores, at most 64, or it is kept as other. The value of
 // an Opaque label names something of a person, such as a profile, a job or a board: shown as it is on this computer and sent elsewhere as
 // an id made from it with a key that never leaves this computer
@@ -114,7 +114,7 @@ type Happening struct {
 // Something that happened, as a feature tells it. What it says is bounded by the Happening it names before it is kept: labels it does not
 // declare and numbers it does not name are dropped, values are kept as its labels allow
 type Event struct {
-	// Name of a Happening a registrant declared; an event of no declared kind is dropped
+	// Name of a Happening a registrant declared. An event of no declared kind is dropped
 	Name  string
 	Cause Cause
 	// Value of each label by name
@@ -139,7 +139,7 @@ type Teller interface {
 // Registrant that looks every while at how its feature stands and tells what changed since it last looked, such as the services that died
 // or a chat app that lost its connection
 type Watcher interface {
-	// Tells each change through tell until the context ends; runs in the monitoring service while icebath runs
+	// Tells each change through tell until the context ends. Runs in the monitoring service while icebath runs
 	Watch(ctx context.Context, tell func(Event))
 }
 
@@ -215,12 +215,12 @@ type Monitoring struct {
 	config *config.Config
 	// When this process started, which counters count from
 	started time.Time
-	// File of the key the ids of what a person named are made with
+	// File of the key the ids of what a user named are made with
 	keyPath string
 	// What this process is as the export names it, the server or a window
 	purpose atomic.Value
 	// Kinds of event and the measures counted from events as the registrants declare them, read as the service starts and again whenever
-	// registrants were added; nil before, while features still register. Read without the lock, so telling an event runs no code of a
+	// registrants were added. nil before, while features still register. Read without the lock, so telling an event runs no code of a
 	// registrant
 	tables atomic.Pointer[tables]
 
@@ -247,7 +247,7 @@ type Monitoring struct {
 	cleaned  map[string]bool
 	// Wakes the export when events wait
 	wake chan struct{}
-	// The export takes the events of the features, takes the warnings and errors of the log, and the most that wait; set by the service
+	// The export takes the events of the features, takes the warnings and errors of the log, and the most that wait. Set by the service
 	// from the settings, read where events are told without touching the settings
 	taking     atomic.Bool
 	diagnosing atomic.Bool
@@ -270,7 +270,7 @@ func New(cfg *config.Config) *Monitoring {
 	return m
 }
 
-// Adds a registrant; a registry nested in the host reaches it through Host
+// Adds a registrant. A registry nested in the host reaches it through Host
 func (m *Monitoring) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = m
@@ -323,7 +323,7 @@ func (m *Monitoring) metrics() []Metric {
 	return out
 }
 
-// The value the label keeps of what it was given: the value itself when the label allows it, else other; empty for none
+// The value the label keeps of what it was given: the value itself when the label allows it, otherwise other. Empty for none
 func (m *Monitoring) bound(l Label, value string) string {
 	switch {
 	case value == "":

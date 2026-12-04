@@ -19,7 +19,7 @@ func Register(registry *status.Registry, fetcher *service.Service) {
 	registry.Register(report{fetcher: fetcher})
 }
 
-// Whether the weather and the ticker may ask their services and of what at every depth; in the full report how the last fetch of each
+// Whether the weather and the ticker may ask their services and of what at every depth. In the full report how the last fetch of each
 // went, when and what it showed or why it could not
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config

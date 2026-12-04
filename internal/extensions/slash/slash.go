@@ -18,7 +18,7 @@ func Register(registry *slash.Slash, verbs *extensionsserver.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "extensions", Aliases: []string{"extension", "plugins"}, Usage: extensionsserver.Usage,
-		Help: "Find, install and manage extensions, packs of them and the extensions of projects", Run: c.extensions}}
+		Help: "Find, install and manage extensions, extension packs and project extensions", Run: c.extensions}}
 }
 
 // Runs the words after /extensions on the profile of the session they were typed in, those about projects on the folder it works in. Words

@@ -46,11 +46,11 @@ type Session struct {
 	Model, Provider string
 	Folder          string
 	Started, Ended  time.Time
-	// Messages a person sees, and tool calls
+	// Messages a user sees, and tool calls
 	Messages, ToolCalls int64
 	// Its totals as its record keeps them, every model and helper task together
 	Usage Usage
-	// How the cost of its calls was known: estimated, included or unknown; empty when nothing said
+	// How the cost of its calls was known: estimated, included or unknown. Empty when nothing said
 	Status string
 }
 
@@ -84,7 +84,7 @@ func (u Usage) add(o Usage) Usage {
 // What one model took in one session, as the store keeps it by model, provider, address and helper task
 type Row struct {
 	Session, Model, Provider, BaseURL string
-	// Helper task the calls ran for, such as compression; empty for the session's own turns
+	// Helper task the calls ran for, such as compression. Empty for the session's own turns
 	Task string
 	Usage
 }
@@ -120,14 +120,14 @@ type Skills struct {
 
 // What a report is made of
 type Input struct {
-	// Days of the stretch, today one of them, its first moment and now; days and hours are those of the location of Now
+	// Days of the stretch, today one of them, its first moment and now. Days and hours are those of the location of Now
 	Days       int
 	Since, Now time.Time
 	// Place the sessions counted alone came from, every place when empty
 	Source string
-	// Sessions of the stretch, of every place; one that started before Since is left out
+	// Sessions of the stretch, of every place. One that started before Since is left out
 	Sessions []Session
-	// What each model and helper task took in the sessions; those of sessions left out are left out
+	// What each model and helper task took in the sessions. Those of sessions left out are left out
 	Rows []Row
 	// Loads and changes of skills, and the messages by who wrote them, of the sessions counted, and how many sessions they were read from
 	Calls     []Call
@@ -144,7 +144,7 @@ type Input struct {
 // What one name was counted for: sessions, or calls of a tool, with their messages, tokens, tool calls and cost
 type Tally struct {
 	Name string
-	// What a person calls it, such as Telegram for telegram, where the reader knows; empty for the name itself
+	// What a user calls it, such as Telegram for telegram, where the reader knows. Empty for the name itself
 	Title                              string
 	Count, Messages, Tokens, ToolCalls int64
 	Cost                               float64
@@ -203,12 +203,12 @@ type SkillReport struct {
 type Report struct {
 	Days   int
 	Source string
-	// Sessions counted, their messages a person sees and their tool calls; the messages by who wrote them, and the sessions those and the
+	// Sessions counted, their messages a user sees and their tool calls. The messages by who wrote them, and the sessions those and the
 	// skills were read from
 	Sessions, Messages, ToolCalls int64
 	Roles                         Roles
 	CallsRead                     int64
-	// What every model took, the cost of what could be priced; what sessions carry of other sessions left out
+	// What every model took, the cost of what could be priced. What sessions carry of other sessions left out
 	Usage Usage
 	// Sessions with a call whose cost could not be known, and with one a subscription covers
 	UnpricedSessions, IncludedSessions int64
@@ -234,12 +234,12 @@ type Report struct {
 	Skills  SkillReport
 }
 
-// Whether the session came from the place, or was made there and is shown under another; every session for no place
+// Whether the session came from the place, or was made there and is shown under another. Every session for no place
 func Matches(session Session, source string) bool {
 	return source == "" || strings.EqualFold(session.Source, source) || session.Created != "" && strings.EqualFold(session.Created, source)
 }
 
-// Skill a call of a skill tool names: its name argument, trimmed; empty for arguments that name none
+// Skill a call of a skill tool names: its name argument, trimmed. Empty for arguments that name none
 func SkillOf(arguments string) string {
 	var args map[string]any
 	if json.Unmarshal([]byte(arguments), &args) != nil {
@@ -384,7 +384,8 @@ func owned(session Session, rows []Row) []Row {
 	if rest.carried() && rest.Cost == 0 && rest.Actual == 0 {
 		return own
 	}
-	// What the record holds beyond its rows was priced as the record says: a cost known, a subscription, a price of nothing, else unknown
+	// What the record holds beyond its rows was priced as the record says: a cost known, a subscription, a price of nothing, otherwise
+	// unknown
 	switch {
 	case rest.Cost > 0 || rest.Actual > 0:
 	case session.Status == Included:
@@ -460,7 +461,7 @@ func apart(from, to time.Time) int {
 	return int(b.Sub(a).Hours() / 24)
 }
 
-// Most days in a row among the days a session started on, each named by its date; none for no day
+// Most days in a row among the days a session started on, each named by its date. None for no day
 func streak(days map[string]*Tally) int {
 	dates := make([]time.Time, 0, len(days))
 	for name := range days {
@@ -482,7 +483,7 @@ func streak(days map[string]*Tally) int {
 }
 
 // Sessions that stood out, each kind once when one has any of it: the longest of those that ended, then those with the most messages, the
-// most tokens in and out, and the most tool calls; of two alike the first listed
+// most tokens in and out, and the most tool calls. Of two alike the first listed
 func notable(sessions []Session) []Notable {
 	var out []Notable
 	var longest *Session

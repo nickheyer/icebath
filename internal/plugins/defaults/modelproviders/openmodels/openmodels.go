@@ -18,7 +18,7 @@ type maker struct {
 	accounts []string
 	hub      string
 	families []family
-	// Starts of the names of the maker's models it publishes on the hub, where it serves others it does not; every name of it when none
+	// Starts of the names of the maker's models it publishes on the hub, where it serves others it does not. Every name of it when none
 	open []string
 	// The maker publishes no tokenizer of its models, so a name of it is never tried on the hub
 	closed bool
@@ -34,7 +34,7 @@ type family struct {
 	repos []string
 }
 
-// Each repository was read from the hub's answer about it (api/models/<repo>/revision/main), its tokenizer files there; a start shared
+// Each repository was read from the hub's answer about it (api/models/<repo>/revision/main), its tokenizer files there. A start shared
 // by models of one family names the repository whose tokenizer.json and chat template the family's models read
 var makers = []maker{
 	{accounts: []string{"deepseek", "deepseek-ai"}, hub: "deepseek-ai", families: []family{
@@ -256,7 +256,7 @@ func split(id string) (string, string) {
 
 // The tokenizers of a model by its id as a provider writes it, the most exact first: with its maker's account before it or not, in any
 // case, with a tag of how it is served after a colon. The repositories of its family, the id itself as a repository of its maker's
-// account on the hub where no family has the id whole, and for OpenAI's models the tiktoken encoding they read; none for a model whose
+// account on the hub where no family has the id whole, and for OpenAI's models the tiktoken encoding they read. None for a model whose
 // tokenizer is not published
 func Sources(id string) []tokenizers.Source {
 	account, name := split(id)
@@ -315,7 +315,7 @@ func Sources(id string) []tokenizers.Source {
 	return out
 }
 
-// The tiktoken encoding of an OpenAI model, framed as OpenAI's cookbook counts its chat models; gpt-oss reads o200k_harmony, its
+// The tiktoken encoding of an OpenAI model, framed as OpenAI's cookbook counts its chat models. Gpt-oss reads o200k_harmony, its
 // conversation framed by the chat template its repository carries, so the encoding counts it as text alone
 func OpenAI(model string) []tokenizers.Source {
 	_, name := split(model)

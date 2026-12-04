@@ -216,12 +216,12 @@ func classifyDefault(value string, channels []string, table []defaultEntry, matc
 	return ""
 }
 
-// Variables of the person's desktop session that the commands reading their default browser need beside those of the machine
+// Variables of the user's desktop session that the commands reading their default browser need beside those of the machine
 var desktopSession = []string{"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME",
 	"XDG_CONFIG_DIRS", "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION",
 	"KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID"}
 
-// Output of a short command of this machine that reads the person's desktop settings, false when it can't run or takes over five seconds
+// Output of a short command of this machine that reads the user's desktop settings, false when it can't run or takes over five seconds
 func output(argv ...string) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -363,7 +363,7 @@ var localStates = struct {
 const localStatesKept = 16
 
 // What the Local State file of the user data folder says, read again only when its version moved, and on each read while the browser
-// changed it a moment ago; nothing when it can't be read
+// changed it a moment ago. Nothing when it can't be read
 func readLocalState(src string) localState {
 	path := filepath.Join(src, "Local State")
 	version, settled := fsx.Settled(path)
@@ -532,7 +532,7 @@ func backupDB(src, dst string, deadline time.Duration) error {
 	})
 }
 
-// Copies one auth file, answering why it could not; a database is never copied raw
+// Copies one auth file, answering why it could not. A database is never copied raw
 func copyAuth(src, dst string, deadline time.Duration) string {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err.Error()
@@ -615,7 +615,7 @@ func profileLocked(src, source string) bool {
 	return false
 }
 
-// The pinned source profile when set, else the last used one; a pin missing on disk fails closed
+// The pinned source profile when set, otherwise the last used one. A pin missing on disk fails closed
 func sourceProfile(cfg *config.Config, src string) (string, string) {
 	pin := strings.TrimSpace(cfg.GetString(browserconfig.RealProfilePin))
 	if pin == "" {
@@ -717,7 +717,7 @@ func closeHolding(cfg *config.Config, src string, timeout time.Duration) (bool, 
 	}
 }
 
-// Ends the browser holding the profile of the browser given, else of the default one, as Close in /browser does
+// Ends the browser holding the profile of the browser given, otherwise of the default one, as Close in /browser does
 func CloseProfile(cfg *config.Config, browser string) (bool, string) {
 	browser = cmp.Or(browser, defaultChromium())
 	if browser == "" || browser == preRelease {
@@ -729,7 +729,7 @@ func CloseProfile(cfg *config.Config, browser string) (bool, string) {
 		for i, b := range products {
 			keys[i] = b.key
 		}
-		return false, fmt.Sprintf("No browser is called “%s”. Name one of %s.", browser, strings.Join(keys, ", "))
+		return false, fmt.Sprintf("No browser is called “%s”. Use one of %s.", browser, strings.Join(keys, ", "))
 	}
 	return closeHolding(cfg, src, 15*time.Second)
 }
@@ -752,7 +752,7 @@ func syncLocalState(src, dst, source string) {
 			return err
 		}
 		if state == nil {
-			return errors.New("Local State is no JSON object")
+			return errors.New("Local State is not a JSON object")
 		}
 		if prof, ok := state["profile"].(map[string]any); ok {
 			if cache, ok := prof["info_cache"].(map[string]any); ok {
@@ -790,7 +790,7 @@ func lockedError(cfg *config.Config, browser string) string {
 		"Advanced there lets Icebath offer to close it."
 }
 
-// Copies a folder tree, the names the ignore says skipped and a dangling link left out; the files that failed counted, not fatal
+// Copies a folder tree, the names the ignore says skipped and a dangling link left out. The files that failed counted, not fatal
 func copyTree(src, dst string, ignore func(name string) bool) (int, error) {
 	if err := os.MkdirAll(dst, 0o700); err != nil {
 		return 0, err
@@ -988,7 +988,7 @@ func (r *registrant) launchReal(ctx context.Context, cfg *config.Config, browser
 	return b.cdp, ""
 }
 
-// Endpoint of the browser on the user's own profile, else why it can't load; both empty without consent, which stops that browser and
+// Endpoint of the browser on the user's own profile, otherwise why it can't load. Both empty without consent, which stops that browser and
 // deletes the copies
 func (r *registrant) realProfileCDP(ctx context.Context, cfg *config.Config) (string, string) {
 	if !realProfile(cfg) {
@@ -1034,7 +1034,7 @@ type Installed struct {
 }
 
 // How long what was found of the browsers of this computer is kept, which are installed and which is the default, so pickers opened one
-// after another look once, and a browser a person installs or makes the default meanwhile shows within moments
+// after another look once, and a browser a user installs or makes the default meanwhile shows within moments
 const glanceFor = 2 * time.Second
 
 // An answer about this computer kept for glanceFor under the key it was found for, found by one caller at a time while the others that
@@ -1049,7 +1049,7 @@ type glance[T any] struct {
 	finding chan struct{}
 }
 
-// Answer for the key: the one kept while it is recent, else the one find gives
+// Answer for the key: the one kept while it is recent, otherwise the one find gives
 func (g *glance[T]) get(key string, find func() T) T {
 	for {
 		g.mu.Lock()
@@ -1116,7 +1116,7 @@ type OwnProfile struct {
 	Last bool
 }
 
-// Title of the default browser and its profiles, those its Local State names that are there; no title for a default icebath knows not.
+// Title of the default browser and its profiles, those its Local State names that are there. No title for a default icebath knows not.
 // The default is the one found at most glanceFor ago
 func OwnProfiles() (string, []OwnProfile) {
 	browser := defaultSeen.get("", defaultChromium)

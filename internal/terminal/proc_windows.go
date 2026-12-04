@@ -89,7 +89,7 @@ func taskkill(whole, force bool, pids ...int) error {
 }
 
 // Whether no process of the tree rooted at the process is left: none in the job that holds it, those whose parent ended included, or the
-// root gone where no job holds it; an unclear answer keeping it covered
+// root gone where no job holds it. An unclear answer keeping it covered
 func GroupGone(pgid int) bool {
 	if n, held := treeActive(pgid); held {
 		return n == 0
@@ -97,7 +97,7 @@ func GroupGone(pgid int) bool {
 	return !Running(pgid)
 }
 
-// Ends the tree rooted at the process: at once when forced, else each process of it is asked to close; ErrGone when none of it runs. A
+// Ends the tree rooted at the process: at once when forced, otherwise each process of it is asked to close. ErrGone when none of it runs. A
 // tree no job holds, or whose processes can't be listed, is reached from its root
 func SignalGroup(pgid int, force bool) error {
 	pids, held := treeMembers(pgid)

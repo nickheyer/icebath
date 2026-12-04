@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The folder only the account may use while it runs, its XDG_RUNTIME_DIR: the container's, else the one a sign-in of the account gets,
+// The folder only the account may use while it runs, its XDG_RUNTIME_DIR: the container's, otherwise the one a sign-in of the account gets,
 // /run/user/<uid>. A process started as root makes it, hands it with what is in it to the account and keeps it to the account alone; one
 // started as the account makes it itself. A folder that is a link, or another user's, is never used: the next is tried, and with none
 // left the variable is unset rather than naming a folder someone else holds. Called before this process becomes the account
@@ -42,11 +42,11 @@ func (b *Boot) runtime() string {
 }
 
 // Makes the runtime folder at the path the account's alone, 0700: its parent opened from the root of the system without a link and as one
-// only root or this user can change, made as root where it is missing; the folder made there, or the one there taken when it is no link and
+// only root or this user can change, made as root where it is missing. The folder made there, or the one there taken when it is no link and
 // belongs to root or the account, and as root handed to the account with everything in it
 func makeRuntime(path string, uid, gid, beforeUID, beforeGID int, root bool) error {
 	if !filepath.IsAbs(path) {
-		return errors.New("it is not a whole path")
+		return errors.New("it is not an absolute path")
 	}
 	made := uint32(0)
 	if root {
@@ -92,7 +92,7 @@ func runtimeOwner(st *unix.Stat_t, uid int, root bool) error {
 	case int(st.Uid) == uid, st.Uid == 0 && root:
 		return nil
 	case st.Uid == 0:
-		return errors.New("it belongs to root, and only a start as root hands it to the account")
+		return errors.New("it belongs to root, and only a root start can give it to the account")
 	}
 	return fmt.Errorf("it belongs to the user %d, who is neither root nor the account", st.Uid)
 }

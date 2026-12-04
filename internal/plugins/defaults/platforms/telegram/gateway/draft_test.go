@@ -11,7 +11,7 @@ func TestDraftsAndTheirStopButton(t *testing.T) {
 	api := &fake{t: t, refuse: map[string][]string{}, updates: []map[string]any{{"update_id": 1, "stopped_message_generation": map[string]any{
 		"chat": map[string]any{"id": 7, "type": "private", "first_name": "Ann"}, "draft_id": 5}}}}
 	conn, heard, _ := connected(t, api)
-	// The press of the button of a draft arrives as the person stopping the reply, in the chat that is theirs
+	// The press of the button of a draft arrives as the user stopping the reply, in the chat that is theirs
 	stopped := heard.Next(t)
 	if !stopped.Stop || stopped.Chat.ID != "7" || stopped.Chat.Kind != gateway.Direct || stopped.From.ID != "7" || stopped.From.Name != "Ann" {
 		t.Fatalf("heard %+v", stopped)

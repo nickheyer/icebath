@@ -62,15 +62,15 @@ const (
 	seenKept = 4096
 )
 
-// Codes of the Graph API's refusals no later try mends: the number is on no WhatsApp, the person wrote more than a day ago so only a
-// template may be sent, the person blocked the number or the message is of a kind WhatsApp does not take
+// Codes of the Graph API's refusals no later try mends: the number is on no WhatsApp, the user wrote more than a day ago so only a
+// template may be sent, the user blocked the number or the message is of a kind WhatsApp does not take
 var final = map[int]bool{131026: true, 131047: true, 131049: true, 131051: true, 131021: true, 131030: true, 130472: true}
 
 // Codes of the Graph API's refusals that pass: too many calls of the app, of the business account or of the number, too many messages
 // to one person, and Meta's side down for a while
 var busy = map[int]bool{4: true, 80007: true, 130429: true, 131056: true, 2: true, 131016: true, 133004: true}
 
-// Code of the refusal of any message but a template once a day passed since the person last wrote
+// Code of the refusal of any message but a template once a day passed since the user last wrote
 const lapsed = 131047
 
 // What a token Meta does not take is told as, as connecting and as sending
@@ -86,7 +86,7 @@ func hint(template bool) string {
 	}
 	return "You are on WhatsApp. Standard Markdown is rewritten to WhatsApp's own marks: bold, italic, struck text, code and blocks of " +
 		"code show, headings become bold lines, links are written out with their address, and tables are shown as a block of plain text. " +
-		"Keep replies short and conversational, as people read them on a phone. To send a file, put MEDIA:/absolute/path on a line of " +
+		"Keep replies short and conversational, because people read them on a phone. To send a file, put MEDIA:/absolute/path on a line of " +
 		"its own: images, audio and video show in the chat, with [[audio_as_voice]] an audio file is sent as a voice message, and other " +
 		"files arrive as documents. WhatsApp takes messages to a person only within a day of the last one they wrote. " + late
 }
@@ -160,7 +160,7 @@ type number struct {
 	flushes sync.WaitGroup
 }
 
-// What is known of a person who wrote to the number: what they are called, and their last message, which telling them the number is
+// What is known of a user who wrote to the number: what they are called, and their last message, which telling them the number is
 // writing marks as read
 type writer struct {
 	name, last string
@@ -216,7 +216,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		http.HandlerFunc(n.serve)); err != nil {
 		return nil, err
 	}
-	// Meta's posts are taken only once both words that prove them are set, which the person is told until they are
+	// Meta's posts are taken only once both words that prove them are set, which the user is told until they are
 	switch {
 	case n.secret == "" && n.verify == "":
 		link.Tell("WhatsApp Business takes no messages until App secret and Verify token are set in /settings whatsapp business.")
@@ -240,7 +240,7 @@ func secretLike(secret string) bool {
 	}) < 0
 }
 
-// The path of an address as a setting gives it, the fallback for none; text that is no such path is an error that says so
+// The path of an address as a setting gives it, the fallback for none. Text that is no such path is an error that says so
 func pathOf(value, example, title string) (string, error) {
 	parsed, err := url.Parse(value)
 	if err != nil || !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") || parsed.RawQuery != "" || parsed.Fragment != "" {
@@ -307,11 +307,11 @@ func (n *number) Identity() gateway.Person {
 	return person
 }
 
-// What WhatsApp tells of a chat, which is one person's: the person of the number, by the name they last wrote under, else the number
+// What WhatsApp tells of a chat, which is one user's: the user of the number, by the name they last wrote under, otherwise the number
 func (n *number) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	id = recipient(id)
 	if id == "" {
-		return gateway.Chat{}, gateway.Refuse(errors.New("A chat of WhatsApp is named by the phone number of the person, with the " +
+		return gateway.Chat{}, gateway.Refuse(errors.New("A chat of WhatsApp is named by the phone number of the user, with the " +
 			"country code."))
 	}
 	chat := gateway.Chat{ID: id, Kind: gateway.Direct, Title: id}
@@ -326,7 +326,7 @@ func (n *number) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	return chat, nil
 }
 
-// Lists the commands a person may run as those WhatsApp shows once a slash is typed in the chat with the number: as many as it shows,
+// Lists the commands a user may run as those WhatsApp shows once a slash is typed in the chat with the number: as many as it shows,
 // each name that fits it, with what the command does. One picked there arrives as a message that is the command with its slash
 func (n *number) Menu(ctx context.Context, commands []gateway.Command) error {
 	listed := []map[string]any{}
@@ -335,7 +335,7 @@ func (n *number) Menu(ctx context.Context, commands []gateway.Command) error {
 		if name == "" || len([]rune(name)) > commandName || strings.ContainsFunc(name, unicode.IsSpace) {
 			continue
 		}
-		about := strs.Fit(strs.Line(strs.Filled(command.Help, command.Usage, "/"+name)), commandAbout, "…")
+		about := strs.Fit(strs.Line(strs.Filled(command.Help, command.Usage, "/"+name)), commandAbout, "...")
 		if listed = append(listed, map[string]any{"command_name": name, "command_description": about}); len(listed) == mostCommands {
 			break
 		}
@@ -343,7 +343,7 @@ func (n *number) Menu(ctx context.Context, commands []gateway.Command) error {
 	return n.call(ctx, http.MethodPost, "/"+n.id+"/conversational_automation", map[string]any{"commands": listed}, nil)
 }
 
-// The person a chat names as WhatsApp takes them: a phone number written with a plus, spaces, dashes, dots or brackets as its digits
+// The user a chat names as WhatsApp takes them: a phone number written with a plus, spaces, dashes, dots or brackets as its digits
 // alone, any other id as it is
 func recipient(id string) string {
 	id = strings.TrimSpace(id)
@@ -381,7 +381,7 @@ func (r *refusal) passes() bool {
 	return !final[r.Code] && (busy[r.Code] || r.Status == http.StatusTooManyRequests || r.Status >= 500)
 }
 
-// Whether Meta does not take the token the call carried, as it was made anew or taken away
+// Whether Meta does not take the token the call carried, as it was made again or taken away
 func (r *refusal) untrusted() bool {
 	return r.Code == 190 || r.Status == http.StatusUnauthorized
 }
@@ -398,8 +398,8 @@ func (n *number) call(ctx context.Context, method, path string, body, out any) e
 	})
 }
 
-// Makes a call of the Graph API, each try within the limit, and makes it again a few times while Meta turns it away for now: after the
-// wait Meta asks for, else one that doubles from two seconds, as long as that wait is short. The failure as what the Graph API said of it
+// Makes a call of the Graph API, each try within the limit, and makes it again a few times while Meta turns it away for now: after the wait
+// Meta asks for, otherwise one that doubles from two seconds, as long as that wait is short. The failure as what the Graph API said of it
 func (n *number) again(ctx context.Context, limit time.Duration, call func(ctx context.Context) error) error {
 	for try := 1; ; try++ {
 		bounded, cancel := context.WithTimeout(ctx, limit)
@@ -451,7 +451,7 @@ func refused(err error) error {
 	return out
 }
 
-// Reads the bytes of a file a person sent or the number posted: the Graph API names where they are, and hands them out to the token
+// Reads the bytes of a file a user sent or the number posted: the Graph API names where they are, and hands them out to the token
 // alone. A read the address turned away tells its status, so the host reads again where that may pass
 func (n *number) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	var found struct {

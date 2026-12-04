@@ -24,7 +24,7 @@ const keptMost = 4096
 // open together look once
 const lookShared = time.Second
 
-// What was read of the skill folders and files on disk, each kept with what it was read from and read again once that moved; the whole
+// What was read of the skill folders and files on disk, each kept with what it was read from and read again once that moved. The whole
 // process shares it, and Forget drops all of it
 var kept = &disk{}
 
@@ -90,7 +90,7 @@ func keep[K comparable, V any](d *disk, m *map[K]V, generation uint64, key K, va
 	(*m)[key] = value
 }
 
-// Drops what is kept under the key, so a file this code just wrote is read again; a read of any kind that began before is not kept
+// Drops what is kept under the key, so a file this code just wrote is read again. A read of any kind that began before is not kept
 func drop[K comparable, V any](d *disk, m *map[K]V, key K) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -179,14 +179,14 @@ func (w folderWalk) holds(now time.Time) bool {
 	return true
 }
 
-// Digests of a folder on disk, with the fingerprint they were read under; each empty until asked for
+// Digests of a folder on disk, with the fingerprint they were read under. Each empty until asked for
 type folderDigest struct {
 	fingerprint    string
 	plain, runtime string
 }
 
 // Every path of a folder on disk with its kind and version, in one walk as a digest of it walks it, a link looked through as a digest reads
-// it: what the digest is read again for once it moves; and whether every path is settled
+// it: what the digest is read again for once it moves. And whether every path is settled
 func fingerprint(dir string) (string, bool) {
 	var b strings.Builder
 	all := true
@@ -208,7 +208,7 @@ func fingerprint(dir string) (string, bool) {
 }
 
 // Digest of a folder on disk as treeHash reads it, under the fingerprint taken of it just before: kept, and read again only once the
-// fingerprint moved; one a file could not be read for, or read while a file of the folder changed a moment ago, is never kept
+// fingerprint moved. One a file could not be read for, or read while a file of the folder changed a moment ago, is never kept
 func digestUnder(dir, mark string, settled, runtime bool) string {
 	known, ok, generation := recall(kept, &kept.digests, dir)
 	if !ok || !settled || known.fingerprint != mark {
@@ -239,7 +239,7 @@ type about struct {
 	text    string
 }
 
-// What the DESCRIPTION.md at the path says its category holds, in one line; empty when it says nothing or can't be read. Read again only
+// What the DESCRIPTION.md at the path says its category holds, in one line. Empty when it says nothing or can't be read. Read again only
 // once its version moved, and on each read while it changed a moment ago
 func describedIn(file string) string {
 	current, settled := fsx.Settled(file)
@@ -273,7 +273,7 @@ type treeSkill struct {
 }
 
 // Every skill of a tree in path order, excluded folders and the support folders of skills left out, each by the name its SKILL.md
-// declares, else its folder's
+// declares, otherwise its folder's
 func readTreeSkills(tree fs.FS) []treeSkill {
 	var out []treeSkill
 	for _, p := range treePaths(tree, ".") {
@@ -366,7 +366,7 @@ func skillFiles(dir string) []string {
 	return slices.Clone(record.files)
 }
 
-// A bundle file read, kept while its version stays and it is settled; one that can't be read at all is told each time and never kept
+// A bundle file read, kept while its version stays and it is settled. One that can't be read at all is told each time and never kept
 func readBundle(file string) (Bundle, bool, error) {
 	current, settled := fsx.Settled(file)
 	known, ok, generation := recall(kept, &kept.bundles, file)

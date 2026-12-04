@@ -18,7 +18,7 @@ const autostartWait = 2 * time.Minute
 
 // One way the driver starts on its own that outlives icebath: a systemd user unit, an XDG autostart entry, or the Windows logon task
 type Autostart struct {
-	// What it is and its name, as a person reads them
+	// What it is and its name, as a user reads them
 	Kind, Name string
 	// File of a unit or entry, empty for the logon task
 	Path string
@@ -61,7 +61,7 @@ func Autostarts(folders []string) []Autostart {
 }
 
 // Stops and removes the way the driver starts on its own: a systemd user unit is stopped and disabled, its file removed and systemd told;
-// an entry's file is removed; the logon task is deleted, with an administrator's approval when Windows asks for one
+// an entry's file is removed. The logon task is deleted, with an administrator's approval when Windows asks for one
 func (a Autostart) Remove(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, autostartWait)
 	defer cancel()

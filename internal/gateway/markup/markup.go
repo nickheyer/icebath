@@ -16,10 +16,10 @@ type Dialect struct {
 	Escape func(text string) string
 	// Each takes what is inside, already written the app's way
 	Bold, Italic, Strike func(inner string) string
-	// Text hidden until a person shows it, written between two pairs of bars; the bars kept as they are when nil, for an app that reads
+	// Text hidden until a user shows it, written between two pairs of bars. The bars kept as they are when nil, for an app that reads
 	// them itself or has no such text
 	Spoiler func(inner string) string
-	// Code within a line, and a block of it with the language its fence named; both take the code as it was written
+	// Code within a line, and a block of it with the language its fence named. Both take the code as it was written
 	Code func(code string) string
 	Pre  func(language, code string) string
 	// A link, its text already written the app's way
@@ -34,7 +34,7 @@ type Dialect struct {
 	// The app draws tables itself, so one is left as it was written rather than set in a block of code
 	Tables bool
 	// A line of small type, written in Markdown as a line that starts with -#, as Discord shows it, such as the model's thinking above an
-	// answer; the line as the rest of the text when nil, so no app shows the -#
+	// answer. The line as the rest of the text when nil, so no app shows the -#
 	Small func(text string) string
 	// The app reads Markdown itself: each line goes on exactly as it was written, its escapes and marks left to the app, but for what the
 	// dialect has a way of its own for: a heading where Heading is set, lines quoted where Quote is, an item of a list where Bullet is, a
@@ -551,7 +551,7 @@ func slackSafe(text string) string {
 	return b.String()
 }
 
-// Markdown as Slack's own marks, Slack's own forms such as a person called by their id kept as they are
+// Markdown as Slack's own marks, Slack's own forms such as a user called by their id kept as they are
 var Slack = Dialect{
 	Escape:  slackSafe,
 	Bold:    func(inner string) string { return "*" + inner + "*" },

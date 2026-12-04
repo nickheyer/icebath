@@ -31,10 +31,10 @@ const (
 	failedFor = time.Minute
 )
 
-// Google credentials of the Vertex provider: a service account key the account or a variable names, else Application Default Credentials,
-// each minting the access tokens of the Vertex OpenAI compatible API. Reading them never goes over the network or runs a program, so a look
-// at the provider never waits: what only Google's services or gcloud tell, the Compute Engine machine and a project nothing here names, is
-// found by the renewal before the first request, as minting is
+// Google credentials of the Vertex provider: a service account key the account or a variable names, otherwise Application Default
+// Credentials, each minting the access tokens of the Vertex OpenAI compatible API. Reading them never goes over the network or runs a
+// program, so a look at the provider never waits: what only Google's services or gcloud tell, the Compute Engine machine and a project
+// nothing here names, is found by the renewal before the first request, as minting is
 type source struct {
 	mu sync.Mutex
 	// Credentials by the profile, the file and the content they were read from, the Compute Engine machine's by no file
@@ -87,8 +87,8 @@ func Register(registry *credentials.Registry) {
 	registry.Register(&source{loaded: map[string]*google{}, failed: map[string]failure{}})
 }
 
-// Path of the service account key the account uses: its own, else VERTEX_CREDENTIALS_PATH, else GOOGLE_APPLICATION_CREDENTIALS, each only
-// when the file is there; empty for Application Default Credentials
+// Path of the service account key the account uses: its own, otherwise VERTEX_CREDENTIALS_PATH, otherwise GOOGLE_APPLICATION_CREDENTIALS,
+// each only when the file is there. Empty for Application Default Credentials
 func path(account credentials.Account) (string, string) {
 	if p := strings.TrimSpace(account.Fields.GetString(vertexconfig.CredentialsPath)); p != "" && account.Name != "" && fsx.Exists(p) {
 		return p, ""
@@ -112,7 +112,7 @@ func environ(account credentials.Account) environment {
 	}, all: account.Fields.Environ}
 }
 
-// Credentials of the key file, else of Application Default Credentials, as the files on this computer and the profile's variables give
+// Credentials of the key file, otherwise of Application Default Credentials, as the files on this computer and the profile's variables give
 // them: read again whenever the file they come from changes, and kept apart for each profile. With the key their minting and finding are
 // remembered by
 func (s *source) credentials(account credentials.Account, keyPath string) (*google, string, error) {
@@ -209,8 +209,8 @@ func ignored(account credentials.Account, keyPath string, g *google) bool {
 	return keyPath == "" && account.Ignores(g.title)
 }
 
-// Project and region the account's requests go to: the account's project, else the provider's, else the project of its credentials; the
-// provider's region, else the global one
+// Project and region the account's requests go to: the account's project, otherwise the provider's, otherwise the project of its
+// credentials; the provider's region, otherwise the global one
 func target(account credentials.Account, project string) (string, string) {
 	own := ""
 	if account.Name != "" {
@@ -286,7 +286,7 @@ func (s *source) signer(g *google, key string) func(request *http.Request, body 
 	}
 }
 
-// Mints a token, remembering a failure so it isn't tried again for a minute; the caller holds the credential
+// Mints a token, remembering a failure so it isn't tried again for a minute. The caller holds the credential
 func (s *source) mint(ctx context.Context, g *google, key string) error {
 	if last, failed := s.failing(key); failed {
 		return last.err
@@ -301,7 +301,7 @@ func (s *source) mint(ctx context.Context, g *google, key string) error {
 }
 
 // Finds, once, what only one of Google's services or gcloud tells before the credential can be used for the project named: whether this is
-// the Compute Engine machine, and the project when nothing on this computer names one. A failure is remembered as minting's is; the caller
+// the Compute Engine machine, and the project when nothing on this computer names one. A failure is remembered as minting's is. The caller
 // holds the credential
 func (s *source) find(ctx context.Context, g *google, key, project string) error {
 	if g.probe != nil && !g.probed {

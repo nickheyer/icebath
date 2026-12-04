@@ -149,7 +149,7 @@ type compressor struct {
 	compressions int
 	savings      float64
 
-	// Body of the summary the next one updates, and whether the summarised region held a turn of the person
+	// Body of the summary the next one updates, and whether the summarised region held a turn of the user
 	previous string
 	hasUser  *bool
 	// The configured summarising model failed, so summaries run on the main model until one succeeds
@@ -290,7 +290,8 @@ func (c *compressor) cap() int {
 	return min(c.s.thresholdTokens, c.window)
 }
 
-// Share of the window the session's model triggers at: the per model table, else the model's own when it has one, else the setting
+// Share of the window the session's model triggers at: the per model table, otherwise the model's own when it has one, otherwise the
+// setting
 func (c *compressor) modelPercent() float64 {
 	percent := c.s.threshold
 	if own, ok := modelThreshold(c.route, c.s.autoraise); ok {

@@ -51,7 +51,7 @@ type System struct {
 	WSL bool
 	// A Wayland display, an X11 display is named
 	Wayland, X11 bool
-	// The terminal reaches this computer over SSH, so its clipboard is no clipboard of the person's own computer
+	// The terminal reaches this computer over SSH, so its clipboard is no clipboard of the user's own computer
 	Remote bool
 	// This process runs in a container, or in Termux, neither of which holds a desktop clipboard
 	Contained, Termux bool
@@ -76,7 +76,7 @@ type Output struct {
 	Code   int
 }
 
-// Runs a program to its end within its limit, with nothing on its input, and gives what it printed; an error for one that could not
+// Runs a program to its end within its limit, with nothing on its input, and gives what it printed. An error for one that could not
 // start, ran past its limit or printed too much, exec.ErrNotFound under it for one that is not installed
 type Runner func(ctx context.Context, argv []string, limit time.Duration) (Output, error)
 
@@ -93,7 +93,7 @@ type capped struct {
 func (c *capped) Write(p []byte) (int, error) {
 	if c.Len()+len(p) > maxOutput {
 		c.over = true
-		return 0, errors.New("the program printed more than a clipboard image may be")
+		return 0, errors.New("the program's output is over the clipboard image size limit")
 	}
 	return c.Buffer.Write(p)
 }
@@ -108,7 +108,7 @@ func Run(ctx context.Context, argv []string, limit time.Duration) (Output, error
 	err := cmd.Run()
 	switch exit, exited := errors.AsType[*exec.ExitError](err); {
 	case out.over:
-		return Output{}, fmt.Errorf("%s printed more than a clipboard image may be", argv[0])
+		return Output{}, fmt.Errorf("the output from %s is over the clipboard image size limit", argv[0])
 	case ctx.Err() != nil:
 		return Output{}, fmt.Errorf("%s took longer than %s", argv[0], limit)
 	case exited:
@@ -129,12 +129,12 @@ func Installed(program string) bool {
 type Image struct {
 	PNG           []byte
 	Width, Height int
-	// Program that read it, as a person knows it
+	// Program that read it, as a user knows it
 	From string
 }
 
 // The clipboard holds no image
-var ErrNone = errors.New("The clipboard holds no image.")
+var ErrNone = errors.New("The clipboard has no image.")
 
 // A program reading clipboard images that this computer lacks, with the package of each package manager that installs it
 type Missing struct {
@@ -146,7 +146,7 @@ func (m *Missing) Error() string {
 	return "Pasting an image needs " + m.Program + ", of the package " + m.Package + ", on this desktop."
 }
 
-// What installs it here: the command of the package manager of this system, else the package to install
+// What installs it here: the command of the package manager of this system, otherwise the package to install
 func (m *Missing) Remedy() string {
 	if installer, ok := proc.Installs(m.Packages); ok {
 		return "Install it with `" + installer.Command() + "`, or paste or drop the image file's path into the prompt."
@@ -180,9 +180,9 @@ func everywhere(name string) map[string]string {
 	return out
 }
 
-// What keeps this computer from reading a clipboard image: a *Missing program, an *Unreachable desktop, nil when nothing does; has says
-// whether a program is installed. Under WSL the clipboard of Windows is read through powershell.exe, else through the display WSL shows,
-// as Sources tries them
+// What keeps this computer from reading a clipboard image: a *Missing program, an *Unreachable desktop, nil when nothing does. Has says
+// whether a program is installed. Under WSL the clipboard of Windows is read through powershell.exe, otherwise through the display WSL
+// shows, as Sources tries them
 func Blocker(sys System, has func(program string) bool) error {
 	switch {
 	case sys.OS == "darwin":
@@ -193,7 +193,7 @@ func Blocker(sys System, has func(program string) bool) error {
 		}
 		return &powershell
 	case sys.Termux:
-		return &Unreachable{Why: "as the clipboard of Termux holds text alone."}
+		return &Unreachable{Why: "because the Termux clipboard only supports text."}
 	case sys.WSL && has("powershell.exe"):
 		return nil
 	case sys.Wayland:
@@ -207,13 +207,13 @@ func Blocker(sys System, has func(program string) bool) error {
 		}
 		return &xclip
 	case sys.WSL:
-		return &Unreachable{Why: "as this WSL distribution can't start powershell.exe of Windows."}
+		return &Unreachable{Why: "because this WSL distribution can't start the Windows powershell.exe."}
 	case sys.Remote:
-		return &Unreachable{Why: "as it reaches this computer over SSH, which shows no desktop."}
+		return &Unreachable{Why: "because it reaches this computer over SSH, which has no desktop."}
 	case sys.Contained:
 		return &Unreachable{Why: "as icebath runs in a container."}
 	}
-	return &Unreachable{Why: "as this computer shows no desktop."}
+	return &Unreachable{Why: "because this computer has no desktop session."}
 }
 
 // Programs that read the clipboard image of the system, tried in this order
@@ -311,7 +311,7 @@ func bitmap(info string) bool {
 // Extensions of the files whose copy in Finder or Explorer is taken for a clipboard image
 var fileImages = []string{".bmp", ".gif", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp"}
 
-// The clipboard image of macOS: its bitmap written out as a PNG through AppleScript, else the image file Finder copied, nil for none
+// The clipboard image of macOS: its bitmap written out as a PNG through AppleScript, otherwise the image file Finder copied, nil for none
 func osascript(ctx context.Context, run Runner, dir string) []byte {
 	info := applescript(ctx, run, "clipboard info", 3*time.Second)
 	if !bitmap(info) {
@@ -435,7 +435,7 @@ func Preferred(listed string) string {
 }
 
 // The clipboard image of a display, of the type taken first among those the list program says the clipboard offers, read by the program
-// get gives for it; nil when it offers no image or a program is missing
+// get gives for it. nil when it offers no image or a program is missing
 func offered(ctx context.Context, run Runner, list []string, get func(mime string) []string) []byte {
 	out, err := run(ctx, list, 3*time.Second)
 	if err != nil || out.Code != 0 {
@@ -455,8 +455,8 @@ func offered(ctx context.Context, run Runner, list []string, get func(mime strin
 // Leading bytes of a PNG file
 var signature = []byte("\x89PNG\r\n\x1a\n")
 
-// The image as a PNG within the bounds: a PNG as it is, any other format the decoders read made PNG, else made PNG by ImageMagick where a
-// runner is given; refused in words when nothing reads it or it is too large, one of too many pixels before it is decoded
+// The image as a PNG within the bounds: a PNG as it is, any other format the decoders read made PNG, otherwise made PNG by ImageMagick
+// where a runner is given. Refused in words when nothing reads it or it is too large, one of too many pixels before it is decoded
 func Made(ctx context.Context, run Runner, data []byte) (Image, error) {
 	if !bytes.HasPrefix(data, signature) {
 		if config, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && config.Width*config.Height > MaxPixels {
@@ -467,7 +467,7 @@ func Made(ctx context.Context, run Runner, data []byte) (Image, error) {
 			made, err = magick(ctx, run, data)
 		}
 		if err != nil {
-			return Image{}, errors.New("The clipboard image is in a format icebath can't make a PNG of.")
+			return Image{}, errors.New("The clipboard image is in a format that icebath can't convert to PNG.")
 		}
 		data = made
 	}
@@ -476,7 +476,7 @@ func Made(ctx context.Context, run Runner, data []byte) (Image, error) {
 	case err != nil:
 		return Image{}, errors.New("The clipboard image could not be read.")
 	case len(data) > MaxBytes:
-		return Image{}, fmt.Errorf("The clipboard image is %s, more than the %s an image may be.", strs.Size(float64(len(data))),
+		return Image{}, fmt.Errorf("The clipboard image is %s, over the %s image limit.", strs.Size(float64(len(data))),
 			strs.Size(MaxBytes))
 	case config.Width*config.Height > MaxPixels:
 		return Image{}, tooManyPixels(config)
@@ -486,7 +486,7 @@ func Made(ctx context.Context, run Runner, data []byte) (Image, error) {
 
 // Refusal of an image of more pixels than an image may be
 func tooManyPixels(config image.Config) error {
-	return fmt.Errorf("The clipboard image is %d by %d pixels, more than an image may be.", config.Width, config.Height)
+	return fmt.Errorf("The clipboard image is %d by %d pixels, over the image size limit.", config.Width, config.Height)
 }
 
 // The image in the bytes made a PNG by the decoders of icebath
@@ -520,7 +520,7 @@ func magick(ctx context.Context, run Runner, data []byte) ([]byte, error) {
 			}
 		}
 	}
-	return nil, errors.New("ImageMagick could not make a PNG of it")
+	return nil, errors.New("ImageMagick could not convert it to PNG")
 }
 
 // Whether the text is an image as a data URL, as a terminal or a browser pastes one: data:image/<type>;base64,<data>
@@ -565,7 +565,7 @@ func Usable(text string) bool {
 }
 
 // Writes the image into the folder as a file of its own, named for when it was pasted, the files kept there longer than a week removed
-// first; the path of the file
+// first. The path of the file
 func Keep(dir string, img Image) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err

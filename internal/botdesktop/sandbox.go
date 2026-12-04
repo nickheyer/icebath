@@ -192,7 +192,7 @@ func (d *Desktop) sandboxMissing(env terminal.Environment) ([]string, error) {
 const surveyMark = "--- icebath bot desktop published ---"
 
 // Desktop programs the sandbox lacks and the variables the live launcher in the folder published, asked in one command rather than one for
-// each, as sandboxMissing and sandboxPublished ask them, a person's hold the launcher recorded as abandoned handed back as there
+// each, as sandboxMissing and sandboxPublished ask them, a user's hold the launcher recorded as abandoned handed back as there
 func (d *Desktop) sandboxSurvey(cfg *config.Config, env terminal.Environment, dir string) ([]string, map[string]string, error) {
 	script := missingScript + "\nprintf '%s\\n' " + strs.Quote(surveyMark) + "\n" + publishedScript(dir)
 	out, err := d.runIn(env, []string{"bash", "-c", script}, nil, 35*time.Second, nil)
@@ -223,7 +223,7 @@ func parseEnv(raw string) map[string]string {
 	return out
 }
 
-// Variables the live launcher in the folder published, none while it is down: a person's hold the launcher of a screen that is down
+// Variables the live launcher in the folder published, none while it is down: a user's hold the launcher of a screen that is down
 // recorded as abandoned as it stopped the screen idle is handed back
 func (d *Desktop) sandboxPublished(cfg *config.Config, env terminal.Environment, dir string) (map[string]string, error) {
 	out, err := d.runIn(env, []string{"bash", "-c", publishedScript(dir)}, nil, 15*time.Second, nil)
@@ -233,11 +233,11 @@ func (d *Desktop) sandboxPublished(cfg *config.Config, env terminal.Environment,
 	return d.published(cfg, out.Code, text(out.Stdout)), nil
 }
 
-// Script printing what the live launcher in the folder published and exiting 0, else printing the hold the launcher recorded as abandoned,
-// letting go of its record, and exiting 3
+// Script printing what the live launcher in the folder published and exiting 0, otherwise printing the hold the launcher recorded as
+// abandoned, letting go of its record, and exiting 3
 func publishedScript(dir string) string {
 	q := strs.Quote(dir)
-	return "if kill -0 $(cat " + q + "/launcher.pid 2>/dev/null) 2>/dev/null && test -S " + q + "/rfb.sock; then cat " + q + "/env; exit; fi\ncat " +
+	return "if kill -0 $(cat " + q + "/launcher.pid 2>/dev/null) 2>/dev/null && test -S " + q + "/rfb.sock\nthen cat " + q + "/env; exit; fi\ncat " +
 		q + "/" + handbackFile + " 2>/dev/null && rm -f " + q + "/" + handbackFile + "\nexit 3\n"
 }
 
@@ -260,12 +260,12 @@ func tail(b []byte, n int) string {
 
 // How a plugin's sandbox gets the desktop stack, empty for a backend icebath ships
 func (d *Desktop) imageAdvice(cfg *config.Config, backend string) string {
-	setting := map[string]string{"docker": "Image on the Docker page of /sandbox", "modal": "Image on the Modal page of /sandbox",
-		"daytona": "Image on the Daytona page of /sandbox", "vercel_sandbox": "Image on the Vercel Sandbox page of /sandbox",
-		"singularity": "Image on the Singularity/Apptainer page of /sandbox to docker://" + sandbox.Image}[backend]
+	setting := map[string]string{"docker": "Image on the Docker page in /sandbox", "modal": "Image on the Modal page in /sandbox",
+		"daytona": "Image on the Daytona page in /sandbox", "vercel_sandbox": "Image on the Vercel Sandbox page in /sandbox",
+		"singularity": "Image on the Singularity/Apptainer page in /sandbox to docker://" + sandbox.Image}[backend]
 	switch {
 	case backend == "ssh":
-		return "Install TigerVNC and the core of Xfce on the computer that SSH reaches."
+		return "Install TigerVNC and the Xfce core on the SSH host."
 	case backend == "singularity":
 		return "Set " + setting + ", the sandbox icebath builds, which has the desktop."
 	case setting != "":
@@ -300,18 +300,18 @@ func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, pro
 			"Or set Location in /desktop to Local.", strings.Join(missing, ", "), d.imageAdvice(cfg, env.Backend()))
 	}
 	q := strs.Quote(dir)
-	seed := "set -e; rm -rf " + q + "; mkdir -p " + q + "; cd " + q + ";" +
-		" echo " + strs.Quote(base64.StdEncoding.EncodeToString(launcherScript)) + " | base64 -d > launcher.sh;" +
-		" echo " + strs.Quote(base64.StdEncoding.EncodeToString(wallpaperPNG)) + " | base64 -d > wallpaper.png;" +
-		" cat > " + idleFile + ";" +
-		" chmod 0700 . launcher.sh"
+	seed := "set -e\nrm -rf " + q + "\nmkdir -p " + q + "\ncd " + q + "\n" +
+		"echo " + strs.Quote(base64.StdEncoding.EncodeToString(launcherScript)) + " | base64 -d > launcher.sh\n" +
+		"echo " + strs.Quote(base64.StdEncoding.EncodeToString(wallpaperPNG)) + " | base64 -d > wallpaper.png\n" +
+		"cat > " + idleFile + "\n" +
+		"chmod 0700 . launcher.sh"
 	// What the launcher's idle check reads, a start counting as use
 	out, err := d.runIn(env, []string{"bash", "-c", seed}, nil, 30*time.Second, []byte(d.rule(cfg)+"unused=0\n"))
 	if err != nil {
 		return nil, err
 	}
 	if out.Code != 0 {
-		return nil, errors.New("The folder of the agent desktop in the sandbox could not be set up: " + tail(out.Stderr, 500))
+		return nil, errors.New("The agent desktop's folder in the sandbox could not be set up: " + tail(out.Stderr, 500))
 	}
 	vars := map[string]string{
 		"ICEBATH_BD_PROFILE": profile, "ICEBATH_BD_DISPLAY_NUM": "20", "ICEBATH_BD_SOCKET": dir + "/rfb.sock", "ICEBATH_BD_XAUTH": dir + "/Xauthority",
@@ -320,8 +320,8 @@ func (d *Desktop) sandboxStart(cfg *config.Config, env terminal.Environment, pro
 	if exec != "" && line != "" {
 		vars["ICEBATH_BD_BROWSER_EXEC"], vars["ICEBATH_BD_BROWSER_EXEC_LINE"] = exec, line
 	}
-	spawn := "cd " + q + " && setsid -f bash -c 'echo $$ > launcher.pid; exec bash launcher.sh' > launcher.log 2>&1 < /dev/null; " +
-		"for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s launcher.pid ] && break; sleep 0.1; done; [ -s launcher.pid ]"
+	spawn := "cd " + q + " && setsid -f bash -c 'echo $$ > launcher.pid; exec bash launcher.sh' > launcher.log 2>&1 < /dev/null\n" +
+		"for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s launcher.pid ] && break\nsleep 0.1\ndone\n[ -s launcher.pid ]"
 	if out, err = d.runIn(env, []string{"bash", "-c", spawn}, vars, 30*time.Second, nil); err != nil {
 		return nil, err
 	}
@@ -429,14 +429,14 @@ func (d *Desktop) markerAlive(cfg *config.Config, m *marker) bool {
 	return alive
 }
 
-// Kills the launcher's session and every process holding the profile's folder in the sandbox, whether something was live: a person's hold
+// Kills the launcher's session and every process holding the profile's folder in the sandbox, whether something was live: a user's hold
 // the launcher recorded as abandoned as it stopped the screen idle is handed back first
 func (d *Desktop) sandboxStop(cfg *config.Config, env terminal.Environment, profile string) (bool, error) {
 	dir := remoteDir(env, profile)
 	q, pattern := strs.Quote(dir), strs.Quote(dir+"/")
 	script := "\ncat " + q + "/" + handbackFile + " 2>/dev/null && rm -f " + q + "/" + handbackFile + "\n" +
 		"live=0\np=$(cat " + q + "/launcher.pid 2>/dev/null)\n" +
-		"if [ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null; then live=1; kill -TERM -- -\"$p\" 2>/dev/null || kill -TERM \"$p\" 2>/dev/null; fi\n" +
+		"if [ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null\nthen live=1\nkill -TERM -- -\"$p\" 2>/dev/null || kill -TERM \"$p\" 2>/dev/null\nfi\n" +
 		"for pid in $(pgrep -f -- " + pattern + " 2>/dev/null); do [ \"$pid\" != \"$$\" ] && { live=1; kill -TERM \"$pid\" 2>/dev/null; }; done\n" +
 		"sleep 0.5\n" +
 		"for pid in $(pgrep -f -- " + pattern + " 2>/dev/null); do [ \"$pid\" != \"$$\" ] && kill -KILL \"$pid\" 2>/dev/null; done\n" +
@@ -464,7 +464,7 @@ img.convert("RGB").save(buf, "JPEG", quality=int(sys.argv[4]), optimize=True)
 sys.stdout.buffer.write(buf.getvalue())
 `
 
-// One JPEG of the sandbox's screen grabbed inside it, where the X socket and its cookie live; nil when the grab fails
+// One JPEG of the sandbox's screen grabbed inside it, where the X socket and its cookie live. nil when the grab fails
 func (d *Desktop) sandboxGrab(env terminal.Environment, published map[string]string, width, height, quality int) []byte {
 	display := published["DISPLAY"]
 	if display == "" {

@@ -35,14 +35,14 @@ enum State {
 
 // A chat app of the profile
 message App {
-  // Name its settings sit under, such as telegram, what a person calls it, and what it is in a phrase
+  // Name its settings sit under, such as telegram, what a user calls it, and what it is in a phrase
   string name = 1;
   string title = 2;
   string about = 3;
   State state = 4;
   // Why the last try to connect failed
   string problem = 5;
-  // What the connection waits on the person for, such as a code to enter on their phone
+  // What the connection waits on the user for, such as a code to enter on their phone
   string note = 6;
   // Since when it stands so, and when a failed one is tried again
   google.protobuf.Timestamp since = 7;
@@ -57,7 +57,7 @@ message App {
   Remedy remedy = 12;
 }
 
-// A switch of an app's settings that may let it connect, which the app's row turns on once the person agrees
+// A switch of an app's settings that may let it connect, which the app's row turns on once the user agrees
 message Remedy {
   // Key of the switch's setting
   string key = 1;

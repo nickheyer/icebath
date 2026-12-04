@@ -14,14 +14,14 @@ import (
 )
 
 // What the session of a turn does for a provider that runs a turn of its own, such as the Codex app: its commands and actions decided by
-// the turn's approvals as the agent's own would be, its questions asked as the clarify tool asks them, and the person's guidance handed over
+// the turn's approvals as the agent's own would be, its questions asked as the clarify tool asks them, and the user's guidance handed over
 // as it comes, stored in the session as the agent's next step would store it
 func (a *Agent) hosting(r *run, env *tools.Env, store sessions.Store) *provider.Session {
 	return &provider.Session{
 		Folder: env.Cwd,
 		Command: func(ctx context.Context, command string) (bool, error) {
 			if env.Command == nil {
-				return false, errors.New("Nothing decides the commands of this session, so the command did not run.")
+				return false, errors.New("This session has no approval handler for commands, so the command did not run.")
 			}
 			verdict := env.Command(ctx, command, false)
 			if verdict.Refusal != nil {
@@ -31,7 +31,7 @@ func (a *Agent) hosting(r *run, env *tools.Env, store sessions.Store) *provider.
 		},
 		Approve: func(ctx context.Context, action provider.Action) error {
 			if env.Gate == nil {
-				return errors.New("Nothing decides the actions of this session, so the action did not go ahead.")
+				return errors.New("This session has no approval handler for actions, so the action did not run.")
 			}
 			edits := make([]tools.Edit, len(action.Edits))
 			for i, edit := range action.Edits {
@@ -41,7 +41,7 @@ func (a *Agent) hosting(r *run, env *tools.Env, store sessions.Store) *provider.
 		},
 		Ask: func(ctx context.Context, questions []provider.Question) (map[string][]string, error) {
 			if env.Clarify == nil {
-				return nil, errors.New("Nobody answers questions in this session, so the questions went unanswered.")
+				return nil, errors.New("This session can't ask questions, so the questions were not answered.")
 			}
 			asked := make([]tools.Question, len(questions))
 			for i, q := range questions {

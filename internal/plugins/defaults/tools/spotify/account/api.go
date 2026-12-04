@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest wait Spotify may ask for that a call waits out by itself before it tries once more; a longer one is said to the caller
+// Longest wait Spotify may ask for that a call waits out by itself before it tries once more. A longer one is said to the caller
 const shortWait = 10 * time.Second
 
 // One request of the Web API: the method, GET when empty, the path below the API's address, its query and the body sent as JSON
@@ -51,7 +51,7 @@ func (a Answer) Value() any {
 	return map[string]any{"success": true, "text": strings.ToValidUTF8(string(a.Body), "�")}
 }
 
-// Reads the answer's JSON into out; an answer with nothing in it leaves out as it was
+// Reads the answer's JSON into out. An answer with nothing in it leaves out as it was
 func (a Answer) Decode(out any) error {
 	if len(bytes.TrimSpace(a.Body)) == 0 {
 		return nil
@@ -59,7 +59,7 @@ func (a Answer) Decode(out any) error {
 	return json.Unmarshal(a.Body, out)
 }
 
-// A request of the Web API that Spotify refused, in words a person reads
+// A request of the Web API that Spotify refused, in words a user reads
 type Failure struct {
 	Status int
 	// What went wrong and what to do, sentences
@@ -80,7 +80,7 @@ func apiBase(cfg *config.Config) string {
 	return strings.TrimRight(cmp.Or(strings.TrimSpace(cfg.GetString(spotifyconfig.APIBase)), spotifyconfig.DefaultAPI), "/")
 }
 
-// What Spotify said in a failed answer: the message and reason of its error object, the text of an error that is only text, else the
+// What Spotify said in a failed answer: the message and reason of its error object, the text of an error that is only text, otherwise the
 // answer as text when it is short and no page
 func said(body []byte) (detail, reason string) {
 	var payload struct {
@@ -163,7 +163,7 @@ func send(ctx context.Context, cfg *config.Config, signin Signin, call Call) (*w
 		Timeout: cfg.GetDuration(spotifyconfig.Timeout), Base: base, Shown: shown})
 }
 
-// What a refused request comes to in words a person reads, by its status, what Spotify said and whether it was one of the player
+// What a refused request comes to in words a user reads, by its status, what Spotify said and whether it was one of the player
 func failure(path string, response *web.Response) *Failure {
 	detail, reason := said(response.Body)
 	f := &Failure{Status: response.Status, Detail: detail, Reason: reason, Path: path, Outcome: Refusal}
@@ -175,21 +175,21 @@ func failure(path string, response *web.Response) *Failure {
 	}
 	switch {
 	case response.Status == http.StatusUnauthorized:
-		f.Message, f.Outcome = "Spotify refused the sign-in of this profile. Sign in to Spotify again in /spotify.", SignedOut
+		f.Message, f.Outcome = "Spotify refused this profile's sign-in. Sign in to Spotify again in /spotify.", SignedOut
 	case reason == "PREMIUM_REQUIRED" || response.Status == http.StatusForbidden && player && !strings.Contains(lower, "scope"):
 		f.Message = "Spotify refused to control playback. Playing music from icebath needs Spotify Premium and an active Spotify Connect " +
 			"device: open Spotify on a phone, computer or speaker." + saying
 		f.Outcome = Premium
 	case reason == "NO_ACTIVE_DEVICE" || response.Status == http.StatusNotFound && player:
 		f.Message = "Spotify has no active device to play on. Open Spotify on a phone, computer or speaker and start playing there, or " +
-			"move playback to one of the devices of the account."
+			"move playback to one of the account's devices."
 		f.Outcome = NoDevice
 	case response.Status == http.StatusForbidden && (strings.Contains(lower, "scope") || strings.Contains(lower, "permission")):
 		f.Message = "Spotify refused the request because the sign-in does not allow it. Sign in to Spotify again in /spotify so icebath " +
 			"gets the permissions it asks for." + saying
 	case response.Status == http.StatusForbidden && (strings.Contains(lower, "registered") || strings.Contains(lower, "developer")):
-		f.Message = "Spotify refused the request because this account may not use the app of the Client ID. Add the account under User " +
-			"Management of the app at " + spotifyconfig.Dashboard + "." + saying
+		f.Message = "Spotify refused the request because this account is not allowed to use the Client ID's app. Add the account under User " +
+			"Management for the app at " + spotifyconfig.Dashboard + "." + saying
 	case response.Status == http.StatusForbidden:
 		f.Message = "Spotify refused the request. The account may not be allowed to do this." + saying
 	case response.Status == http.StatusNotFound:
@@ -220,7 +220,7 @@ func (a *Accounts) Get(ctx context.Context, cfg *config.Config, call Call, out a
 		return err
 	}
 	if err := answer.Decode(out); err != nil {
-		return fmt.Errorf("Spotify answered %s with what icebath can't read: %w", call.Path, err)
+		return fmt.Errorf("Spotify's answer to %s is unreadable: %w", call.Path, err)
 	}
 	return nil
 }
@@ -276,7 +276,7 @@ func (i Item) By() string {
 	return ""
 }
 
-// The item as a person reads it: its name and who made it
+// The item as a user reads it: its name and who made it
 func (i Item) Line() string {
 	if by := i.By(); by != "" {
 		return i.Name + " by " + by

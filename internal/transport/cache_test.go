@@ -53,7 +53,7 @@ func TestTheCacheScopeOutlivesASummary(t *testing.T) {
 }
 
 // A request sticks by the key the work it is made for names, as alpha's ResolveAffinityKey reads the declared affinity scope before the
-// conversation: every request made for a task of the board by the task, whatever session makes it; any other by the scope of the
+// conversation: every request made for a task of the board by the task, whatever session makes it. Any other by the scope of the
 // provider's caches it shares, so the backend that wrote its cache reads it. The key never becomes that scope
 func TestARequestSticksByTheWorkItIsMadeFor(t *testing.T) {
 	plain, task := context.Background(), provider.WithAffinity(context.Background(), "kanban:t_0a1b2c3d")

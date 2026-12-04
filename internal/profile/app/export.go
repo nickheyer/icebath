@@ -40,7 +40,7 @@ func (p *profiles) export(row *profilev1.Profile) tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// Writes a profile's archive where asked, else in the folder exports go to: its name and where it went
+// Writes a profile's archive where asked, otherwise in the folder exports go to: its name and where it went
 func write(kit *tui.Kit, service profilev1connect.ProfileServiceClient, name, output string) (string, string, error) {
 	exported, err := service.Export(kit.Env.Ctx, &profilev1.ExportRequest{Name: name})
 	if err != nil {
@@ -50,9 +50,9 @@ func write(kit *tui.Kit, service profilev1connect.ProfileServiceClient, name, ou
 	return exported.GetName(), path, err
 }
 
-// /export: alone, the job of exporting the profile in use on the page of Profiles; with a profile and a file, the export itself on that page.
-// The words are read as a line typed in a session is, so a file whose name holds a space is given in quotes and a path of Windows keeps its
-// backslashes
+// /export: alone, the job of exporting the profile in use on the page of Profiles. With a profile and a file, the export itself on that
+// page. The words are read as a line typed in a session is, so a file whose name holds a space is given in quotes and a path of Windows
+// keeps its backslashes
 func exportSlash(kit *tui.Kit, argument string) tea.Cmd {
 	if strings.TrimSpace(argument) == "" {
 		return kit.Open(Screen, atExport)
@@ -63,7 +63,7 @@ func exportSlash(kit *tui.Kit, argument string) tea.Cmd {
 	return kit.Open(Screen, atExportTo+argument)
 }
 
-// Exports the profile the words name to the file after it, else to the folder icebath keeps exports in, saying where it went
+// Exports the profile the words name to the file after it, otherwise to the folder icebath keeps exports in, saying where it went
 func (p *profiles) exportTo(argument string) tea.Cmd {
 	words, err := strs.Chat(argument)
 	if err != nil || len(words) == 0 || len(words) > 2 {

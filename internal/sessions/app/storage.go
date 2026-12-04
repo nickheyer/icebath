@@ -212,7 +212,7 @@ func (s *storage) intro() []string {
 	if len(from) > 1 {
 		lines = append(lines, render.Dim(strs.Capital(strs.And(from))+".", t))
 	}
-	database := "The session database of every profile takes " + strs.Size(float64(s.stats.GetBytes()))
+	database := "The session database for all profiles uses " + strs.Size(float64(s.stats.GetBytes()))
 	if path := s.stats.GetPath(); path != "" {
 		database += ", in " + fsx.Tilde(path) + " with " + journalName(s.stats.GetJournalMode())
 	}
@@ -280,8 +280,8 @@ func (s *storage) detail(r storageRow, cut bool) []string {
 // Reads the stats and the agents imported from again, and the options, once a job changed them
 func (s *storage) load() tea.Cmd { return s.read(false) }
 
-// Reads the stats and the agents imported from, and the options. A read the person waits on, as the page opens or they ask for it again,
-// shows a spinner under the rows until it is done; one that fails says why
+// Reads the stats and the agents imported from, and the options. A read the user waits on, as the page opens or they ask for it again,
+// shows a spinner under the rows until it is done. One that fails says why
 func (s *storage) read(busy bool) tea.Cmd {
 	if busy {
 		s.hub.Busy("Reading session storage...")
@@ -344,7 +344,7 @@ func (s *storage) upkeepJobs() []*job {
 			}},
 		{title: "Repair", about: "Mend a damaged database so sessions show again", verb: "repair",
 			run: func(*cards.List) tea.Cmd {
-				return s.kit.PickFrom(s.hub, "Repair", []string{"Repair mends the session database where it is damaged, keeping every session it holds."},
+				return s.kit.PickFrom(s.hub, "Repair", []string{"Repair fixes damage in the session database and keeps every session."},
 					"Repair", backups, "backup", func(choice tui.Choice) tea.Cmd {
 						return s.maintain("Repairing", &sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_REPAIR, Backup: choice.ID == "backup"})
 					})
@@ -362,7 +362,7 @@ func (s *storage) upkeepJobs() []*job {
 	}
 }
 
-// Runs a task on the store on a job page, then reads the page again; a task refused while other icebaths hold the store asks on its page
+// Runs a task on the store on a job page, then reads the page again. A task refused while other icebaths hold the store asks on its page
 // whether to run anyway
 func (s *storage) maintain(title string, request *sessionsv1.MaintainRequest) tea.Cmd {
 	request.Profile = s.profile
@@ -426,11 +426,11 @@ func (s *storage) lines(request *sessionsv1.MaintainRequest) ([]string, tui.Outc
 // Whether a task that changes the database copies it first
 var backups = []tui.Choice{
 	{ID: "backup", Title: "Back up first", Detail: "Copies the database beside it before anything changes"},
-	{ID: "none", Title: "No backup", Detail: "Changes the database as it is"},
+	{ID: "none", Title: "No backup", Detail: "Changes the database in place"},
 }
 
 // Asks which sessions of the profile to delete or archive, lists those that match and asks again before it acts. Pinned sessions are
-// never archived, so only a delete offers them; a session a live process runs is never deleted or archived, and the list says how many
+// never archived, so only a delete offers them. A session a live process runs is never deleted or archived, and the list says how many
 // it left alone
 func (s *storage) bulk(prune bool) tea.Cmd {
 	if !prune {
@@ -480,7 +480,7 @@ func (s *storage) conditions(prune bool, idle string) tea.Cmd {
 		}
 		filter.IncludeArchived, filter.IncludePinned = values["archived"] == "true", values["pinned"] == "true"
 		if !prune && !narrowed {
-			return s.hub.Fail("Name a condition besides Idle too, so archiving never takes every session.")
+			return s.hub.Fail("Add a condition besides Idle, so archiving can't match every session.")
 		}
 		return s.preview(f, filter, prune, verb)
 	})
@@ -588,7 +588,7 @@ func sessionRow(m *sessionsv1.Session, t theme.Theme) []string {
 	return []string{render.When(m.GetUpdated().AsTime()), m.GetSource(), m.GetTitle()}
 }
 
-// Deletes or archives what the filter matches and says how many; a delete other icebaths hold up asks whether to go on anyway
+// Deletes or archives what the filter matches and says how many. A delete other icebaths hold up asks whether to go on anyway
 func (s *storage) apply(f *tui.Flow, l *cards.List, filter *sessionsv1.Filter, prune, force bool) tea.Cmd {
 	s.hub.Busy("Working...")
 	return tui.Async(func() func() tea.Cmd {
@@ -702,8 +702,8 @@ func (s *storage) rescue() tea.Cmd {
 		{ID: "partial", Label: "Partial", Kind: cards.FieldBool, Value: "false",
 			Help: "Rescue what can be read past damaged rows, noting every range it skips."},
 		{ID: "report", Label: "Report", Path: cards.PathFile, More: true,
-			Help: "The file the full account of the rescue goes to."},
-		{ID: "scratch", Label: "Scratch", Path: cards.PathFolder, More: true, Help: "The folder the damaged files are copied to."},
+			Help: "The file for the full rescue report."},
+		{ID: "scratch", Label: "Scratch", Path: cards.PathFolder, More: true, Help: "The folder for copies made from the damaged files."},
 		{ID: "batch", Label: "Batch", Kind: cards.FieldNumber, Value: strconv.Itoa(rescueBatch), More: true, Check: positive,
 			Help: "Rows saved at a time. Fewer rows lose less to a damaged batch."},
 	}, "Rescue", func(values map[string]string) tea.Cmd {
@@ -752,7 +752,7 @@ func (s *storage) journal() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Journal mode")
 	return f.Ask("Quit every other icebath first. The switch refuses while another one holds the file.", []cards.Field{
 		{ID: "mode", Label: "Mode", Kind: cards.FieldChoice, Value: other, Choices: journalModes, Help: "How the database writes changes."},
-		{ID: "file", Label: "File", Path: cards.PathFile, More: true, Help: "Another SQLite file of icebath to switch."},
+		{ID: "file", Label: "File", Path: cards.PathFile, More: true, Help: "Another icebath SQLite file to switch."},
 	}, "Switch", func(values map[string]string) tea.Cmd {
 		title := "Switching the journal mode"
 		for _, mode := range journalModes {
@@ -770,7 +770,7 @@ func oneSession(help string) []cards.Field {
 	return []cards.Field{{ID: "session", Label: "Session", Help: strings.TrimSpace("One session by its title or id. " + help)}}
 }
 
-// Has the session named, else every session of the profile, build its system prompt again on its next message
+// Has the session named, otherwise every session of the profile, build its system prompt again on its next message
 func (s *storage) refresh() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Rebuild prompts")
 	return f.Ask("", oneSession(""), "Rebuild", func(values map[string]string) tea.Cmd {
@@ -794,8 +794,8 @@ func (s *storage) refresh() tea.Cmd {
 	})
 }
 
-// Finds the system prompts of the session named, else of every session of the profile, that miss what their tools need, then asks before
-// clearing them. A session named has its prompt cleared even when it is whole
+// Finds the system prompts of the session named, otherwise of every session of the profile, that miss what their tools need, then asks
+// before clearing them. A session named has its prompt cleared even when it is whole
 func (s *storage) prompts() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Fix prompts")
 	return f.Ask("", oneSession("Its prompt is cleared even when whole."), "Find",
@@ -813,16 +813,16 @@ func (s *storage) prompts() tea.Cmd {
 				case len(found) == 0:
 					note := "Every saved system prompt has what its tools need."
 					if n := len(r.GetUnverifiable()); n == 1 {
-						note += " 1 prompt keeps too little of its tools to check."
+						note += " 1 prompt has too little tool information to check."
 					} else if n > 1 {
-						note += " " + strs.Count(n, "prompt") + " keep too little of their tools to check."
+						note += " " + strs.Count(n, "prompt") + " have too little tool information to check."
 					}
 					return tea.Batch(f.End(), s.hub.Done(note))
 				}
 				said := strs.Count(len(found), "session") + " have a system prompt missing what its tools need."
 				switch {
 				case named != "":
-					said = "Clearing the system prompt of the session has it build a whole one on its next message."
+					said = "Clearing the session's system prompt makes it rebuild the prompt on its next message."
 				case len(found) == 1:
 					said = "1 session has a system prompt missing what its tools need."
 				}

@@ -21,7 +21,7 @@ const (
 	promptStatic = "_prompt_static"
 )
 
-// Prompt the session stored on an earlier run, so the provider's prompt cache still holds it; nil when it has none, it was built for
+// Prompt the session stored on an earlier run, so the provider's prompt cache still holds it. nil when it has none, it was built for
 // something else, or a refresh asked for a new one since
 func (a *Agent) storedPrompt(ctx context.Context, store sessions.Store, settings *config.Config, session *sessionsv1.Session, key string, epoch int64,
 	client *tools.Client) *system {

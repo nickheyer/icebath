@@ -40,7 +40,7 @@ func TestFooterListsTenThenOverflow(t *testing.T) {
 	if lines[1] != "  • `/repo/fa.py` — [write_file] denied `/etc/x.conf`" {
 		t.Fatalf("entry: %q", lines[1])
 	}
-	if lines[11] != "  • … and 2 more" {
+	if lines[11] != "  • ... and 2 more" {
 		t.Fatalf("overflow: %q", lines[11])
 	}
 	blank := &Record{}
@@ -84,7 +84,7 @@ func TestIdentityAndPreview(t *testing.T) {
 		t.Fatal("case folded where names keep it")
 	}
 	long := strings.Repeat("x ", 200)
-	if got := Preview(long); len([]rune(got)) != 180 || !strings.HasSuffix(got, "…") {
+	if got := Preview(long); len([]rune(got)) != 180 || !strings.HasSuffix(got, "...") {
 		t.Fatalf("%d %q", len([]rune(got)), got)
 	}
 	if got := Preview("{\"error\": \"Could not find a match\\nfor old_string\"}"); got != "Could not find a match for old_string" {

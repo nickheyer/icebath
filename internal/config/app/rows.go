@@ -21,7 +21,7 @@ import (
 // Option rows a page shows among its own: the settings as the service lists them, drawn and changed as Settings draws and changes them
 type Rows struct{ s *settings }
 
-// Option rows of the profile for a page, their controls opening over the hub; empty until Load reads them
+// Option rows of the profile for a page, their controls opening over the hub. Empty until Load reads them
 func NewRows(kit *tui.Kit, hub *cards.Hub, service configv1connect.ConfigServiceClient, profile string) *Rows {
 	return &Rows{s: newSettings(kit, service, profile).on(hub)}
 }
@@ -64,7 +64,7 @@ func (r *Rows) reload(then func() tea.Cmd) tea.Cmd {
 const settled = 3 * time.Second
 
 // Has the settings ready for a page as it opens, then runs then. With the settings known already then runs without a reading and the
-// page shows them without a wait; they are read again behind it only when they were read more than a moment ago, and the lists that
+// page shows them without a wait. They are read again behind it only when they were read more than a moment ago, and the lists that
 // watch them follow that reading. So a row of pages built as the cursor passes through a menu reads the settings once, not once for each page. With
 // nothing known yet, or after a reading that failed, the settings are read first, as Load reads them. A page that changed something the
 // settings follow reads them with Load, which always reads
@@ -104,7 +104,7 @@ func (r *Rows) Watch(view *cards.List) { r.s.views.Add(view) }
 
 func (r *Rows) Setting(key string) *configv1.Setting { return r.s.find(key) }
 
-// Settings of the section a person changes there, the everyday ones and those behind Advanced; Custom and Internal ones left out
+// Settings of the section a user changes there, the everyday ones and those behind Advanced. Custom and Internal ones left out
 func (r *Rows) Section(key string) (everyday, advanced []*configv1.Setting) {
 	r.s.sync()
 	own, rare := r.s.own(key)
@@ -138,11 +138,11 @@ func (r *Rows) Advanced(section string) (cells []string, open func() tea.Cmd, ok
 	return r.s.cells(row{advanced: at}), func() tea.Cmd { return r.s.advanced(at) }, true
 }
 
-// The section of the key as the service lists it, with its title and what is set there; nil before the settings are read or for none
+// The section of the key as the service lists it, with its title and what is set there. nil before the settings are read or for none
 func (r *Rows) Info(key string) *configv1.Section { return r.s.section(key) }
 
 // Settings of one entry of a table of things: its declared fields, each keyed below the entry and holding what the entry holds, which Cells,
-// Detail, Hints, Change and Reset take like any other setting, a field reset going back to what the entry does without it; the everyday
+// Detail, Hints, Change and Reset take like any other setting, a field reset going back to what the entry does without it. The everyday
 // ones and those behind Advanced, the fields of its groups left to EntryGroup
 func (r *Rows) Entry(table, name string) (everyday, advanced []*configv1.Setting) {
 	r.s.sync()
@@ -171,15 +171,15 @@ func (r *Rows) EntryAdvanced(table, name string) (cells []string, open func() te
 }
 
 // Settings of one section alone, such as a page inside an area: those of the sections folded into the same area left with theirs, and the
-// keys left out that the page shows rows of its own for; the everyday ones and those behind Advanced. Custom and Internal ones are left out,
-// and so are the keys a picker keeps beside its setting, which that setting's row covers
+// keys left out that the page shows rows of its own for. The everyday ones and those behind Advanced. Custom and Internal ones are left
+// out, and so are the keys a picker keeps beside its setting, which that setting's row covers
 func (r *Rows) Own(section string, leave ...string) (everyday, advanced []*configv1.Setting) {
 	r.s.sync()
 	own, rare := r.s.mine(section, leave, false)
 	return settingsOf(own), settingsOf(rare)
 }
 
-// The row that opens the advanced settings of one section alone and the list it opens, the keys left out as Own leaves them; false when
+// The row that opens the advanced settings of one section alone and the list it opens, the keys left out as Own leaves them. false when
 // it has too few to put behind a row of their own. Typing in the list searches those settings
 func (r *Rows) OwnAdvanced(section string, leave ...string) (cells []string, open func() tea.Cmd, ok bool) {
 	return r.s.ownAdvanced(section, leave, false)
@@ -199,14 +199,14 @@ func (r *Rows) OwnCoveredAdvanced(section string, leave ...string) (cells []stri
 }
 
 // The row that opens advanced settings a page gathers itself, such as those of a service with a key of its own beside them, and the list it
-// opens, keyed key and saying they are settings of of; false while they are too few to go behind a row (fewer than three, or nothing else
+// opens, keyed key and saying they are settings of of. false while they are too few to go behind a row (fewer than three, or nothing else
 // is shown), so the page shows them in place. Advanced is asked again on each paint of the list
 func (r *Rows) AdvancedOf(key, of string, everyday []*configv1.Setting, advanced func() []*configv1.Setting) (cells []string, open func() tea.Cmd, ok bool) {
 	rare := r.s.rowsOf(advanced())
 	if !apart(r.s.rowsOf(everyday), rare) {
 		return nil, nil, false
 	}
-	about := "Settings of " + of + " that few people change"
+	about := "Advanced " + of + " settings"
 	return r.s.advancedCells(rare), func() tea.Cmd {
 		return r.s.hub.Push(r.s.list("Advanced", key, about, func(bool) []row { return r.s.rowsOf(advanced()) }))
 	}, true
@@ -483,12 +483,12 @@ func (s *settings) advanced(section *configv1.Section) tea.Cmd {
 // Opens a list of the advanced settings of a section over the hub, the rows read again on each paint and again while typing searches.
 // Tag tells lists of other advanced settings of the same section apart
 func (s *settings) behind(section *configv1.Section, tag string, rows func(searching bool) []row) tea.Cmd {
-	about := "Settings of " + section.GetTitle() + " that few people change"
+	about := "Advanced " + section.GetTitle() + " settings"
 	return s.hub.Push(s.list("Advanced", "settings:"+section.GetKey()+tag+":advanced", about, rows))
 }
 
 // The row that opens the advanced settings of one section alone and what it opens, the keys left out, with the keys a picker covers when
-// covered says so; typing in the list searches its own rows
+// covered says so. Typing in the list searches its own rows
 func (s *settings) ownAdvanced(key string, leave []string, covered bool) ([]string, func() tea.Cmd, bool) {
 	at := s.section(key)
 	own, rare := s.mine(key, leave, covered)
@@ -537,7 +537,7 @@ func (s *settings) place(setting *configv1.Setting) string {
 	return setting.GetSection()
 }
 
-// Settings a person changes on the page of a section, the everyday ones and those listed as advanced
+// Settings a user changes on the page of a section, the everyday ones and those listed as advanced
 func (s *settings) own(key string) (everyday, rare []row) {
 	for _, setting := range s.placed[key] {
 		if setting.GetAdvanced() {
@@ -562,7 +562,7 @@ func (s *settings) children(parent string) []row {
 }
 
 // Every section and setting under the base, the whole tree for no base, each with the trail of the sections between the base and it.
-// A section the screen of its area shows is no row of its own; its settings are found one by one under the titles of the sections above
+// A section the screen of its area shows is no row of its own. Its settings are found one by one under the titles of the sections above
 func (s *settings) found(base string) []row {
 	if rows, gathered := s.founds[base]; gathered {
 		return rows
@@ -622,19 +622,20 @@ func (s *settings) theirs(section *configv1.Section) bool {
 	return area != nil && area.GetKey() != section.GetKey() && s.mounted(area.GetKey())
 }
 
-// Whether a setting is a row of its own a person changes here: not one icebath keeps for itself, not one its area's page changes with a
+// Whether a setting is a row of its own a user changes here: not one icebath keeps for itself, not one its area's page changes with a
 // view of its own, not one kept beside another as one choice, and not a field of one entry of a table, which the entry's page shows
 func (s *settings) visible(setting *configv1.Setting) bool {
 	return !setting.GetInternal() && !setting.GetCustom() && s.covered[setting.GetKey()] == "" && setting.GetEntryOf() == ""
 }
 
 // Declared fields of one entry of a table as settings of their own, the everyday ones and those listed as advanced: the entry's own fields
-// for no group, else the fields of the group of its fields under that name, such as how it signs in, whose keys run on past the group's
+// for no group, otherwise the fields of the group of its fields under that name, such as how it signs in, whose keys run on past the
+// group's
 func (s *settings) fields(table, name string, group ...string) (everyday, rare []row) {
 	start := strings.Join(append([]string{table, name}, group...), ".") + "."
 	for _, setting := range s.entryFields[start] {
 		switch {
-		// A field another field's picker keeps beside it is one row with that field, as with the settings of a section; a field of a group
+		// A field another field's picker keeps beside it is one row with that field, as with the settings of a section. A field of a group
 		// is a row of the group's page
 		case setting.GetEntryOf() != table || setting.GetInternal() || setting.GetCustom() || s.covered[setting.GetKey()] != "":
 		case strings.Contains(strings.TrimPrefix(setting.GetKey(), start), "."):
@@ -740,8 +741,8 @@ func counted(total, changed int) string {
 	return said
 }
 
-// Value of a setting as a row shows it: what its picker says, else the value as the server gives it, a list of text cut after its last
-// whole item that fits and any other value cut at the room a row has, nothing for a value that names a variable that is not set; then its
+// Value of a setting as a row shows it: what its picker says, otherwise the value as the server gives it, a list of text cut after its last
+// whole item that fits and any other value cut at the room a row has, nothing for a value that names a variable that is not set. Then its
 // tags. Whether it was cut
 func (s *settings) value(setting *configv1.Setting) (string, bool) {
 	shown, cut := s.shown(setting), false
@@ -797,9 +798,9 @@ func (s *settings) tags(setting *configv1.Setting) []string {
 	return tags
 }
 
-// The value in words: what the picker of its kind says of the values held, else what the server says
+// The value in words: what the picker of its kind says of the values held, otherwise what the server says
 func (s *settings) shown(setting *configv1.Setting) string {
-	// A picker words one value; a list's items are worded one by one
+	// A picker words one value. A list's items are worded one by one
 	if picker, ok := s.picker(setting); ok && picker.Shown != nil && setting.GetKind() != configv1.Kind_KIND_LIST {
 		if said := picker.Shown(s.ask(setting)); said != "" {
 			return said
@@ -808,7 +809,7 @@ func (s *settings) shown(setting *configv1.Setting) string {
 	return setting.GetShown()
 }
 
-// Items joined by commas up to the last whole one that fits the room, the rest counted; whether any were left out
+// Items joined by commas up to the last whole one that fits the room, the rest counted. Whether any were left out
 func brief(items []string, room int) (string, bool) {
 	said := ""
 	for i, item := range items {
@@ -838,7 +839,7 @@ func locked(setting *configv1.Setting) string {
 	return setting.GetTitle() + " can't be changed here. " + setting.GetLocked()
 }
 
-// When a change of the setting takes hold where no tag says it: from the next message; nothing for any other
+// When a change of the setting takes hold where no tag says it: from the next message. Nothing for any other
 func applies(setting *configv1.Setting) string {
 	if setting.GetApply() == configv1.Apply_APPLY_NEXT_MESSAGE {
 		return "Takes effect from your next message"
@@ -855,7 +856,7 @@ func (s *settings) detail(r row, cut bool) []string {
 	case r.section != nil:
 		return []string{r.section.GetDescription()}
 	case r.advanced != nil:
-		return []string{"Settings of " + r.advanced.GetTitle() + " that few people change"}
+		return []string{"Advanced " + r.advanced.GetTitle() + " settings"}
 	case r.act != nil:
 		return []string{r.act.about}
 	}
@@ -878,7 +879,7 @@ func (s *settings) detail(r row, cut bool) []string {
 	if facts = slices.DeleteFunc(facts, func(fact string) bool { return fact == "" }); len(facts) > 0 {
 		lines = append(lines, render.Dim(strings.Join(facts, " · "), t))
 	}
-	// Every tag that applies, where the row shows the first; and why a setting is locked where something says why
+	// Every tag that applies, where the row shows the first. And why a setting is locked where something says why
 	if tags := s.tags(setting); len(tags) > 0 {
 		lines = append(lines, render.Dim(strings.Join(tags, " · "), t))
 	}

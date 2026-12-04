@@ -159,7 +159,7 @@ func ciPoller(command string) bool {
 var openFlags = map[string]bool{"-R": true, "-e": true, "-t": true, "-f": true, "-W": true, "-n": true, "-g": true, "-h": true, "-b": true, "-D": true}
 
 // A bare `open FILE` or `open -a APP FILE` on macOS followed by a ladder of ways to bring the opened document to the front, saying
-// whether it got there; any other command unchanged
+// whether it got there. Any other command unchanged
 func macosOpen(command string) string {
 	words, err := strs.Shell(command)
 	if err != nil || len(words) < 2 || words[0] != "open" {
@@ -189,12 +189,12 @@ func raiseLadder(app string, named bool, file string) string {
 	quoted := strs.Quote(file)
 	activate := osascript("tell application " + splice + " to activate")
 	frontmost := osascript(`tell application "System Events" to get frontmost of application process ` + splice)
-	unminimise := osascript(`tell application "System Events" to set visible of every process to true`)
+	unminimise := osascript(`tell application "System Events" to tell every process to set visible to true`)
 	setfront := `[ -n "$_H_ASN" ] && lsappinfo setfront "$_H_ASN" 2>/dev/null`
-	report := "if " + frontmost + "; then echo open: " + quoted + " is now frontmost; else _H_FOCUS=$(" + front + "); echo open: " + quoted +
-		` opened but another application holds focus; echo "frontmost: $_H_FOCUS"; fi`
-	return assign + "; if ! " + frontmost + "; then " + activate + "; sleep 0.2; if ! " + frontmost + "; then " +
-		`_H_ASN=$(lsappinfo find "$_H_APP" 2>/dev/null | awk '{print $1}'); ` + setfront + "; sleep 0.2; if ! " + frontmost + "; then " +
-		`open -a "$_H_APP" ` + quoted + " 2>/dev/null; sleep 0.2; " + unminimise + "; " + activate + "; fi; fi; fi; sleep 0.8; if ! " + frontmost +
-		"; then " + activate + "; sleep 0.4; fi; " + report
+	report := "if " + frontmost + ";then echo open: " + quoted + " is now frontmost;else _H_FOCUS=$(" + front + ");echo open: " + quoted +
+		` opened but another application has focus;echo "frontmost: $_H_FOCUS";fi`
+	return assign + ";if ! " + frontmost + ";then " + activate + ";sleep 0.2;if ! " + frontmost + ";then " +
+		`_H_ASN=$(lsappinfo find "$_H_APP" 2>/dev/null | awk '{print $1}');` + setfront + ";sleep 0.2;if ! " + frontmost + ";then " +
+		`open -a "$_H_APP" ` + quoted + " 2>/dev/null;sleep 0.2;" + unminimise + ";" + activate + ";fi;fi;fi;sleep 0.8;if ! " + frontmost +
+		";then " + activate + ";sleep 0.4;fi;" + report
 }

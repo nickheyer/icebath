@@ -13,7 +13,7 @@ import (
 
 var productVersion = regexp.MustCompile(`<key>ProductVersion</key>\s*<string>([^<]*)</string>`)
 
-// Name of the system icebath runs on with its version: WSL, macOS with its version, else the kernel and its release
+// Name of the system icebath runs on with its version: WSL, macOS with its version, otherwise the kernel and its release
 func Host() string {
 	system, release := Kernel()
 	switch {

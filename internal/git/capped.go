@@ -13,7 +13,7 @@ import (
 )
 
 // Runs git as Run does with no input, its output read up to the bytes given: a run that writes more is stopped with every process it
-// started, its result holding what came before, and cut says so; an error when it could not start or timed out first
+// started, its result holding what came before, and cut says so. An error when it could not start or timed out first
 func Capped(ctx context.Context, dir string, env map[string]string, timeout time.Duration, most int, args ...string) (*Result, bool, error) {
 	if timeout > 0 {
 		var cancel context.CancelFunc

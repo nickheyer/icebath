@@ -39,12 +39,12 @@ func (s *service) Mount(services *connect.Server) {
 	botdesktopv1connect.RegisterDesktopServiceHandler(services, s)
 }
 
-// Settings of the profile a request names, else of its window's, else the one in use
+// Settings of the profile a request names, otherwise of its window's, otherwise the one in use
 func (s *service) profile(ctx context.Context, name string) (*config.Config, error) {
 	return server.Profile(ctx, s.config, name)
 }
 
-// A failure the person reads as it is
+// A failure the user reads as it is
 func refusal(err error) error {
 	return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 }
@@ -101,7 +101,7 @@ func (s *service) Stop(ctx context.Context, request *botdesktopv1.StopRequest) (
 			return nil, err
 		}
 		if l.Holder == botdesktop.Human {
-			return nil, connect.NewError(connect.CodePermissionDenied, "A person is using the agent desktop, so it was not stopped. Stop it with force to end what they are doing on it.")
+			return nil, connect.NewError(connect.CodePermissionDenied, "Someone is using the agent desktop, so it was not stopped. Force the stop to end their work.")
 		}
 	}
 	stopped, err := s.desktop.Stop(ctx, cfg, nil)
@@ -148,7 +148,7 @@ func (s *service) Take(ctx context.Context, request *botdesktopv1.TakeRequest) (
 		return nil, err
 	}
 	if request.GetViewer() == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Taking the agent desktop needs the ID of the viewer who takes it.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Taking control needs a viewer ID.")
 	}
 	l, err := s.desktop.Take(cfg, request.GetViewer(), request.GetReason())
 	if err != nil {
@@ -165,7 +165,7 @@ func (s *service) Release(ctx context.Context, request *botdesktopv1.ReleaseRequ
 	h := botdesktop.Handback{}
 	if !request.GetForce() {
 		if request.GetViewer() == "" {
-			return nil, connect.NewError(connect.CodeInvalidArgument, "Handing the agent desktop back needs the ID of the viewer who holds it, or force.")
+			return nil, connect.NewError(connect.CodeInvalidArgument, "Returning control needs the controlling viewer's ID, or force.")
 		}
 		h.Viewer = request.GetViewer()
 	}
@@ -174,7 +174,7 @@ func (s *service) Release(ctx context.Context, request *botdesktopv1.ReleaseRequ
 		return nil, err
 	}
 	if l.Holder == botdesktop.Human {
-		return nil, connect.NewError(connect.CodePermissionDenied, "Another viewer holds the agent desktop, so it was not handed back. Hand it back with force to take it from them.")
+		return nil, connect.NewError(connect.CodePermissionDenied, "Another viewer controls the agent desktop, so control was not returned. Use force to take it from them.")
 	}
 	return lease(l), nil
 }
@@ -188,7 +188,7 @@ func (s *service) Install(ctx context.Context, request *botdesktopv1.InstallRequ
 		return refusal(errors.New("The agent desktop works only when icebath runs on Linux."))
 	}
 	if s.desktop.InSandbox(cfg) {
-		return refusal(errors.New("The agent desktop of this profile runs inside the sandbox where the agent's commands run, so there is nothing " +
+		return refusal(errors.New("This profile's agent desktop runs inside the command sandbox, so there is nothing " +
 			"to install on this computer. Give that sandbox an image that has the desktop, such as the image icebath builds."))
 	}
 	command := botdesktop.InstallCommand()

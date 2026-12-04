@@ -35,9 +35,9 @@ func (a attaching) Checks(*config.Config) []doctor.Check {
 func (a attaching) pdfs(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	missing := pdfpages.Lacks(clipimage.Installed)
 	if missing == nil {
-		return []doctor.Finding{{Status: doctor.Good, Text: "The pages of a PDF can be attached as images"}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: "PDF pages can be attached as images"}}, nil
 	}
-	finding := doctor.Finding{Status: doctor.Warn, Text: "Poppler is missing, so the pages of a PDF are attached as their text alone",
+	finding := doctor.Finding{Status: doctor.Warn, Text: "Poppler is missing, so PDF pages are attached as text only",
 		Detail: strs.And(missing.Programs) + " missing", Fix: missing.Remedy(), Key: "missing"}
 	if installer, ok := proc.Installs(missing.Packages); ok {
 		finding.Repair = a.installing(cfg, installer)
@@ -46,7 +46,7 @@ func (a attaching) pdfs(_ context.Context, cfg *config.Config) ([]doctor.Finding
 }
 
 // What keeps this computer from reading the image on its clipboard, which /paste and the paste key attach to a message: a program to
-// install, which the repair installs; a computer with no desktop clipboard is told as a fact
+// install, which the repair installs. A computer with no desktop clipboard is told as a fact
 func (a attaching) clipboard(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	err := clipimage.Blocker(clipimage.Here(), clipimage.Installed)
 	missing, lacks := errors.AsType[*clipimage.Missing](err)
@@ -69,8 +69,8 @@ func (a attaching) clipboard(_ context.Context, cfg *config.Config) ([]doctor.Fi
 var proxies = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"}
 
 // Installs the package with the package manager of this computer, through sudo where the manager installs for the whole computer: with the
-// password Sudo of the settings keeps, else one given before, else one a person types at a terminal of icebath, each checked with sudo
-// first, none where sudo asks none; answering what it did
+// password Sudo of the settings keeps, otherwise one given before, otherwise one a user types at a terminal of icebath, each checked with
+// sudo first, none where sudo asks none. Answering what it did
 func (a attaching) installing(cfg *config.Config, installer proc.Installer) func(ctx context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		argv, stdin := installer.Args(), ""

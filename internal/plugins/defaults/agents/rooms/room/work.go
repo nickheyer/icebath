@@ -22,7 +22,7 @@ const (
 )
 
 // What a record of the work of a room does not tell, which every record says
-var evidenceLimits = []string{"Approvals waiting on the person are not in it.", "What a reply did outside the room is not in it.",
+var evidenceLimits = []string{"Approvals waiting on the user are not in it.", "What a reply did outside the room is not in it.",
 	"A reply missing from it may still have run."}
 
 // Why a record of the work of a room lists nothing
@@ -141,13 +141,13 @@ func history(ctx context.Context, q sqlitex.Querier, found Room) ([]Span, error)
 		}
 		last := spans[len(spans)-1]
 		if last.Authority != previous || epoch != last.Epoch+1 || event.Epoch != epoch || event.Actor != handover() {
-			return nil, refuse(causeInvalid, "The log of the room %s says it changed hands at event %d in a way that does not follow from "+
-				"the host before.", found.ID, event.Seq)
+			return nil, refuse(causeInvalid, "The log for the room %s has a host change at event %d that does not match "+
+				"the previous host.", found.ID, event.Seq)
 		}
 		spans = append(spans, Span{Authority: next, Epoch: epoch, From: event.Seq})
 	}
 	if last := spans[len(spans)-1]; last.Authority != found.Authority || last.Epoch != found.Epoch {
-		return nil, refuse(causeInvalid, "The log of the room %s does not say how it came to be hosted where it is.", found.ID)
+		return nil, refuse(causeInvalid, "The log for the room %s does not explain its current host.", found.ID)
 	}
 	return spans, nil
 }
@@ -234,7 +234,7 @@ func (t *tx) survey(ctx context.Context, found Room) (Evidence, error) {
 		if !errors.As(err, &refusal) {
 			return Evidence{}, err
 		}
-		log.Warn().Str("room", found.ID).Err(err).Msg("The record of the work of a room names no hosts before")
+		log.Warn().Str("room", found.ID).Err(err).Msg("A room's work record has no previous hosts")
 		evidence.Partial = PartialLineage
 	} else if evidence.Lineage, err = digestOf(spans); err != nil {
 		return Evidence{}, err
@@ -317,7 +317,7 @@ func (s *Store) Records(ctx context.Context, room string) ([]Evidence, error) {
 	return out, err
 }
 
-// The record of the work of the room under the epoch it is hosted at now, as this installation keeps it; false when it keeps none
+// The record of the work of the room under the epoch it is hosted at now, as this installation keeps it. false when it keeps none
 func (s *Store) Evidence(ctx context.Context, room string) (Evidence, bool, error) {
 	var evidence Evidence
 	var ok bool
@@ -345,20 +345,20 @@ func (s *Store) Evidence(ctx context.Context, room string) (Evidence, bool, erro
 // Refusal of a record of work handed on by another icebath that is not what it says: its room, its bounds and its digest
 func (e Evidence) check(room string) error {
 	if e.Room != room || e.Epoch < 1 || e.Revision < 1 {
-		return refuse(causeInvalid, "The record of the work of the room names another room or no epoch.")
+		return refuse(causeInvalid, "The room's work record is for another room or has no epoch.")
 	}
-	if err := exact(e.Authority, "icebath that hosts a room"); err != nil {
+	if err := exact(e.Authority, "host icebath"); err != nil {
 		return err
 	}
 	if len(e.Tasks) > evidenceTasks || len(e.Runs) > evidenceRuns {
-		return refuse(causeInvalid, "The record of the work of the room lists more than a record holds.")
+		return refuse(causeInvalid, "The room's work record is over its entry limit.")
 	}
 	digest, err := e.digest()
 	if err != nil {
 		return err
 	}
 	if digest != e.Digest {
-		return refuse(causeInvalid, "The record of the work of the room does not match its digest.")
+		return refuse(causeInvalid, "The room's work record does not match its digest.")
 	}
 	return nil
 }

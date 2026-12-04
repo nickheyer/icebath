@@ -10,8 +10,8 @@ import (
 )
 
 // Whether the desktop asks programs for light colors: the color scheme the desktop portal of freedesktop.org says, as GNOME, KDE and the
-// others answer it (1 dark, 2 light, 0 no preference), else GNOME's own color-scheme, else whether the name of its GTK theme says dark;
-// false where none of them says
+// others answer it (1 dark, 2 light, 0 no preference), otherwise GNOME's own color-scheme, otherwise whether the name of its GTK theme says
+// dark; false where none of them says
 func SystemLight(ctx context.Context) (light, ok bool) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()

@@ -1,5 +1,5 @@
 // /pause and /unpause: the emergency stop of icebath, put in force over everything or over one profile and lifted. At this computer anyone
-// may use them; from a chat app those it lets run every command, or these by name, while the settings let chats do so
+// may use them. From a chat app those it lets run every command, or these by name, while the settings let chats do so
 package slash
 
 import (
@@ -33,12 +33,12 @@ func Register(host *slash.Slash, ps *pause.Pause, cfg *config.Config, stores *se
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
 		{Name: "pause", Usage: "[all | @profile] [reason] | off | status",
-			Help: "Emergency stop: nothing starts on its own and no message of a chat is passed on until /unpause", Run: c.engage},
+			Help: "Emergency stop: nothing starts automatically and chat messages are dropped until /unpause", Run: c.engage},
 		{Name: "unpause", Usage: "[all | @profile]", Help: "Lift the emergency stop /pause put in force", Run: c.lift},
 	}
 }
 
-// Who typed the command, as the stop says it: the person a chat app named, else you in the app; or why they may not use it where they
+// Who typed the command, as the stop says it: the user a chat app named, otherwise you in the app. Or why they may not use it where they
 // typed it
 func (c commands) who(ctx context.Context, call *slash.Call, name string) (string, error) {
 	store, err := c.sessions.Of(call.Config)
@@ -123,7 +123,7 @@ func (c commands) status(cfg *config.Config) string {
 	lines := []string{"**Emergency stop**", ""}
 	stops := c.pause.Stops()
 	if len(stops) == 0 {
-		lines = append(lines, "Nothing is paused. /pause stops everything icebath does by itself, /pause @profile one profile.")
+		lines = append(lines, "Nothing is paused. /pause stops all automatic work, /pause @profile stops it for one profile.")
 	}
 	for _, stop := range stops {
 		line := "- " + strs.Capital(stop.Scope()) + " is paused"

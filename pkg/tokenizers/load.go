@@ -173,7 +173,7 @@ func readSettings(src Source) (*settings, error) {
 		for key, token := range added {
 			id, err := strconv.Atoi(key)
 			if err != nil {
-				return nil, fmt.Errorf("tokenizers: %s names the added token id %q", name, key)
+				return nil, fmt.Errorf("tokenizers: %s has the invalid added token id %q", name, key)
 			}
 			token.ID = id
 			cfg.added[id] = token
@@ -759,7 +759,7 @@ func (t *pieceTokenizer) Size() int {
 
 func (t *pieceTokenizer) Roles() map[string]string { return t.role }
 
-// The SentencePiece model of a snapshot; a file under that name in the tiktoken rank layout read as ranks
+// The SentencePiece model of a snapshot. A file under that name in the tiktoken rank layout read as ranks
 func loadSentencePiece(src Source, name string, cfg *settings) (Tokenizer, error) {
 	data, err := src.Read(name)
 	if err != nil {

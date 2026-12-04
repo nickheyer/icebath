@@ -42,7 +42,7 @@ func cudaDriver() (version string, ok bool) {
 	return cudaOf(int(code))
 }
 
-// Whether the first NVIDIA processor works in the computer's memory, as the CUDA driver's integrated attribute says; this starts the
+// Whether the first NVIDIA processor works in the computer's memory, as the CUDA driver's integrated attribute says. This starts the
 // driver in the process, so it is asked only where nvidia-smi does not settle it
 func cudaIntegrated() (integrated, ok bool) {
 	defer func() {

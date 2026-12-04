@@ -104,7 +104,7 @@ func (d *desk) at(kit *tui.Kit) *desk {
 	return d
 }
 
-// Session of the window in front as the screen opens, which words of /bots are run for; empty when no window is open
+// Session of the window in front as the screen opens, which words of /bots are run for. Empty when no window is open
 func front(kit *tui.Kit) string {
 	if sessions := kit.Sessions(); len(sessions) > 0 {
 		return sessions[0]
@@ -112,7 +112,7 @@ func front(kit *tui.Kit) string {
 	return ""
 }
 
-// Calls the service off the UI loop and says what came of it along the bottom of the hub; what follows the change, such as reading the
+// Calls the service off the UI loop and says what came of it along the bottom of the hub. What follows the change, such as reading the
 // roster again, runs after it whether it went through or not, so what shows is what holds
 func act[R any](d *desk, hub *cards.Hub, busy string, call func(ctx context.Context) (R, error), said func(got R) string,
 	then func() tea.Cmd) tea.Cmd {
@@ -168,20 +168,20 @@ func (d *desk) send(hub *cards.Hub, bot *botsv1.Bot, then func() tea.Cmd) tea.Cm
 		})
 }
 
-// Puts the Bot Session of the bot aside once the person says yes
+// Puts the Bot Session of the bot aside once the user says yes
 func (d *desk) fresh(hub *cards.Hub, list *cards.List, bot *botsv1.Bot, then func() tea.Cmd) tea.Cmd {
 	if bot.GetPeer() != "" {
-		return hub.Fail("The Bot Session of a bot of a peer is put aside on that icebath.")
+		return hub.Fail("A peer bot's Bot Session can only be archived on that icebath.")
 	}
-	list.Confirm(cards.Question{Text: "Put the Bot Session of @" + bot.GetHandle() + " aside? Its next message starts a new one.",
-		Verb: "Put aside"}, func() tea.Cmd {
-		return act(d, hub, "Putting it aside...", func(ctx context.Context) (*botsv1.FreshResponse, error) {
+	list.Confirm(cards.Question{Text: "Archive the Bot Session for @" + bot.GetHandle() + "? Its next message starts a new one.",
+		Verb: "Archive"}, func() tea.Cmd {
+		return act(d, hub, "Archiving...", func(ctx context.Context) (*botsv1.FreshResponse, error) {
 			return d.service.Fresh(ctx, &botsv1.FreshRequest{Bot: bot.GetHandle()})
 		}, func(got *botsv1.FreshResponse) string {
 			if !got.GetExisted() {
 				return "@" + bot.GetHandle() + " has no Bot Session yet."
 			}
-			return "The Bot Session of @" + bot.GetHandle() + " was put aside."
+			return "Archived the Bot Session for @" + bot.GetHandle() + "."
 		}, then)
 	})
 	return nil
@@ -190,15 +190,15 @@ func (d *desk) fresh(hub *cards.Hub, list *cards.List, bot *botsv1.Bot, then fun
 // Lifts the pause of the loop guard of the bot
 func (d *desk) unpause(hub *cards.Hub, bot *botsv1.Bot, then func() tea.Cmd) tea.Cmd {
 	if bot.GetPeer() != "" {
-		return hub.Fail("The loop guard of a bot of a peer is on that icebath.")
+		return hub.Fail("A peer bot's loop guard can only be changed on that icebath.")
 	}
 	return act(d, hub, "Lifting the pause...", func(ctx context.Context) (*botsv1.UnpauseResponse, error) {
 		return d.service.Unpause(ctx, &botsv1.UnpauseRequest{Bot: bot.GetHandle()})
 	}, func(got *botsv1.UnpauseResponse) string {
 		if !got.GetPaused() {
-			return "The loop guard of @" + bot.GetHandle() + " holds no pause."
+			return "The loop guard for @" + bot.GetHandle() + " is not paused."
 		}
-		return "@" + bot.GetHandle() + " takes the messages of other bots again."
+		return "@" + bot.GetHandle() + " accepts messages from other bots again."
 	}, then)
 }
 
@@ -210,7 +210,7 @@ func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	return stamp.AsTime()
 }
 
-// How long ago a time was, short: minutes, hours or days; empty for none
+// How long ago a time was, short: minutes, hours or days. Empty for none
 func ago(stamp *timestamppb.Timestamp) string {
 	at := timeOf(stamp)
 	if at.IsZero() {

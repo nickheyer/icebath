@@ -57,7 +57,7 @@ func (b *budget) count() int {
 	return b.calls
 }
 
-// Starts a new cell of a kept kernel: its calls counted afresh, the log of the calls before it kept, where the cell's own begin
+// Starts a new cell of a kept kernel: its calls counted again, the log of the calls before it kept, where the cell's own begin
 func (b *budget) restart() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -104,7 +104,7 @@ func (r request) authorized(token string) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1
 }
 
-// Runs one authorized request within the run's tools and budget; a refused call costs nothing
+// Runs one authorized request within the run's tools and budget. A refused call costs nothing
 func (b *budget) handle(ctx context.Context, r request, run dispatch) string {
 	start := time.Now()
 	var name string
@@ -186,7 +186,7 @@ func line(result string) []byte {
 	return append(text, '\n')
 }
 
-// Serves the requests of one client of the socket until it disconnects, is idle for 300 seconds or the run stops; false when the listener
+// Serves the requests of one client of the socket until it disconnects, is idle for 300 seconds or the run stops. false when the listener
 // itself failed
 func serveOne(ctx context.Context, ln net.Listener, token string, b *budget, stop <-chan struct{}, run dispatch) bool {
 	var conn net.Conn

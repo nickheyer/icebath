@@ -43,16 +43,16 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		switch answers(ctx, r.config, address) {
 		case ours:
 			row.Value = "Running at " + address
-			row.Notes = []string{"The server runs the chat apps and schedules of every profile no open terminal is on."}
+			row.Notes = []string{"The server runs chat apps and schedules for every profile without an open terminal."}
 		case theirs:
-			row.Value, row.Mark = "The server of another settings folder runs at "+address, status.Warn
+			row.Value, row.Mark = "A server for another settings folder runs at "+address, status.Warn
 			row.Notes = []string{"It serves other profiles. Set another address in /server to run both."}
 		case stranger:
 			row.Value, row.Mark = "Another program uses "+address, status.Warn
 			row.Notes = []string{"The server can't start there. Change the address in /server."}
 		default:
 			row.Value, row.Mark = "Not running", status.Off
-			row.Notes = []string{"Chat apps and schedules of a profile run only while a terminal is on it."}
+			row.Notes = []string{"A profile's chat apps and schedules run only while a terminal has it open."}
 		}
 	}
 	// Whether this icebath is well, as the health check of a container asks it at /healthz: it serves and every service it wants up is
@@ -61,7 +61,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	well := status.Row{Label: "Health", Value: "Well: it serves and every service it wants up is up and ready", Mark: status.Good}
 	switch {
 	case at == "":
-		well.Value, well.Mark = "Not asked: this process serves no address", status.Off
+		well.Value, well.Mark = "Not checked: this process has no server address", status.Off
 	case !health.Well():
 		well.Value, well.Mark = strs.Count(len(health.Problems), "service")+" not well", status.Bad
 		for _, problem := range health.Problems {
@@ -131,7 +131,7 @@ func limited(limits server.Limits) []status.Row {
 }
 
 // What becomes of the processes orphaned below this one, among the rows of this computer: the first process of its container reaps every
-// one, a server below the container's init or outside a container those below it; in a container that leaves them to its first process,
+// one, a server below the container's init or outside a container those below it. In a container that leaves them to its first process,
 // which program that is
 func orphaned() []status.Row {
 	as, reaped := proc.Adopted()
@@ -141,11 +141,11 @@ func orphaned() []status.Row {
 		return []status.Row{{Label: "First process", Value: "icebath, which reaps every process orphaned in the container, " + count,
 			Mark: status.Good}}
 	case as == proc.Adopting && proc.Contained():
-		return []status.Row{{Label: "Orphans", Value: "Reaped by icebath below the first process of the container, " + count,
+		return []status.Row{{Label: "Orphans", Value: "Reaped by icebath below the container's PID 1, " + count,
 			Mark: status.Good, Notes: []string{"The processes left below icebath as it stops are ended with it."}}}
 	case as == proc.Adopting:
 		return []status.Row{{Label: "Orphans", Value: "Reaped by icebath, " + count, Mark: status.Good,
-			Notes: []string{"The processes left below icebath as it stops are handed to the system, as what it started may be meant to " +
+			Notes: []string{"Processes still running below icebath when it stops are left to the system, since they may be meant to " +
 				"outlive it."}}}
 	case proc.Contained():
 		if first := proc.Command(1); first != "" {

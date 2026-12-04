@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Ends of the files of an ask of another icebath about one of its services, and of the mark of a service a person took down
+// Ends of the files of an ask of another icebath about one of its services, and of the mark of a service a user took down
 const (
 	askExt  = ".ask"
 	markExt = ".down"
@@ -30,7 +30,7 @@ func (r *Runner) servicesFolder() string {
 	return filepath.Join(r.config.Dir(), "services")
 }
 
-// File of the mark of a service a person took down
+// File of the mark of a service a user took down
 func (r *Runner) markPath(name string) string {
 	return filepath.Join(r.servicesFolder(), name+markExt)
 }
@@ -50,12 +50,12 @@ type mark struct {
 	At time.Time `json:"at"`
 }
 
-// Whether a person took the service down, which every icebath of this computer keeps
+// Whether a user took the service down, which every icebath of this computer keeps
 func (r *Runner) marked(name string) bool {
 	return fsx.IsFile(r.markPath(name))
 }
 
-// Keeps the service down in every icebath of this computer until a person brings it up
+// Keeps the service down in every icebath of this computer until a user brings it up
 func (r *Runner) mark(name string) error {
 	data, err := json.Marshal(mark{At: time.Now()})
 	if err != nil {
@@ -120,7 +120,7 @@ func (r *Runner) publish() {
 		s.mu.Lock()
 		s.dirty = true
 		s.mu.Unlock()
-		log.Debug().Err(err).Msg("The state of the services could not be kept for the other icebaths of this computer")
+		log.Debug().Err(err).Msg("The service state could not be saved for the other icebaths on this computer")
 	}
 }
 
@@ -249,7 +249,7 @@ func (r *Runner) askOf(pid int, name, verb string) (string, error) {
 	if verb == VerbUp {
 		// Every icebath of this computer brings it up with the mark gone, and the one asked also when it stayed down for good
 		if err := r.unmark(standings[i].Name); err != nil {
-			return "", fmt.Errorf("%s could not be brought up for every icebath of this computer: %v.", standings[i].Title, err)
+			return "", fmt.Errorf("%s could not be brought up for every icebath on this computer: %v.", standings[i].Title, err)
 		}
 	}
 	if err := fsx.Write(r.askPath(id, strs.Random(8)), data, 0o600); err != nil {
@@ -283,9 +283,9 @@ func (r *Runner) answer() {
 		}
 		done, err := r.Control(asked.Name, asked.Verb, 0)
 		if err != nil {
-			log.Warn().Str("service", asked.Name).Str("verb", asked.Verb).Err(err).Msg("Another icebath asked something of a service that could not be done")
+			log.Warn().Str("service", asked.Name).Str("verb", asked.Verb).Err(err).Msg("A service request from another icebath failed")
 			continue
 		}
-		log.Info().Str("service", asked.Name).Str("verb", asked.Verb).Str("done", done).Msg("Another icebath asked something of a service")
+		log.Info().Str("service", asked.Name).Str("verb", asked.Verb).Str("done", done).Msg("A service request from another icebath was handled")
 	}
 }

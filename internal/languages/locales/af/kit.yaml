@@ -105,7 +105,7 @@
 "%s line ⟨plural⟩ %s lines":
   one: "%s reël"
   other: "%s reëls"
-"%s message put aside ⟨plural⟩ %s messages put aside":
+"%s stashed message ⟨plural⟩ %s stashed messages":
   one: "%s boodskap opsy gesit"
   other: "%s boodskappe opsy gesit"
 "just now": "nou net"
@@ -115,13 +115,13 @@
 "%s day ago ⟨plural⟩ %s days ago":
   one: "%s dag gelede"
   other: "%s dae gelede"
-"Deleted the message put aside: %s": "Die boodskap wat opsy gesit is, is uitgevee: %s"
-"No message is put aside.": "Geen boodskap is opsy gesit nie."
-"Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
+"Deleted the stashed message: %s": "Die boodskap wat opsy gesit is, is uitgevee: %s"
+"No stashed messages.": "Geen boodskap is opsy gesit nie."
+"Deleted %s stashed message. ⟨plural⟩ Deleted %s stashed messages.":
   one: "%s boodskap wat opsy gesit is, is uitgevee."
   other: "%s boodskappe wat opsy gesit is, is uitgevee."
 "%s brings back: %s": "%s bring terug: %s"
-"%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
+"%[1]s browses %[2]s stashed message ⟨plural⟩ %[1]s browses %[2]s stashed messages":
   one: "%[1]s blaai deur %[2]s boodskap wat opsy gesit is"
   other: "%[1]s blaai deur %[2]s boodskappe wat opsy gesit is"
 "(images only)": "(slegs prente)"
@@ -163,13 +163,13 @@
 "%s is done.": "%s is klaar."
 "Press %s again to quit.": "Druk %s weer om af te sluit."
 "icebath has been suspended. Run `fg` to bring icebath back.": "icebath is opgeskort. Voer `fg` uit om icebath terug te bring."
-"Replies under way wait until then.": "Antwoorde wat aan die gang is, wag tot dan."
+"Replies in progress wait until then.": "Antwoorde wat aan die gang is, wag tot dan."
 "Suspending to the shell is not supported on Windows.": "Opskort na die dop word nie op Windows ondersteun nie."
 "%s session ⟨plural⟩ %s sessions":
   one: "%s sessie"
   other: "%s sessies"
 "The desktop clipboard is unavailable.": "Geen knipbord van die werkskerm is van hierdie terminaal af bereikbaar nie."
-"The image is %s; the limit is %s.": "Dit is %s, meer as die %s wat 'n prent mag wees."
+"The image is %s, and the limit is %s.": "Dit is %s, meer as die %s wat 'n prent mag wees."
 "Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "Dit is nie 'n prent wat die model kan lees nie, soos PNG, JPEG, GIF, WebP, BMP of TIFF."
 "The image is %s by %s pixels and exceeds the pixel limit.": "Dit is %s by %s pieksels, meer as wat 'n prent mag wees."
 "Could not read the image.": "Dit kon nie as 'n prent gelees word nie."

@@ -73,7 +73,7 @@ const (
 	refollow     = 2 * time.Second
 )
 
-// Whether the hatch ended for good: it failed, was stopped by the person, kept or let go
+// Whether the hatch ended for good: it failed, was stopped by the user, kept or let go
 func ended(it *petv1.Hatching) bool {
 	switch it.GetState() {
 	case hatchFailed, hatchCancelled, hatchKept, hatchDiscarded:
@@ -82,7 +82,7 @@ func ended(it *petv1.Hatching) bool {
 	return false
 }
 
-// The hatch of a list, newest first, a window follows: the newest one under way, else the newest of all; nil for none
+// The hatch of a list, newest first, a window follows: the newest one under way, otherwise the newest of all. nil for none
 func newestOf(hatches []*petv1.Hatching) *petv1.Hatching {
 	for _, it := range hatches {
 		if !ended(it) {
@@ -196,7 +196,7 @@ func (c *companion) watch(it *petv1.Hatching) tea.Cmd {
 	return cmd
 }
 
-// Opens the stream that tells every change of the hatch, each handed to the UI loop when it differs from the one before; once the stream
+// Opens the stream that tells every change of the hatch, each handed to the UI loop when it differs from the one before. Once the stream
 // breaks while the hatch goes on, as when the server restarts, it is opened again after a pause
 func (c *companion) stream(id string) {
 	kit := c.kit
@@ -259,7 +259,7 @@ func (c *companion) hatched(it *petv1.Hatching) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Reads a first look of the hatch off the UI loop, cut to what it shows; one that does not read is asked for again at the next change
+// Reads a first look of the hatch off the UI loop, cut to what it shows. One that does not read is asked for again at the next change
 func (c *companion) readLook(id string, at int) tea.Cmd {
 	c.hatch.asked[at] = true
 	ctx := c.kit.Env.Ctx
@@ -289,7 +289,7 @@ func (c *companion) readLook(id string, at int) tea.Cmd {
 	})
 }
 
-// Reads the sheet of the pet the hatch made off the UI loop; one that does not read is asked for again at the next change
+// Reads the sheet of the pet the hatch made off the UI loop. One that does not read is asked for again at the next change
 func (c *companion) readSheet(id string) tea.Cmd {
 	c.hatch.reading = true
 	ctx := c.kit.Env.Ctx
@@ -312,7 +312,7 @@ func (c *companion) readSheet(id string) tea.Cmd {
 	})
 }
 
-// Rows of a first look of the hatch at most cols wide over the surface, drawn as the pet is drawn, its picture made once; none before it is
+// Rows of a first look of the hatch at most cols wide over the surface, drawn as the pet is drawn, its picture made once. None before it is
 // read
 func (c *companion) thumb(at, cols int, t theme.Theme) []string {
 	img := c.hatch.looks[at]
@@ -341,7 +341,7 @@ func pixelsOf(img *image.NRGBA) []byte {
 	return out
 }
 
-// The pet the hatch made at rest, drawn as the pet beside the windows is at its size, made again once that changed; nil before its sheet
+// The pet the hatch made at rest, drawn as the pet beside the windows is at its size, made again once that changed. nil before its sheet
 // is read
 func (c *companion) idleLook() *look {
 	w := &c.hatch
@@ -361,7 +361,7 @@ func (c *companion) idleLook() *look {
 }
 
 // Box of the hatch under way above the pet beside the window: its title, what it does now, how far its moves went and the look it hatches
-// from, with how to see it; none while no hatch is under way
+// from, with how to see it. None while no hatch is under way
 func (c *companion) hatchBox(t theme.Theme) []string {
 	it := c.hatch.it
 	if it == nil || ended(it) {
@@ -535,7 +535,7 @@ func (p *hatchPage) open(description string) tea.Cmd {
 	}))
 }
 
-// Reads what a hatch costs and what the settings ask for, then opens the form of a new hatch with the cost said in it; a hatch that can't
+// Reads what a hatch costs and what the settings ask for, then opens the form of a new hatch with the cost said in it. A hatch that can't
 // draw says why instead
 func (p *hatchPage) describe(description string) tea.Cmd {
 	c, ctx := p.c, p.kit.Env.Ctx
@@ -866,7 +866,7 @@ func (p *hatchPage) resume() tea.Cmd {
 	})
 }
 
-// Stops the hatch being drawn, or lets go of a hatch waiting, one that failed or the pet it made, once the person says so
+// Stops the hatch being drawn, or lets go of a hatch waiting, one that failed or the pet it made, once the user says so
 func (p *hatchPage) discard() tea.Cmd {
 	it := p.c.hatch.it
 	if it == nil || ended(it) && it.GetState() != hatchFailed {
@@ -886,7 +886,7 @@ func (p *hatchPage) discard() tea.Cmd {
 	return nil
 }
 
-// Keeps the pet that hatched among the person's own under the title they give, and shows it beside the windows
+// Keeps the pet that hatched among the user's own under the title they give, and shows it beside the windows
 func (p *hatchPage) keep() tea.Cmd {
 	it := p.c.hatch.it
 	return p.kit.Ask(p.hub, "Keep "+it.GetTitle(), cards.Field{ID: "title", Label: "Title", Value: it.GetTitle(), Select: true}, "Keep",

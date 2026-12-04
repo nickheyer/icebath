@@ -86,7 +86,7 @@ func next(page map[string]any, seen map[string]bool) string {
 	return last
 }
 
-// Window the models listing gives the route's model, for a Console API key; an OAuth token can't read it
+// Window the models listing gives the route's model, for a Console API key. An OAuth token can't read it
 func (catalog) ContextLength(ctx context.Context, env *models.Env) (int, bool) {
 	route := env.Route
 	if route.Spec != anthropicconfig.Name && provider.BaseHost(route.BaseURL) != "api.anthropic.com" || route.APIKey == "" ||
@@ -112,7 +112,7 @@ func (catalog) ContextLength(ctx context.Context, env *models.Env) (int, bool) {
 	return 0, false
 }
 
-// Curated models first, then those the API lists; only what it lists on an address of one's own, the curated ones standing in when it
+// Curated models first, then those the API lists. Only what it lists on an address of one's own, the curated ones standing in when it
 // lists none
 func (c catalog) Catalog(ctx context.Context, env *models.Env) (models.Catalog, bool) {
 	route := env.Route

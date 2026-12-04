@@ -53,7 +53,7 @@ func checkedURL(raw, variable string) (string, error) {
 	}
 	host := strings.ToLower(parsed.Hostname())
 	if host == "" {
-		return "", destinationError(fmt.Sprintf("%s is set to %s, which names no server.", variable, strconv.Quote(DisplayURL(raw))))
+		return "", destinationError(fmt.Sprintf("%s is set to %s, which is not a server address.", variable, strconv.Quote(DisplayURL(raw))))
 	}
 	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.ForceQuery {
 		return "", destinationError(variable + " must be an address with no user name, no ? and no # part. icebath does not send its sign-in to an " +

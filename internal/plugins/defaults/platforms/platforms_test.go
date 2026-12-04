@@ -51,7 +51,7 @@ func registered(t *testing.T) (*config.Config, *plugins.Registries) {
 }
 
 // A profile nobody set anything up in connects no chat app: an app that needs something set waits for it, and one that needs nothing,
-// as turning it on is what links an account by a code or starts a server, stays off until the person turns it on
+// as turning it on is what links an account by a code or starts a server, stays off until the user turns it on
 func TestNoAppConnectsBeforeItIsSetUp(t *testing.T) {
 	cfg, registries := registered(t)
 	apps := registries.Gateway.Platforms(cfg)
@@ -115,7 +115,7 @@ func decoded(t *testing.T, value any) any {
 }
 
 // Places in a schema as JSON decodes it where a keyword whose value must be a list or an object holds null or a value of another kind, or
-// an enum or a union holds nothing, each by its path; a schema that is neither an object nor a flag is such a place itself
+// an enum or a union holds nothing, each by its path. A schema that is neither an object nor a flag is such a place itself
 func faults(path string, schema any) []string {
 	node, ok := schema.(map[string]any)
 	if !ok {

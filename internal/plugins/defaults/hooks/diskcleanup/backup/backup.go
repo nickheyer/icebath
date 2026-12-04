@@ -14,7 +14,7 @@ func Register(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The record of what disk cleanup tracks for the profile and its audit log; the copy of the record kept before each change is made again
+// The record of what disk cleanup tracks for the profile and its audit log. The copy of the record kept before each change is made again
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: path.Join(cleanup.Folder, cleanup.File), Title: "Disk cleanup record"},

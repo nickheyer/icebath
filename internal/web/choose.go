@@ -47,7 +47,7 @@ type Standing struct {
 	Needs string
 }
 
-// How the service stands for the profile: what it answers now, else whether it is ready, free, or what it needs first
+// How the service stands for the profile: what it answers now, otherwise whether it is ready, free, or what it needs first
 func (r *Registry) Standing(cfg *config.Config, backend Backend) Standing {
 	searching, reading := r.Settled(cfg, Searching), r.Settled(cfg, Reading)
 	rotating := slices.ContainsFunc(r.Rotation(cfg), func(free Backend) bool { return free.Name == backend.Name })
@@ -135,13 +135,13 @@ func (r *Registry) answerer(cfg *config.Config, capability Capability) (string, 
 }
 
 // Chooses what the service of the name is used for and its plan, clearing what the choice replaces, and answers what is in use for what
-// now; free and auto choose Free and Automatic for both, clearing the pins. A plan of auto puts it back to what its key decides, an
+// now. Free and auto choose Free and Automatic for both, clearing the pins. A plan of auto puts it back to what its key decides, an
 // empty one leaves it
 func (r *Registry) Choose(cfg *config.Config, name string, use Use, plan string) (string, error) {
 	writes := map[string]any{}
 	switch name = normal(name); name {
 	case "":
-		return "", fmt.Errorf("Name a web search service, %s or %s.", webconfig.Free, webconfig.Auto)
+		return "", fmt.Errorf("Give a web search service, %s or %s.", webconfig.Free, webconfig.Auto)
 	case webconfig.Free, webconfig.Auto:
 		if use == Searches || use == Pages {
 			return "", fmt.Errorf("%s is a choice for searches and pages both. Pick a service for one of them.", name)

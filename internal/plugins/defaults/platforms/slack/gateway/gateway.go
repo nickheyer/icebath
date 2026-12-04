@@ -53,21 +53,21 @@ const (
 var layoutHints = map[string]string{
 	slackconfig.LayoutText: "You are on Slack. Standard Markdown is rewritten to Slack's own marks: bold, italic, struck text, code, blocks of " +
 		"code, links, quotes and lists all show, headings become bold lines, and tables are shown as a block of plain text, so prefer lists.",
-	slackconfig.LayoutMarkdown: "You are on Slack, which lays out the standard Markdown of your replies itself: headings, bold, italic, struck " +
+	slackconfig.LayoutMarkdown: "You are on Slack, which renders standard Markdown in your replies: headings, bold, italic, struck " +
 		"text, code, blocks of code, links, quotes and lists all show.",
 	slackconfig.LayoutBlocks: "You are on Slack, where your replies are laid out in Slack's blocks: headings, bold, italic, struck text, code, " +
 		"blocks of code, links, quotes, lists and real tables all show, so use a table where it makes an answer clearer.",
 }
 
 // What the agent is told of writing on Slack whatever the layout of its replies
-const fileHint = " Keep replies conversational. To send a file, put MEDIA:/absolute/path on a line of its own, and it is uploaded into " +
+const fileHint = " Keep replies conversational. To send a file, put MEDIA:/absolute/path on its own line, and it is uploaded into " +
 	"the chat."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:        slackconfig.Name,
 		Title:       "Slack",
-		About:       "An app of yours in a Slack workspace",
+		About:       "Your app in a Slack workspace",
 		Limit:       messageLimit,
 		Render:      func(markdown string) string { return markup.Render(markdown, markup.Slack) },
 		Buttons:     true,
@@ -216,7 +216,7 @@ func (b *bounded[V]) forget(key string) {
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	bots := tokens(link.Config.GetString(slackconfig.BotToken))
 	if len(bots) == 0 {
-		return nil, errors.New("Slack has no bot token to connect with. Copy the bot token of your app into /settings slack.")
+		return nil, errors.New("Slack has no bot token. Copy your app's bot token into /settings slack.")
 	}
 	appToken := strings.TrimSpace(link.Config.GetString(slackconfig.AppToken))
 	a := &app{link: link, people: map[string]known[gateway.Person]{}, channels: map[string]known[gateway.Chat]{}, answers: map[string]string{},
@@ -234,7 +234,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 			a.api, a.token, a.user, a.bot, a.team, a.name = w.api, w.token, w.user, w.bot, w.team, w.name
 		case w.team == a.team:
 			link.Log().Warn().Str("workspace", w.team).
-				Msg("Two bot tokens of Slack are of the same workspace, so the first one is used there")
+				Msg("Two Slack bot tokens belong to the same workspace, so the first token is used there")
 		default:
 			if a.others == nil {
 				a.others = map[string]workspace{}
@@ -250,7 +250,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		if found, err := a.api.GetBotInfoContext(ctx, slack.GetBotInfoParameters{Bot: a.bot, TeamID: a.team}); err == nil {
 			a.id = found.AppID
 		} else {
-			link.Log().Debug().Err(err).Msg("Slack did not tell which app the bot is of")
+			link.Log().Debug().Err(err).Msg("Slack did not return the bot's app")
 		}
 	}
 	env := link.Env()
@@ -258,7 +258,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		NetDialContext: httpx.Dial, TLSClientConfig: &tls.Config{RootCAs: httpx.Pool(env), MinVersion: tls.VersionTLS12}}))
 	running, stop := context.WithCancel(link.Context())
 	a.stop = stop
-	// The first thing the socket tells is whether Slack let the app in; what fails for good after that ends the connection
+	// The first thing the socket tells is whether Slack let the app in. What fails for good after that ends the connection
 	opened := make(chan error, 1)
 	go a.listen(running, opened)
 	go func() {
@@ -281,7 +281,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 }
 
 // Signs a bot token in: the workspace it is of and who the app's bot user is there. What keeps the app from reading everything there is
-// logged for the person to mend
+// logged for the user to mend
 func (a *app) signIn(ctx context.Context, token, appToken string) (workspace, error) {
 	api := slack.New(token, slack.OptionAppLevelToken(appToken), slack.OptionHTTPClient(a.link.Client(callLimit)),
 		slack.OptionRetryConfig(retrying()))
@@ -292,8 +292,8 @@ func (a *app) signIn(ctx context.Context, token, appToken string) (workspace, er
 	place := strs.Filled(who.Team, who.TeamID)
 	// A token of a person in place of the bot's acts as that person, which the app's settings are not meant for
 	if who.BotID == "" {
-		a.link.Log().Warn().Str("workspace", place).Str("user", who.User).Msg("A bot token of Slack is no bot's, so the app acts as the " +
-			"person it belongs to. Copy the Bot User OAuth Token of your app, which starts with xoxb, into /settings slack")
+		a.link.Log().Warn().Str("workspace", place).Str("user", who.User).Msg("A Slack bot token is a user token, so the app acts as that " +
+			"user. Copy your app's Bot User OAuth Token, which starts with xoxb, into /settings slack")
 	}
 	// An app that reads direct chats but not those of several people misses what is written to it in the latter
 	granted := map[string]bool{}
@@ -301,7 +301,7 @@ func (a *app) signIn(ctx context.Context, token, appToken string) (workspace, er
 		granted[strings.TrimSpace(scope)] = true
 	}
 	if granted["im:history"] && !granted["mpim:history"] {
-		a.link.Log().Warn().Str("workspace", place).Msg("The app reads no direct chats of several people in a workspace of Slack, as it " +
+		a.link.Log().Warn().Str("workspace", place).Msg("The app can't read group direct chats in a Slack workspace because it " +
 			"lacks the mpim:history scope. Add mpim:history and mpim:read to its bot scopes and message.mpim to its events, then install " +
 			"the app to the workspace again")
 	}
@@ -339,13 +339,13 @@ func explained(err error) error {
 		strings.Contains(said, "account_inactive"):
 		return errors.New("Slack does not know the app's tokens. Copy the bot token and the app token again into /settings slack.")
 	case strings.Contains(said, "not_allowed_token_type"):
-		return errors.New("The app token of Slack is no app level token. Make one that starts with xapp, with the connections write " +
+		return errors.New("The Slack app token is not an app-level token. Create one that starts with xapp, with the connections write " +
 			"scope, and put it into App token in /settings slack.")
 	case strings.Contains(said, "missing_scope"):
-		return fmt.Errorf("Slack says the app lacks a scope: %s. Add it on the OAuth and Permissions page of your app and install the "+
+		return fmt.Errorf("Slack says the app lacks a scope: %s. Add it on your app's OAuth and Permissions page and install the "+
 			"app again.", said)
 	case strings.Contains(said, "socket_mode") || strings.Contains(said, "app_not_socket_mode"):
-		return errors.New("Socket Mode is off for the app. Turn it on in the settings of your app at api.slack.com/apps.")
+		return errors.New("Socket Mode is off for the app. Turn it on in your app's settings at api.slack.com/apps.")
 	}
 	return fmt.Errorf("Slack could not be reached: %w", err)
 }
@@ -397,7 +397,7 @@ func (a *app) listen(ctx context.Context, opened chan<- error) {
 					continue
 				}
 				a.link.Log().Warn().Err(failure.ErrorObj).Str("again", strs.Span(failure.Backoff)).
-					Msg("The socket of Slack could not be opened")
+					Msg("The Slack socket could not be opened")
 			case socketmode.EventTypeErrorBadMessage:
 				// What Slack's library can't read, such as an event of a kind it does not know, is still taken and read here
 				if bad, ok := event.Data.(*socketmode.ErrorBadMessage); ok {
@@ -447,7 +447,7 @@ func (a *app) unread(ctx context.Context, raw json.RawMessage) {
 		}
 	}
 	if err := a.socket.AckCtx(ctx, envelope.ID, answer); err != nil {
-		a.link.Log().Debug().Err(err).Msg("An envelope of Slack could not be taken")
+		a.link.Log().Debug().Err(err).Msg("A Slack envelope could not be handled")
 	}
 	go a.handle(envelope.Type, envelope.Payload)
 }
@@ -500,7 +500,7 @@ func (a *app) ours(user, bot string) bool {
 	return slices.ContainsFunc(a.workspaces(), func(w workspace) bool { return w.wrote(user, bot) })
 }
 
-// The workspace of the chat: the one the chat names, else the one it was heard of in, else the first
+// The workspace of the chat: the one the chat names, otherwise the one it was heard of in, otherwise the first
 func (a *app) at(place gateway.Chat) workspace {
 	team := place.Scope
 	if team == "" {

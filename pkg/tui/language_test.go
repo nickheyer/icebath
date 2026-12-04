@@ -123,7 +123,7 @@ func TestTheWindowSpeaksTheLanguageItIsGiven(t *testing.T) {
 		},
 		"ga": {
 			{"a plural of many", func() string {
-				return lang.N(7, "%s message put aside", "%s messages put aside", number(7))
+				return lang.N(7, "%s stashed message", "%s stashed messages", number(7))
 			}, "7 dteachtaireacht curtha i leataobh"},
 		},
 		"hu": {

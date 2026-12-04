@@ -12,17 +12,17 @@ service UpdateService {
   rpc Check(CheckRequest) returns (CheckResponse);
   // What an update would do now, changing nothing
   rpc Plan(PlanRequest) returns (PlanResponse);
-  // Updates icebath, each step told as it happens, then its receipt; a question when the person must agree first
+  // Updates icebath, each step told as it happens, then its receipt. A question when the user must agree first
   rpc Apply(ApplyRequest) returns (stream ApplyResponse);
   // Keeps the channel this install follows
   rpc Channel(ChannelRequest) returns (ChannelResponse);
-  // Channels a person may pick: stable, main and those the channel archive lists
+  // Channels a user may pick: stable, main and those the channel archive lists
   rpc Channels(ChannelsRequest) returns (ChannelsResponse);
   // Updates of this install kept, newest first
   rpc History(HistoryRequest) returns (HistoryResponse);
   // One update whole, by its id or the start of it
   rpc Receipt(ReceiptRequest) returns (ReceiptResponse);
-  // What befalls the updates as it happens; with mine, what an update of another process tells this one
+  // What befalls the updates as it happens. With mine, what an update of another process tells this one
   rpc Watch(WatchRequest) returns (stream WatchResponse);
   // Settles now what an update left part way or still owes
   rpc Settle(SettleRequest) returns (SettleResponse);
@@ -32,7 +32,7 @@ service UpdateService {
 
 // What a program of icebath was built from
 message Build {
-  // As a person reads it, such as 1.4.2 or 1.4.3-dev.abcdef1, and as the build names it, such as v1.4.2
+  // As a user reads it, such as 1.4.2 or 1.4.3-dev.abcdef1, and as the build names it, such as v1.4.2
   string shown = 1;
   string version = 2;
   string commit = 3;
@@ -53,7 +53,7 @@ message Install {
   string program = 1;
   // script, homebrew, dpkg, image, checkout, pinned, ... and empty for a program nothing placed
   string method = 2;
-  // Who owns the program when icebath does not, as a person names them
+  // Who owns the program when icebath does not, as a user names them
   string steward = 3;
   // Source checkout it was built in, empty for none
   string checkout = 4;
@@ -96,7 +96,7 @@ message Step {
   google.protobuf.Timestamp at = 4;
 }
 
-// Something an update owes after its change, or what the person has to do
+// Something an update owes after its change, or what the user has to do
 message Followup {
   string step = 1;
   string reason = 2;
@@ -112,7 +112,7 @@ message Process {
   string profile = 3;
   // Service manager that runs it, in words, empty for none
   string supervisor = 4;
-  // end, notice or spare; how it answered; what came of it
+  // end, notice or spare. How it answered. What came of it
   string want = 5;
   string answer = 6;
   string outcome = 7;
@@ -190,7 +190,7 @@ message Options {
   // Channel, or branch, for this update alone
   string channel = 1;
   string branch = 2;
-  // off, snapshot or full; empty for what the settings of backups say
+  // off, snapshot or full. Empty for what the settings of backups say
   string backup = 3;
   // Go ahead without asking first
   bool yes = 4;
@@ -200,7 +200,7 @@ message Options {
   bool switch_branch = 6;
   // Changes set aside in a checkout stay set aside
   bool keep_stash = 7;
-  // How it was asked for, such as screen; empty for a program over the service
+  // How it was asked for, such as screen. Empty for a program over the service
   string by = 8;
 }
 
@@ -232,7 +232,7 @@ message ApplyResponse {
     string line = 1;
     // What goes on now, in place of the status before it
     string status = 2;
-    // What the person must agree to before the update goes ahead, which Apply again with yes gives
+    // What the user must agree to before the update goes ahead, which Apply again with yes gives
     string question = 3;
     // The receipt once the update is over
     Receipt receipt = 4;
@@ -262,7 +262,7 @@ message Channel {
 
 message ChannelsResponse {
   repeated Channel channels = 1;
-  // Why the channel archive could not be read, its channels left out; empty when it was
+  // Why the channel archive could not be read, its channels left out. Empty when it was
   string problem = 2;
 }
 

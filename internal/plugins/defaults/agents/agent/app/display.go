@@ -39,10 +39,10 @@ type displaying struct {
 	// Where the status line sits, and the facts it says
 	at     string
 	fields []string
-	// Count of the clocks begun of the time of the sessions, which names the one still wanted; each window keeps the time it said last
+	// Count of the clocks begun of the time of the sessions, which names the one still wanted. Each window keeps the time it said last
 	ticks int
-	// The battery is said on the status line; the battery of this computer as last read off the UI loop and whether it has one, and the count
-	// of the readings begun, which names the one still wanted
+	// The battery is said on the status line. The battery of this computer as last read off the UI loop and whether it has one, and the
+	// count of the readings begun, which names the one still wanted
 	battery bool
 	power   proc.Battery
 	powered bool
@@ -52,7 +52,7 @@ type displaying struct {
 	sections map[string]string
 	full     bool
 	format   string
-	// The terminal's title and tab are named after the session in front, and told whether it works or waits on the person
+	// The terminal's title and tab are named after the session in front, and told whether it works or waits on the user
 	titled, stated bool
 }
 
@@ -63,8 +63,8 @@ type displayLook struct {
 	density, progress, format string
 }
 
-// How a part of the window's transcript starts: as it is set on its own, else as every part is, else as the detail level of the window or of
-// the window has it
+// How a part of the window's transcript starts: as it is set on its own, otherwise as every part is, otherwise as the detail level of the
+// window or of the window has it
 func (c *chat) fold(part string) string {
 	if set := c.desk.display.sections[part]; set != "" {
 		return set
@@ -126,8 +126,8 @@ func (c *chat) displayed() displayLook {
 		full: c.desk.display.full, format: c.desk.display.format}
 }
 
-// Which tool calls get a line in the window: none while the tool calls are hidden, else those of its own detail level, else those of the
-// window's while it is a level, else Tool lines
+// Which tool calls get a line in the window: none while the tool calls are hidden, otherwise those of its own detail level, otherwise those
+// of the window's while it is a level, otherwise Tool lines
 func (c *chat) toolLines() string {
 	if c.fold(agentconfig.PartTools) == toggle.FoldHidden {
 		return toggle.ProgressOff
@@ -182,7 +182,7 @@ func (d *drawer) stamp(i int) {
 	}
 }
 
-// Applies the detail level of the terminal, or of its own, to how the window folds reasoning and calls; nothing for custom
+// Applies the detail level of the terminal, or of its own, to how the window folds reasoning and calls. Nothing for custom
 func (c *chat) detailed(level string) {
 	preset, ok := toggle.Of(level)
 	if !ok {
@@ -281,7 +281,7 @@ func (d *desk) displayFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 		agentconfig.Battery: func(kit *tui.Kit, value string) tea.Cmd {
 			d.display.battery = app.On(value)
 			d.display.polls++
-			// A battery turned off leaves the facts at once; one turned on joins them once it is read
+			// A battery turned off leaves the facts at once. One turned on joins them once it is read
 			if !d.display.battery {
 				return d.at(kit).refacted()
 			}
@@ -328,7 +328,7 @@ func (d *desk) refacted() tea.Cmd {
 }
 
 // The battery as the status line says it, alpha's mark of a computer plugged in or not before its charge, and the category of a charge
-// that runs low, which the bar's dial says in its colour too; empty with none
+// that runs low, which the bar's dial says in its colour too. Empty with none
 func (d *desk) batteryText() string {
 	if !d.display.battery || !d.display.powered {
 		return ""
@@ -407,7 +407,7 @@ func (c *chat) terminalTitle() string {
 }
 
 // Names the terminal's tab after the session in front and tells the terminal what that session does, as Terminal title and Terminal status
-// say; called each time the session in front, its title or what it does changes, or the settings do
+// say. Called each time the session in front, its title or what it does changes, or the settings do
 func (d *desk) terminal() {
 	if d.kit == nil {
 		return
@@ -423,8 +423,8 @@ func (d *desk) terminal() {
 	d.restate()
 }
 
-// Tells the terminal what the session in front does while Terminal status is on, by the Program Status Protocol: waiting on the person for
-// an approval or for answers, working while it replies, at rest else; nothing while no session is in front or the setting is off, which
+// Tells the terminal what the session in front does while Terminal status is on, by the Program Status Protocol: waiting on the user for
+// an approval or for answers, working while it replies, at rest else. Nothing while no session is in front or the setting is off, which
 // takes back what was told
 func (d *desk) restate() {
 	c := d.front
@@ -570,7 +570,7 @@ func (c *chat) facts() []fact {
 		add(agentconfig.FieldBackground, strs.Count(n, "background task"))
 	}
 	if key.aside > 0 {
-		aside := strconv.Itoa(key.aside) + " put aside"
+		aside := strconv.Itoa(key.aside) + " stashed"
 		if key.stashing {
 			aside += " ▲"
 		}
@@ -639,8 +639,8 @@ func paint(f fact, t theme.Theme) string {
 	return render.Dim(f.text, t)
 }
 
-// The time of the session as the status line says it, alpha's: hours and minutes past an hour, minutes and seconds past a minute, else
-// seconds; empty while its start is not known
+// The time of the session as the status line says it, alpha's: hours and minutes past an hour, minutes and seconds past a minute, otherwise
+// seconds. Empty while its start is not known
 func (c *chat) timeText(now time.Time) string {
 	started := c.log.state.GetStarted()
 	if started == nil || !started.IsValid() || started.AsTime().IsZero() {
@@ -658,7 +658,7 @@ func (c *chat) timeText(now time.Time) string {
 }
 
 // Draws again, each second, the windows whose status line says the time of their session where that time reads differently now than it
-// was drawn, and the bar while it says the time of the window in front; a clock of an earlier setting is left to end, and none runs while
+// was drawn, and the bar while it says the time of the window in front. A clock of an earlier setting is left to end, and none runs while
 // the status line is off or Status facts leaves the time out
 func (d *desk) clock(tick int) tea.Cmd {
 	if tick != d.display.ticks || cmp.Or(d.display.at, toggle.StatusBottom) == toggle.StatusOff || !d.says(agentconfig.FieldDuration) {
@@ -704,7 +704,7 @@ func (c *chat) Footer(int) wm.FooterLine {
 }
 
 // Top edge of the window beside its title: what the session does now, then its facts, the first three kept before the title gives way.
-// Facts sit here unless Status line puts them on the bar or turns them off; what the session does always shows
+// Facts sit here unless Status line puts them on the bar or turns them off. What the session does always shows
 func (c *chat) Line() wm.Line {
 	l := wm.Line{Doing: c.doing(), Keep: 3, Action: "session.facts"}
 	if cmp.Or(c.desk.display.at, toggle.StatusBottom) == toggle.StatusBottom {
@@ -886,7 +886,7 @@ func (f *factsSheet) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 }
 
 // The facts of the session in front as dials on the bar while Status line puts them there, the least important first so the bar drops it
-// first; made with the bar's status, once each time it changes
+// first. Made with the bar's status, once each time it changes
 func (d *desk) statusDials(status *wm.Status) {
 	if d.display.at != toggle.StatusTop || d.front == nil {
 		return
@@ -901,7 +901,7 @@ func (d *desk) statusDials(status *wm.Status) {
 	}
 }
 
-// Says what a switch did in one line: in the window in hand as a note of the command, as alpha's switches answer, else in a toast
+// Says what a switch did in one line: in the window in hand as a note of the command, as alpha's switches answer, otherwise in a toast
 func (d *desk) tell(kit *tui.Kit, echo, said string, level wm.Level) tea.Cmd {
 	if c, ok := kit.Focused().(*chat); ok {
 		c.say(echo, said)
@@ -1077,7 +1077,7 @@ func (d *desk) turnDetail(kit *tui.Kit, echo, argument string) tea.Cmd {
 	if level == "" {
 		said := "Detail level: " + cmp.Or(d.display.detail, toggle.DetailNormal) + "."
 		if inHand && c.ownDetail != "" {
-			said = "Detail level of this session: " + c.ownDetail + ". Of the others: " + cmp.Or(d.display.detail, toggle.DetailNormal) + "."
+			said = "Detail level for this session: " + c.ownDetail + ". Other sessions: " + cmp.Or(d.display.detail, toggle.DetailNormal) + "."
 		}
 		return d.tell(kit, echo, said, wm.Info)
 	}
@@ -1094,7 +1094,7 @@ func (d *desk) turnDetail(kit *tui.Kit, echo, argument string) tea.Cmd {
 		written{agentconfig.ToolProgress, strconv.Quote(preset.Progress)}, written{agentconfig.Thinking, strconv.Quote(preset.Reasoning)})
 }
 
-// /verbose: which tool calls get a line, going on to the next with no word, as alpha's; the level of the window becomes custom unless the
+// /verbose: which tool calls get a line, going on to the next with no word, as alpha's. The level of the window becomes custom unless the
 // lines and the folds spell one
 func (d *desk) turnProgress(kit *tui.Kit, echo, argument string) tea.Cmd {
 	now := cmp.Or(d.display.progress, toggle.ProgressAll)
@@ -1110,7 +1110,7 @@ func (d *desk) turnProgress(kit *tui.Kit, echo, argument string) tea.Cmd {
 		parts.Reasoning, parts.Open = c.thinking, c.expanded
 	}
 	said := map[string]string{toggle.ProgressOff: "No tool calls get a line.", toggle.ProgressNew: "A tool call gets a line when the tool changes.",
-		toggle.ProgressAll: "Every tool call gets a line.", toggle.ProgressVerbose: "Every tool call gets a line, open, with what it was given and answered."}[next]
+		toggle.ProgressAll: "Every tool call gets a line.", toggle.ProgressVerbose: "Every tool call gets an expanded line with its input and output."}[next]
 	return d.keepDisplay(kit, echo, said, written{agentconfig.ToolProgress, strconv.Quote(next)},
 		written{agentconfig.Detail, strconv.Quote(toggle.Level(parts))})
 }

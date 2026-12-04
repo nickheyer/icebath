@@ -100,7 +100,7 @@ func (p *page) webhookPage(key string) tea.Cmd {
 }
 
 // The state of a webhook as a sentence: how many events it posts, and whether its posts are signed and why not when a variable was meant to
-// sign them; then the events of its that nothing fires here
+// sign them. Then the events of its that nothing fires here
 func (p *page) webhookState(webhook *hooksv1.Webhook) []string {
 	t := p.kit.Env.Theme
 	said := "Posts " + strs.Count(len(webhook.GetEvents()), "event")

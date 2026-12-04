@@ -3,7 +3,7 @@ syntax = "proto3";
 package icebath.plugins.llamacpp.v1;
 
 // The local models of the computer the server runs on: llama.cpp's server icebath runs, the engines that run it, the models of its folder,
-// the catalog to pick from, Hugging Face to search, other servers of models a person runs, and the jobs that bring engines and models.
+// the catalog to pick from, Hugging Face to search, other servers of models a user runs, and the jobs that bring engines and models.
 // Jobs run in the server and are followed through Jobs
 service LocalModelsService {
   // How the local models stand: the computer, the engines, the server and what it holds, the models of the folder and the jobs
@@ -212,7 +212,7 @@ message Fit {
   // What it is good for
   string description = 3;
   string repo = 4;
-  // The build that fits, else the smallest, and the bytes it downloads
+  // The build that fits, otherwise the smallest, and the bytes it downloads
   string quant = 5;
   int64 size = 6;
   bool fits = 7;
@@ -292,7 +292,7 @@ message ServersRequest {
   string profile = 1;
 }
 
-// A server of models a person runs on this computer
+// A server of models a user runs on this computer
 message Other {
   // llama.cpp, LM Studio, Ollama or vLLM
   string kind = 1;

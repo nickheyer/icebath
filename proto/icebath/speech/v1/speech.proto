@@ -9,7 +9,7 @@ import "icebath/config/v1/config.proto";
 service SpeechService {
   // Voice settings of the profile and how its voice, its recognizer and its wake word stand
   rpc Voice(VoiceRequest) returns (VoiceReply);
-  // One piece of text read aloud in the profile's voice: as PCM while it is made when live and the voice streams, else as whole audio files
+  // One piece of text read aloud in the profile's voice: as PCM while it is made when live and the voice streams, otherwise as whole audio files
   rpc Speak(SpeakRequest) returns (stream Audio);
   // A recording turned into text by the profile's recognizer, a known hallucination on silence read as nothing said
   rpc Transcribe(TranscribeRequest) returns (Transcript);
@@ -36,7 +36,7 @@ service SpeechService {
 
 // What keeps a part of voice from working, and the kind of thing that fixes it
 message Hindrance {
-  // What is wrong, a clause in a person's words, such as Local Whisper is not installed
+  // What is wrong, a clause in a user's words, such as Local Whisper is not installed
   string cause = 1;
   Lack lack = 2;
   // Service it is about, empty for none in particular
@@ -120,7 +120,7 @@ message Mode {
 message Recognition {
   // stt.enabled
   bool enabled = 1;
-  // Recognizer in use: the one chosen, its fallback while that one can't and the fallback can, else the first that is ready; none when
+  // Recognizer in use: the one chosen, its fallback while that one can't and the fallback can, otherwise the first that is ready. None when
   // none is chosen and none is ready
   string provider = 2;
   // Its short name for the logs, empty for none
@@ -163,7 +163,7 @@ message Wake {
   string input_device = 3;
   // Engine as wake_word.provider names it, auto for the automatic choice
   string provider = 4;
-  // Phrase in effect: the one set, else hey and the profile's name while each profile has its own, else hey icebath
+  // Phrase in effect: the one set, otherwise hey and the profile's name while each profile has its own, otherwise hey icebath
   string phrase = 5;
   // 0 to 1, higher catching more
   double sensitivity = 6;
@@ -201,19 +201,19 @@ message Audio {
   oneof part {
     Clip clip = 1;
     bytes data = 2;
-    // A program the person did not let the speech install
+    // A program the user did not let the speech install
     Install install = 3;
   }
 }
 
 message Clip {
-  // pcm for 16 bit little endian mono PCM, else the extension of an audio file
+  // pcm for 16 bit little endian mono PCM, otherwise the extension of an audio file
   string format = 1;
   // Sample rate of PCM
   int32 rate = 2;
 }
 
-// A program the person did not let a voice action install, which turns voice off in the app
+// A program the user did not let a voice action install, which turns voice off in the app
 message Install {
   // Name of the program, as Programs and PackageService.Install know it
   string program = 1;
@@ -245,7 +245,7 @@ message Transcript {
   int32 segments = 7;
   // Why nothing claimed the configured recognizer
   string kind = 8;
-  // A program the person did not let the recognition install
+  // A program the user did not let the recognition install
   Install install = 9;
 }
 
@@ -290,7 +290,7 @@ message LeaseRequest {
   string profile = 1;
   // Name of the lease, such as the terminal that holds it
   string lease = 2;
-  // Takes the lease, else drops it
+  // Takes the lease, otherwise drops it
   bool active = 3;
 }
 
@@ -319,7 +319,7 @@ message Service {
   bool local = 4;
   // Can run now
   bool ready = 5;
-  // What it says it lacks, in its own words; empty when it lacks nothing
+  // What it says it lacks, in its own words. Empty when it lacks nothing
   string missing = 6;
   Setup setup = 7;
   // Settings of it picked from a list, such as its voice or model
@@ -356,7 +356,7 @@ message ChangeProgramRequest {
   string profile = 1;
   Kind kind = 2;
   string name = 3;
-  // Field of its entry and its value as YAML, null putting the field's default back; none when it is renamed
+  // Field of its entry and its value as YAML, null putting the field's default back. None when it is renamed
   string field = 4;
   string value = 5;
   // New name, empty to keep it
@@ -407,7 +407,7 @@ message Choice {
   string about = 5;
 }
 
-// What a person sets up to use a service
+// What a user sets up to use a service
 message Setup {
   // Variables of the profile's environment that hold its key
   repeated string keys = 1;
@@ -456,7 +456,7 @@ message ValuesReply {
 // One value a setting may be picked as
 message Value {
   string value = 1;
-  // Name a person knows it by and what it is, empty for a value that says it all
+  // Name a user knows it by and what it is, empty for a value that says it all
   string title = 2;
   string about = 3;
 }

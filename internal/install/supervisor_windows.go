@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/windows/svc"
 )
 
-// The Windows service that runs this process, found by its process id among the services of this computer; a service whose name can't
+// The Windows service that runs this process, found by its process id among the services of this computer. A service whose name can't
 // be read is one with no name
 func supervisor() Supervisor {
 	if is, err := svc.IsWindowsService(); err != nil || !is {

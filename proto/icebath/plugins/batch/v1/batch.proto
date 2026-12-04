@@ -37,7 +37,7 @@ message Options {
   bool restricted = 7;
   // Most model calls of a row, zero for the profile's own limit
   int32 max_turns = 8;
-  // Provider and model the rows run on, and how hard the model thinks; the profile's own when empty
+  // Provider and model the rows run on, and how hard the model thinks. The profile's own when empty
   string provider = 9;
   string model = 10;
   string effort = 11;
@@ -55,7 +55,7 @@ message Options {
   bool require_reasoning = 17;
   // The trajectories are compressed to the token budget once the batch ends
   bool compress = 18;
-  // How fast the provider serves the rows: normal, slow, fast or ultrafast; empty for Speed of the batch settings
+  // How fast the provider serves the rows: normal, slow, fast or ultrafast. Empty for Speed of the batch settings
   string speed = 19;
   // Folders its rows change without asking, besides each row's folder
   repeated string writable = 20;
@@ -156,7 +156,7 @@ message Distribution {
   string name = 1;
   string description = 2;
   repeated Chance chances = 3;
-  // One of the person's own rather than built in
+  // One of the user's own rather than built in
   bool own = 4;
 }
 
@@ -208,7 +208,7 @@ message RowsResponse {
 
 message StartRequest {
   string profile = 1;
-  // What the batch runs; what it leaves empty the settings give
+  // What the batch runs. What it leaves empty the settings give
   Options options = 2;
 }
 
@@ -217,6 +217,6 @@ message BatchResponse {
 }
 
 message ChangeResponse {
-  // What a person is told of it
+  // What a user is told of it
   string message = 1;
 }

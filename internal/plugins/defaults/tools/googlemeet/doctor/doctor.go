@@ -48,7 +48,7 @@ func (c checks) bot(ctx context.Context, cfg *config.Config) ([]doctor.Finding, 
 			Fix: "Turn the browser tools on, or have the bot sit in calls on a peer."})
 	}
 	if standing.Identity == meetconfig.SignedIn && !standing.Signed {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The Google Meet bot is set to join signed in, and its browser holds no sign-in",
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The Google Meet bot is set to join signed in, but its browser is not signed in",
 			Key: "signin", Fix: "Sign it in with /meet signin, or set it to join as a guest.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(meetconfig.Identity, meetconfig.Guest); err != nil {
@@ -83,14 +83,14 @@ func (c checks) voice(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 			if cfg.GetString(meetconfig.VoiceRoute) == meetconfig.Device {
 				status = doctor.Warn
 			}
-			out = append(out, doctor.Finding{Status: status, Text: "The Google Meet bot speaks through the page of the call", Detail: missing,
+			out = append(out, doctor.Finding{Status: status, Text: "The Google Meet bot speaks through the call page", Detail: missing,
 				Key: "device", Fix: strs.Full(missing)})
 		} else {
 			out = append(out, doctor.Finding{Status: doctor.Good, Text: "The Google Meet bot can speak through a virtual microphone"})
 		}
 	}
 	if left := meet.Leftover(ctx); len(left) > 0 && len(c.calls.Driving()) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Virtual microphones of Google Meet calls that are over are still loaded",
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Virtual microphones from finished Google Meet calls are still loaded",
 			Detail: strs.Count(len(left), "module"), Key: "leftover", Fix: "Repair unloads them.",
 			Repair: func(ctx context.Context) (string, error) {
 				if err := meet.Unload(ctx, meet.Leftover(ctx)); err != nil {
@@ -111,7 +111,7 @@ func (c checks) kept(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 	var out []doctor.Finding
 	last := calls[0]
 	if last.State == meet.Left && (last.Reason == meet.ReasonFailed || last.Reason == meet.ReasonPageLost) {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The last Google Meet call of the bot failed", Detail: last.URL,
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The bot's last Google Meet call failed", Detail: last.URL,
 			Key: "failed:" + last.ID, Fix: strs.Full(strs.Filled(last.Error, "Look at /meet status for what happened."))})
 	}
 	owed := 0
@@ -127,7 +127,7 @@ func (c checks) kept(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 				"that the Google Meet service runs, with /services."})
 	}
 	if len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The Google Meet calls of the bot went well",
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The bot's Google Meet calls succeeded",
 			Detail: strs.Count(len(calls), "call") + " kept"})
 	}
 	return out, nil

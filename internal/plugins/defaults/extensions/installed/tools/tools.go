@@ -57,7 +57,7 @@ func (t *toolset) seen(profile string) {
 	}
 }
 
-// Starts the extensions of the session's profile, and those of the project it works in once the person allowed each
+// Starts the extensions of the session's profile, and those of the project it works in once the user allowed each
 func (t *toolset) Prepare(env *tools.Env) {
 	if env != nil && env.Config != nil {
 		t.host.Guests(env.Config)
@@ -80,9 +80,9 @@ func (t *toolset) Tools() []tools.Def {
 	return defs
 }
 
-// The tool an extension registered as the model reads it and the app shows it, named as its spec names it, else by its key: its schema, its
-// title and what it does, whether it only reads, whether what it returns comes from outside, whether it runs code the model writes and its
-// time limit; no handler, check or toolset, which the kind it came with sets
+// The tool an extension registered as the model reads it and the app shows it, named as its spec names it, otherwise by its key: its
+// schema, its title and what it does, whether it only reads, whether what it returns comes from outside, whether it runs code the model
+// writes and its time limit. No handler, check or toolset, which the kind it came with sets
 func Definition(spec *protocolv1.Tool, key string) tools.Def {
 	name := cmp.Or(spec.GetName(), key)
 	parameters := map[string]any{"type": "object", "properties": map[string]any{}}

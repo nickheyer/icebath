@@ -9,7 +9,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access Home Assistant has: nobody writes there, the changes come from the person's own home, which the token lets in
+// What of access Home Assistant has: nobody writes there, the changes come from the user's own home, which the token lets in
 var Shape = access.Shape{Env: "HASS", Trusted: true}
 
 func Register(cfg *config.Config) {
@@ -47,7 +47,7 @@ func Register(cfg *config.Config) {
 			Help: "Enter entity IDs or patterns with * wildcards.", Default: []string{},
 			Entry: &config.Entry{Noun: "pattern"}, Env: []string{"HASS_ENTITY_DENYLIST"}},
 		config.Setting{Key: MaxEntities, Title: "List limit", About: "Maximum entities returned in one listing.",
-			Help: "Limits large responses. The agent is told when results are truncated.", Default: 0, Empty: true,
+			Help: "Limits large responses. The agent sees a note when results are truncated.", Default: 0, Empty: true,
 			Counts: "entities", Least: config.Num(1), Env: []string{"HASS_MAX_ENTITIES"}, Advanced: true},
 	)
 	cfg.Register(config.Sections{{

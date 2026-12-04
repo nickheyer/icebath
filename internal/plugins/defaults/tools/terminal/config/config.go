@@ -17,7 +17,7 @@ const (
 )
 
 const (
-	// Terminal windows a person opens
+	// Terminal windows a user opens
 	Windows = appconfig.Key + ".terminal"
 	// Command a terminal window runs, and the lines it keeps above the screen
 	Shell      = Windows + ".shell"

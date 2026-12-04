@@ -13,7 +13,7 @@ import (
 
 // Whether the speed new sessions ask for can be had: a word that names no speed, a speed on a model whose provider has no such tier for it,
 // which sends every request at normal speed, Slow, which the profile's sessions never take on its word alone, a Fast window of zero, which
-// keeps automatic and first reply speed from ever being fast; Speed of the subagents on the model they run on; and each model whose
+// keeps automatic and first reply speed from ever being fast. Speed of the subagents on the model they run on. And each model whose
 // provider refused the faster tier for the account in a session open now
 func (c checks) speed(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	word := cfg.GetString(agentconfig.ServiceTier)
@@ -32,14 +32,14 @@ func (c checks) speed(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 		}
 		if route, err := c.agent.MainRoute(cfg); err == nil && len(provider.TierFields(route.Model, route.Spec, route.BaseURL, asked)) == 0 {
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: route.Model + " has no " + provider.TierWord(asked) + " tier on " +
-				route.Provider + "; requests use normal speed", Key: "untiered", Fix: "Choose a model and provider that support faster tiers with /model, or set Speed to Normal."})
+				route.Provider + ", so requests use normal speed", Key: "untiered", Fix: "Choose a model and provider that support faster tiers with /model, or set Speed to Normal."})
 		}
 		if provider.BoundedTier(tier) && cfg.GetDuration(agentconfig.FastWindow) <= 0 {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Fast window is zero, so " + provider.SpeedTitle(word) +
 				" speed never activates", Key: "window", Fix: "Set a positive Fast window in /settings agent, or set Speed to Normal."})
 		}
 	}
-	// Speed of the subagents, on the provider and model the subagent settings name, else the main ones
+	// Speed of the subagents, on the provider and model the subagent settings name, otherwise the main ones
 	speed := cfg.GetString(delegationconfig.ServiceTier)
 	if model, where, untiered := c.providers.Untiered(cfg, cfg.GetString(delegationconfig.Provider), cfg.GetString(delegationconfig.Model),
 		speed); untiered {

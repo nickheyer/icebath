@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// Key of a service: the variable of the profile's environment, else the account of a provider of a kind the profile connected
+// Key of a service: the variable of the profile's environment, otherwise the account of a provider of a kind the profile connected
 func (j *Job) Key(variable string, kinds ...string) string {
 	if key := j.Getenv(variable); key != "" {
 		return key
@@ -28,7 +28,7 @@ type glanced struct {
 }
 
 // Credential of a provider of a kind the profile connected. A reading, which only tells how the services stand, reads it once for every
-// check that asks, as it is kept, nothing renewed or probed while its page waits; any other job takes it as a call about to use it does,
+// check that asks, as it is kept, nothing renewed or probed while its page waits. Any other job takes it as a call about to use it does,
 // its sign-in renewed when due under the context of the request the job is for
 func (j *Job) credential(kind string) (credentials.Credential, bool) {
 	if j.survey != nil {
@@ -55,7 +55,7 @@ func (j *Job) For(ctx context.Context) *Job {
 	return j
 }
 
-// Provider of the profile of a kind, by its name in the profile; empty while the profile has none. A reading looks each kind up once
+// Provider of the profile of a kind, by its name in the profile. Empty while the profile has none. A reading looks each kind up once
 func (j *Job) Provider(kind string) string {
 	look := func() string {
 		for _, instance := range j.Speech.providers.Instances(j.Config) {
@@ -82,8 +82,8 @@ func (j *Job) OpenAIKey() string {
 	return j.Key("OPENAI_API_KEY", "openai-api")
 }
 
-// Bearer of direct calls to xAI and where they go: the API key first when preferred, else the Grok sign in first. A reading glances at
-// each kind's credential as credential does; any other job renews the sign-in when due
+// Bearer of direct calls to xAI and where they go: the API key first when preferred, otherwise the Grok sign in first. A reading glances at
+// each kind's credential as credential does. Any other job renews the sign-in when due
 func (j *Job) XAI(preferKey bool) (web.XAI, bool) {
 	if j.survey != nil {
 		return web.XAIBearerFrom(j.Config, preferKey, j.credential)
