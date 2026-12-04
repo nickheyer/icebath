@@ -372,7 +372,7 @@ func TestDiscordTools(t *testing.T) {
 		t.Errorf("the allowed actions of managing are %v", got)
 	}
 	if got := call("discord", map[string]any{"action": "create_thread", "channel_id": "12", "name": "x"}); got["error"] !=
-		`Action "create_thread" is not among the Allowed actions of the Discord settings. Allowed: fetch_messages, list_pins` {
+		`Action "create_thread" is not in Allowed actions in the Discord settings. Allowed: fetch_messages, list_pins` {
 		t.Errorf("an action the profile does not allow gave %v", got)
 	}
 	set(discordconfig.ServerActions, []string{"list_pins"})

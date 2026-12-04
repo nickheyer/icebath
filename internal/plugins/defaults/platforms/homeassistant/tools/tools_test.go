@@ -296,11 +296,11 @@ func TestHomeAssistantTools(t *testing.T) {
 	}
 	// A call that changed nothing is looked into: the thing stood so already, is of another domain, or is not there
 	if already, _ := call("ha_call_service", map[string]any{"domain": "light", "service": "turn_on", "entity_id": "light.strip"}); already["success"] != true ||
-		already["note"] != "light.strip was already in state 'on' — nothing to change." || already["error"] != nil {
+		already["note"] != "light.strip was already in state 'on', nothing to change." || already["error"] != nil {
 		t.Errorf("a light that was on already gave %v", already)
 	}
 	if wrong, _ := call("ha_call_service", map[string]any{"domain": "light", "service": "turn_on", "entity_id": "switch.fan"}); wrong["success"] != false ||
-		!strings.Contains(wrong["error"].(string), "is in the 'switch' domain, not 'light'") || !strings.Contains(wrong["error"].(string), "call switch.turn_on instead") {
+		!strings.Contains(wrong["error"].(string), "is in the 'switch' domain, not 'light'") || !strings.Contains(wrong["error"].(string), "Call switch.turn_on instead") {
 		t.Errorf("a switch turned on as a light gave %v", wrong)
 	}
 	if gone, _ := call("ha_call_service", map[string]any{"domain": "light", "service": "turn_on", "entity_id": "light.nowhere"}); gone["success"] != false ||
@@ -373,7 +373,7 @@ func TestHomeAssistantTools(t *testing.T) {
 		{map[string]any{"domain": "light", "service": "turn_off", "data": `{"entity_id": "all"}`},
 			"Refused by the settings: light.turn_off with entity_id 'all' would act on every entity"},
 		{map[string]any{"domain": "light", "service": "turn_off"},
-			"Refused by the settings: light.turn_off names no entity, so it could act on every light entity"},
+			"Refused by the settings: light.turn_off has no entity target, so it could act on every light entity"},
 		{map[string]any{"domain": "scene", "service": "create", "data": `{"snapshot_entities": "light.strip, lock.x"}`},
 			"Refused by the settings: lock.x is excluded by the Hidden things setting (pattern lock.*); scene.create refused."},
 		{map[string]any{"domain": "script", "service": "open_garage"},

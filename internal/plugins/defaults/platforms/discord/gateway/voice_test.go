@@ -328,7 +328,7 @@ func TestVoiceChannelsGoQuiet(t *testing.T) {
 	}
 	b.Working(context.Background(), chat, gateway.WorkEnded)
 	// Nothing is said for longer than the profile has the bot stay, so it leaves and says so
-	fake.wrote(t, "nothing was said there")
+	fake.wrote(t, "of silence")
 	if _, in := b.Room(chat); in {
 		t.Fatal("a bot that left a quiet room is in it")
 	}

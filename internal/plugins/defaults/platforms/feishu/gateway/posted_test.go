@@ -35,7 +35,7 @@ func TestFeishuPostsAtAnotherAddress(t *testing.T) {
 	}
 	// A bot that hears over the connection it keeps open takes no posts, whoever sends them
 	if status, said := hand(connect(nil), `{"challenge":"c","token":"WORD","type":"url_verification"}`); status != http.StatusNotFound ||
-		!strings.Contains(said, "takes no posts") {
+		!strings.Contains(said, "does not accept posts") {
 		t.Errorf("a bot that hears over its own connection answered a post with %d %q", status, said)
 	}
 	// One that hears by posts takes those handed to it from the address of the HTTP API, with nothing listening of its own
